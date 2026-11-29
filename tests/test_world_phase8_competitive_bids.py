@@ -356,6 +356,47 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
 }""", insurance_loss)
             assert len(insurance_succession)==10 and all(insurance_succession.values()),insurance_succession
         print("PASS Phase 8 open cargo insurer succession: 20/20")
+        storage_provider_succession=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'Storage succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const source=add('Depositor'),target=add('Successor'),provider=add('Warehouse');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of [source,target,provider])executeMADeal(S,root.id,f.id,100,2.5);
+ S.year=2001;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ for(const f of [root,source,target,provider]){post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;}
+ for(const f of [source,provider]){f.plants[0].siteId='JP-YOK';if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');syncPlant(f);}
+ syncWorldIdentities(S);
+ const put=(f,id,q,v)=>{post(f,{materials:v},{cash:v},'試験用仕入','operating',S);f.stock[id]??={q:0,v:0};f.stock[id].q+=q;f.stock[id].v+=v};
+ put(provider,'PRD-E20',1,120);put(source,'PRD-R19',10,100);
+ const depot=worldInstallDomesticWarehouse(S,provider.id,provider.plants[0].id,'JP-YOKOHAMA-SHINKO');
+ const t=worldStartStorageService(S,source.id,source.plants[0].id,depot.id,'PRD-R19',5,12,12),snapshot=JSON.stringify(t);
+ const reject=fn=>{try{fn();return false}catch{return true}};
+ const candidate=phase8StorageProviderMoves(S,provider,target)?.some(m=>m.id===t.id&&m.warehouseId===depot.id);
+ const self=reject(()=>startGroupMerger(S,root.id,source.id,provider.id));
+ const guard=reject(()=>startGroupMerger(S,root.id,provider.id,source.id));
+ const plan=startGroupMerger(S,root.id,provider.id,target.id);
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC))};
+ for(let n=0;n<plan.duration;n++)await close();
+ const done=groupMergerPlans(S).find(p=>p.id===plan.id);if(done.status!=='completed')throw Error(done.issue);
+ const row=S.worldExpansion.storageServices.find(x=>x.id===t.id),a=company(provider.id,S),b=company(target.id,S);
+ const inherited=JSON.stringify(row)===snapshot&&acc(company(source.id,S),'worldStoredStock')===t.cost&&acc(b,'worldStoredStock')===0&&done.succession.storageProviderMoves[0].id===t.id&&S.worldExpansion.domesticWarehouses[depot.id].ownerCompanyId===target.id;
+ const chain=phase8StorageProviderAt(S,row,row.journal)===provider.id&&phase8StorageProviderAt(S,row)===target.id;
+ const cap=worldDomesticWarehouseReservations(S.worldExpansion,depot.id)===5;
+ const tamper=structuredClone(S);groupMergerPlans(tamper).find(p=>p.id===plan.id).succession.storageProviderMoves[0].warehouseId='DW-invalid';
+ const bad=reject(()=>parsePayload(savePayload(tamper)));
+ const missing=structuredClone(S);delete groupMergerPlans(missing).find(p=>p.id===plan.id).succession.storageProviderMoves;
+ const rejectMissing=reject(()=>parsePayload(savePayload(missing)));
+ const duplicate=structuredClone(S),dup=groupMergerPlans(duplicate).find(p=>p.id===plan.id);dup.succession.storageProviderMoves.push({...dup.succession.storageProviderMoves[0]});
+ const rejectDuplicate=reject(()=>parsePayload(savePayload(duplicate)));
+ S=parsePayload(savePayload(S));const saved=!check(S).length&&!consolidate(S).errors.length;
+ const due=row.dueAt;while(ym(S.year,S.month)<=due)await close();
+ const final=S.worldExpansion.storageServices.find(x=>x.id===t.id),f=company(target.id,S);
+ const settled=final.closedAt===due&&f.journals.some(j=>j.id===final.closeJournal+2&&journalAccountFlow(j,'serviceRevenue')===-t.quantity*t.months*t.unitFee)&&acc(company(source.id,S),'worldStoredStock')===0;
+ const history=final.providerId===provider.id&&phase8StorageProviderAt(S,final,final.closeJournal)===target.id&&worldServiceActivity(S,'PRD-S04').find(x=>x.ref===t.id)?.providerId===target.id;
+ const clean=!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length&&worldDomesticWarehouseReservations(S.worldExpansion,depot.id)===0;
+ return {candidate,self,guard,inherited,chain,cap,bad,rejectMissing,rejectDuplicate,saved,settled,history,clean};
+}""")
+        assert len(storage_provider_succession)==13 and all(storage_provider_succession.values()),storage_provider_succession
+        print("PASS Phase 8 open storage provider succession: 13/13")
         storage_succession=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'Storage succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
  const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
  const source=add('Depositor'),target=add('Successor'),provider=add('Warehouse');
@@ -372,7 +413,7 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  const reject=fn=>{try{fn();return false}catch{return true}};
  const candidate=phase8StorageMoves(S,source,target)?.some(m=>m.id===t.id&&m.cost===t.cost);
  const self=reject(()=>startGroupMerger(S,root.id,source.id,provider.id));
- const guard=reject(()=>startGroupMerger(S,root.id,provider.id,target.id));
+ const guard=reject(()=>startGroupMerger(S,root.id,provider.id,source.id));
  const plan=startGroupMerger(S,root.id,source.id,target.id);
  const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC))};
  for(let n=0;n<plan.duration;n++)await close();

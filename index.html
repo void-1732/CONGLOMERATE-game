@@ -3156,6 +3156,7 @@ function siblingMergerEligibility(s,parent,from,to,actor='player'){
  if(worldDomesticBlocksReorganization(s,from.id,null,true))
   throw Error('統合元の国内物流設備・未検収貨物を先に移管または精算してください');
  if(s.worldExpansion&&phase8InsuranceMoves(s,from,to)===null)throw Error('貨物保険の承継残高または自己取引が不正');
+ if(s.worldExpansion&&phase8StorageProviderMoves(s,from,to)===null)throw Error('倉庫保管の供給者承継または自己取引が不正');
  if(s.worldExpansion&&phase8StorageMoves(s,from,to)===null)throw Error('倉庫保管契約の承継残高または自己取引が不正');
  if(s.worldExpansion&&phase8PowerMergerSelfContract(s,from.id,to.id))
   throw Error('電力供給契約が自己取引になるため合併を保留');
@@ -3196,6 +3197,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const powerBuyerMoves=s.worldExpansion?phase8PowerBuyerMoves(s,from):[];
  const powerSellerMoves=s.worldExpansion?phase8PowerSellerMoves(s,from):[];
  const storageMoves=s.worldExpansion?phase8StorageMoves(s,from,to):[];
+ const storageProviderMoves=s.worldExpansion?phase8StorageProviderMoves(s,from,to):[];
  const insuranceMoves=s.worldExpansion?phase8InsuranceMoves(s,from,to):[];
  const fDr={},fCr={},tDr={},tCr={};
  for(const k of ['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits','worldStoredStock','worldInsuranceUnearned','worldInsuranceReserve']:[])]){
@@ -3216,6 +3218,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
 
   if(powerBuyerMoves.length){succession.powerBuyerMoves=powerBuyerMoves;to.journals.at(-1).mergerPowerBuyerContracts=powerBuyerMoves.map(m=>({...m}));}
   if(insuranceMoves.length){succession.insuranceMoves=insuranceMoves;to.journals.at(-1).mergerInsuranceContracts=insuranceMoves.map(m=>({...m}));}
+  if(storageProviderMoves.length){succession.storageProviderMoves=storageProviderMoves;to.journals.at(-1).mergerStorageProviderContracts=storageProviderMoves.map(m=>({...m}));}
   if(storageMoves.length){succession.storageMoves=storageMoves;to.journals.at(-1).mergerStorageContracts=storageMoves.map(m=>({...m}));}
   if(powerSellerMoves.length){succession.powerSellerMoves=powerSellerMoves;to.journals.at(-1).mergerPowerSellerContracts=powerSellerMoves.map(m=>({...m}));}
   if(infrastructureMoves.length){succession.infrastructureMoves=infrastructureMoves;
@@ -7594,7 +7597,7 @@ function consolidate(s,rootId=s.playerId){
    fromJournal:t.accounting.terminal,toJournal:t.accounting.terminal+1}]:[dispatch];
  });
  const storageCash=(domestic?.storageServices??[]).filter(t=>t.closedAt!==null).map(t=>({
-  kind:'domesticTradeCash',seller:t.providerId,buyer:phase8StorageClientAt(s,t,t.closeJournal),yearMonth:t.closedAt,
+  kind:'domesticTradeCash',seller:phase8StorageProviderAt(s,t,t.closeJournal),buyer:phase8StorageClientAt(s,t,t.closeJournal),yearMonth:t.closedAt,
   fromJournal:t.closeJournal+2,toJournal:t.closeJournal+1,fee:t.quantity*t.months*t.unitFee
  })).filter(t=>ids.has(t.seller)&&ids.has(t.buyer)&&insidePeriod(t));
  const phoneCash=worldTelephoneCashPairs(s).filter(t=>ids.has(t.seller)&&ids.has(t.buyer)&&insidePeriod(t));
@@ -9291,6 +9294,19 @@ function phase8InfrastructureMoves(s,firm){
    seen.add(asset.id);moves.push({id:asset.id,direct:true,gross:asset.assetValue,dep:asset.accumulatedDepreciation??0});
   }
  }
+ // Standalone direct domestic warehouse with live custody: preserve the physical
+ // depot and all open storage obligations. Other freight commitments stay blocked.
+ for(const asset of Object.values(depots)){
+  if(seen.has(asset.id)||asset.ownerCompanyId!==firm.id||asset.retiredAt!=null||asset.constructionReceiptId
+   ||(w.domesticAssetTransfers??[]).some(t=>t.assetId===asset.id)
+   ||Object.values(routes).some(r=>r.transferWarehouseId===asset.id&&r.retiredAt==null)
+   ||!(w.storageServices??[]).some(t=>t.warehouseId===asset.id&&t.closedAt===null)
+   ||(w.domesticOrders??[]).some(o=>o.status==='OPEN'&&o.warehouseId===asset.id)
+   ||(w.domesticShipments??[]).some(t=>t.status==='IN_TRANSIT'&&t.warehouseId===asset.id)
+   ||!firm.plants.some(p=>p.id===asset.plantId&&worldDomesticSiteActive(p,WORLD_DOMESTIC_WAREHOUSE_PROFILES[asset.profileId]?.site))
+   ||!phase8DirectTransshipmentOrigin(s,asset,asset.assetValue))continue;
+  seen.add(asset.id);moves.push({id:asset.id,direct:true,gross:asset.assetValue,dep:asset.accumulatedDepreciation??0});
+ }
  // Transfer the complete evidenced power network, including zero-book-value
  // retired direct assets. Never resurrect a written-off cost as PPE.
  const publicLines=w.publicPowerLines??{};
@@ -9394,11 +9410,27 @@ function phase8StorageClientAt(s,t,journal=Infinity){
  for(const p of steps){if(p.fromId!==id)throw Error('倉庫保管の荷主承継経路が不正：'+t.id);id=p.toId;}
  return id;
 }
+function phase8StorageProviderAt(s,t,journal=Infinity){
+ let id=t.providerId;
+ const steps=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.targetJournal<journal&&p.succession.storageProviderMoves?.some(m=>m.id===t.id)).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
+ for(const p of steps){if(p.fromId!==id)throw Error('倉庫保管の供給者承継経路が不正：'+t.id);id=p.toId;}
+ return id;
+}
+function phase8StorageProviderMoves(s,from,to=null){
+ const assets=phase8InfrastructureMoves(s,from),moves=[],ids=new Set();
+ for(const t of s.worldExpansion?.storageServices??[]){
+  if(t.closedAt!==null||phase8StorageProviderAt(s,t)!==from.id)continue;
+  const client=company(phase8StorageClientAt(s,t),s),warehouse=worldStorageWarehouse(s.worldExpansion,t.warehouseId);
+  if(!client||client===from||client===to||client.country!==from.country||(to&&to.country!==from.country)||!warehouse||warehouse.retiredAt!=null||warehouse.ownerCompanyId!==from.id||!assets.some(m=>m.id===warehouse.id)||ids.has(t.id))return null;
+  ids.add(t.id);moves.push({id:t.id,warehouseId:warehouse.id});
+ }
+ return moves;
+}
 function phase8StorageMoves(s,from,to=null){
  const moves=[],ids=new Set();let total=0;
  for(const t of s.worldExpansion?.storageServices??[]){
   if(t.closedAt!==null||phase8StorageClientAt(s,t)!==from.id)continue;
-  const provider=company(t.providerId,s),warehouse=worldStorageWarehouse(s.worldExpansion,t.warehouseId),profile=worldStorageTerms(s.worldExpansion,warehouse);
+  const provider=company(phase8StorageProviderAt(s,t),s),warehouse=worldStorageWarehouse(s.worldExpansion,t.warehouseId),profile=worldStorageTerms(s.worldExpansion,warehouse);
   if(!provider||provider===from||provider===to||provider.country!==from.country||(to&&to.country!==from.country)||!profile||warehouse.retiredAt!=null||warehouse.ownerCompanyId!==provider.id
    ||!from.plants.some(p=>p.id===t.plantId&&p.siteId===profile.site)||!Number.isSafeInteger(t.cost)||t.cost<1||ids.has(t.id))return null;
   ids.add(t.id);total+=t.cost;moves.push({id:t.id,cost:t.cost});
@@ -9448,11 +9480,25 @@ function phase8ValidateSuccession(s,p){
  for(const m of storage){
   const t=(s.worldExpansion.storageServices??[]).find(t=>t.id===m?.id);
   if(!t||Object.keys(m).length!==2||storageIds.has(m.id)||m.cost!==t.cost||!Number.isSafeInteger(m.cost)||m.cost<1||Number(t.id.slice(4))>=a.sourceJournal
-   ||(t.closeJournal!==null&&t.closeJournal<=a.targetJournal)||[from.id,to.id].includes(t.providerId)
+   ||(t.closeJournal!==null&&t.closeJournal<=a.targetJournal)||[from.id,to.id].includes(phase8StorageProviderAt(s,t,a.sourceJournal))
    ||phase8StorageClientAt(s,t,a.sourceJournal)!==from.id||phase8StorageClientAt(s,t,a.targetJournal+1)!==to.id)throw fail();
   storageIds.add(m.id);stored+=m.cost;
  }
  if(!Number.isSafeInteger(stored)||(fj&&journalAccountFlow(fj,'worldStoredStock')!==-stored)||(tj&&journalAccountFlow(tj,'worldStoredStock')!==stored))throw fail();
+ const providers=a.storageProviderMoves??[],providerIds=new Set();
+ if(!Array.isArray(providers)||(tj&&JSON.stringify(tj.mergerStorageProviderContracts??[])!==JSON.stringify(providers)))throw fail();
+ for(const m of providers){
+  const t=(s.worldExpansion.storageServices??[]).find(t=>t.id===m?.id);
+  if(!t||Object.keys(m).length!==2||providerIds.has(m.id)||m.warehouseId!==t.warehouseId||Number(t.id.slice(4))>=a.sourceJournal
+   ||(t.closeJournal!==null&&t.closeJournal<=a.targetJournal)||[from.id,to.id].includes(phase8StorageClientAt(s,t,a.sourceJournal))
+   ||phase8StorageProviderAt(s,t,a.sourceJournal)!==from.id||phase8StorageProviderAt(s,t,a.targetJournal+1)!==to.id
+   ||!a.infrastructureMoves?.some(x=>x.id===t.warehouseId))throw fail();
+  providerIds.add(m.id);
+ }
+ for(const t of s.worldExpansion.storageServices??[]){
+  if(Number(t.id.slice(4))>=a.sourceJournal||(t.closeJournal!==null&&t.closeJournal<=a.targetJournal))continue;
+  if(a.infrastructureMoves?.some(x=>x.id===t.warehouseId)&&phase8StorageProviderAt(s,t,a.sourceJournal)===from.id&&!providerIds.has(t.id))throw fail();
+ }
  const dm=a.depositMoves??[];
  if(!Array.isArray(dm))throw fail();
  let clientTotal=0,bankTotal=0;const depositIds=new Set(),fundingMoves=[];
@@ -9573,7 +9619,7 @@ function phase8ValidateSuccession(s,p){
   if(route?.transferWarehouseId&&!assetIds.has(route.transferWarehouseId))throw fail();
   const linked=depot?Object.values(w.internationalRoutes??{}).filter(r=>r.transferWarehouseId===depot.id&&Number(r.id.slice(3))<a.sourceJournal
    &&(r.retirementJournal==null||r.retirementJournal>=a.sourceJournal)):[];
-  if(linked.some(r=>!assetIds.has(r.id))||(m.direct===true&&depot&&!linked.length))throw fail();
+  if(linked.some(r=>!assetIds.has(r.id))||(m.direct===true&&depot&&!linked.length&&!providers.some(x=>x.warehouseId===m.id)))throw fail();
  }
  if(!Number.isSafeInteger(assetGross)||!Number.isSafeInteger(assetDep)||(im.length&&((fj&&(-journalAccountFlow(fj,'ppe')<assetGross||journalAccountFlow(fj,'accdep')<assetDep))||(tj&&(journalAccountFlow(tj,'ppe')<assetGross||-journalAccountFlow(tj,'accdep')<assetDep)))))throw fail();
  const lm=a.lenderMoves??[];if(!Array.isArray(lm))throw fail();let claims=0,loss=0,lenderInterest=0;const lenderIds=new Set();
@@ -9587,7 +9633,7 @@ function phase8MergerSettlementSafe(s,buyer,target){
  // Do not implicitly reassign an unsupported third-party claim, reservation, or world ledger.
  const lenderMoves=phase8BankLenderMoves(s,target,buyer);
  if(phase7ReservedCash(s,buyer.id)||phase7ReservedCash(s,target.id)||!phase8BankBorrowerSuccessionSafe(s,target,buyer)||lenderMoves===null||phase8DepositMoves(s,target,buyer)===null||!phase8ScheduledClaimsSafe(target,lenderMoves.reduce((n,m)=>n+(m.interest??0),0))
-  ||phase8InsuranceMoves(s,target,buyer)===null||phase8StorageMoves(s,target,buyer)===null||worldDomesticBlocksReorganization(s,target.id,null,true)||phase8PowerMergerSelfContract(s,target.id,buyer.id))return false;
+  ||phase8InsuranceMoves(s,target,buyer)===null||phase8StorageMoves(s,target,buyer)===null||phase8StorageProviderMoves(s,target,buyer)===null||worldDomesticBlocksReorganization(s,target.id,null,true)||phase8PowerMergerSelfContract(s,target.id,buyer.id))return false;
  return !Object.values(s.worldExpansion?.powerGenerators??{}).some(g=>g.ownerCompanyId===target.id&&!phase8InfrastructureMoves(s,target).some(m=>m.id===g.id))
   &&!Object.values(s.worldExpansion?.powerLines??{}).some(g=>g.ownerCompanyId===target.id&&!phase8InfrastructureMoves(s,target).some(m=>m.id===g.id));
 }
@@ -15662,7 +15708,7 @@ function worldServiceActivity(s,productId){
   t.status==='DELIVERED'&&!!WORLD_DOMESTIC_CORRIDORS[w.domesticRoutes?.[t.routeId]?.profileId])
   .map(t=>({ref:t.id,providerId:t.sellerId,customerId:t.buyerId,month:t.receivedAt,quantity:t.quantity,amount:t.freightCost}));
  if(productId==='PRD-S04')return (w.storageServices??[]).filter(t=>t.closedAt!==null).map(t=>({
-  ref:t.id,providerId:t.providerId,customerId:phase8StorageClientAt(s,t,t.closeJournal),month:t.closedAt,quantity:t.quantity*t.months,
+  ref:t.id,providerId:phase8StorageProviderAt(s,t,t.closeJournal),customerId:phase8StorageClientAt(s,t,t.closeJournal),month:t.closedAt,quantity:t.quantity*t.months,
   amount:t.quantity*t.months*t.unitFee
  }));
  if(productId==='PRD-S05')return (w.bankDeposits??[]).map(t=>({
@@ -17690,7 +17736,7 @@ function worldConstructionPayback(s,c){
  const history=t.route?(receipts??[]).filter(x=>x.sellerId===buyer.id&&routes?.[x.routeId]?.profileId===c.profileId
   &&x.status==='DELIVERED'&&(t.domestic?recent(x.receivedAt)
    :worldInternationalAdvanceFunded(x)&&recent(Math.max(x.receivedAt,x.credit?.paidAt??x.receivedAt)))):(w.storageServices??[]).filter(x=>
-   x.providerId===buyer.id&&warehouses?.[x.warehouseId]?.profileId===c.profileId&&recent(x.closedAt));
+   phase8StorageProviderAt(s,x,x.closeJournal??Infinity)===buyer.id&&warehouses?.[x.warehouseId]?.profileId===c.profileId&&recent(x.closedAt));
  if(!history.length)return null;
  const gross=history.reduce((n,x)=>n+(t.route?x.freightSeller??x.freightCost??0:x.quantity*x.months*x.unitFee),0)/12;
  const fuel=t.route?history.reduce((n,x)=>n+(x.fuelBookCost??x.fuelCost??x.freightCost??0),0)/12:0;
@@ -18616,7 +18662,7 @@ function worldFinishStorageServices(s,events=[]){
  const w=s.worldExpansion,month=ym(s.year,s.month);
  for(const t of w?.storageServices??[]){
   if(t.closedAt!==null||month<t.dueAt)continue;
-  const client=company(phase8StorageClientAt(s,t),s),provider=company(t.providerId,s),warehouse=worldStorageWarehouse(w,t.warehouseId),
+  const client=company(phase8StorageClientAt(s,t),s),provider=company(phase8StorageProviderAt(s,t),s),warehouse=worldStorageWarehouse(w,t.warehouseId),
    site=worldStorageTerms(w,warehouse).site;
   const buyerPlant=client.plants.find(p=>p.id===t.plantId),warehousePlant=provider.plants.find(p=>p.id===warehouse.plantId);
   const fee=t.quantity*t.months*t.unitFee;
@@ -20582,6 +20628,7 @@ function worldDomesticBlocksReorganization(s,ownerId,plant=null,allowCompletedIn
  const allowedPower=(!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&firm)?new Set(phase8PowerBuyerMoves(s,firm).map(m=>m.id)):new Set();
  const allowedSupply=(!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&firm)?new Set(phase8PowerSellerMoves(s,firm).map(m=>m.id)):new Set();
  const allowedStorage=(!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&firm)?new Set((phase8StorageMoves(s,firm)??[]).map(m=>m.id)):new Set();
+ const allowedStorageProvider=(!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&firm)?new Set((phase8StorageProviderMoves(s,firm)??[]).map(m=>m.id)):new Set();
  const allowedInsurance=(!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&firm)?new Set((phase8InsuranceMoves(s,firm)??[]).map(m=>m.id)):new Set();
  return Object.values(s.worldExpansion?.resourceDeposits??{}).some(d=>['MODEL_DISCOVERED','MODEL_KNOWN'].includes(d.status)&&d.ownerCompanyId===ownerId&&(!plant||d.plantId===plant.id))
   ||(!plant&&Object.values(s.worldExpansion?.miningLandTitles??{}).some(t=>t.firmId===ownerId))
@@ -20610,7 +20657,7 @@ function worldDomesticBlocksReorganization(s,ownerId,plant=null,allowCompletedIn
   ||(!plant&&(s.worldExpansion?.cargoInsurance??[]).some(t=>t.closedAt===null&&((phase8InsuranceProviderAt(s,t)===ownerId&&!allowedInsurance.has(t.id))||t.clientId===ownerId)))
   ||(s.worldExpansion?.storageServices??[]).some(t=>t.closedAt===null
     &&((phase8StorageClientAt(s,t)===ownerId&&!allowedStorage.has(t.id)&&(!plant||t.plantId===plant.id))
-     ||(t.providerId===ownerId&&(!plant||worldStorageWarehouse(s.worldExpansion,t.warehouseId)?.plantId===plant.id))))
+     ||(phase8StorageProviderAt(s,t)===ownerId&&!allowedStorageProvider.has(t.id)&&(!plant||worldStorageWarehouse(s.worldExpansion,t.warehouseId)?.plantId===plant.id))))
   ||(s.worldExpansion?.internationalOrders??[]).some(o=>o.status==='OPEN'
    &&((o.sellerId===ownerId&&(!plant||s.worldExpansion.internationalRoutes[o.routeId]?.plantId===plant.id))
     ||(o.buyerId===ownerId&&(!plant||s.worldExpansion.internationalWarehouses[o.warehouseId]?.plantId===plant.id))))
@@ -20870,12 +20917,13 @@ function worldValidateStorageServices(s,transferByAsset){
    &&j.dr[0][0]===dr&&j.dr[0][1]===value&&j.cr[0][0]===cr&&j.cr[0][1]===value;
  }
  for(const t of rows){
-  const id=Number(t?.id?.split('-')[1]),origin=company(t?.clientId,s),client=company(t&&phase8StorageClientAt(s,t,t.closeJournal??Infinity),s),provider=company(t?.providerId,s),
+  const id=Number(t?.id?.split('-')[1]),origin=company(t?.clientId,s),client=company(t&&phase8StorageClientAt(s,t,t.closeJournal??Infinity),s),originProvider=company(t?.providerId,s),provider=company(t&&phase8StorageProviderAt(s,t,t.closeJournal??Infinity),s),
    warehouse=worldStorageWarehouse(w,t?.warehouseId),profile=worldStorageTerms(w,warehouse),
    group=warehouse&&(transferByAsset.get(warehouse.id)??[]);
   if(!/^WST-\d+$/.test(t?.id)||!Number.isSafeInteger(id)||id<=sequence||id>=s.seq||t.journal!==id-1
-   ||!origin||!client||!provider||origin===provider||client===provider||origin.country!==provider.country||client.country!==provider.country||!profile
-   ||worldDomesticAssetOwnerAt(warehouse,group,t.id,s)!==provider.id
+   ||!origin||!client||!originProvider||!provider||origin===originProvider||client===provider||origin.country!==originProvider.country||client.country!==provider.country||!profile
+   ||worldDomesticAssetOwnerAt(warehouse,group,t.id,s)!==originProvider.id
+   ||(t.closeJournal!==null&&worldDomesticAssetOwnerAt(warehouse,group,'J-'+t.closeJournal,s)!==provider.id)
    ||typeof t.plantId!=='string'
    ||!profile.eligible(t.productId)
    ||!Number.isSafeInteger(t.quantity)||t.quantity<1||t.quantity>profile.capacity
