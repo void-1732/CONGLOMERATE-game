@@ -158,6 +158,23 @@ return {ui:panel.includes(sid+'|'+g.id+'|'+pid),pending,unauthorized,installed,l
 }""")
         assert len(ai_private)==24 and all(ai_private.values()),ai_private
         print("PASS Phase 6 fuel-aware autonomous private electricity: 24 checks")
+        commitments=page.evaluate("""()=>{const s=newWorldGame({country:'JP',name:'Public commitment before private offer'});s.year=1949;s.month=12;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);syncWorldIdentities(s);
+ const root=company(s.playerId,s),seller=initFirm(s,{name:'Independent public provider',country:'JP',industry:'service',seedBase:650000,publicOwnership:true});seller.auto=true;syncWorldIdentities(s);
+ const a=seller.plants[0],b=root.plants[0];a.condition=b.condition=100;
+ for(const f of [root,seller])if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');
+ post(root,{taxExpense:120000},{taxDue:120000},'検証用税債務','operating',s);post(root,{taxDue:120000},{cash:120000},'検証用納税','operating',s);
+ s.year=1950;s.month=1;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);syncWorldIdentities(s);
+ const add=(f,id,q,unit)=>{post(f,{materials:q*unit},{cash:q*unit},'試験用購入','operating',s);const st=f.stock[id]??={q:0,v:0};st.q+=q;st.v+=q*unit};
+ add(seller,'PRD-E04',1,300);add(seller,'PRD-M06',2,20);add(root,'PRD-M06',2,20);
+ const g=worldInstallGenerator(s,seller.id,a.id,'coal');const publicLine=worldInstallPublicPowerLine(s,seller.id,a.id,a.siteId,true);
+ const contract=worldOfferPowerSupply(s,root.id,{sellerId:seller.id,sourcePlantId:a.id,targetPlantId:b.id,requestKwh:15,unitPriceBase:3});
+ add(seller,'PRD-R04',2,19);const before=JSON.stringify(s),refused=worldAcceptPowerSupply(s,seller.id,contract.id,true)===null&&JSON.stringify(s)===before;
+ add(seller,'PRD-R04',2,19);const quote=worldAiPowerSupplyQuote(s,contract);const accepted=!!worldAcceptPowerSupply(s,seller.id,contract.id,true)&&g.monthlyFuelQty===4;
+ worldDispatchGrid(s,[]);const pub=s.worldExpansion.publicPowerSales.at(-1),priv=s.worldExpansion.powerTransfers.at(-1),loaded=parsePayload(savePayload(s));
+ return {refused,capacity:quote?.fuelQty===4,accepted,public:pub?.lineId===publicLine.id&&pub.deliveredKwh===18,private:priv?.contractId===contract.id&&priv.deliveredKwh===14,conserved:pub.sentKwh+priv.sentKwh<=36,clean:!check(loaded).length&&!consolidate(loaded).errors.length};
+}""")
+        assert len(commitments)==7 and all(commitments.values()),commitments
+        print("PASS Phase 6 public/private generation commitments: 7/7")
         assert not errors,errors
         print("PASS Phase 6 private and public power: 20 checks; 11 hospital, public, lower-priority, actual treatment, metering and save checks")
         browser.close()

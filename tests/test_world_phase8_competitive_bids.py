@@ -210,6 +210,36 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
         assert all(len(row)==8 and all(row.values()) for row in transitions.values()),transitions
         print("PASS Phase 8 sourced postcolonial jurisdiction transitions, identity preservation and v22 migration: 40/40")
 
+        regulatory=page.evaluate("""()=>{const s=newWorldGame({country:'US',name:'Concentration review'}),buyer=company(s.playerId,s),make=(country,name)=>initFirm(s,{name,country,industry:buyer.industry,seedBase:650000,publicOwnership:true});
+ const target=make('US','Target'),peer=make('US','Peer'),foreign=make('JP','Foreign buyer');syncWorldIdentities(s);
+ for(const f of s.firms)f.monthly.sales=0;
+ post(buyer,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
+ const set=(y,m)=>{s.year=y;s.month=m;s.monthCommitted=ym(y,m)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ const volume=()=>{buyer.monthly.sales=15000;target.monthly.sales=5000;peer.monthly.sales=80000};
+ volume();const snap=()=>JSON.stringify(s),blocked=fn=>{try{fn();return false}catch(e){return e.message.includes('競争審査')}};
+ set(1982,6);const before=maQuote(s,buyer,target,70,2.5).regulation.status==='unreviewed';
+ set(1982,7);const prior=snap(),q=phase8MARegulatoryReview(s,buyer,target,'PUBLIC',700000);
+ const rule1982=q.status==='held'&&q.deltaHHI===150&&q.postHHI===6800&&blocked(()=>phase7ProposeMA(s,buyer.id,target.id,70,2.5))&&snap()===prior;
+ const partial=maQuote(s,buyer,target,30,2.5).regulation.deltaHHI===0;
+ set(2010,8);const old=blocked(()=>maQuote(s,buyer,target,70,2.5));
+ set(2010,9);const mid=maQuote(s,buyer,target,70,2.5).regulation.status==='screened';
+ set(2023,12);const december=maQuote(s,buyer,target,70,2.5).regulation.status==='screened';
+ set(2024,1);const modern=blocked(()=>maQuote(s,buyer,target,70,2.5));
+ const foreignNoOverlap=maQuote(s,foreign,target,70,2.5).regulation.status==='screened';
+ buyer.monthly.sales=0;const reserve=phase7ProposeMA(s,buyer.id,target.id,70,2.5),cash=acc(buyer,'cash'),ownership=JSON.stringify(target.owners);
+ volume();const stale=blocked(()=>phase7SettleMA(s,buyer.id,reserve.id))&&!phase7ReservedCash(s,buyer.id)&&acc(buyer,'cash')===cash&&JSON.stringify(target.owners)===ownership;
+ const other=make('JP','Other target');syncWorldIdentities(s);const notCovered=maQuote(s,buyer,other,70,2.5).regulation.status==='unreviewed';
+ const seller=make('JP','Corporate seller');syncWorldIdentities(s);post(seller,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ executeMADeal(s,seller.id,target.id,100,2.5,'ai');
+ const corporate=blocked(()=>phase7ProposeCorporateMA(s,buyer.id,target.id,seller.id,70,'hostile',2.5));
+ executeMADeal(s,buyer.id,seller.id,100,2.5);
+ const intra=phase8MARegulatoryReview(s,buyer,target,seller.id,700000);
+ const internal=intra.status==='screened'&&intra.deltaHHI===0;
+ return {before,rule1982,partial,old,mid,december,modern,foreignNoOverlap,stale,notCovered,corporate,internal,clean:!check(s).length&&!check(parsePayload(savePayload(s))).length};
+}""")
+        assert len(regulatory)==13 and all(regulatory.values()),regulatory
+        print("PASS Phase 8 US historical structural competition review: 13/13")
+
         browser.close()
     print(f"Phase 8 competitive quotes: {len(CASES)}/{len(CASES)} passed")
 

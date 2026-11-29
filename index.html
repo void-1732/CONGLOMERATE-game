@@ -8338,6 +8338,39 @@ function phase7WholeShareQuantity(f,units){
  if(product%1000000n!==0n)throw Error('取得割合が整数株数になりません。発行済株式数に対応する割合を指定してください');
  return Number(product/1000000n);
 }
+// SPEC-115/125: structural competition screen using country/industry reported
+// sales as a proxy, not a legal product-market definition or legal clearance.
+const WORLD_MA_HHI_RULES=Object.freeze([
+ Object.freeze({country:'US',from:ym(1982,7),hhi:1800,delta:100,share:null,source:'https://www.justice.gov/archives/atr/1982-merger-guidelines'}),
+ Object.freeze({country:'US',from:ym(2010,9),hhi:2500,delta:200,share:null,source:'https://www.justice.gov/sites/default/files/atr/legacy/2010/08/19/hmg-2010.pdf'}),
+ Object.freeze({country:'US',from:ym(2024,1),hhi:1800,delta:100,share:30,source:'https://www.justice.gov/atr/merger-guidelines/applying-merger-guidelines/guideline-1'})
+]);
+function phase8MAConcentrationProfile(country,month){return WORLD_MA_HHI_RULES.findLast(r=>r.country===country&&r.from<=month)??null;}
+function phase8GroupSales(s,country,industry){
+ const parent=new Map(s.firms.map(f=>[f.id,f.id]));
+ const find=id=>{let p=parent.get(id);while(p!==parent.get(p))p=parent.get(p);return p;};
+ const union=(a,b)=>{const x=find(a),y=find(b);if(x!==y)parent.set(y,x);};
+ const owners=new Set(s.firms.flatMap(f=>f.owners.filter(o=>o.id!=='PUBLIC'&&o.vote>0).map(o=>o.id)));
+ for(const id of owners)for(const child of controlSet(s,id))union(id,child);
+ const sales=new Map();let total=0n;
+ for(const f of s.firms){
+  if(f.country!==country||f.industry!==industry||!isActiveCorporateFirm(f))continue;
+  const n=f.monthly?.sales??0;if(!Number.isSafeInteger(n)||n<0)return null;if(!n)continue;
+  const root=find(f.id),v=BigInt(n);sales.set(root,(sales.get(root)??0n)+v);total+=v;
+ }
+ return {sales,total,find,squares:[...sales.values()].reduce((a,b)=>a+b*b,0n)};
+}
+function phase8MARegulatoryReview(s,buyer,target,fromId,qty){
+ const rule=s.worldExpansion&&phase8MAConcentrationProfile(target.country,ym(s.year,s.month));
+ if(!rule)return {status:'unreviewed',reason:'国家・年代別審査モデル未接続'};
+ const next=phase7ReadShareRegistry(target);phase7RegistryTransfer(next,fromId,buyer.id,qty);
+ const active=next.issued-next.treasury,copy={...target,shareRegistry:next,owners:next.owners.map(o=>({id:o.id,econ:o.count/active,vote:o.votes/active}))};
+ const before=phase8GroupSales(s,target.country,target.industry),after=phase8GroupSales({...s,firms:s.firms.map(f=>f.id===target.id?copy:f)},target.country,target.industry);
+ if(!before||!after||before.total<=0n||before.total!==after.total)return {status:'unreviewed',reason:'売上実績不足',source:rule.source};
+ const denom=before.total*before.total,post=after.squares*10000n,change=(after.squares-before.squares)*10000n,merged=after.sales.get(after.find(target.id))??0n;
+ const blocked=change>BigInt(rule.delta)*denom&&(post>BigInt(rule.hhi)*denom||(rule.share!==null&&merged*100n>BigInt(rule.share)*after.total));
+ return {status:blocked?'held':'screened',source:rule.source,from:rule.from,postHHI:Number(post)/Number(denom),deltaHHI:Number(change)/Number(denom),combinedShare:100*Number(merged)/Number(after.total),reason:blocked?'米国の競争審査モデル：市場集中度の基準を超過（国・業種別売上の代理指標）':'構造指標のみの審査'};
+}
 function maQuote(s,buyer,target,percent,multiplier){
  if(!buyer||!target||buyer.id===target.id)throw Error('買い手と対象企業を別々に指定してください');
  if(controller(s,buyer.id,target.id)&&!(s.worldExpansion&&target.id!==s.playerId&&controller(s,buyer.id)&&controller(s,target.id)))throw Error('対象企業が買い手を支配しています');
@@ -8352,6 +8385,8 @@ function maQuote(s,buyer,target,percent,multiplier){
  const v=maValuation(s,target),q=registry?shareQuantity/(registry.issued-registry.treasury):requestedUnits/1000000,publicHolding=target.owners.find(o=>o.id==='PUBLIC')?.econ||0;
  const publicUnits=Math.round(publicHolding*1000000);
  if(registry?shareQuantity>(registry.owners.find(o=>o.id==='PUBLIC')?.count??0):requestedUnits>publicUnits)throw Error('外部株主の売却可能持分は'+maPct(publicHolding)+'です。企業株主の株式は交渉対象外です');
+ const regulation=registry?phase8MARegulatoryReview(s,buyer,target,'PUBLIC',shareQuantity):null;
+ if(regulation?.status==='held')throw Error(regulation.reason);
  const ordered=(target.shareBlocks||[]).filter(h=>h.holding>0&&multiplier+1e-9>=h.reserve).sort((a,b)=>a.reserve-b.reserve);
  let leftUnits=requestedUnits;let lots=[];
  if(registry){const q=phase7RegistryPublicLots(target,registry,shareQuantity,multiplier);lots=q.lots;leftUnits=q.left?Math.ceil(q.left/(registry.issued-registry.treasury)*1000000):0;}
@@ -8367,7 +8402,7 @@ function maQuote(s,buyer,target,percent,multiplier){
  const paid=localFromBase(total,buyer.country,s),affordable=s.worldExpansion?paid>0&&paid<=localAvailable:total<=available;
  return {...v,percent:registry?percent:requestedUnits/10000,fraction:q,multiplier,total,available,lots,shareQuantity,
   missing:leftUnits/1000000,accepted:leftUnits===0&&affordable,
-  consent:leftUnits===0,affordable,publicHolding};
+  consent:leftUnits===0,affordable,publicHolding,...(regulation?{regulation}:{})};
 }
 // SPEC-128: reservation is a restriction on existing cash, not a new asset or borrowing.
 function phase7ReservedCash(s,buyerId){
@@ -8696,6 +8731,8 @@ function corporateShareQuote(s,buyerId,targetId,sellerId,percent,mode,offerFacto
  const shareQuantity=s.worldExpansion?phase7RequestedShareCount(target,percent):null;
  if(s.worldExpansion?shareQuantity>(phase7ReadShareRegistry(target).owners.find(o=>o.id===seller.id)?.count??0):units>stakeUnits)throw Error('売却可能な企業保有株式は'+maPct(stake)+'です');
  if(!Number.isFinite(offerFactor)||offerFactor<rule[1]-1e-9||offerFactor>rule[2]+1e-9)throw Error(rule[0]+'の提示額は時価の'+Math.round(rule[1]*100)+'〜'+Math.round(rule[2]*100)+'%で指定してください');
+ const regulation=s.worldExpansion?phase8MARegulatoryReview(s,buyer,target,seller.id,shareQuantity):null;
+ if(regulation?.status==='held')throw Error(regulation.reason);
  const discounted=corporateGroupSeller(s,buyer,seller);
  if(mode==='group'&&!discounted)throw Error('時価100%の内部譲渡は買い手が売り手を70%以上直接保有する場合に限ります');
  const value=maValuation(s,target);
@@ -8707,7 +8744,7 @@ function corporateShareQuote(s,buyerId,targetId,sellerId,percent,mode,offerFacto
  const consent=offerFactor+1e-9>=reserve.factor;
  const affordable=buyerPay>0&&sellerReceive>0&&buyerPay<=(s.worldExpansion?phase7AcquisitionCash(s,buyer):acc(buyer,'cash'));
  return {buyer,target,seller,units,percent:s.worldExpansion?percent:units/10000,fraction,mode,offerFactor,reserve:reserve.factor,shareQuantity,
-  reasons:reserve.reasons,available:stake,reference:value.reference,total,buyerPay,sellerReceive,consent,affordable,accepted:consent&&affordable,discounted};
+  reasons:reserve.reasons,available:stake,reference:value.reference,total,buyerPay,sellerReceive,consent,affordable,accepted:consent&&affordable,discounted,...(regulation?{regulation}:{})};
 }
 function executeCorporateShareTransfer(s,buyerId,targetId,sellerId,percent,mode,offerFactor){
  if(s.worldExpansion){
@@ -15539,9 +15576,12 @@ function worldAiPowerSupplyQuote(s,c){
  if(!g||!terms||g.retiredAt!=null||!Number.isSafeInteger(c.requestKwh)||c.requestKwh<2
   ||!Number.isSafeInteger(c.unitPrice)||c.unitPrice<1||!fuel||!Number.isSafeInteger(fuel.q)||fuel.q<1
   ||!Number.isSafeInteger(fuel.v)||fuel.v<1||!Number.isSafeInteger(g.kwhPerFuel)||g.kwhPerFuel<1)return null;
- // New commitments must fit real capacity, including existing scheduled private loads.
- const committed=Object.values(w.powerLines??{}).filter(l=>l.sourcePlantId===a.id&&l.retiredAt==null)
-  .reduce((n,l)=>n+(l.monthlyRequestKwh??0),0);
+ // Reserve existing private and physical public demand. A recurring private
+ // contract must not displace public load even if its current budget is exhausted.
+ const privateLoad=Object.values(w.powerLines??{}).filter(l=>l.sourcePlantId===a.id&&l.retiredAt==null).reduce((n,l)=>n+(l.monthlyRequestKwh??0),0);
+ const publicLoad=Object.values(w.publicPowerLines??{}).filter(l=>l.plantId===a.id&&l.retiredAt==null)
+  .reduce((n,l)=>n+Math.min(worldGridLineCapacity(l,a,a),Math.ceil(worldPublicPowerDemand(s,l.siteId)*10000/(10000-l.lossBps))),0);
+ const committed=privateLoad+publicLoad;
  const requested=c.requestKwh,capacity=worldGridLineCapacity(terms,a,b);
  if(requested>capacity)return null;
  const needed=committed+requested,limit=Math.min(fuel.q,worldGeneratorFuelCapacity(a,g));
