@@ -3188,11 +3188,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  ensureV09Firm(from,s);ensureV09Firm(to,s);ensureV11Firm(from);ensureV11Firm(to);ensureFactoryV21(from);ensureFactoryV21(to);
  const lenderMoves=s.worldExpansion?phase8BankLenderMoves(s,from,to):[];
  const depositMoves=s.worldExpansion?phase8DepositMoves(s,from,to):[];
- const infrastructureMoves=s.worldExpansion?from.loans.filter(l=>l.infrastructureContractId).map(l=>{
-  const a=phase8InfrastructureBorrowerAsset(s,from,l);
-  if(!a)throw Error('未対応のインフラ設備承継');
-  return {id:a.id,loanId:l.id,gross:a.assetValue,dep:a.accumulatedDepreciation??0};
- }):[];
+ const infrastructureMoves=s.worldExpansion?phase8InfrastructureMoves(s,from):[];
  const fDr={},fCr={},tDr={},tCr={};
  for(const k of ['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits']:[])]){
   const n=acc(from,k);if(n>0){fCr[k]=n;tDr[k]=n;}else if(n<0){fDr[k]=-n;tCr[k]=-n;}
@@ -9062,8 +9058,13 @@ function phase8InfrastructureAssetById(s,id){
  return w.domesticRoutes?.[id]??w.domesticWarehouses?.[id]??w.internationalRoutes?.[id]??w.internationalWarehouses?.[id]??(typeof id==='string'&&id.startsWith('GEN-')?w.powerGenerators?.[id.slice(4)]:undefined);
 }
 function phase8InfrastructureBorrowerAsset(s,firm,l){
- const w=s.worldExpansion,r=(w?.bankLoans??[]).find(r=>r.id===l.bankLoanId);
- if(!r||!r.infrastructureContractId||r.id!==l.id||r.infrastructureContractId!==l.infrastructureContractId||!phase8InfrastructureLenderEligible(s,r)||phase8LoanBorrowerAt(s,r)!==firm.id)return null;
+ const r=(s.worldExpansion?.bankLoans??[]).find(r=>r.id===l.bankLoanId);
+ if(!r||r.id!==l.id||r.infrastructureContractId!==l.infrastructureContractId||phase8LoanBorrowerAt(s,r)!==firm.id)return null;
+ return phase8InfrastructureAssetForLoan(s,firm,r);
+}
+function phase8InfrastructureAssetForLoan(s,firm,r){
+ const w=s.worldExpansion;
+ if(!r?.infrastructureContractId||!phase8InfrastructureLenderEligible(s,r))return null;
  const c=w.constructionContracts.find(c=>c.id===r.infrastructureContractId),receipt=w.constructionReceipts.find(t=>t.contractId===c.id);
  const asset=receipt&&phase8InfrastructureAssetById(s,receipt.assetId),terms=worldConstructionTerms(s,c.kind,c.profileId);
  if(!['DR','DW','IR','IW','PG'].includes(c.kind)||!asset||!terms||asset.retiredAt!=null||asset.ownerCompanyId!==firm.id||asset.constructionReceiptId!==receipt.id||asset.assetValue!==receipt.amount||!firm.plants.some(p=>worldDomesticSiteActive(p,terms.site)&&(c.kind==='DR'||p.id===asset.plantId))||(w.domesticAssetTransfers??[]).some(t=>t.assetId===asset.id))return null;
@@ -9072,6 +9073,24 @@ function phase8InfrastructureBorrowerAsset(s,firm,l){
  if((w.domesticOrders??[]).some(o=>o.status==='OPEN'&&(o.routeId===asset.id||o.warehouseId===asset.id)))return null;
  if(['IR','IW'].includes(c.kind)&&worldInternationalAssetBusy(w,asset.id))return null;
  return asset;
+}
+// A repaid loan is historical evidence, not an outstanding debt. Asset ownership
+// may continue through later mergers without rewriting the settled loan party.
+function phase8InfrastructurePaidOffAt(r,journal){
+ return r.remaining===0&&(r.allowance??0)===0&&r.payments.filter(p=>p.kind==='principal'&&p.borrowerJournal<journal).reduce((n,p)=>n+p.amount,0)===r.principal;
+}
+function phase8InfrastructureMoves(s,firm){
+ const moves=[],seen=new Set();
+ const add=(a,r,paidOff=false)=>{if(!a)return;if(seen.has(a.id))throw Error('インフラ設備承継が重複');seen.add(a.id);moves.push({id:a.id,loanId:r.id,gross:a.assetValue,dep:a.accumulatedDepreciation??0,...(paidOff?{paidOff:true}:{})});};
+ for(const l of firm.loans.filter(l=>l.infrastructureContractId)){
+  const a=phase8InfrastructureBorrowerAsset(s,firm,l);
+  if(a)add(a,l);
+ }
+ for(const r of s.worldExpansion.bankLoans??[]){
+  if(!r.infrastructureContractId||!phase8InfrastructurePaidOffAt(r,s.seq)||s.firms.some(f=>f.loans.some(l=>l.id===r.id)))continue;
+  add(phase8InfrastructureAssetForLoan(s,firm,r),r,true);
+ }
+ return moves;
 }
 function phase8BankBorrowerSuccessionSafe(s,from,to){
  let principal=0,interest=0;const ids=new Set();
@@ -9147,7 +9166,7 @@ function phase8ValidateSuccession(s,p){
  for(const m of im){
   const r=(w.bankLoans??[]).find(r=>r.id===m?.loanId),c=r&&(w.constructionContracts??[]).find(c=>c.id===r.infrastructureContractId),receipt=c&&(w.constructionReceipts??[]).find(t=>t.contractId===c.id),asset=phase8InfrastructureAssetById(s,m?.id);
   const sales=(w.domesticAssetTransfers??[]).filter(t=>t.assetId===m?.id);
-  if(!r||!ids.has(r.id)||assetLoans.has(r.id)||assetIds.has(m.id)||!['DR','DW','IR','IW','PG'].includes(c?.kind)||!receipt||!asset||receipt.assetId!==m.id||asset.constructionReceiptId!==receipt.id||!phase8InfrastructureLenderEligible(s,r)||sales.some(t=>Number(t.id.split('-')[1])<=a.targetJournal)
+  if(!r||(m.paidOff===true?(ids.has(r.id)||!phase8InfrastructurePaidOffAt(r,a.sourceJournal)||s.firms.some(f=>f.loans.some(l=>l.id===r.id))):(m.paidOff!==undefined||!ids.has(r.id)))||assetLoans.has(r.id)||assetIds.has(m.id)||!['DR','DW','IR','IW','PG'].includes(c?.kind)||!receipt||!asset||receipt.assetId!==m.id||asset.constructionReceiptId!==receipt.id||!phase8InfrastructureLenderEligible(s,r)||sales.some(t=>Number(t.id.split('-')[1])<=a.targetJournal)
    ||worldDomesticAssetOwnerAt(asset,sales,'J-'+a.sourceJournal,s)!==from.id||worldDomesticAssetOwnerAt(asset,sales,'J-'+a.targetJournal,s)!==to.id
    ||!Number.isSafeInteger(m.gross)||m.gross<1||m.gross!==receipt.amount||(sales[0]?.gross??asset.assetValue)!==m.gross||!Number.isSafeInteger(m.dep)||m.dep<0||m.dep>m.gross)throw fail();
   assetIds.add(m.id);assetLoans.add(r.id);assetGross+=m.gross;assetDep+=m.dep;
@@ -9165,7 +9184,7 @@ function phase8MergerSettlementSafe(s,buyer,target){
  const lenderMoves=phase8BankLenderMoves(s,target,buyer);
  if(phase7ReservedCash(s,buyer.id)||phase7ReservedCash(s,target.id)||!phase8BankBorrowerSuccessionSafe(s,target,buyer)||lenderMoves===null||phase8DepositMoves(s,target,buyer)===null||!phase8ScheduledClaimsSafe(target,lenderMoves.reduce((n,m)=>n+(m.interest??0),0))
   ||worldDomesticBlocksReorganization(s,target.id,null,true))return false;
- return !Object.values(s.worldExpansion?.powerGenerators??{}).some(g=>g.ownerCompanyId===target.id&&!target.loans.some(l=>phase8InfrastructureBorrowerAsset(s,target,l)?.id===g.id))
+ return !Object.values(s.worldExpansion?.powerGenerators??{}).some(g=>g.ownerCompanyId===target.id&&!phase8InfrastructureMoves(s,target).some(m=>m.id===g.id))
   &&!Object.values(s.worldExpansion?.powerLines??{}).some(g=>g.ownerCompanyId===target.id);
 }
 function phase8PlanWhollyOwnedMergers(s,events=[]){
@@ -20119,7 +20138,7 @@ function worldDomesticAssetBasis(s,ownerId){
  },{gross:0,dep:0});
 }
 function worldDomesticBlocksReorganization(s,ownerId,plant=null,allowCompletedInfrastructureLender=false){
- const firm=company(ownerId,s),allowed=(!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&firm)?new Set(firm.loans.map(l=>phase8InfrastructureBorrowerAsset(s,firm,l)?.id).filter(Boolean)):new Set();
+ const firm=company(ownerId,s),allowed=(!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&firm)?new Set(phase8InfrastructureMoves(s,firm).map(m=>m.id)):new Set();
  return Object.values(s.worldExpansion?.resourceDeposits??{}).some(d=>['MODEL_DISCOVERED','MODEL_KNOWN'].includes(d.status)&&d.ownerCompanyId===ownerId&&(!plant||d.plantId===plant.id))
   ||(!plant&&Object.values(s.worldExpansion?.miningLandTitles??{}).some(t=>t.firmId===ownerId))
   ||(s.worldExpansion?.powerSupplyContracts??[]).some(c=>(c.buyerId===ownerId&&(!plant||c.targetPlantId===plant.id))||(c.sellerId===ownerId&&(!plant||c.sourcePlantId===plant.id)))
