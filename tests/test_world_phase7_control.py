@@ -867,6 +867,43 @@ def main():
         assert len(br_bank_limit)==13 and all(br_bank_limit.values()),br_bank_limit
         print("PASS Brazil connected bank borrower limits: 13/13")
 
+        split_bank_control = page.evaluate("""()=>{
+ const s=newWorldGame({country:'BR',name:'Connected lending through split voting stakes'});
+ s.year=2020;s.month=1;s.monthCommitted=ym(2020,1)-1;applyWorldHistory(s);
+ const root=company(s.playerId,s);
+ const make=name=>initFirm(s,{name,country:'BR',industry:'service',seedBase:650000,publicOwnership:true});
+ const bank=make('Independent bank'),holder=make('Holding subsidiary'),target=make('Controlled joint holding'),half=make('Exactly half'),outsider=make('Outside borrower');
+ bank.plants[0].siteId='BR-RIO';bank.plants[0].siteCountry='BR';
+ syncWorldIdentities(s);ensureMAState(s);
+ post(root,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
+ executeMADeal(s,root.id,holder.id,100,2.5);
+ post(holder,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ executeMADeal(s,root.id,target.id,40,2.5);executeMADeal(s,holder.id,target.id,30,2.5);
+ executeMADeal(s,root.id,half.id,30,2.5);executeMADeal(s,holder.id,half.id,20,2.5);
+ for(const firm of [bank,target,half,outsider])post(firm,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
+ const group=controlSet(s,root.id,true),initial=worldBankCreditRisk(s,bank);
+ const limit=Number(BigInt(initial.equity)*25n/100n),first=phase7IssueBankLoan(s,bank.id,root.id,Math.floor(limit/2),36);
+ const risk=worldBankCreditRisk(s,bank),remaining=limit-first.principal;
+ const before=JSON.stringify(s);let denied=false;
+ try{phase7IssueBankLoan(s,bank.id,target.id,remaining+1,36);}catch{denied=JSON.stringify(s)===before;}
+ const second=phase7IssueBankLoan(s,bank.id,target.id,remaining,36);
+ const full=worldBankCreditRisk(s,bank);
+ const saved=parsePayload(savePayload(s)),savedBank=company(bank.id,saved),savedTarget=company(target.id,saved);
+ return {
+  split:target.owners.filter(o=>o.id!=='PUBLIC').every(o=>o.vote<0.5)&&controller(s,target.id)&&group.has(target.id),
+  half:!group.has(half.id)&&worldBankConnectedExposure(s,risk,half)===0,
+  outside:worldBankConnectedExposure(s,risk,outsider)===0,
+  downstream:worldBankConnectedExposure(s,risk,target)===first.principal,
+  holder:worldBankConnectedExposure(s,risk,holder)===first.principal,
+  denied,exact:first.principal+second.principal===limit,
+  upstream:worldBankConnectedExposure(s,full,root)===limit,
+  newLoans:!worldBankCreditReady(s,bank,holder,1)&&!worldBankCreditReady(s,bank,target,1)&&worldBankCreditReady(s,bank,outsider,1),
+  restorable:!check(saved).length&&worldBankConnectedExposure(saved,worldBankCreditRisk(saved,savedBank),savedTarget)===limit
+ };
+}""")
+        assert len(split_bank_control) == 10 and all(split_bank_control.values()), split_bank_control
+        print("PASS bank connected exposure through split voting stakes: 10/10")
+
         us_pre1909_tax=page.evaluate("""()=>{const s=newWorldGame({country:'US',name:'US pre-1909 federal tax migration'});
  s.year=1908;s.month=10;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);syncWorldIdentities(s);
  const assess=st=>{for(const f of st.firms){f._profitStart=financials(f).profit;f._salesNow=0;f._unitsNow=0;}const f=company(st.playerId,st);const start=st.seq;post(f,{cash:100000},{otherRevenue:100000},'検証用営業収益','operating',st);financeMonthly(st,[]);return f.journals.findLast(j=>j.id>=start&&j.taxAssessment);};

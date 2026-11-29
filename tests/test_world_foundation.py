@@ -202,12 +202,28 @@ def main():
                 page.wait_for_function("STORAGE_READY")
                 assert page.locator('input[name="era"]').count() == 1
                 for _ in range(4):
+                    assert page.locator('[name="difficulty"]').count() == 0
                     page.get_by_role("button", name="次へ").or_(
                         page.get_by_role("button", name="この条件で創業する")
                     ).click()
                 page.wait_for_function("!SAVE_BUSY && S !== null")
                 assert page.evaluate("""() => S.startYear===1900 && S.month===1 &&
                     S.config.difficulty==='normal' && check(S).length===0 && TECH_NODES.length===800""")
+                difficulty = page.evaluate("""() => {
+                  const capital = state => acc(company(state.playerId,state),'capital');
+                  const unchanged = ['easy','hard'].every(difficulty => {
+                    const game = newWorldGame({...S.config,difficulty});
+                    return game.config.difficulty==='normal' && capital(game)===capital(S);
+                  });
+                  const forged=structuredClone(S);
+                  forged.config.difficulty='easy';
+                  let rejected=false;
+                  try {parsePayload(savePayload(forged));}
+                  catch (error) {rejected=error.message.includes('難易度設定');}
+                  const legacy=newGame({era:1900,country:'JP',difficulty:'easy',history:'historical',name:'Legacy'});
+                  return {unchanged,rejected,legacy:parsePayload(savePayload(legacy)).config.difficulty==='easy'};
+                }""")
+                assert all(difficulty.values()), difficulty
                 test_catalog_and_history(page)
                 test_market_opening(page)
                 page.evaluate("() => { PAGE='worldMap'; render(); }")

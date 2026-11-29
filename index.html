@@ -2848,14 +2848,21 @@ function phase7ValidateOwners(s){
   phase7ValidateShareRegistry(f);phase7ValidateShareLots(s,f);
  }
 }
-function controlSet(s,source=s.playerId){
+function controlSet(s,source=s.playerId,majorityVote=false){
  const root=company(source,s);if(!root)return new Set();
  const controlled=new Set([source]);let changed=true;
  for(let n=0;n<s.firms.length&&changed;n++){changed=false;
   for(const f of s.firms){if(controlled.has(f.id))continue;
-   const votes=f.owners.filter(o=>o.id!==f.id&&controlled.has(o.id)).reduce((sum,o)=>sum+o.vote,0);
    const r=s.worldExpansion?f.shareRegistry:null;
-   const passes=r?BigInt(r.owners.filter(o=>controlled.has(o.id)&&o.id!==f.id).reduce((n,o)=>n+o.votes,0))*10n>=BigInt(r.issued-r.treasury)*7n:phase7ControlThreshold(s,votes);
+   let passes;
+   if(r){
+    const votes=BigInt(r.owners.filter(o=>controlled.has(o.id)&&o.id!==f.id).reduce((n,o)=>n+o.votes,0));
+    const eligible=BigInt(r.issued-r.treasury);
+    passes=majorityVote?votes*2n>eligible:votes*10n>=eligible*7n;
+   }else{
+    const votes=f.owners.filter(o=>o.id!==f.id&&controlled.has(o.id)).reduce((sum,o)=>sum+o.vote,0);
+    passes=majorityVote?votes>0.5+1e-10:phase7ControlThreshold(s,votes);
+   }
    if(passes){controlled.add(f.id);changed=true;}
   }
  }
@@ -15200,6 +15207,7 @@ function validateWorldExpansion(s){
      ||!Number.isSafeInteger(s.rng)||s.rng<0||s.rng>0xffffffff){
   throw Error('世界経済セーブの版、開始年、または乱数状態が不正です');
  }
+ if(s.config.difficulty!=='normal')throw Error('世界経済の難易度設定が不正です');
  worldValidateMacroHistory(s);
  const registryVersion=world.marketRegistryVersion??0;
  if(!Number.isSafeInteger(registryVersion)||registryVersion<0||registryVersion>WORLD_MARKET_REGISTRY_VERSION)
@@ -18173,18 +18181,18 @@ function worldBankConnectedLimitApplies(s,bank){
   ||(bank.country==='IN'&&month>=ym(2019,4));
 }
 function worldBankConnectedExposure(s,risk,buyer){
- // Model proxy: link majority-vote parents and subsidiaries, including
- // indirect and common control. PUBLIC is not one legal counterparty.
- const related=new Set([buyer.id]);let changed=true;
- while(changed){changed=false;
-  for(const f of s.firms){
-   const holders=f.owners.filter(o=>o.id!=='PUBLIC'&&o.id!==f.id&&o.vote>0.5);
-   for(const o of holders){
-    if(related.has(f.id)&&!related.has(o.id)){related.add(o.id);changed=true;}
-    if(related.has(o.id)&&!related.has(f.id)){related.add(f.id);changed=true;}
-   }
-  }
- }
+ if(!risk.total)return 0;
+ // A parent's votes and those of entities it already controls count together.
+ // Compute each group from an actual owner before joining connected groups.
+ const owners=new Set();
+ for(const f of s.firms)for(const o of f.owners)if(o.id!=='PUBLIC'&&o.vote>0)owners.add(o.id);
+ const groups=[...owners].map(id=>controlSet(s,id,true)).filter(group=>group.size>1);
+ const related=new Set([buyer.id]);
+ let previousSize;
+ do{
+  previousSize=related.size;
+  for(const group of groups)if([...group].some(id=>related.has(id)))for(const id of group)related.add(id);
+ }while(related.size!==previousSize);
  return [...related].reduce((n,id)=>n+(risk.byBorrower[id]??0),0);
 }
 function worldBankCreditReady(s,bank,buyer,principal){
