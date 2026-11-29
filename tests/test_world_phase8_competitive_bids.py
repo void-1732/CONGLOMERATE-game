@@ -342,6 +342,29 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
 }""")
         assert len(au_regulatory)==17 and all(au_regulatory.values()),au_regulatory
         print("PASS Australia historical structural merger review: 17/17")
+        transfer_era=page.evaluate("""()=>{
+ const profile='JP-US-YOKOHAMA-TRANSFER',p=WORLD_INTERNATIONAL_CORRIDORS[profile],e=WORLD_INTERNATIONAL_ROUTE_EVIDENCE[profile],result={};
+ const allowed=(kind,month)=>worldConstructionTransferMonthAllowed(kind,profile,month);
+ result.evidence=worldInternationalOpeningMonth(p,e)===ym(1918,1)&&e.untilMonth===ym(1923,1);
+ result.machine=WORLD_SUPPLEMENTAL_BY_ID.get('PRD-E14').year===1930;
+ result.noOverlap=Array.from({length:60},(_,i)=>ym(1918,1)+i).every(m=>!allowed('IR',m)&&!allowed('IW',m));
+ result.before=!allowed('IR',ym(1917,12));result.last=!allowed('IR',ym(1922,12));
+ result.expired=!allowed('IR',ym(1923,1));result.machineEra=!allowed('IR',ym(1930,1));
+ result.invalid=!allowed('IR',NaN)&&!allowed('IR',null);
+ result.nonTransfer=worldConstructionTransferMonthAllowed('IR','FR-UK-CHANNEL-1994',ym(2001,1));
+ result.domestic=worldConstructionTransferMonthAllowed('DW','JP-YOKOHAMA-SHINKO',ym(2001,1));
+ const fake={kind:'IR',profileId:profile,offeredAt:ym(1920,1),acceptedAt:ym(1920,1),work:[{month:ym(1920,1)},{month:ym(1920,2)}],finishedAt:ym(1920,2),status:'COMPLETE'};
+ result.fakeHistory=!worldConstructionTransferHistoryAllowed(fake);
+ const s=newWorldGame({country:'JP',name:'Transfer construction era'}),t=worldConstructionTerms(s,'IR',profile);
+ s.year=1920;s.month=1;applyWorldHistory(s);syncWorldIdentities(s);
+ result.directAvailable=worldInternationalRouteAvailable(s,profile);
+ result.constructionUnavailable=!worldConstructionOpen(s,'IR',profile,t);
+ s.year=1930;s.month=1;applyWorldHistory(s);syncWorldIdentities(s);
+ result.lateUnavailable=!worldConstructionOpen(s,'IR',profile,worldConstructionTerms(s,'IR',profile))&&!worldInternationalRouteAvailable(s,profile);
+ return result;
+}""")
+        assert len(transfer_era)==14 and all(transfer_era.values()),transfer_era
+        print("PASS Phase 8 transfer construction historical window: 14/14")
         for insurance_loss in (False, True):
             insurance_succession=page.evaluate("""async(loss)=>{S=newWorldGame({country:'JP',name:'Insurance succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
  const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});

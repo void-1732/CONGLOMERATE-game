@@ -9116,7 +9116,7 @@ function phase8LoanLenderAt(s,r,journal=Infinity){
 function phase8InfrastructureLenderEligible(s,r){
  if(r.infrastructureContractId===undefined)return true;
  const c=(s.worldExpansion?.constructionContracts??[]).find(x=>x.id===r.infrastructureContractId),o=c?.funding;
- return !!(c?.status==='COMPLETE'&&phase8ConstructionBuyerAt(s,c,r.toJournal)===r.borrowerId&&c.finishedAt===r.month&&o?.bankId===r.bankId&&o.payment?.loanId===r.id&&o.payment?.lenderJournal===r.fromJournal&&o.payment?.borrowerJournal===r.toJournal&&o.approval?.loan===r.principal&&o.approval?.rate===r.rate&&r.months===36);
+ return !!(c?.status==='COMPLETE'&&worldConstructionTransferHistoryAllowed(c)&&phase8ConstructionBuyerAt(s,c,r.toJournal)===r.borrowerId&&c.finishedAt===r.month&&o?.bankId===r.bankId&&o.payment?.loanId===r.id&&o.payment?.lenderJournal===r.fromJournal&&o.payment?.borrowerJournal===r.toJournal&&o.approval?.loan===r.principal&&o.approval?.rate===r.rate&&r.months===36);
 }
 function phase8BankLenderMoves(s,from,to){
  const moves=[],ids=new Set();let principal=0,allowance=0,interest=0;
@@ -9335,7 +9335,7 @@ function phase8ConstructionTerminalSequence(s,c){
 }
 function phase8CashConstructionOrigin(s,asset,receipt,gross){
  const w=s.worldExpansion,c=receipt&&(w.constructionContracts??[]).find(c=>c.id===receipt.contractId);
- if(!asset||!receipt||!c||!['DR','DW','IR','IW','PG'].includes(c.kind)||c.status!=='COMPLETE'
+ if(!asset||!receipt||!c||!['DR','DW','IR','IW','PG'].includes(c.kind)||c.status!=='COMPLETE'||!worldConstructionTransferHistoryAllowed(c)
   ||c.receiptId!==receipt.id||asset.constructionReceiptId!==receipt.id||asset.id!==receipt.assetId||!(c.kind==='PG'?asset.id==='GEN-'+c.buyerPlantId:asset.id.startsWith(c.kind+'-'))
   ||asset.profileId!==c.profileId||asset.installedAt!==receipt.month||c.finishedAt!==receipt.month
   ||receipt.buyerId!==phase8ConstructionBuyerAt(s,c,receipt.costReceipt?.buyerJournal)||receipt.sellerId!==phase8ConstructionSellerAt(s,c,receipt.costReceipt?.sellerJournal)||receipt.amount!==c.fee||receipt.amount!==gross||receipt.bookCost!==c.bookCost)return false;
@@ -17917,12 +17917,27 @@ function worldConstructionTerms(s,kind,profileId){
  return {p,site,equipment,capacity,months:2,workers:2,materials:[['PRD-M03',2],['PRD-M09',2]],
   maintenanceBase:Math.max(1,capacity*10),domestic,route};
 }
+// A historical transfer corridor cannot be constructed before the mandatory
+// contractor machine exists, or outside the evidenced operation window.
+// This does not change the dates or availability of direct installations.
+function worldConstructionTransferMonthAllowed(kind,profileId,month){
+ const p=WORLD_INTERNATIONAL_CORRIDORS[profileId];
+ if(!['IR','IW'].includes(kind)||!p?.transfer)return true;
+ const e=WORLD_INTERNATIONAL_ROUTE_EVIDENCE[profileId],machine=WORLD_SUPPLEMENTAL_BY_ID.get('PRD-E14');
+ return !!e&&!!machine&&Number.isSafeInteger(month)&&month>=ym(machine.year,1)
+  &&month>=worldInternationalOpeningMonth(p,e)&&(e.untilMonth==null||month<e.untilMonth);
+}
+function worldConstructionTransferHistoryAllowed(c){
+ const allowed=month=>worldConstructionTransferMonthAllowed(c.kind,c.profileId,month);
+ return allowed(c.offeredAt)&&(c.acceptedAt==null||allowed(c.acceptedAt))
+  &&(c.work??[]).every(x=>allowed(x.month))&&(c.status!=='COMPLETE'||allowed(c.finishedAt));
+}
 function worldConstructionOpen(s,kind,profileId,terms){
  if(!terms||!s.world[findSite(terms.site)?.country])return false;
  if(kind==='PG')return s.year>=worldGeneratorProfile(terms.generationKind).year&&siteVisibleInGame(findSite(terms.site),s);
  if(terms.domestic)return ym(s.year,s.month)>=terms.p.opensAt;
  const p=worldDomesticProfile(WORLD_INTERNATIONAL_CORRIDORS,profileId),e=worldDomesticProfile(WORLD_INTERNATIONAL_ROUTE_EVIDENCE,profileId),month=ym(s.year,s.month);
- return !!p&&!!e&&month>=worldInternationalOpeningMonth(p,e)&&(e.untilMonth==null||month<e.untilMonth)
+ return !!p&&!!e&&worldConstructionTransferMonthAllowed(kind,profileId,month)&&month>=worldInternationalOpeningMonth(p,e)&&(e.untilMonth==null||month<e.untilMonth)
   &&!!s.world[findSite(p.from)?.country]&&worldInternationalImportTariffAvailable(s,findSite(p.to)?.country);
 }
 function worldConstructionSiteAvailable(s,siteId){
@@ -18481,6 +18496,7 @@ function worldValidateConstruction(s){
    ||!Number.isSafeInteger(c.fee)||c.fee<1||c.fee!==cents(c.feeBase/c.referenceFx)||c.duration!==t.months||c.workers!==t.workers
    ||!['OFFERED','ACTIVE','COMPLETE','FAILED','CANCELLED'].includes(c.status)||!Array.isArray(c.work)||c.work.length>c.duration
    ||!Number.isSafeInteger(c.bookCost)||c.bookCost<0)throw Error('建設契約の固定条件が不正：'+c.id);
+  if(!worldConstructionTransferHistoryAllowed(c))throw Error('積替え依存建設の年代証拠が不正：'+c.id);
   if(c.closedSequence!==undefined&&(!phase8ConstructionBuyerSupported(c)||!['FAILED','CANCELLED'].includes(c.status)||!Number.isSafeInteger(c.closedSequence)||c.closedSequence<=id||c.closedSequence>=s.seq||(c.lossJournal!==null&&c.lossJournal>=c.closedSequence)))throw Error('建設契約の終了証憑が不正：'+c.id);
   if(['OFFERED','ACTIVE'].includes(c.status)&&phase8ConstructionBuyerSupported(c)&&!buyer.plants.some(p=>p.id===c.buyerPlantId))throw Error('建設発注者の施設承継が不正：'+c.id);
   if(['OFFERED','ACTIVE'].includes(c.status)&&phase8ConstructionBuyerSupported(c)&&(!seller.plants.some(p=>p.id===c.sellerPlantId)||machines[c.sellerPlantId]?.ownerCompanyId!==seller.id))throw Error('建設請負者の施設承継が不正：'+c.id);
