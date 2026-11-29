@@ -17338,6 +17338,7 @@ function worldBankBorrowerLimit(s,bank,risk){
  // Book equity proxies eligible/Tier 1 capital. No collateral exemptions,
  // regulated-bank exceptions, approvals, or economic dependency tests.
  const pct=bank.country==='US'&&month>=ym(1983,5)?15n:
+  bank.country==='IN'&&month>=ym(2019,4)?20n:
   worldBankConnectedLimitApplies(s,bank)?25n:null;
  if(pct===null)return null;
  if(!Number.isSafeInteger(risk.equity)||risk.equity<0)throw Error('銀行自己資本が不正');
@@ -17349,7 +17350,8 @@ function worldBankConnectedLimitApplies(s,bank){
   ||(bank.country==='AU'&&month>=ym(2020,1))
   // Canada: OSFI B-2 Large Exposure Limits (1994-12); next game month, equity proxy only.
   // https://www.osfi-bsif.gc.ca/en/guidance/guidance-library/large-exposure-limits-1994
-  ||(bank.country==='CA'&&month>=ym(1995,1));
+  ||(bank.country==='CA'&&month>=ym(1995,1))
+  ||(bank.country==='IN'&&month>=ym(2019,4));
 }
 function worldBankConnectedExposure(s,risk,buyer){
  // Model proxy: link majority-vote parents and subsidiaries, including
@@ -17371,7 +17373,15 @@ function worldBankCreditReady(s,bank,buyer,principal){
   ||!isActiveCorporateFirm(bank)||bank.country!==buyer.country||bank.industry!=='service')return false;
  const risk=worldBankCreditRisk(s,bank),borrowerLimit=worldBankBorrowerLimit(s,bank,risk);
  const exposure=worldBankConnectedLimitApplies(s,bank)?worldBankConnectedExposure(s,risk,buyer):(risk.byBorrower[buyer.id]??0);
- return (borrowerLimit===null||exposure+principal<=borrowerLimit)
+ // RBI LEF 2019, paras 5.1–5.3: 20% single, 25% connected. COVID relief 30% group only,
+ // May 23 2020 through June 30 2021; apply first full model month (June 2020).
+ // https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=11573&Mode=0
+ // https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=11901&Mode=0
+ // Book equity proxy; no discretionary board exceptions or special counterparty classifications.
+ const india=bank.country==='IN'&&borrowerLimit!==null,month=ym(s.year,s.month);
+ const groupLimit=india?Number(BigInt(risk.equity)*(month>=ym(2020,6)&&month<=ym(2021,6)?30n:25n)/100n):borrowerLimit;
+ return (groupLimit===null||exposure+principal<=groupLimit)
+  &&(!india||(risk.byBorrower[buyer.id]??0)+principal<=borrowerLimit)
   &&risk.liquid>=principal+localFromBase(50000,bank.country,s)
   &&risk.total+principal<=risk.totalLimit&&(risk.sector[buyer.industry]??0)+principal<=risk.sectorLimit
   &&financials(buyer).equity>=principal/2&&acc(buyer,'debt')-principal>=-2*financials(buyer).equity;
@@ -17908,7 +17918,9 @@ const WORLD_BANK_SERVICE_PROFILES=Object.freeze({
  FR:Object.freeze({siteId:'FR-PAR',opensAt:ym(1900,1),source:'https://www.societegenerale.com/en/group/about-us/history'}),
  CA:Object.freeze({siteId:'CA-MTL',opensAt:ym(1900,1),source:'https://ourheritagebmo.com/montreal-main-branch/'}),
  CH:Object.freeze({siteId:'CH-BAS',opensAt:ym(1900,1),source:'https://www.ubs.com/global/en/our-firm/our-history/virtual-museum.html'}),
- AU:Object.freeze({siteId:'AU-SYD',opensAt:ym(1913,1),source:'https://www.commbank.com.au/guidance/newsroom/our-first-sydney-branch-201708.html'})
+ AU:Object.freeze({siteId:'AU-SYD',opensAt:ym(1913,1),source:'https://www.commbank.com.au/guidance/newsroom/our-first-sydney-branch-201708.html'}),
+ // Conservative model activation with the sourced LEF regime; not the historical first bank.
+ IN:Object.freeze({siteId:'IN-BOM',opensAt:ym(2019,4),source:'https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=11573&Mode=0'})
 });
 function worldBankServiceProfile(country){return Object.hasOwn(WORLD_BANK_SERVICE_PROFILES,country)?WORLD_BANK_SERVICE_PROFILES[country]:null;}
 function worldBankSiteOpen(country,siteId,month){

@@ -691,6 +691,33 @@ def main():
  s.year=2022;result.ukContinuity=worldBankBorrowerLimit(s,{country:'UK'},risk)===250000;
  return result;}""")
         assert len(connected_bank_limit)==33 and all(connected_bank_limit.values()),connected_bank_limit
+        india_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'IN',name:'India LEF'}),root=company(s.playerId,s);
+ const bank=initFirm(s,{name:'India bank',country:'IN',industry:'service',seedBase:650000,publicOwnership:true});
+ const child=initFirm(s,{name:'India related borrower',country:'IN',industry:'service',seedBase:650000,publicOwnership:true});
+ bank.plants[0].siteId='IN-BOM';bank.plants[0].siteCountry='IN';
+ const set=(year,month)=>{s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ set(2019,3);ensureMAState(s);post(root,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
+ executeMADeal(s,root.id,child.id,70,2.5);
+ for(const f of [bank,child])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ const risk=worldBankCreditRisk(s,bank),pct=n=>Number(BigInt(risk.equity)*BigInt(n)/100n),single=pct(20),group=pct(25),relief=pct(30);
+ const before=worldBankBorrowerLimit(s,bank,risk)===null&&!worldBankCanReceive(s,bank);
+ set(2019,4);
+ const opening=worldBankCanReceive(s,bank)&&worldBankBorrowerLimit(s,bank,risk)===single;
+ const singleBoundary=worldBankCreditReady(s,bank,root,single)&&!worldBankCreditReady(s,bank,root,single+1);
+ phase7IssueBankLoan(s,bank.id,root.id,single,36);
+ const groupBoundary=worldBankCreditReady(s,bank,child,group-single)&&!worldBankCreditReady(s,bank,child,group-single+1);
+ phase7IssueBankLoan(s,bank.id,child.id,group-single,36);
+ const groupFull=!worldBankCreditReady(s,bank,child,1);
+ set(2020,5);const may=!worldBankCreditReady(s,bank,child,1);
+ set(2020,6);const june=worldBankCreditReady(s,bank,child,relief-group)&&!worldBankCreditReady(s,bank,child,relief-group+1)&&!worldBankCreditReady(s,bank,root,1);
+ set(2021,6);const end=worldBankCreditReady(s,bank,child,relief-group);
+ set(2021,7);const restoredLimit=!worldBankCreditReady(s,bank,child,1);
+ const saved=parsePayload(savePayload(s)),rb=company(bank.id,saved),rc=company(child.id,saved);
+ const restored=!check(saved).length&&worldBankConnectedExposure(saved,worldBankCreditRisk(saved,rb),rc)===group&&!worldBankCreditReady(saved,rb,rc,1);
+ return {before,opening,singleBoundary,groupBoundary,groupFull,may,june,end,restoredLimit,restored};
+}""")
+        assert len(india_bank_limit)==10 and all(india_bank_limit.values()),india_bank_limit
+        print("PASS India LEF single/group and COVID relief: 10/10")
         print("PASS Phase 7 connected bank borrower limits: 33/33")
 
         us_pre1909_tax=page.evaluate("""()=>{const s=newWorldGame({country:'US',name:'US pre-1909 federal tax migration'});
