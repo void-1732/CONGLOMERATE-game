@@ -268,6 +268,30 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
 }""")
         assert len(jp_regulatory)==12 and all(jp_regulatory.values()),jp_regulatory
         print("PASS Phase 8 JP and additional EU competition screening: 12/12")
+        ca_regulatory=page.evaluate("""()=>{const rule=phase8MAConcentrationProfile('CA',ym(2024,7)),result={};
+ result.date=phase8MAConcentrationProfile('CA',ym(2024,6))===null&&rule?.region==='CA';
+ const held=(h,d,m)=>phase8ConcentrationHeld(rule,BigInt(h)*10000n,BigInt(d)*10000n,BigInt(m),100n);
+ result.delta=!held(1900,100,40)&&held(1900,101,20);
+ result.hhi=!held(1800,101,30)&&held(1801,101,30);
+ result.share=!held(1700,101,30)&&held(1700,101,31);
+ result.noChange=!held(9000,0,90);
+ const s=newWorldGame({country:'CA',name:'Canadian merger screen'}),buyer=company(s.playerId,s),make=name=>initFirm(s,{name,country:'CA',industry:buyer.industry,seedBase:650000,publicOwnership:true});
+ const target=make('Target'),peer=make('Peer');syncWorldIdentities(s);for(const f of s.firms)f.monthly.sales=0;
+ post(buyer,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
+ const set=(y,m)=>{s.year=y;s.month=m;s.monthCommitted=ym(y,m)-1;applyWorldHistory(s);syncWorldIdentities(s)};
+ buyer.monthly.sales=15000;target.monthly.sales=5000;peer.monthly.sales=80000;set(2024,6);
+ result.before=maQuote(s,buyer,target,70,2.5).regulation.status==='unreviewed';set(2024,7);
+ const snap=JSON.stringify(s),q=phase8MARegulatoryReview(s,buyer,target,'PUBLIC',700000);let denied=false;try{phase7ProposeMA(s,buyer.id,target.id,70,2.5)}catch(e){denied=e.message.includes('カナダの競争審査')}
+ result.block=q.status==='held'&&q.deltaHHI===150&&denied&&JSON.stringify(s)===snap;
+ result.partial=maQuote(s,buyer,target,30,2.5).regulation.status==='screened';
+ buyer.monthly.sales=0;const reserve=phase7ProposeMA(s,buyer.id,target.id,70,2.5),cash=acc(buyer,'cash');buyer.monthly.sales=15000;
+ let stale=false;try{phase7SettleMA(s,buyer.id,reserve.id)}catch(e){stale=e.message.includes('カナダの競争審査')}
+ result.stale=stale&&!phase7ReservedCash(s,buyer.id)&&acc(buyer,'cash')===cash;
+ result.clean=!check(parsePayload(savePayload(s))).length;
+ return result;
+}""")
+        assert len(ca_regulatory)==10 and all(ca_regulatory.values()),ca_regulatory
+        print("PASS Phase 8 Canadian statutory structural presumption: 10/10")
         bank_succession=page.evaluate("""async()=>{const s=newWorldGame({country:'JP',name:'Bank loan succession'}),root=company(s.playerId,s);
  const buyer=initFirm(s,{name:'Parent',country:'JP',industry:'service',seedBase:2000000,publicOwnership:true});
  const target=initFirm(s,{name:'Minority debtor',country:'JP',industry:'service',seedBase:450000,publicOwnership:true});

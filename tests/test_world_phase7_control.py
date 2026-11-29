@@ -594,6 +594,24 @@ def main():
 }""")
         assert len(uk_modern_tax)==10 and all(uk_modern_tax.values()),uk_modern_tax
         print("PASS Phase 7 UK modern fiscal-year tax: 10/10")
+        uk_fiscal_tax=page.evaluate("""()=>{const s=newWorldGame({country:'UK',name:'UK financial-year main tax'});s.year=1984;s.month=2;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);syncWorldIdentities(s);
+ const assess=st=>{for(const f of st.firms){f._profitStart=financials(f).profit;f._salesNow=0;f._unitsNow=0;}const f=company(st.playerId,st);post(f,{cash:100000},{otherRevenue:100000},'検証用営業収益','operating',st);financeMonthly(st,[]);return f.journals.findLast(j=>j.taxAssessment)};
+ delete s.worldExpansion.corporateTaxUKFiscalFromSeq;const prior=assess(s),cutoff=s.seq,loaded=parsePayload(savePayload(s));
+ const set=(y,m)=>{loaded.year=y;loaded.month=m;loaded.monthCommitted=ym(y,m)-1;applyWorldHistory(loaded);syncWorldIdentities(loaded)};
+ set(1984,3);const march=assess(loaded);set(1984,4);const april=assess(loaded);
+ const saved=parsePayload(savePayload(loaded)),reject=mut=>{const x=structuredClone(saved);mut(x);try{parsePayload(savePayload(x));return false}catch(e){return e.message.includes('法人税率')}};
+ return {legacy:prior.taxAssessment.sourceId===undefined&&prior.amount===WORLD_CORPORATE_TAX_BPS.UK[4]*10,migration:loaded.worldExpansion.corporateTaxUKFiscalFromSeq===cutoff,
+ march:march.amount===50000&&march.taxAssessment.dataYear===1983&&march.taxAssessment.sourceId==='HMRC_FY1980_2016',april:april.amount===45000&&april.taxAssessment.dataYear===1984,
+ saved:!check(saved).length&&acc(company(saved.playerId,saved),'taxExpense')===prior.amount+95000,
+ forged:reject(x=>company(x.playerId,x).journals.find(j=>j.id===march.id).taxAssessment.bps++),
+ cutoffForgery:reject(x=>x.worldExpansion.corporateTaxUKFiscalFromSeq=1),
+ source:reject(x=>company(x.playerId,x).journals.find(j=>j.id===april.id).taxAssessment.sourceId='HMRC_TABLE_A6'),
+ annual:WORLD_UK_FISCAL_TAX_BPS.length===43&&WORLD_UK_FISCAL_TAX_BPS.every((bps,i)=>phase7CorporateTaxProfile('UK',1980+i,4).bps===bps),
+ boundaries:phase7CorporateTaxProfile('UK',2017,3).bps===2000&&phase7CorporateTaxProfile('UK',2017,4).bps===1900&&phase7CorporateTaxProfile('UK',2022,4).bps===1900&&phase7CorporateTaxProfile('UK',2023,4).bps===2500,
+ sourceDates:phase7CorporateTaxProfile('UK',2017,4).sourceId==='HMRC_FY2017_2022'&&phase7CorporateTaxProfile('UK',2017,3).sourceId==='HMRC_FY1980_2016'};
+}""")
+        assert len(uk_fiscal_tax)==11 and all(uk_fiscal_tax.values()),uk_fiscal_tax
+        print("PASS Phase 7 UK fiscal-year main tax 1980-2022: 11/11")
         us_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'US',name:'US unsecured lending limit'}),root=company(s.playerId,s);
  const bank=initFirm(s,{name:'US bank',country:'US',industry:'service',seedBase:650000,publicOwnership:true});
  bank.plants[0].siteId=worldBankServiceProfile('US').siteId;bank.plants[0].siteCountry='US';
