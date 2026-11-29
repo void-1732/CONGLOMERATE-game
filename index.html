@@ -4148,11 +4148,14 @@ function phase7ValidateLoanSchedules(s){
   UK_FA_1970:'https://www.legislation.gov.uk/ukpga/1970/24/part/II/enacted',
   UK_FA_1971:'https://www.legislation.gov.uk/ukpga/1971/68/enacted',
   IRS_SOI_TABLE_1:'https://www.irs.gov/pub/irs-soi/02corate.pdf',
+  IRS_PRE_1909:'https://www.irs.gov/statistics/soi-tax-stats-soi-bulletin-fall-2003',
   HMRC_TABLE_A6:'https://www.gov.uk/government/statistics/rates-of-corporation-tax',
   JP_TAX_COMMISSION_FISCAL_RATES:'https://www.cao.go.jp/zei-cho/history/1996-2009/gijiroku/houjin/1999/pdf/ho001_01.pdf'
  });
- function phase7CorporateTaxProfile(country,year,month=1,legacy=false,japaneseLegacy=false,ukEarlyLegacy=false){
+ function phase7CorporateTaxProfile(country,year,month=1,legacy=false,japaneseLegacy=false,ukEarlyLegacy=false,usEarlyLegacy=false){
   if(!legacy){
+   // Federal corporation income tax only; other federal and state taxes are outside this rate.
+   if(country==='US'&&!usEarlyLegacy&&year>=1900&&year<1909)return {bps:0,dataYear:year,status:'observed',country,sourceId:'IRS_PRE_1909'};
    if(country==='US'&&year>=1909&&year<1980){
     const [,bps]=WORLD_EARLY_US_CORPORATE_TAX_BPS.findLast(([start])=>start<=year);
     return {bps,dataYear:year,status:'observed',country,sourceId:'IRS_SOI_TABLE_1'};
@@ -4182,14 +4185,14 @@ function phase7ValidateLoanSchedules(s){
   return {bps:1500,dataYear:null,status:'provisional',country};
  }
  function phase7ValidateTaxAssessments(s){
-  const cutoff=s.worldExpansion.corporateTaxFromSeq??s.seq,japanCutoff=s.worldExpansion.corporateTaxJPFromSeq??s.seq,ukCutoff=s.worldExpansion.corporateTaxUKEarlyFromSeq??s.seq;
-  if([cutoff,japanCutoff,ukCutoff].some(seq=>!Number.isSafeInteger(seq)||seq<1||seq>s.seq))throw Error('法人税率の適用開始が不正');
+  const cutoff=s.worldExpansion.corporateTaxFromSeq??s.seq,japanCutoff=s.worldExpansion.corporateTaxJPFromSeq??s.seq,ukCutoff=s.worldExpansion.corporateTaxUKEarlyFromSeq??s.seq,usEarlyCutoff=s.worldExpansion.corporateTaxUSPre1909FromSeq??s.seq;
+  if([cutoff,japanCutoff,ukCutoff,usEarlyCutoff].some(seq=>!Number.isSafeInteger(seq)||seq<1||seq>s.seq))throw Error('法人税率の適用開始が不正');
   for(const f of s.firms)for(const j of f.journals){
    if(j.taxAssessment===undefined){
     if(j.id>=cutoff&&j.text==='当月法人税見込計上')throw Error('法人税率の監査証憑がありません：'+f.id);
     continue;
    }
-   const a=j.taxAssessment,p=phase7CorporateTaxProfile(f.country,Math.floor(j.when/12),j.when%12+1,j.id<cutoff,j.id<japanCutoff,j.id<ukCutoff);
+   const a=j.taxAssessment,p=phase7CorporateTaxProfile(f.country,Math.floor(j.when/12),j.when%12+1,j.id<cutoff,j.id<japanCutoff,j.id<ukCutoff,j.id<usEarlyCutoff);
    if(!a||a.country!==f.country||!Object.hasOwn(WORLD_ENGINE_TERRITORY,f.country)||!Number.isSafeInteger(a.taxableProfit)||a.taxableProfit<1
     ||a.bps!==p.bps||a.status!==p.status||a.dataYear!==p.dataYear||a.sourceId!==p.sourceId||j.text!=='当月法人税見込計上'||j.kind!=='operating'
     ||j.amount!==Math.round(a.taxableProfit*a.bps/10000)||j.dr.length!==1||j.cr.length!==1||j.dr[0][0]!=='taxExpense'||j.cr[0][0]!=='taxDue'||j.dr[0][1]!==j.amount||j.cr[0][1]!==j.amount)
@@ -4234,7 +4237,7 @@ function phase7ValidateLoanSchedules(s){
  for(const f of s.firms){
   const prevProfit=f._profitStart??0,delta=financials(f).profit-prevProfit;
   const profile=s.worldExpansion?phase7CorporateTaxProfile(f.country,s.year,s.month,
-   s.worldExpansion.corporateTaxFromSeq===undefined,s.worldExpansion.corporateTaxJPFromSeq===undefined,s.worldExpansion.corporateTaxUKEarlyFromSeq===undefined):{bps:1500};
+   s.worldExpansion.corporateTaxFromSeq===undefined,s.worldExpansion.corporateTaxJPFromSeq===undefined,s.worldExpansion.corporateTaxUKEarlyFromSeq===undefined,s.worldExpansion.corporateTaxUSPre1909FromSeq===undefined):{bps:1500};
   const tax=Math.max(0,Math.round(delta*profile.bps/10000));
   if(tax){post(f,{taxExpense:tax},{taxDue:tax},'当月法人税見込計上','operating',s);
    if(s.worldExpansion)f.journals.at(-1).taxAssessment={...profile,taxableProfit:delta};
@@ -6965,6 +6968,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.corporateTaxFromSeq??=s.seq;
   s.worldExpansion.corporateTaxJPFromSeq??=s.seq;
   s.worldExpansion.corporateTaxUKEarlyFromSeq??=s.seq;
+  s.worldExpansion.corporateTaxUSPre1909FromSeq??=s.seq;
  s.worldExpansion.miningLandFromSeq??=s.seq;
   const errs=check(s);
   if(errs.length)throw Error(errs.slice(0,3).join(' / '));
@@ -8940,10 +8944,24 @@ function phase8MergerBusinessCase(s,buyer,target){
   ||(buyer.monthly?.profit??0)<=0||financials(buyer).equity<=0||financials(target).equity<=0||phase8CrisisFactor(s.world[buyer.country])<.7)return false;
  return (target.plants??[]).some(p=>worldDomesticSiteActive(p,p.siteId)&&buyer.plants.some(q=>worldDomesticSiteActive(q,p.siteId)));
 }
+// SPEC-119/136: ordinary scheduled external receivables and payables can
+// follow the existing ledger/row transfer. No referenced contract is inferred.
+function phase8ScheduledClaimsSafe(target){
+ const sum=(rows,keys,account)=>{
+  let total=0;
+  for(const r of rows){
+   if(!r||Object.keys(r).some(k=>!keys.includes(k))||!Number.isSafeInteger(r.amount)||r.amount<1
+    ||!Number.isSafeInteger(r.due)||typeof r.note!=='string'||(account&&r.account!==undefined&&r.account!==account))return null;
+   total+=r.amount;if(!Number.isSafeInteger(total))return null;
+  }return total;
+ };
+ return sum(target.receivables,['amount','due','note'],null)===acc(target,'ar')
+  &&sum(target.payables,['amount','due','note','account'],'payable')===-acc(target,'payable');
+}
 function phase8MergerSettlementSafe(s,buyer,target){
- // Do not implicitly reassign a third-party claim, reservation, or world ledger.
- if(phase7ReservedCash(s,buyer.id)||phase7ReservedCash(s,target.id)||target.loans.length||target.payables.length||target.receivables.length
-  ||['ar','payable','debt','interestDue'].some(k=>acc(target,k)!==0)||worldDomesticBlocksReorganization(s,target.id))return false;
+ // Do not implicitly reassign a referenced third-party claim, reservation, or world ledger.
+ if(phase7ReservedCash(s,buyer.id)||phase7ReservedCash(s,target.id)||target.loans.length||!phase8ScheduledClaimsSafe(target)
+  ||['debt','interestDue'].some(k=>acc(target,k)!==0)||worldDomesticBlocksReorganization(s,target.id))return false;
  return !Object.values(s.worldExpansion?.powerGenerators??{}).some(g=>g.ownerCompanyId===target.id)
   &&!Object.values(s.worldExpansion?.powerLines??{}).some(g=>g.ownerCompanyId===target.id);
 }
@@ -13741,6 +13759,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.corporateTaxFromSeq=1;
  state.worldExpansion.corporateTaxJPFromSeq=1;
  state.worldExpansion.corporateTaxUKEarlyFromSeq=1;
+ state.worldExpansion.corporateTaxUSPre1909FromSeq=1;
  state.worldExpansion.miningLandFromSeq=1;
  state.worldExpansion.freightRateFromSeq=1;
  // Existing saves keep their booked exchange-rate histories. New games share the EUR rate.
@@ -16738,23 +16757,33 @@ function worldValidateInfrastructureJvs(s){
 }
 // SPEC-044: use outstanding booked principal rather than original loan amounts.
 function worldBankCreditRisk(s,bank){
- const sector={};let total=0;
+ const sector={},byBorrower={};let total=0;
  for(const borrower of s.firms)for(const loan of borrower.loans??[]){
   if(loan.parent!==bank.id||loan.closed||!(loan.outstanding>0))continue;
   const exposure=Number(loan.parentRemaining??0);
   if(!Number.isSafeInteger(exposure)||exposure<0)throw Error('銀行貸出元本残高が不正');
-  total+=exposure;sector[borrower.industry]=(sector[borrower.industry]??0)+exposure;
+  total+=exposure;sector[borrower.industry]=(sector[borrower.industry]??0)+exposure;byBorrower[borrower.id]=(byBorrower[borrower.id]??0)+exposure;
  }
  const equity=Math.max(0,financials(bank).equity),liquid=Math.max(0,phase7AvailableCash(s,bank)),allowance=Math.max(0,-acc(bank,'bankLoanAllowance'));
  // Provisional model limits: preserve the previous 2x capital single-loan ceiling
  // as a total ceiling; a single sector may use at most 1.5x capital.
- return {total,sector,equity,liquid,allowance,netExposure:total-allowance,totalLimit:Math.floor(equity*2),sectorLimit:Math.floor(equity*1.5)};
+ return {total,sector,byBorrower,equity,liquid,allowance,netExposure:total-allowance,totalLimit:Math.floor(equity*2),sectorLimit:Math.floor(equity*1.5)};
+}
+// SPEC-044: 12 USC 84(a)(1), 1982 amendment effective after 180 days.
+// Apply from the next complete game month (May 1983) to US model banks.
+// Book equity proxies unimpaired capital/surplus. No collateral exemptions or
+// related-borrower legal tests are simulated; existing loans are not rewritten.
+function worldBankBorrowerLimit(s,bank,risk){
+ if(bank.country!=='US'||ym(s.year,s.month)<ym(1983,5))return null;
+ if(!Number.isSafeInteger(risk.equity)||risk.equity<0)throw Error('銀行自己資本が不正');
+ return Number(BigInt(risk.equity)*15n/100n);
 }
 function worldBankCreditReady(s,bank,buyer,principal){
  if(!bank||!buyer||bank===buyer||!Number.isSafeInteger(principal)||principal<1
   ||!isActiveCorporateFirm(bank)||bank.country!==buyer.country||bank.industry!=='service')return false;
- const risk=worldBankCreditRisk(s,bank);
- return risk.liquid>=principal+localFromBase(50000,bank.country,s)
+ const risk=worldBankCreditRisk(s,bank),borrowerLimit=worldBankBorrowerLimit(s,bank,risk);
+ return (borrowerLimit===null||(risk.byBorrower[buyer.id]??0)+principal<=borrowerLimit)
+  &&risk.liquid>=principal+localFromBase(50000,bank.country,s)
   &&risk.total+principal<=risk.totalLimit&&(risk.sector[buyer.industry]??0)+principal<=risk.sectorLimit
   &&financials(buyer).equity>=principal/2&&acc(buyer,'debt')-principal>=-2*financials(buyer).equity;
 }

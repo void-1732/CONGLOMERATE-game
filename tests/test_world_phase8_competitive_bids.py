@@ -240,6 +240,32 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
         assert len(regulatory)==13 and all(regulatory.values()),regulatory
         print("PASS Phase 8 US historical structural competition review: 13/13")
 
+        scheduled_claims=page.evaluate("""()=>{const s=newWorldGame({country:'JP',name:'Scheduled external claims succession'}),buyer=initFirm(s,{name:'Parent',country:'JP',industry:'service',seedBase:2000000}),target=initFirm(s,{name:'Minority',country:'JP',industry:'service',seedBase:450000});
+ syncWorldIdentities(s);ensureMAState(s);post(buyer,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ buyer.monthly.profit=20000;target.monthly.profit=100;executeMADeal(s,buyer.id,target.id,70,2.5,'ai');
+ const pmi=s.maPlans.find(x=>x.buyer===buyer.id&&x.target===target.id);pmi.done=true;pmi.mode='completed';pmi.months=pmi.duration;pmi.progress=100;
+ const due=ym(s.year,s.month)+15,ar=17000,payable=11000;
+ post(target,{ar},{otherRevenue:ar},'検証用外部売掛金','operating',s);
+ post(target,{otherExpense:payable},{payable},'検証用外部未払金','operating',s);
+ target.receivables.push({amount:ar,due,note:'外部売掛金'});target.payables.push({amount:payable,due,note:'外部未払金',account:'payable'});
+ const safe=phase8MergerSettlementSafe(s,buyer,target);
+ const bad=structuredClone(s),bt=company(target.id,bad),bb=company(buyer.id,bad);
+ bt.receivables[0].counterpartyId='C-unknown';const unknown=!phase8MergerSettlementSafe(bad,bb,bt);
+ delete bt.receivables[0].counterpartyId;bt.receivables[0].amount--;const mismatch=!phase8MergerSettlementSafe(bad,bb,bt);
+ const plans=phase8PlanWhollyOwnedMergers(s,[]);if(plans.length!==1)throw Error('no plan');
+ const plan=plans[0],saved=parsePayload(savePayload(s));
+ for(let n=0;n<plan.duration;n++){const m=ym(saved.year,saved.month)+1;saved.year=Math.floor(m/12);saved.month=m%12+1;saved.monthCommitted=m-1;applyWorldHistory(saved);processGroupMergers(saved,[]);}
+ const b=company(buyer.id,saved),t=company(target.id,saved),done=groupMergerPlans(saved).find(p=>p.id===plan.id);
+ if(done.status!=='completed')throw Error(done.issue);
+ const transferred=acc(b,'ar')===ar&&acc(b,'payable')===-payable&&!acc(t,'ar')&&!acc(t,'payable')&&b.receivables[0].due===due&&b.payables[0].due===due&&!t.receivables.length&&!t.payables.length;
+ const restored=parsePayload(savePayload(saved)),rb=company(b.id,restored),cash=acc(rb,'cash');
+ restored.year=Math.floor(due/12);restored.month=due%12+1;restored.monthCommitted=due-1;applyWorldHistory(restored);syncWorldIdentities(restored);settleScheduled(rb,restored);
+ const paid=acc(rb,'cash')===cash+ar-payable&&!acc(rb,'ar')&&!acc(rb,'payable')&&!rb.receivables.length&&!rb.payables.length;
+ return {safe,unknown,mismatch,transferred,paid,clean:!check(restored).length&&!check(parsePayload(savePayload(restored))).length};
+}""")
+        assert len(scheduled_claims)==6 and all(scheduled_claims.values()),scheduled_claims
+        print("PASS Phase 8 scheduled claims succession: 6/6")
+
         eu_regulatory=page.evaluate("""()=>{const result={};
  const rule=phase8MAConcentrationProfile('DE',ym(2004,3));
  result.date=phase8MAConcentrationProfile('DE',ym(2004,2))===null&&rule?.region==='EU'&&phase8MAConcentrationProfile('FR',ym(2004,3))===rule;

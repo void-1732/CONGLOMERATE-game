@@ -538,7 +538,7 @@ def main():
  loaded.month++;loaded.monthCommitted=ym(loaded.year,loaded.month)-1;
  const current=assess(loaded),a=current.taxAssessment;
  const federal=a.sourceId==='IRS_SOI_TABLE_1'&&a.bps===5280&&a.dataYear===1968&&current.amount===52800
-   &&phase7CorporateTaxProfile('US',1908).status==='provisional'&&phase7CorporateTaxProfile('US',1909).bps===100
+   &&phase7CorporateTaxProfile('US',1908).bps===0&&phase7CorporateTaxProfile('US',1908).sourceId==='IRS_PRE_1909'&&phase7CorporateTaxProfile('US',1909).bps===100
    &&phase7CorporateTaxProfile('US',1979).bps===4600&&phase7CorporateTaxProfile('US',1980).bps===4970;
  const uk=phase7CorporateTaxProfile('UK',1973,3).bps===4000&&phase7CorporateTaxProfile('UK',1973,4).bps===5200
    &&phase7CorporateTaxProfile('UK',1980,1).sourceId==='HMRC_TABLE_A6';
@@ -576,6 +576,48 @@ def main():
 }""")
         assert len(uk_early)==8 and all(uk_early.values()),uk_early
         print("PASS Phase 7 UK enacted fiscal-year tax and audit: 8 checks")
+        us_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'US',name:'US unsecured lending limit'}),root=company(s.playerId,s);
+ const bank=initFirm(s,{name:'US bank',country:'US',industry:'service',seedBase:650000,publicOwnership:true});
+ bank.plants[0].siteId=worldBankServiceProfile('US').siteId;bank.plants[0].siteCountry='US';
+ syncWorldIdentities(s);post(root,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
+ post(bank,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ const set=(year,month)=>{s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ set(1983,4);
+ const risk=worldBankCreditRisk(s,bank),cap=Number(BigInt(risk.equity)*15n/100n);
+ const before=worldBankBorrowerLimit(s,bank,risk)===null&&worldBankCreditReady(s,bank,root,cap+1);
+ set(1983,5);
+ const exact=worldBankBorrowerLimit(s,bank,risk)===cap&&worldBankCreditReady(s,bank,root,cap)&&!worldBankCreditReady(s,bank,root,cap+1);
+ const first=Math.floor(cap/2),a=phase7IssueBankLoan(s,bank.id,root.id,first,12);
+ const remaining=cap-first,exposure=worldBankCreditRisk(s,bank).byBorrower[root.id]===first;
+ const snap=JSON.stringify(s);let denied=false;try{phase7IssueBankLoan(s,bank.id,root.id,remaining+1,12)}catch(e){denied=JSON.stringify(s)===snap}
+ const b=phase7IssueBankLoan(s,bank.id,root.id,remaining,12);
+ const total=worldBankCreditRisk(s,bank).byBorrower[root.id]===cap&&a.principal+b.principal===cap&&!worldBankCreditReady(s,bank,root,1);
+ const restored=parsePayload(savePayload(s)),rb=company(bank.id,restored),rr=company(root.id,restored);
+ const saved=!check(restored).length&&worldBankCreditRisk(restored,rb).byBorrower[rr.id]===cap&&!worldBankCreditReady(restored,rb,rr,1);
+ const jp=worldBankBorrowerLimit(s,{country:'JP'},risk)===null;
+ return {before,exact,exposure,denied,total,saved,jp};
+}""")
+        assert len(us_bank_limit)==7 and all(us_bank_limit.values()),us_bank_limit
+        print("PASS Phase 7 US per-borrower loan limit: 7/7")
+
+        us_pre1909_tax=page.evaluate("""()=>{const s=newWorldGame({country:'US',name:'US pre-1909 federal tax migration'});
+ s.year=1908;s.month=10;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);syncWorldIdentities(s);
+ const assess=st=>{for(const f of st.firms){f._profitStart=financials(f).profit;f._salesNow=0;f._unitsNow=0;}const f=company(st.playerId,st);const start=st.seq;post(f,{cash:100000},{otherRevenue:100000},'検証用営業収益','operating',st);financeMonthly(st,[]);return f.journals.findLast(j=>j.id>=start&&j.taxAssessment);};
+ delete s.worldExpansion.corporateTaxUSPre1909FromSeq;const prior=assess(s),cutoff=s.seq,loaded=parsePayload(savePayload(s));
+ const preserved=prior.amount===15000&&prior.taxAssessment.status==='provisional'&&loaded.worldExpansion.corporateTaxUSPre1909FromSeq===cutoff;
+ loaded.month++;loaded.monthCommitted=ym(loaded.year,loaded.month)-1;const zero=assess(loaded)===undefined;
+ const before=acc(company(loaded.playerId,loaded),'taxExpense');
+ loaded.year=1909;loaded.month=1;loaded.monthCommitted=ym(1909,1)-1;applyWorldHistory(loaded);syncWorldIdentities(loaded);
+ const next=assess(loaded),restored=parsePayload(savePayload(loaded));
+ const boundary=phase7CorporateTaxProfile('US',1900).bps===0&&phase7CorporateTaxProfile('US',1908,12).bps===0&&phase7CorporateTaxProfile('US',1909).bps===100;
+ const charged=next.amount===1000&&next.taxAssessment.sourceId==='IRS_SOI_TABLE_1';
+ const clean=!check(restored).length&&acc(company(restored.playerId,restored),'taxExpense')===before+1000;
+ const other=phase7CorporateTaxProfile('JP',1908).status==='provisional';
+ const forged=structuredClone(restored);forged.worldExpansion.corporateTaxUSPre1909FromSeq=1;let rejects=false;try{parsePayload(savePayload(forged))}catch(e){rejects=e.message.includes('法人税率')}
+ return {preserved,zero,boundary,charged,clean,other,rejects};
+}""")
+        assert len(us_pre1909_tax)==7 and all(us_pre1909_tax.values()),us_pre1909_tax
+        print("PASS Phase 7 US pre-1909 federal tax migration: 7/7")
         banking=page.evaluate("""async()=>{
  S=newWorldGame({country:'JP',name:'Ordinary bank customer'});VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';saveAuto=async()=>true;
  const root=company(S.playerId,S),rootId=root.id;
