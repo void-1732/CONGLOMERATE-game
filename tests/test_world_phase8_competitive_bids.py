@@ -375,6 +375,47 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
         assert len(lender_interest)==13 and all(lender_interest.values()),lender_interest
         print("PASS Phase 8 bank lender overdue interest succession: 13/13")
 
+        deposit_succession=page.evaluate("""()=>{const result={};
+ for(const role of ['client','bank']){
+  const s=newWorldGame({country:'JP',name:'Deposit '+role+' succession'}),root=company(s.playerId,s);
+  const add=name=>initFirm(s,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+  const buyer=add('Survivor'),target=add('Source'),other=add('Counterparty');
+  syncWorldIdentities(s);ensureMAState(s);post(root,{cash:50000000000},{capital:50000000000},'検証用資本','financing',s);
+  for(const f of [buyer,other])executeMADeal(s,root.id,f.id,100,2.5);
+  post(buyer,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+  executeMADeal(s,buyer.id,target.id,100,2.5);
+  for(const f of [target,other])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+  const deny=fn=>{try{fn();return false}catch{return true}};
+  const self=worldOpenBankDeposit(s,target.id,buyer.id,1000);
+  result[role+'SelfBlocked']=deny(()=>startGroupMerger(s,buyer.id,target.id,buyer.id));
+  worldWithdrawBankDeposit(s,target.id,self.id);
+  const principal=80000,restricted=50000;
+  if(role==='client')phase7IssueBankLoan(s,other.id,target.id,restricted,12);
+  const receipt=role==='client'?worldOpenBankDeposit(s,target.id,other.id,principal):worldOpenBankDeposit(s,other.id,target.id,principal);
+  const plan=startGroupMerger(s,buyer.id,target.id,buyer.id);
+  for(let n=0;n<plan.duration;n++){const m=ym(s.year,s.month)+1;s.year=Math.floor(m/12);s.month=m%12+1;s.monthCommitted=m-1;applyWorldHistory(s);syncWorldIdentities(s);processGroupMergers(s,[]);}
+  const done=groupMergerPlans(s).find(p=>p.id===plan.id),b=company(buyer.id,s),t=company(target.id,s),r=s.worldExpansion.bankDeposits.find(r=>r.id===receipt.id);
+  if(done.status!=='completed')throw Error(done.issue);
+  result[role+'Original']=phase8DepositPartyAt(s,r,role,r.journal)===t.id&&phase8DepositPartyAt(s,r,role)===b.id;
+  result[role+'Balances']=role==='client'?acc(b,'worldBankDeposits')===principal&&!acc(t,'worldBankDeposits'):acc(b,'worldBankReserve')===principal&&acc(b,'worldDemandDeposits')===-principal&&!acc(t,'worldBankReserve')&&!acc(t,'worldDemandDeposits');
+  result[role+'Consolidated']=!consolidate(s).errors.length&&consolidate(s).adjustments.bankDepositsEliminated===principal;
+  const restored=parsePayload(savePayload(s)),p=groupMergerPlans(restored).find(p=>p.id===plan.id),holder=company(role==='client'?buyer.id:other.id,restored),bank=company(role==='client'?other.id:buyer.id,restored),before=phase7RestrictedCash(restored,holder);
+  result[role+'Saved']=!check(restored).length;
+  if(role==='client')result.clientRestricted=p.succession.depositMoves[0].restricted===restricted&&deny(()=>worldWithdrawBankDeposit(restored,target.id,receipt.id));
+  worldReturnClosedBankDeposits(restored,[]);
+  result[role+'NotAutoReturned']=restored.worldExpansion.bankDeposits.find(r=>r.id===receipt.id).returnedAt===null;
+  worldWithdrawBankDeposit(restored,holder.id,receipt.id);
+  result[role+'Refund']=!acc(holder,'worldBankDeposits')&&!acc(bank,'worldBankReserve')&&!acc(bank,'worldDemandDeposits')&&(role!=='client'||phase7RestrictedCash(restored,holder)===before+restricted);
+  result[role+'RefundSaved']=!check(parsePayload(savePayload(restored))).length&&!consolidate(restored).errors.length;
+  const rejects=mut=>{const x=structuredClone(restored);mut(x,groupMergerPlans(x).find(p=>p.id===plan.id));return deny(()=>parsePayload(savePayload(x)));};
+  result[role+'Missing']=rejects((x,p)=>delete p.succession.depositMoves);
+  result[role+'Principal']=rejects((x,p)=>p.succession.depositMoves[0].principal++);
+  if(role==='client')result.clientForgery=rejects((x,p)=>p.succession.depositMoves[0].restricted++);
+ }
+ return result;}""")
+        assert len(deposit_succession)==22 and all(deposit_succession.values()),deposit_succession
+        print("PASS Phase 8 segregated bank deposit succession: 22/22")
+
         scheduled_claims=page.evaluate("""()=>{const s=newWorldGame({country:'JP',name:'Scheduled external claims succession'}),buyer=initFirm(s,{name:'Parent',country:'JP',industry:'service',seedBase:2000000}),target=initFirm(s,{name:'Minority',country:'JP',industry:'service',seedBase:450000});
  syncWorldIdentities(s);ensureMAState(s);post(buyer,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
  buyer.monthly.profit=20000;target.monthly.profit=100;executeMADeal(s,buyer.id,target.id,70,2.5,'ai');
