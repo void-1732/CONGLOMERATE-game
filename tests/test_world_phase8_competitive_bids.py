@@ -228,7 +228,7 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  const foreignNoOverlap=maQuote(s,foreign,target,70,2.5).regulation.status==='screened';
  buyer.monthly.sales=0;const reserve=phase7ProposeMA(s,buyer.id,target.id,70,2.5),cash=acc(buyer,'cash'),ownership=JSON.stringify(target.owners);
  volume();const stale=blocked(()=>phase7SettleMA(s,buyer.id,reserve.id))&&!phase7ReservedCash(s,buyer.id)&&acc(buyer,'cash')===cash&&JSON.stringify(target.owners)===ownership;
- const other=make('JP','Other target');syncWorldIdentities(s);const notCovered=maQuote(s,buyer,other,70,2.5).regulation.status==='unreviewed';
+ const other=make('CH','Other target');syncWorldIdentities(s);const notCovered=maQuote(s,buyer,other,70,2.5).regulation.status==='unreviewed';
  const seller=make('JP','Corporate seller');syncWorldIdentities(s);post(seller,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
  executeMADeal(s,seller.id,target.id,100,2.5,'ai');
  const corporate=blocked(()=>phase7ProposeCorporateMA(s,buyer.id,target.id,seller.id,70,'hostile',2.5));
@@ -240,6 +240,34 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
         assert len(regulatory)==13 and all(regulatory.values()),regulatory
         print("PASS Phase 8 US historical structural competition review: 13/13")
 
+        jp_regulatory=page.evaluate("""()=>{const result={},rule=phase8MAConcentrationProfile('JP',ym(2007,4));
+ result.date=phase8MAConcentrationProfile('JP',ym(2007,3))===null&&rule?.region==='JP';
+ const held=(h,d)=>phase8ConcentrationHeld(rule,BigInt(h),BigInt(d),0n,1n);
+ result.low=!held(1500,400);
+ result.middle=!held(1501,250)&&held(1501,251)&&!held(2500,250)&&held(2500,251);
+ result.high=!held(2501,150)&&held(2501,151);
+ result.unchanged=!held(9000,0);
+ result.euCountries=['DE','FR','SE','NL','IT','ES','AT','GR','BE','PT','LU','IE'].every(c=>phase8MAConcentrationProfile(c,ym(2004,3))?.region==='EU');
+ result.poland=phase8MAConcentrationProfile('PL',ym(2004,4))===null&&phase8MAConcentrationProfile('PL',ym(2004,5))?.region==='EU';
+ const s=newWorldGame({country:'JP',name:'Japan concentration review'}),buyer=company(s.playerId,s);
+ const make=name=>initFirm(s,{name,country:'JP',industry:buyer.industry,seedBase:650000,publicOwnership:true});
+ const target=make('Target'),peer=make('Peer');syncWorldIdentities(s);for(const f of s.firms)f.monthly.sales=0;
+ post(buyer,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
+ s.year=2007;s.month=4;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);syncWorldIdentities(s);
+ buyer.monthly.sales=15000;target.monthly.sales=5000;peer.monthly.sales=80000;
+ result.equal=maQuote(s,buyer,target,70,2.5).regulation.deltaHHI===150;
+ target.monthly.sales=6000;peer.monthly.sales=79000;
+ const q=phase8MARegulatoryReview(s,buyer,target,'PUBLIC',700000),snap=JSON.stringify(s);let denied=false;try{phase7ProposeMA(s,buyer.id,target.id,70,2.5)}catch(e){denied=e.message.includes('日本の競争審査')}
+ result.blocked=q.status==='held'&&q.deltaHHI===180&&denied&&JSON.stringify(s)===snap;
+ result.partial=maQuote(s,buyer,target,30,2.5).regulation.status==='screened';
+ buyer.monthly.sales=0;const r=phase7ProposeMA(s,buyer.id,target.id,70,2.5),cash=acc(buyer,'cash');buyer.monthly.sales=15000;
+ let stale=false;try{phase7SettleMA(s,buyer.id,r.id)}catch(e){stale=e.message.includes('競争審査')}
+ result.stale=stale&&!phase7ReservedCash(s,buyer.id)&&acc(buyer,'cash')===cash;
+ result.clean=!check(parsePayload(savePayload(s))).length;
+ return result;
+}""")
+        assert len(jp_regulatory)==12 and all(jp_regulatory.values()),jp_regulatory
+        print("PASS Phase 8 JP and additional EU competition screening: 12/12")
         bank_succession=page.evaluate("""async()=>{const s=newWorldGame({country:'JP',name:'Bank loan succession'}),root=company(s.playerId,s);
  const buyer=initFirm(s,{name:'Parent',country:'JP',industry:'service',seedBase:2000000,publicOwnership:true});
  const target=initFirm(s,{name:'Minority debtor',country:'JP',industry:'service',seedBase:450000,publicOwnership:true});
