@@ -77,11 +77,23 @@ def test_browser_era(browser, era, world=False):
         page.locator("#subCountry").select_option("JP")
         page.locator("#subIndustry").select_option("manufacturing")
         minimum = page.evaluate("Math.round(450000*eraCostFactor(S.year))")
-        page.locator("#subCapital").fill(str(int(minimum * 1.2)))
-        page.locator('[data-action="createSub"]').click()
+        create_sub = page.locator('[data-action="createSub"]')
+        if world:
+            balances = "()=>[S.seq,S.firms.length,acc(company(S.playerId,S),'cash')]"
+            before = page.evaluate(balances)
+            page.locator("#subCapital").fill(str(minimum - 1))
+            create_sub.click()
+            assert "必要資本金" in page.locator("#toast").inner_text()
+            assert page.evaluate(balances) == before
+        page.locator("#subCapital").fill(str(minimum if world else int(minimum * 1.2)))
+        create_sub.click()
         assert page.evaluate("S.firms.length") == firms_before + 1
         child = page.evaluate("current().id")
         assert page.evaluate("current().owners[0].id") == parent
+        if world:
+            expected = page.evaluate("minimum=>localFromBase(minimum,'JP',S)", minimum)
+            assert page.evaluate(balances)[2] == before[2] - expected
+            print("PASS SPEC-051 world subsidiary capital boundary and paid contribution")
         page.evaluate("id=>{VIEW_FIRM=id;PAGE='corporateHoldings';render()}", parent)
         assert page.locator("#content").get_by_text("STEP10製造子会社").count() >= 1
         assert page.evaluate("check(S)") == []
