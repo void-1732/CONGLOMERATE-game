@@ -18133,8 +18133,8 @@ function worldFormInfrastructureJointVenture(s,sponsorId,partnerId,name,siteId,c
   throw Error('JVの両出資者の承認・国内対象立地・名称・最低資本金を確認してください');
  const fx=worldReferenceFx(site.country,s),capital=localFromBase(capitalBase,site.country,s);
  const sponsorAmount=Math.round(capital*.6),partnerAmount=capital-sponsorAmount;
- if(sponsorAmount>acc(sponsor,'cash')||partnerAmount>acc(partner,'cash')||partnerAmount<1)
-  throw Error('JV設立には両法人の現金による出資が必要です');
+ if(sponsorAmount>phase7AvailableCash(s,sponsor)||partnerAmount>phase7AvailableCash(s,partner)||partnerAmount<1)
+  throw Error('JV設立には両法人の利用可能な現金による出資が必要です');
  worldRequireInitialLabor(s,site.country,.7);
  const sponsorJournal=s.seq;
  post(sponsor,{investment:sponsorAmount},{cash:sponsorAmount},'物流JVへの資本払込 '+name,'investing',s);

@@ -99,6 +99,30 @@ def main():
         }""",ids)
         assert len(reserved_construction)==4 and all(reserved_construction.values()),reserved_construction
         print("PASS Phase 6/7: reserved acquisition cash excluded from construction placement, acceptance and completion")
+        reserved_jv = page.evaluate("""({bid,sid})=>{
+ const result={};
+ for(const role of ['sponsor','partner']){
+  const trial=structuredClone(S),payerId=role==='sponsor'?bid:sid,payer=company(payerId,trial);
+  const target=trial.firms.find(f=>f.id!==bid&&f.id!==sid&&f.country==='JP'&&f.owners.every(o=>o.id==='PUBLIC'));
+  const base=Math.round(450000*eraCostFactor(trial.year)),total=localFromBase(base,'JP',trial);
+  const sponsorPart=Math.round(total*.6),contribution=role==='sponsor'?sponsorPart:total-sponsorPart;
+  const bidAmount=localFromBase(maQuote(trial,payer,target,30,2.5).total,'JP',trial);
+  const extra=bidAmount+total+1000;
+  post(payer,{cash:extra},{capital:extra},'検証用資本','financing',trial);
+  const proposal=phase7ProposeMA(trial,payerId,target.id,30,2.5);
+  const spend=phase7AvailableCash(trial,payer)-contribution+1;
+  post(payer,{otherExpense:spend},{cash:spend},'検証用支出','operating',trial);
+  const before=JSON.stringify(trial);
+  let denied=false;
+  try{worldFormInfrastructureJointVenture(trial,bid,sid,'Reserved JV','JP-TOK',base);}
+  catch(e){denied=e.message.includes('利用可能な現金');}
+  result[role+'Funds']=acc(payer,'cash')>=contribution&&phase7AvailableCash(trial,payer)===contribution-1;
+  result[role+'Atomic']=denied&&JSON.stringify(trial)===before&&phase7ReservedCash(trial,payerId)===proposal.amountLocal;
+ }
+ return result;
+}""", ids)
+        assert len(reserved_jv) == 4 and all(reserved_jv.values()), reserved_jv
+        print("PASS Phase 6/7 infrastructure JV paired contribution preflight: 4/4")
         page.evaluate("bid=>{VIEW_FIRM=bid;PAGE='worldInfrastructure';render()}",ids["bid"])
         target="|".join(["DR","JP-SHIMBASHI-YOKOHAMA",ids["bp"],ids["sid"],ids["sp"]])
         page.locator("#worldConstructionTarget").select_option(target)
