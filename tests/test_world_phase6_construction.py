@@ -945,6 +945,64 @@ def main():
 }""")
         assert len(purchased_succession)==9 and all(purchased_succession.values()),purchased_succession
         print("PASS Phase 6/8 purchased logistics asset succession: 9/9")
+        public_succession=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'Generator borrower succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const buyer=add('Infrastructure customer'),seller=add('Infrastructure contractor'),bank=add('Infrastructure lender'),survivor=add('Surviving lender');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of [seller,bank,survivor])executeMADeal(S,root.id,f.id,100,2.5);
+ post(survivor,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);executeMADeal(S,survivor.id,buyer.id,100,2.5);
+ S.year=2001;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ for(const f of [root,buyer,seller,bank,survivor]){post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;}
+ for(const f of [buyer,seller])if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');
+ seller.staff.production=15;seller.staffTarget.production=15;
+ const stock=(key,q,unit)=>{const amount=q*unit;post(seller,{materials:amount},{cash:amount},'試験用調達','operating',S);seller.stock[key]={q,v:amount}};
+ stock('PRD-E14',1,300);stock('PRD-E04',1,400);stock('PRD-M03',4,20);stock('PRD-M09',4,10);
+ if(!buyer.research.tree.done.includes('energy-1'))buyer.research.tree.done.push('energy-1');
+ worldInstallConstructionMachine(S,seller.id,seller.plants[0].id);
+ const c=worldPlaceConstructionContract(S,buyer.id,{kind:'PG',profileId:'JP-TOK',buyerPlantId:buyer.plants[0].id,sellerId:seller.id,sellerPlantId:seller.plants[0].id,feeBase:40000,bankId:bank.id,loanBase:10000});
+ const reject=fn=>{try{fn();return false}catch{return true}};
+ const offered=reject(()=>startGroupMerger(S,survivor.id,buyer.id,survivor.id));
+ worldAcceptConstructionContract(S,seller.id,c.id);
+ const pending=reject(()=>startGroupMerger(S,survivor.id,buyer.id,survivor.id));
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+ await close();await close();
+ const completed=S.worldExpansion.constructionContracts.find(x=>x.id===c.id),id=completed.funding.payment?.loanId,r=S.worldExpansion.bankLoans.find(x=>x.id===id);
+ if(!r)throw Error('construction not completed: '+JSON.stringify(completed));
+ const asset=S.worldExpansion.constructionReceipts.find(x=>x.contractId===c.id).assetId;
+ const before=S.worldExpansion.powerGenerators[asset.slice(4)],gross=before.assetValue,dep=before.accumulatedDepreciation??0;
+ const currentBuyer=company(buyer.id,S),fuel=before.fuelProductId;
+ const addStock=(f,key,q,unit)=>{const amount=q*unit;post(f,{materials:amount},{cash:amount},'試験用実物購入','operating',S);const st=f.stock[key]??={q:0,v:0};st.q+=q;st.v+=amount;};
+ addStock(currentBuyer,'PRD-M06',2,100);addStock(currentBuyer,fuel,100,100);
+ const line=worldInstallPublicPowerLine(S,buyer.id,before.plantId,'JP-TOK');
+ worldSetGridPlan(S,buyer.id,before.plantId,'fuel',3);
+ const tax=120000,payer=company(root.id,S);
+ post(payer,{taxExpense:tax},{taxDue:tax},'試験用法人税債務','operating',S);payer.payables.push({amount:tax,due:ym(S.year,S.month),account:'taxDue',note:'法人税'});
+ await close();await close();
+ const sale=S.worldExpansion.publicPowerSales.find(t=>t.lineId===line.id);
+ if(!sale)throw Error('public supply missing');
+ const original=JSON.stringify(sale);
+ const current=company(buyer.id,S),moves=phase8InfrastructureMoves(S,current);
+ const eligible=moves.length===2&&moves.some(m=>m.publicLine&&m.id===line.id)&&moves.some(m=>m.id===asset);
+ const bad=structuredClone(S);bad.worldExpansion.publicPowerLines[line.id].retiredAt=ym(S.year,S.month);
+ const noPartial=phase8InfrastructureMoves(bad,company(buyer.id,bad)).length===0;
+ const plan=startGroupMerger(S,survivor.id,buyer.id,survivor.id);
+ for(let n=0;n<plan.duration;n++)await close();
+ const done=groupMergerPlans(S).find(p=>p.id===plan.id),w=S.worldExpansion,target=company(survivor.id,S),g=w.powerGenerators[asset.slice(4)],l=w.publicPowerLines[line.id];
+ if(done.status!=='completed')throw Error(done.issue);
+ const moved=done.succession.infrastructureMoves.length===2&&g.ownerCompanyId===target.id&&l.ownerCompanyId===target.id;
+ const book=l.assetValue===line.assetValue&&l.accumulatedDepreciation>0&&g.assetValue===gross;
+ const preserved=JSON.stringify(w.publicPowerSales.find(t=>t.id===sale.id))===original&&worldDomesticAssetOwnerAt(l,[],sale.id,S)===buyer.id;
+ const borrower=phase8LoanBorrowerAt(S,w.bankLoans.find(x=>x.id===id))===target.id&&target.loans.some(x=>x.id===id);
+ const tampered=structuredClone(S);groupMergerPlans(tampered).find(p=>p.id===plan.id).succession.infrastructureMoves.pop();
+ const denied=reject(()=>parsePayload(savePayload(tampered)));
+ const latest=w.publicPowerSales.length;
+ S=parsePayload(savePayload(S));await close();
+ const continued=S.worldExpansion.publicPowerSales.length>latest&&S.worldExpansion.energyReceipts.some(x=>x.id===S.worldExpansion.publicPowerSales.at(-1).parentReceiptId&&x.ownerCompanyId===target.id);
+ const saved=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
+ return {eligible,noPartial,moved,book,preserved,borrower,denied,continued,saved};
+}""")
+        assert len(public_succession)==9 and all(public_succession.values()),public_succession
+        print("PASS Phase 6/8 linked generator and public power line succession: 9/9")
         autonomous=page.evaluate("""async()=>{
           S=newWorldGame({country:'JP',name:'Domestic freight customer'});saveAuto=async()=>true;
           S.year=1980;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);
