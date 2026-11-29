@@ -1003,6 +1003,45 @@ def main():
 }""")
         assert len(public_succession)==9 and all(public_succession.values()),public_succession
         print("PASS Phase 6/8 linked generator and public power line succession: 9/9")
+        power_offer_succession=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'Power offer buyer succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const source=add('Original recipient'),survivor=add('Successor recipient'),supplier=add('Independent generator');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of [supplier,survivor])executeMADeal(S,root.id,f.id,100,2.5);
+ post(survivor,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);executeMADeal(S,survivor.id,source.id,100,2.5);
+ S.year=2001;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ for(const f of [root,source,survivor,supplier]){post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');}
+ const stock=(f,key,q,unit)=>{const amount=q*unit;post(f,{materials:amount},{cash:amount},'試験用購入','operating',S);const st=f.stock[key]??={q:0,v:0};st.q+=q;st.v+=amount};
+ stock(supplier,'PRD-E04',1,300);stock(supplier,'PRD-R04',100,20);stock(source,'PRD-M06',2,100);
+ const a=supplier.plants[0],p=source.plants[0];
+ worldInstallGenerator(S,supplier.id,a.id,'coal');worldSetGridPlan(S,supplier.id,a.id,'fuel',3);
+ const options={sellerId:supplier.id,sourcePlantId:a.id,targetPlantId:p.id,requestKwh:10,unitPriceBase:3};
+ const cancelled=worldOfferPowerSupply(S,source.id,options);worldCancelPowerOffer(S,source.id,cancelled.id);
+ const c=worldOfferPowerSupply(S,source.id,options),snapshot=JSON.stringify(c);
+ const reject=fn=>{try{fn();return false}catch{return true}};
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+ const plan=startGroupMerger(S,survivor.id,source.id,survivor.id);
+ for(let n=0;n<plan.duration;n++)await close();
+ const done=groupMergerPlans(S).find(p=>p.id===plan.id),w=S.worldExpansion,offer=w.powerSupplyContracts.find(x=>x.id===c.id),target=company(survivor.id,S);
+ if(done.status!=='completed')throw Error(done.issue);
+ const preserved=JSON.stringify(offer)===snapshot&&offer.buyerId===source.id&&phase8PowerBuyerAt(S,offer)===target.id&&phase8PowerBuyerAt(S,offer,Number(offer.id.slice(4)))===source.id;
+ const moved=done.succession.powerBuyerMoves.length===2&&target.plants.some(x=>x.id===p.id)&&phase8PowerBuyerAt(S,w.powerSupplyContracts.find(x=>x.id===cancelled.id))===target.id;
+ const invalid=structuredClone(S);groupMergerPlans(invalid).find(x=>x.id===plan.id).succession.powerBuyerMoves.pop();
+ const tamper=reject(()=>parsePayload(savePayload(invalid)));
+ S=parsePayload(savePayload(S));
+ const oldRights=reject(()=>worldCancelPowerOffer(S,source.id,c.id));
+ const line=worldAcceptPowerSupply(S,supplier.id,c.id);
+ const accepted=line.ownerCompanyId===target.id&&line.acquisitionJournal>done.succession.targetJournal&&S.worldExpansion.powerSupplyContracts.find(x=>x.id===c.id).buyerId===source.id;
+ await close();
+ const tx=S.worldExpansion.powerTransfers.find(x=>x.contractId===c.id);
+ const paid=tx?.buyerId===target.id&&tx.sellerId===supplier.id&&company(target.id,S).journals.some(j=>j.id===tx.costReceipt.buyerJournal);
+ const saved=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
+ const forged=structuredClone(S);forged.worldExpansion.powerLines[p.id].acquisitionJournal=done.succession.targetJournal;
+ const badJournal=reject(()=>parsePayload(savePayload(forged)));
+ return {preserved,moved,tamper,oldRights,accepted,paid,saved,badJournal};
+}""")
+        assert len(power_offer_succession)==8 and all(power_offer_succession.values()),power_offer_succession
+        print("PASS Phase 6/8 unaccepted power buyer contract succession: 8/8")
         autonomous=page.evaluate("""async()=>{
           S=newWorldGame({country:'JP',name:'Domestic freight customer'});saveAuto=async()=>true;
           S.year=1980;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);

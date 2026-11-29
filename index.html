@@ -3155,6 +3155,8 @@ function siblingMergerEligibility(s,parent,from,to,actor='player'){
  if(from.reorgStatus==='integrated'||to.reorgStatus==='integrated'||from.lifecycle?.phase==='withdrawn'||to.lifecycle?.phase==='withdrawn')throw Error('統合済み・撤退済み法人は対象外です');
  if(worldDomesticBlocksReorganization(s,from.id,null,true))
   throw Error('統合元の国内物流設備・未検収貨物を先に移管または精算してください');
+ if(s.worldExpansion&&(s.worldExpansion.powerSupplyContracts??[]).some(c=>phase8PowerBuyerAt(s,c)===from.id&&c.sellerId===to.id))
+  throw Error('電力供給契約が自己取引になるため合併を保留');
  mergerHeldShares(s,from,to);
  if(from.plants.some(p=>p.construction||p.renovation||lineSiteJobs(s,p).some(lineUnderConstruction)))throw Error('統合元の工場工事を完了してください');
  if(from.projects?.length||from.partOperations?.engineering?.projects?.length)throw Error('統合元の開発・研究案件を完了してください');
@@ -3189,6 +3191,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const lenderMoves=s.worldExpansion?phase8BankLenderMoves(s,from,to):[];
  const depositMoves=s.worldExpansion?phase8DepositMoves(s,from,to):[];
  const infrastructureMoves=s.worldExpansion?phase8InfrastructureMoves(s,from):[];
+ const powerBuyerMoves=s.worldExpansion?phase8PowerBuyerMoves(s,from):[];
  const fDr={},fCr={},tDr={},tCr={};
  for(const k of ['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits']:[])]){
   const n=acc(from,k);if(n>0){fCr[k]=n;tDr[k]=n;}else if(n<0){fDr[k]=-n;tCr[k]=-n;}
@@ -3206,6 +3209,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
    if(funding.length){from.journals.at(-1).mergerDepositFunding=funding.map(m=>({...m,direction:'out'}));
     to.journals.at(-1).mergerDepositFunding=funding.map(m=>({...m,direction:'in'}));}}
 
+  if(powerBuyerMoves.length){succession.powerBuyerMoves=powerBuyerMoves;to.journals.at(-1).mergerPowerBuyerContracts=powerBuyerMoves.map(m=>({...m}));}
   if(infrastructureMoves.length){succession.infrastructureMoves=infrastructureMoves;
    to.journals.at(-1).mergerInfrastructureAssets=infrastructureMoves.map(m=>({...m}));}
 
@@ -9069,6 +9073,17 @@ function phase8BankLenderMoves(s,from,to){
 // SPEC-119/136: completed domestic construction-route assets and their loans
 // follow the surviving borrower at original gross cost and accumulated depreciation.
 // Existing sales, other asset types and uncompleted contracts remain protected.
+// SPEC-119/136: unaccepted power offers keep immutable original parties.
+function phase8PowerBuyerAt(s,c,journal=Infinity){
+ let id=c.buyerId;
+ const steps=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.targetJournal<journal&&p.succession.powerBuyerMoves?.some(m=>m.id===c.id)).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
+ for(const p of steps){if(p.fromId!==id)throw Error('電力契約の買い手承継経路が不正：'+c.id);id=p.toId;}
+ return id;
+}
+function phase8PowerBuyerMoves(s,firm){
+ return (s.worldExpansion.powerSupplyContracts??[]).filter(c=>['OFFERED','CANCELLED'].includes(c.status)&&phase8PowerBuyerAt(s,c)===firm.id
+  &&firm.plants.some(p=>p.id===c.targetPlantId)&&c.sellerId!==firm.id).map(c=>({id:c.id}));
+}
 function phase8InfrastructureAssetById(s,id){
  const w=s.worldExpansion;
  return w.domesticRoutes?.[id]??w.domesticWarehouses?.[id]??w.internationalRoutes?.[id]??w.internationalWarehouses?.[id]??w.publicPowerLines?.[id]??(typeof id==='string'&&id.startsWith('GEN-')?w.powerGenerators?.[id.slice(4)]:undefined);
@@ -9244,8 +9259,16 @@ function phase8ValidateSuccession(s,p){
  const ids=new Set();let principal=0,interest=0;
  for(const l of a.loanMoves){const r=(s.worldExpansion.bankLoans??[]).find(r=>r.id===l?.id);if(!r||ids.has(l.id)||phase8LoanLenderAt(s,r,a.sourceJournal)===to.id||phase8LoanLenderAt(s,r,a.sourceJournal)===from.id||(r.infrastructureContractId!==undefined&&(!phase8InfrastructureLenderEligible(s,r)||!a.infrastructureMoves?.some(m=>m.loanId===r.id)))||r.country!==from.country||phase8LoanBorrowerAt(s,r,a.sourceJournal)!==from.id||phase8LoanBorrowerAt(s,r,a.targetJournal+1)!==to.id||!Number.isSafeInteger(l.principal)||l.principal<0||!Number.isSafeInteger(l.interest)||l.interest<0||r.principal-r.payments.filter(x=>x.kind==='principal'&&x.borrowerJournal<a.sourceJournal).reduce((n,x)=>n+x.amount,0)!==l.principal)throw fail();ids.add(l.id);principal+=l.principal;interest+=l.interest;}
  if(ids.size&&((fj&&(journalAccountFlow(fj,'debt')!==principal||journalAccountFlow(fj,'interestDue')!==interest))||(tj&&(journalAccountFlow(tj,'debt')!==-principal||journalAccountFlow(tj,'interestDue')!==-interest))))throw fail();
- const im=a.infrastructureMoves??[];
- if(!Array.isArray(im)||(tj&&JSON.stringify(tj.mergerInfrastructureAssets??[])!==JSON.stringify(im)))throw fail();
+ const im=a.infrastructureMoves??[],pm=a.powerBuyerMoves??[];
+ if(!Array.isArray(im)||!Array.isArray(pm)||(tj&&JSON.stringify(tj.mergerInfrastructureAssets??[])!==JSON.stringify(im))||(tj&&JSON.stringify(tj.mergerPowerBuyerContracts??[])!==JSON.stringify(pm)))throw fail();
+ const powerIds=new Set();
+ for(const m of pm){
+  const c=(s.worldExpansion.powerSupplyContracts??[]).find(c=>c.id===m?.id),line=c&&s.worldExpansion.powerLines?.[c.targetPlantId];
+  if(!c||Object.keys(m).length!==1||powerIds.has(m.id)||Number(c.id.slice(4))>=a.sourceJournal||c.sellerId===from.id||c.sellerId===to.id
+   ||phase8PowerBuyerAt(s,c,a.sourceJournal)!==from.id||phase8PowerBuyerAt(s,c,a.targetJournal+1)!==to.id)throw fail();
+  if(c.status==='ACTIVE'&&(!Number.isSafeInteger(line?.acquisitionJournal)||line.acquisitionJournal<=a.targetJournal||line.acquisitionJournal>=s.seq))throw fail();
+  powerIds.add(m.id);
+ }
  let assetGross=0,assetDep=0;const assetIds=new Set(),assetLoans=new Set(),w=s.worldExpansion;
  for(const m of im){
   const r=(w.bankLoans??[]).find(r=>r.id===m?.loanId),c=r&&(w.constructionContracts??[]).find(c=>c.id===r.infrastructureContractId),receipt=c&&(w.constructionReceipts??[]).find(t=>t.contractId===c.id),asset=phase8InfrastructureAssetById(s,m?.id);
@@ -9304,7 +9327,7 @@ function phase8MergerSettlementSafe(s,buyer,target){
  // Do not implicitly reassign an unsupported third-party claim, reservation, or world ledger.
  const lenderMoves=phase8BankLenderMoves(s,target,buyer);
  if(phase7ReservedCash(s,buyer.id)||phase7ReservedCash(s,target.id)||!phase8BankBorrowerSuccessionSafe(s,target,buyer)||lenderMoves===null||phase8DepositMoves(s,target,buyer)===null||!phase8ScheduledClaimsSafe(target,lenderMoves.reduce((n,m)=>n+(m.interest??0),0))
-  ||worldDomesticBlocksReorganization(s,target.id,null,true))return false;
+  ||worldDomesticBlocksReorganization(s,target.id,null,true)||(s.worldExpansion.powerSupplyContracts??[]).some(c=>phase8PowerBuyerAt(s,c)===target.id&&c.sellerId===buyer.id))return false;
  return !Object.values(s.worldExpansion?.powerGenerators??{}).some(g=>g.ownerCompanyId===target.id&&!phase8InfrastructureMoves(s,target).some(m=>m.id===g.id))
   &&!Object.values(s.worldExpansion?.powerLines??{}).some(g=>g.ownerCompanyId===target.id);
 }
@@ -15931,7 +15954,7 @@ function worldConsumePower(state,plantId,kwh,provenance=null,asOperatingExpense=
 
 
 function worldPowerContractReady(s,c){
- const buyer=company(c.buyerId,s),seller=company(c.sellerId,s),b=buyer?.plants.find(p=>p.id===c.targetPlantId),a=seller?.plants.find(p=>p.id===c.sourcePlantId),t=worldGridLineTerms(a,b),w=s.worldExpansion;
+ const buyer=company(phase8PowerBuyerAt(s,c),s),seller=company(c.sellerId,s),b=buyer?.plants.find(p=>p.id===c.targetPlantId),a=seller?.plants.find(p=>p.id===c.sourcePlantId),t=worldGridLineTerms(a,b),w=s.worldExpansion;
  if(!t||!buyer||!seller||buyer===seller||buyer.country!==seller.country||!isActiveCorporateFirm(buyer)||!isActiveCorporateFirm(seller)
   ||!worldDomesticSiteActive(a,a.siteId)||!worldDomesticSiteActive(b,b.siteId)||s.year<1915
   ||!buyer.research?.tree?.done.includes('energy-1')||!seller.research?.tree?.done.includes('energy-1')
@@ -15951,7 +15974,7 @@ function worldOfferPowerSupply(s,buyerId,{sellerId,sourcePlantId,targetPlantId,r
 }
 // SPEC-016/045: assess the actual generator's fuel and both conversion losses.
 function worldAiPowerSupplyQuote(s,c){
- const w=s.worldExpansion,seller=company(c.sellerId,s),buyer=company(c.buyerId,s);
+ const w=s.worldExpansion,seller=company(c.sellerId,s),buyer=company(phase8PowerBuyerAt(s,c),s);
  const a=seller?.plants.find(p=>p.id===c.sourcePlantId),b=buyer?.plants.find(p=>p.id===c.targetPlantId);
  const g=w?.powerGenerators?.[c.sourcePlantId],terms=worldGridLineTerms(a,b),fuel=seller?.stock[g?.fuelProductId];
  if(!g||!terms||g.retiredAt!=null||!Number.isSafeInteger(c.requestKwh)||c.requestKwh<2
@@ -15981,7 +16004,7 @@ function worldAcceptPowerSupply(s,sellerId,id,ai=false){
  if(!c||c.sellerId!==sellerId||c.status!=='OFFERED'||(!ai&&!controller(s,sellerId))||!worldPowerContractReady(s,c))throw Error('供給者の承諾条件を満たしません');
  const quote=ai?worldAiPowerSupplyQuote(s,c):null;
  if(ai&&(!seller.auto||seller.player||controller(s,sellerId)||!quote))return null;
- const line=worldInstallPowerLine(s,c.buyerId,c.sourcePlantId,c.targetPlantId,c);
+ const line=worldInstallPowerLine(s,phase8PowerBuyerAt(s,c),c.sourcePlantId,c.targetPlantId,c);
  if(quote){
   const g=s.worldExpansion.powerGenerators[c.sourcePlantId];
   g.monthlyFuelQty=Math.max(g.monthlyFuelQty??0,quote.fuelQty);
@@ -15990,7 +16013,7 @@ function worldAcceptPowerSupply(s,sellerId,id,ai=false){
 }
 function worldCancelPowerOffer(s,actorId,id){
  const c=(s.worldExpansion?.powerSupplyContracts??[]).find(x=>x.id===id);
- if(!c||c.status!=='OFFERED'||![c.buyerId,c.sellerId].includes(actorId)||!controller(s,actorId))throw Error('承諾前の当事者契約だけ取消できます');
+ if(!c||c.status!=='OFFERED'||![phase8PowerBuyerAt(s,c),c.sellerId].includes(actorId)||!controller(s,actorId))throw Error('承諾前の当事者契約だけ取消できます');
  c.status='CANCELLED';
 }
 function worldPowerCashPairs(s){
@@ -16001,13 +16024,17 @@ function worldValidatePowerContracts(s){
  if(!Array.isArray(rows))throw Error('法人間電力契約台帳が不正');
  let last=0;
  for(const c of rows){
-  const buyer=company(c.buyerId,s),seller=company(c.sellerId,s),a=seller?.plants.find(x=>x.id===c.sourcePlantId),b=buyer?.plants.find(x=>x.id===c.targetPlantId),t=worldGridLineTerms(a,b),seq=Number(c.id?.slice(4)),line=lines[c.targetPlantId];
+  const buyer=company(phase8PowerBuyerAt(s,c),s),seller=company(c.sellerId,s),a=seller?.plants.find(x=>x.id===c.sourcePlantId),b=buyer?.plants.find(x=>x.id===c.targetPlantId),t=worldGridLineTerms(a,b),seq=Number(c.id?.slice(4)),line=lines[c.targetPlantId];
   if(!buyer||!seller||buyer===seller||buyer.country!==seller.country||!t||!/^PCO-\d+$/.test(c.id)||!Number.isSafeInteger(seq)||seq<=last||seq>=s.seq
    ||!Number.isSafeInteger(c.offeredAt)||c.offeredAt<ym(1915,1)||c.offeredAt>ym(s.year,s.month)||!['OFFERED','ACTIVE','CANCELLED'].includes(c.status)
    ||!Number.isSafeInteger(c.requestKwh)||c.requestKwh<2||c.requestKwh>t.capacityKwh||!Number.isSafeInteger(c.unitPriceBase)||c.unitPriceBase<1||c.unitPriceBase>10000
    ||c.referenceFx!==worldReferenceFx(buyer.country,s)||c.unitPrice!==cents(c.unitPriceBase/c.referenceFx)||c.unitPrice<1
    ||(c.status==='ACTIVE'?(!Number.isSafeInteger(c.acceptedAt)||c.acceptedAt<c.offeredAt||c.acceptedAt>ym(s.year,s.month)||!line||line.powerContractId!==c.id||line.sourceFirmId!==seller.id||line.ownerCompanyId!==buyer.id||line.sourcePlantId!==a.id||line.installedAt!==c.acceptedAt||!Number.isSafeInteger(line.monthlyRequestKwh)||line.monthlyRequestKwh<0||line.monthlyRequestKwh>c.requestKwh):c.acceptedAt!==null))
    throw Error('法人間電力契約の固定条件が不正：'+c.id);
+  if(c.status==='ACTIVE'&&line.acquisitionJournal!==undefined){
+   const j=line.acquisitionJournal,owner=company(phase8PowerBuyerAt(s,c,j),s);
+   if(!Number.isSafeInteger(j)||j<=seq||j>=s.seq||!owner||!match(owner,j,line.installedAt,line.assetValue,'ppe','materials','investing','世界電力の実物送電線'))throw Error('受電設備の取得仕訳が不正：'+c.id);
+  }
   if(c.status!=='CANCELLED'){if(usedTargets.has(b.id))throw Error('受電拠点の重複契約');usedTargets.add(b.id)}
   last=seq;map.set(c.id,c);
  }
@@ -16016,7 +16043,7 @@ function worldValidatePowerContracts(s){
   const line=lines[t.targetPlantId];
   if(!line?.sourceFirmId){if(t.contractId!==undefined||t.amount!==undefined||t.costReceipt!==undefined)throw Error('自社送電に外部売上がある');continue}
   const c=map.get(t.contractId),buyer=company(t.buyerId,s),seller=company(t.sellerId,s),id=Number(t.id.split('-')[1]),sj=t.costReceipt?.sellerJournal,bj=t.costReceipt?.buyerJournal;
-  if(!c||c.status!=='ACTIVE'||c.id!==line.powerContractId||c.buyerId!==t.buyerId||c.sellerId!==t.sellerId||t.month<c.acceptedAt
+  if(!c||c.status!=='ACTIVE'||c.id!==line.powerContractId||phase8PowerBuyerAt(s,c,bj)!==t.buyerId||c.sellerId!==t.sellerId||t.month<c.acceptedAt
    ||t.sentKwh>c.requestKwh||t.amount!==c.unitPrice*t.deliveredKwh||!Number.isSafeInteger(t.amount)||t.amount<1||bj!==id-1||sj!==bj-(t.fuelBookCost?2:1)
    ||!match(seller,sj,t.month,t.amount,'cash','serviceRevenue')||!match(buyer,bj,t.month,t.amount,'otherExpense','cash')
    ||(t.fuelBookCost&&!match(seller,sj+1,t.month,t.fuelBookCost,'cogs','otherExpense')))throw Error('法人間送電の実決済が不正：'+t.id);
@@ -16332,7 +16359,7 @@ function worldCapitalizePowerLine(s,firm,terms,description){
 }
 function worldInstallPowerLine(s,firmId,sourceId,targetId,contract=null){
  const f=company(firmId,s),provider=contract?company(contract.sellerId,s):f,a=provider?.plants.find(p=>p.id===sourceId),b=f?.plants.find(p=>p.id===targetId);
- if(contract&&(!(s.worldExpansion.powerSupplyContracts??[]).includes(contract)||!worldPowerContractReady(s,contract)||contract.status!=='OFFERED'||contract.buyerId!==firmId||contract.sourcePlantId!==sourceId||contract.targetPlantId!==targetId))throw Error('承認対象の電力供給契約が不正');
+ if(contract&&(!(s.worldExpansion.powerSupplyContracts??[]).includes(contract)||!worldPowerContractReady(s,contract)||contract.status!=='OFFERED'||phase8PowerBuyerAt(s,contract)!==firmId||contract.sourcePlantId!==sourceId||contract.targetPlantId!==targetId))throw Error('承認対象の電力供給契約が不正');
  const terms=worldGridLineTerms(a,b);
  if(!s.worldExpansion||!terms
   ||a.construction||b.construction||a.paused||b.paused||a.renovation||b.renovation
@@ -16340,11 +16367,11 @@ function worldInstallPowerLine(s,firmId,sourceId,targetId,contract=null){
   ||s.worldExpansion.powerGenerators?.[sourceId]?.ownerCompanyId!==provider?.id
   ||s.worldExpansion.powerGenerators?.[sourceId]?.retiredAt!=null
   ||s.worldExpansion.powerLines?.[targetId])throw Error('同一国内の稼働拠点と所有発電機が必要');
- const {wireValue,transformValue,...asset}=worldCapitalizePowerLine(s,f,terms,'世界電力の実物送電線');
+ const acquisitionJournal=s.seq,{wireValue,transformValue,...asset}=worldCapitalizePowerLine(s,f,terms,'世界電力の実物送電線');
  const line={...asset,id:'LINE-'+targetId,ownerCompanyId:firmId,sourcePlantId:sourceId,
   targetPlantId:targetId,productId:'PRD-M06',quantity:terms.quantity,
   ...(terms.regional?{gridMode:'REGIONAL',sourceSiteId:a.siteId,targetSiteId:b.siteId,transformerId:'PRD-E29',transformerQuantity:1,wireValue,transformValue}:{}),
-  capacityKwh:terms.capacityKwh,lossBps:terms.lossBps,...(contract?{sourceFirmId:provider.id,powerContractId:contract.id,monthlyRequestKwh:contract.requestKwh}:{})};
+  capacityKwh:terms.capacityKwh,lossBps:terms.lossBps,...(contract?{sourceFirmId:provider.id,powerContractId:contract.id,monthlyRequestKwh:contract.requestKwh,acquisitionJournal}:{})};
  (s.worldExpansion.powerLines??={})[targetId]=line;
  return line;
 }
@@ -20264,9 +20291,10 @@ function worldDomesticAssetBasis(s,ownerId){
 }
 function worldDomesticBlocksReorganization(s,ownerId,plant=null,allowCompletedInfrastructureLender=false){
  const firm=company(ownerId,s),allowed=(!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&firm)?new Set(phase8InfrastructureMoves(s,firm).map(m=>m.id)):new Set();
+ const allowedPower=(!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&firm)?new Set(phase8PowerBuyerMoves(s,firm).map(m=>m.id)):new Set();
  return Object.values(s.worldExpansion?.resourceDeposits??{}).some(d=>['MODEL_DISCOVERED','MODEL_KNOWN'].includes(d.status)&&d.ownerCompanyId===ownerId&&(!plant||d.plantId===plant.id))
   ||(!plant&&Object.values(s.worldExpansion?.miningLandTitles??{}).some(t=>t.firmId===ownerId))
-  ||(s.worldExpansion?.powerSupplyContracts??[]).some(c=>(c.buyerId===ownerId&&(!plant||c.targetPlantId===plant.id))||(c.sellerId===ownerId&&(!plant||c.sourcePlantId===plant.id)))
+  ||(s.worldExpansion?.powerSupplyContracts??[]).some(c=>(phase8PowerBuyerAt(s,c)===ownerId&&!allowedPower.has(c.id)&&(!plant||c.targetPlantId===plant.id))||(c.sellerId===ownerId&&(!plant||c.sourcePlantId===plant.id)))
   ||Object.values(s.worldExpansion?.publicPowerLines??{}).some(l=>l.ownerCompanyId===ownerId&&!allowed.has(l.id)&&(!plant||l.plantId===plant.id))
   ||Object.values(s.worldExpansion?.powerLines??{}).some(l=>(l.gridMode==='REGIONAL'||l.sourceFirmId)&&((l.ownerCompanyId===ownerId&&(!plant||l.targetPlantId===plant.id||l.sourcePlantId===plant.id))||(l.sourceFirmId===ownerId&&(!plant||l.sourcePlantId===plant.id))))
   ||(s.worldExpansion?.constructionContracts??[]).some(c=>['OFFERED','ACTIVE'].includes(c.status)&&((c.buyerId===ownerId&&(!plant||c.buyerPlantId===plant.id))||(c.sellerId===ownerId&&(!plant||c.sellerPlantId===plant.id))))
@@ -21464,7 +21492,7 @@ document.addEventListener('submit',event=>{
 });
 
 function worldPowerContractPanel(firm,editable){
- const w=S.worldExpansion,rows=(w.powerSupplyContracts??[]).filter(c=>c.buyerId===firm.id||c.sellerId===firm.id);
+ const w=S.worldExpansion,rows=(w.powerSupplyContracts??[]).filter(c=>phase8PowerBuyerAt(S,c)===firm.id||c.sellerId===firm.id);
  const targets=firm.plants.filter(p=>!w.powerLines?.[p.id]&&!w.powerGenerators?.[p.id]&&!(w.powerSupplyContracts??[]).some(c=>c.targetPlantId===p.id&&c.status!=='CANCELLED'));
  const offers=targets.flatMap(b=>Object.values(w.powerGenerators??{}).flatMap(g=>{
   if(g.ownerCompanyId===firm.id)return [];
@@ -21476,7 +21504,7 @@ function worldPowerContractPanel(firm,editable){
  return '<h4>法人間電力供給契約</h4><p>受電側の実物設備を承諾時に設置し、月次の実受電量に対して供給者へ支払います。送電上限は契約で固定します。</p>'
  +'<div class="row"><label>発電所 → 受電拠点<select id="world-power-contract-route">'+options+'</select></label><label>月次送電量 kWh<input id="world-power-contract-qty" type="number" min="2" max="60" value="20"></label><label>受電単価（円相当）<input id="world-power-contract-price" type="number" min="1" max="10000" value="3"></label><button class="btn sm" data-world-power-offer="1" '+(editable&&offers.length?'':'disabled')+'>供給を申込</button></div>'
  +rows.map(c=>{const line=w.powerLines?.[c.targetPlantId],t=(w.powerTransfers??[]).filter(x=>x.contractId===c.id).at(-1);
- return '<div class="row between"><small>'+esc(c.id+' '+(company(c.sellerId,S)?.name??c.sellerId)+' → '+(company(c.buyerId,S)?.name??c.buyerId))+' / '+esc(line?.retiredAt!=null?'設備廃止':c.status)+' / '+nfmt(c.requestKwh)+' kWh / '+nfmt(c.unitPriceBase)+' 円相当/kWh'+(t?' / 直近受電 '+nfmt(t.deliveredKwh)+' kWh':'')+'</small>'
+ return '<div class="row between"><small>'+esc(c.id+' '+(company(c.sellerId,S)?.name??c.sellerId)+' → '+(company(phase8PowerBuyerAt(S,c),S)?.name??c.buyerId))+' / '+esc(line?.retiredAt!=null?'設備廃止':c.status)+' / '+nfmt(c.requestKwh)+' kWh / '+nfmt(c.unitPriceBase)+' 円相当/kWh'+(t?' / 直近受電 '+nfmt(t.deliveredKwh)+' kWh':'')+'</small>'
  +(editable&&c.status==='OFFERED'&&c.sellerId===firm.id?'<button class="btn sm" data-world-power-accept="'+esc(c.id)+'">承諾・設備設置</button>':'')
  +(editable&&c.status==='OFFERED'?'<button class="btn sm" data-world-power-cancel="'+esc(c.id)+'">取消</button>':'')+'</div>'}).join('');
 }
