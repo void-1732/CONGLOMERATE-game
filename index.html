@@ -16969,19 +16969,46 @@ function worldBankBorrowerLimit(s,bank,risk){
  // US: existing unsecured single-borrower limit. EU: CRR Art.395/521,
  // https://www.legislation.gov.uk/eur/2013/575/part/FOUR/adopted
  // https://eur-lex.europa.eu/eli/reg/2019/876/oj
- // Game equity is a proxy for eligible/Tier 1 capital; no exemptions,
- // collateral mitigation or connected-client group aggregation yet.
+ // EU model markets: CRR Articles 4(1)(39), 395, 521.
+ // https://eur-lex.europa.eu/eli/reg/2013/575/oj/eng
+ // https://european-union.europa.eu/principles-countries-history/eu-countries_en
+ // UK retained CRR/PRA Article 395: https://www.legislation.gov.uk/eur/2013/575/part/FOUR/2020-12-31
+ // https://www.bankofengland.co.uk/-/media/boe/files/prudential-regulation/policy-statement/2021/october/ps2221app1.pdf
+ // AU APS 221 from 2020-01: https://www.legislation.gov.au/F2019L01599/asmade/2019-12-09/text/original/epub/OEBPS/document_1/document_1.html
+ // Book equity proxies eligible/Tier 1 capital. No collateral exemptions,
+ // regulated-bank exceptions, approvals, or economic dependency tests.
  const pct=bank.country==='US'&&month>=ym(1983,5)?15n:
-  ['DE','FR'].includes(bank.country)&&month>=ym(2014,1)?25n:null;
+  worldBankConnectedLimitApplies(s,bank)?25n:null;
  if(pct===null)return null;
  if(!Number.isSafeInteger(risk.equity)||risk.equity<0)throw Error('銀行自己資本が不正');
  return Number(BigInt(risk.equity)*pct/100n);
+}
+function worldBankConnectedLimitApplies(s,bank){
+ const month=ym(s.year,s.month);
+ return (['DE','FR','UK','SE','NL','IT','ES','AT','PL','GR','BE','PT','LU','IE'].includes(bank.country)&&month>=ym(2014,1))
+  ||(bank.country==='AU'&&month>=ym(2020,1));
+}
+function worldBankConnectedExposure(s,risk,buyer){
+ // Model proxy: link majority-vote parents and subsidiaries, including
+ // indirect and common control. PUBLIC is not one legal counterparty.
+ const related=new Set([buyer.id]);let changed=true;
+ while(changed){changed=false;
+  for(const f of s.firms){
+   const holders=f.owners.filter(o=>o.id!=='PUBLIC'&&o.id!==f.id&&o.vote>0.5);
+   for(const o of holders){
+    if(related.has(f.id)&&!related.has(o.id)){related.add(o.id);changed=true;}
+    if(related.has(o.id)&&!related.has(f.id)){related.add(f.id);changed=true;}
+   }
+  }
+ }
+ return [...related].reduce((n,id)=>n+(risk.byBorrower[id]??0),0);
 }
 function worldBankCreditReady(s,bank,buyer,principal){
  if(!bank||!buyer||bank===buyer||!Number.isSafeInteger(principal)||principal<1
   ||!isActiveCorporateFirm(bank)||bank.country!==buyer.country||bank.industry!=='service')return false;
  const risk=worldBankCreditRisk(s,bank),borrowerLimit=worldBankBorrowerLimit(s,bank,risk);
- return (borrowerLimit===null||(risk.byBorrower[buyer.id]??0)+principal<=borrowerLimit)
+ const exposure=worldBankConnectedLimitApplies(s,bank)?worldBankConnectedExposure(s,risk,buyer):(risk.byBorrower[buyer.id]??0);
+ return (borrowerLimit===null||exposure+principal<=borrowerLimit)
   &&risk.liquid>=principal+localFromBase(50000,bank.country,s)
   &&risk.total+principal<=risk.totalLimit&&(risk.sector[buyer.industry]??0)+principal<=risk.sectorLimit
   &&financials(buyer).equity>=principal/2&&acc(buyer,'debt')-principal>=-2*financials(buyer).equity;
