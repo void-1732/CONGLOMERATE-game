@@ -292,6 +292,28 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
 }""")
         assert len(ca_regulatory)==10 and all(ca_regulatory.values()),ca_regulatory
         print("PASS Phase 8 Canadian statutory structural presumption: 10/10")
+        kr_regulatory=page.evaluate("""()=>{const rule=phase8MAConcentrationProfile('KR',ym(2016,1)),result={};
+ result.date=phase8MAConcentrationProfile('KR',ym(2015,12))===null&&rule?.region==='KR';
+ const held=(h,d)=>phase8ConcentrationHeld(rule,BigInt(h),BigInt(d),0n,1n);
+ result.low=!held(1199,500);result.middle=!held(1200,249)&&held(1200,250)&&!held(2499,249)&&held(2499,250);
+ result.high=!held(2500,149)&&held(2500,150);result.noChange=!held(9000,0);
+ const s=newWorldGame({country:'KR',name:'Korean merger screen'}),buyer=company(s.playerId,s),make=name=>initFirm(s,{name,country:'KR',industry:buyer.industry,seedBase:650000,publicOwnership:true});
+ const target=make('Target'),peer=make('Peer');syncWorldIdentities(s);for(const f of s.firms)f.monthly.sales=0;
+ post(buyer,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
+ const set=(y,m)=>{s.year=y;s.month=m;s.monthCommitted=ym(y,m)-1;applyWorldHistory(s);syncWorldIdentities(s)};
+ buyer.monthly.sales=15000;target.monthly.sales=5000;peer.monthly.sales=80000;set(2015,12);
+ result.before=maQuote(s,buyer,target,70,2.5).regulation.status==='unreviewed';set(2016,1);
+ const snap=JSON.stringify(s),q=phase8MARegulatoryReview(s,buyer,target,'PUBLIC',700000);let denied=false;try{phase7ProposeMA(s,buyer.id,target.id,70,2.5)}catch(e){denied=e.message.includes('韓国の競争審査')}
+ result.block=q.status==='held'&&q.deltaHHI===150&&denied&&JSON.stringify(s)===snap;
+ result.partial=maQuote(s,buyer,target,30,2.5).regulation.status==='screened';
+ buyer.monthly.sales=0;const reserve=phase7ProposeMA(s,buyer.id,target.id,70,2.5),cash=acc(buyer,'cash');buyer.monthly.sales=15000;
+ let stale=false;try{phase7SettleMA(s,buyer.id,reserve.id)}catch(e){stale=e.message.includes('韓国の競争審査')}
+ result.stale=stale&&!phase7ReservedCash(s,buyer.id)&&acc(buyer,'cash')===cash;
+ result.clean=!check(parsePayload(savePayload(s))).length;
+ return result;
+}""")
+        assert len(kr_regulatory)==10 and all(kr_regulatory.values()),kr_regulatory
+        print("PASS Korea structural merger review: 10/10")
         bank_succession=page.evaluate("""async()=>{const s=newWorldGame({country:'JP',name:'Bank loan succession'}),root=company(s.playerId,s);
  const buyer=initFirm(s,{name:'Parent',country:'JP',industry:'service',seedBase:2000000,publicOwnership:true});
  const target=initFirm(s,{name:'Minority debtor',country:'JP',industry:'service',seedBase:450000,publicOwnership:true});

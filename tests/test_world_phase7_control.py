@@ -612,6 +612,25 @@ def main():
 }""")
         assert len(uk_fiscal_tax)==11 and all(uk_fiscal_tax.values()),uk_fiscal_tax
         print("PASS Phase 7 UK fiscal-year main tax 1980-2022: 11/11")
+        kr_modern_tax=page.evaluate("""()=>{const s=newWorldGame({country:'KR',name:'Korea combined corporate tax'});const set=(st,y,m)=>{st.year=y;st.month=m;st.monthCommitted=ym(y,m)-1;applyWorldHistory(st);syncWorldIdentities(st)};
+ const assess=st=>{for(const f of st.firms){f._profitStart=financials(f).profit;f._salesNow=0;f._unitsNow=0;}const f=company(st.playerId,st);post(f,{cash:100000},{otherRevenue:100000},'検証用営業収益','operating',st);financeMonthly(st,[]);return f.journals.findLast(j=>j.taxAssessment)};
+ set(s,2025,11);delete s.worldExpansion.corporateTaxKRModernFromSeq;
+ const prior=assess(s),cutoff=s.seq,loaded=parsePayload(savePayload(s));
+ set(loaded,2025,12);const dec=assess(loaded);set(loaded,2026,1);const jan=assess(loaded);
+ const saved=parsePayload(savePayload(loaded)),reject=mut=>{const x=structuredClone(saved);mut(x);try{parsePayload(savePayload(x));return false}catch(e){return e.message.includes('法人税率')}};
+ return {old:prior.taxAssessment.bps===2650&&prior.amount===26500&&prior.taxAssessment.sourceId===undefined,
+ migration:loaded.worldExpansion.corporateTaxKRModernFromSeq===cutoff,
+ dec:dec.amount===26400&&dec.taxAssessment.dataYear===2025&&dec.taxAssessment.status==='observed',
+ jan:jan.amount===27500&&jan.taxAssessment.dataYear===2026&&jan.taxAssessment.sourceId==='KR_NTS_LTA_2023_2026',
+ oldYears:phase7CorporateTaxProfile('KR',2022,12).bps===2750&&phase7CorporateTaxProfile('KR',2023,1).bps===2640,
+ carried:phase7CorporateTaxProfile('KR',2027,1).status==='carried'&&phase7CorporateTaxProfile('KR',2027,1).dataYear===2026,
+ save:!check(saved).length&&acc(company(saved.playerId,saved),'taxExpense')===80400,
+ tamper:reject(x=>company(x.playerId,x).journals.find(j=>j.id===jan.id).taxAssessment.bps++),
+ cutoff:reject(x=>x.worldExpansion.corporateTaxKRModernFromSeq=1),
+ source:reject(x=>company(x.playerId,x).journals.find(j=>j.id===dec.id).taxAssessment.sourceId='fake')};
+}""")
+        assert len(kr_modern_tax)==10 and all(kr_modern_tax.values()),kr_modern_tax
+        print("PASS Korea 2023-26 combined top tax: 10/10")
         us_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'US',name:'US unsecured lending limit'}),root=company(s.playerId,s);
  const bank=initFirm(s,{name:'US bank',country:'US',industry:'service',seedBase:650000,publicOwnership:true});
  bank.plants[0].siteId=worldBankServiceProfile('US').siteId;bank.plants[0].siteCountry='US';

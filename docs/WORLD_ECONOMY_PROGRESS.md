@@ -1053,3 +1053,8 @@ Phase 6 earlier fixed evidence: 6a278f68 development #45399058949, IndexedDB #45
 - RBI LEF 2019-04-01より単独20%、関連先25%の与信集中上限。COVID時限措置は2020-06から2021-06まで30%（2020-05-23発出、月次モデルでは翌月から）。単独上限は不変。2019-04から既存ボンベイ拠点で銀行業務を保守的に解禁。これは銀行の歴史的創業年ではない。Tier 1の代わりに帳簿純資産、関連先は既存の議決権支配モデルを使用。例外認可・担保・特殊相手先・経済的依存関係は未実装。
 - 出典：https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=11573&Mode=0 および https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=11901&Mode=0
 - 直接試験10/10、既存米国7/7・EU14/14・関連先33/33。計64/64。正式Playwright CIは別途確認。工程追加なし、main変更なし、Draft維持。
+
+### 韓国の法人税・企業結合審査（Phase 7–8 継続）
+- 2023–2025年の国・地方合算最高限界法人税率26.4%、2026年27.5%を月次見積税率へ反映。2027年以後は2026年データの据置（carried）。旧保存の税額と税率証憑を変更せず、仕訳ID境界で切替。累進税額・各種控除・事業年度途中の改正は未実装。出典 https://d.nts.go.kr/nts/cm/cntnts/cntntsView.do?cntntsId=7746&mi=2372 および https://www.law.go.kr/LSW/lsInfoP.do?chrClsCd=010202&efYd=20260101&lsiSeq=282559&urlMode=lsEfInfoR&viewCls=lsRvsDocInfoR 。
+- KFTC 2015-3企業結合審査基準の水平HHIセーフハーバー（1200未満、1200以上2500未満で増分250未満、2500以上で増分150未満）を2016-01より保守的に有効化。2015年以前を未審査のまま維持。国・業種別売上の代理指標であり法的承認ではない。出典 https://www.law.go.kr/LSW/admRulInfoP.do?admRulSeq=2100000021908&chrClsCd=010202&lsId=34709 。
+- 直接試験：税10/10、競争10/10、既存UK税11/11、IN銀行10/10、US/JP/EU/CA競争35/35。計76/76（代替DOM、保存I/O）。新規工程なし、main変更なし、Draft継続。

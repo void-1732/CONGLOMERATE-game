@@ -4208,7 +4208,7 @@ function phase7ValidateLoanSchedules(s){
    HMRC_FY2022_2026:'https://www.gov.uk/government/publications/rates-and-allowances-corporation-tax/rates-and-allowances-corporation-tax',
   JP_TAX_COMMISSION_FISCAL_RATES:'https://www.cao.go.jp/zei-cho/history/1996-2009/gijiroku/houjin/1999/pdf/ho001_01.pdf'
  });
- function phase7CorporateTaxProfile(country,year,month=1,legacy=false,japaneseLegacy=false,ukEarlyLegacy=false,usEarlyLegacy=false,ukModernLegacy=false,ukFiscalLegacy=false){
+ function phase7CorporateTaxProfile(country,year,month=1,legacy=false,japaneseLegacy=false,ukEarlyLegacy=false,usEarlyLegacy=false,ukModernLegacy=false,ukFiscalLegacy=false,krModernLegacy=false){
   if(!legacy){
    // Federal corporation income tax only; other federal and state taxes are outside this rate.
    if(country==='US'&&!usEarlyLegacy&&year>=1900&&year<1909)return {bps:0,dataYear:year,status:'observed',country,sourceId:'IRS_PRE_1909'};
@@ -4216,6 +4216,10 @@ function phase7ValidateLoanSchedules(s){
     const [,bps]=WORLD_EARLY_US_CORPORATE_TAX_BPS.findLast(([start])=>start<=year);
     return {bps,dataYear:year,status:'observed',country,sourceId:'IRS_SOI_TABLE_1'};
    }
+   // Korea: top combined statutory marginal rate, not a progressive tax calculation.
+   // NTS https://d.nts.go.kr/nts/cm/cntnts/cntntsView.do?cntntsId=7746&mi=2372
+   // Local Tax Act https://www.law.go.kr/LSW/lsInfoP.do?chrClsCd=010202&efYd=20260101&lsiSeq=282559&urlMode=lsEfInfoR&viewCls=lsRvsDocInfoR
+   if(country==='KR'&&!krModernLegacy&&year>=2023){const dataYear=Math.min(year,2026);return {bps:dataYear>=2026?2750:2640,dataYear,status:year===dataYear?'observed':'carried',country,sourceId:'KR_NTS_LTA_2023_2026'};}
    const financialYear=month<4?year-1:year;
    // Main non-ring-fence rate only; small profits and marginal relief are not simulated.
    if(country==='UK'&&!ukModernLegacy&&year>=2023){const dataYear=Math.min(2026,financialYear);return {bps:dataYear===2022?1900:2500,dataYear,status:dataYear===financialYear?'observed':'carried',country,sourceId:'HMRC_FY2022_2026'};}
@@ -4246,14 +4250,14 @@ function phase7ValidateLoanSchedules(s){
   return {bps:1500,dataYear:null,status:'provisional',country};
  }
  function phase7ValidateTaxAssessments(s){
-  const cutoff=s.worldExpansion.corporateTaxFromSeq??s.seq,japanCutoff=s.worldExpansion.corporateTaxJPFromSeq??s.seq,ukCutoff=s.worldExpansion.corporateTaxUKEarlyFromSeq??s.seq,usEarlyCutoff=s.worldExpansion.corporateTaxUSPre1909FromSeq??s.seq,ukModernCutoff=s.worldExpansion.corporateTaxUKModernFromSeq??s.seq,ukFiscalCutoff=s.worldExpansion.corporateTaxUKFiscalFromSeq??s.seq;
-  if([cutoff,japanCutoff,ukCutoff,usEarlyCutoff,ukModernCutoff,ukFiscalCutoff].some(seq=>!Number.isSafeInteger(seq)||seq<1||seq>s.seq))throw Error('法人税率の適用開始が不正');
+  const cutoff=s.worldExpansion.corporateTaxFromSeq??s.seq,japanCutoff=s.worldExpansion.corporateTaxJPFromSeq??s.seq,ukCutoff=s.worldExpansion.corporateTaxUKEarlyFromSeq??s.seq,usEarlyCutoff=s.worldExpansion.corporateTaxUSPre1909FromSeq??s.seq,ukModernCutoff=s.worldExpansion.corporateTaxUKModernFromSeq??s.seq,ukFiscalCutoff=s.worldExpansion.corporateTaxUKFiscalFromSeq??s.seq,krCutoff=s.worldExpansion.corporateTaxKRModernFromSeq??s.seq;
+  if([cutoff,japanCutoff,ukCutoff,usEarlyCutoff,ukModernCutoff,ukFiscalCutoff,krCutoff].some(seq=>!Number.isSafeInteger(seq)||seq<1||seq>s.seq))throw Error('法人税率の適用開始が不正');
   for(const f of s.firms)for(const j of f.journals){
    if(j.taxAssessment===undefined){
     if(j.id>=cutoff&&j.text==='当月法人税見込計上')throw Error('法人税率の監査証憑がありません：'+f.id);
     continue;
    }
-   const a=j.taxAssessment,p=phase7CorporateTaxProfile(f.country,Math.floor(j.when/12),j.when%12+1,j.id<cutoff,j.id<japanCutoff,j.id<ukCutoff,j.id<usEarlyCutoff,j.id<ukModernCutoff,j.id<ukFiscalCutoff);
+   const a=j.taxAssessment,p=phase7CorporateTaxProfile(f.country,Math.floor(j.when/12),j.when%12+1,j.id<cutoff,j.id<japanCutoff,j.id<ukCutoff,j.id<usEarlyCutoff,j.id<ukModernCutoff,j.id<ukFiscalCutoff,j.id<krCutoff);
    if(!a||a.country!==f.country||!Object.hasOwn(WORLD_ENGINE_TERRITORY,f.country)||!Number.isSafeInteger(a.taxableProfit)||a.taxableProfit<1
     ||a.bps!==p.bps||a.status!==p.status||a.dataYear!==p.dataYear||a.sourceId!==p.sourceId||j.text!=='当月法人税見込計上'||j.kind!=='operating'
     ||j.amount!==Math.round(a.taxableProfit*a.bps/10000)||j.dr.length!==1||j.cr.length!==1||j.dr[0][0]!=='taxExpense'||j.cr[0][0]!=='taxDue'||j.dr[0][1]!==j.amount||j.cr[0][1]!==j.amount)
@@ -4298,7 +4302,7 @@ function phase7ValidateLoanSchedules(s){
  for(const f of s.firms){
   const prevProfit=f._profitStart??0,delta=financials(f).profit-prevProfit;
   const profile=s.worldExpansion?phase7CorporateTaxProfile(f.country,s.year,s.month,
-   s.worldExpansion.corporateTaxFromSeq===undefined,s.worldExpansion.corporateTaxJPFromSeq===undefined,s.worldExpansion.corporateTaxUKEarlyFromSeq===undefined,s.worldExpansion.corporateTaxUSPre1909FromSeq===undefined,s.worldExpansion.corporateTaxUKModernFromSeq===undefined,s.worldExpansion.corporateTaxUKFiscalFromSeq===undefined):{bps:1500};
+   s.worldExpansion.corporateTaxFromSeq===undefined,s.worldExpansion.corporateTaxJPFromSeq===undefined,s.worldExpansion.corporateTaxUKEarlyFromSeq===undefined,s.worldExpansion.corporateTaxUSPre1909FromSeq===undefined,s.worldExpansion.corporateTaxUKModernFromSeq===undefined,s.worldExpansion.corporateTaxUKFiscalFromSeq===undefined,s.worldExpansion.corporateTaxKRModernFromSeq===undefined):{bps:1500};
   const tax=Math.max(0,Math.round(delta*profile.bps/10000));
   if(tax){post(f,{taxExpense:tax},{taxDue:tax},'当月法人税見込計上','operating',s);
    if(s.worldExpansion)f.journals.at(-1).taxAssessment={...profile,taxableProfit:delta};
@@ -7032,6 +7036,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.corporateTaxUSPre1909FromSeq??=s.seq;
   s.worldExpansion.corporateTaxUKModernFromSeq??=s.seq;
   s.worldExpansion.corporateTaxUKFiscalFromSeq??=s.seq;
+  s.worldExpansion.corporateTaxKRModernFromSeq??=s.seq;
   s.worldExpansion.mergerFundingFromSeq??=s.seq;
  s.worldExpansion.miningLandFromSeq??=s.seq;
   const errs=check(s);
@@ -8421,7 +8426,11 @@ const WORLD_MA_EU_2004=Object.freeze({region:'EU',from:ym(2004,3),source:'https:
 // JFTC 2007-03-28 revised horizontal safe harbours; use the first complete
 // game month. Non-safe-harbour combinations are held for additional review.
 const WORLD_MA_JP_2007=Object.freeze({region:'JP',from:ym(2007,4),source:'https://www.jftc.go.jp/dk/kiketsu/guideline/guideline/kaisei/kaiseigaiyo.html'});
+// KFTC 2015-3 historical guidance; conservative activation in the first following calendar year.
+// Earlier Korean rules remain unmodelled. Horizontal safe-harbour only.
+const WORLD_MA_KR_2015=Object.freeze({region:'KR',from:ym(2016,1),source:'https://www.law.go.kr/LSW/admRulInfoP.do?admRulSeq=2100000021908&chrClsCd=010202&lsId=34709'});
 function phase8MAConcentrationProfile(country,month){
+ if(country==='KR'&&month>=WORLD_MA_KR_2015.from)return WORLD_MA_KR_2015;
  if((['DE','FR','SE','NL','IT','ES','AT','GR','BE','PT','LU','IE'].includes(country)&&month>=WORLD_MA_EU_2004.from)||(country==='PL'&&month>=ym(2004,5)))return WORLD_MA_EU_2004;
  if(country==='JP'&&month>=WORLD_MA_JP_2007.from)return WORLD_MA_JP_2007;
  return WORLD_MA_HHI_RULES.findLast(r=>r.country===country&&r.from<=month)??null;
@@ -8429,6 +8438,11 @@ function phase8MAConcentrationProfile(country,month){
 function phase8ConcentrationHeld(rule,post,change,merged,total){
  if(change<=0n)return false;
  const denom=total*total;
+ if(rule.region==='KR'){
+  if(post<1200n*denom)return false;
+  if(post<2500n*denom)return change>=250n*denom;
+  return change>=150n*denom;
+ }
  if(rule.region==='JP'){
   if(post<=1500n*denom)return false;
   if(post<=2500n*denom)return change>250n*denom;
@@ -8464,7 +8478,7 @@ function phase8MARegulatoryReview(s,buyer,target,fromId,qty){
  if(!before||!after||before.total<=0n||before.total!==after.total)return {status:'unreviewed',reason:'売上実績不足',source:rule.source};
  const denom=before.total*before.total,post=after.squares*10000n,change=(after.squares-before.squares)*10000n,merged=after.sales.get(after.find(target.id))??0n;
  const blocked=phase8ConcentrationHeld(rule,post,change,merged,after.total);
- return {status:blocked?'held':'screened',source:rule.source,from:rule.from,postHHI:Number(post)/Number(denom),deltaHHI:Number(change)/Number(denom),combinedShare:100*Number(merged)/Number(after.total),reason:blocked?(rule.region==='EU'?'EU':rule.region==='JP'?'日本':rule.region==='CA'?'カナダ':'米国')+'の競争審査モデル：市場集中度の追加審査が必要（国・業種別売上の代理指標）':'構造指標のみの審査（法的承認ではない）'};
+ return {status:blocked?'held':'screened',source:rule.source,from:rule.from,postHHI:Number(post)/Number(denom),deltaHHI:Number(change)/Number(denom),combinedShare:100*Number(merged)/Number(after.total),reason:blocked?(rule.region==='EU'?'EU':rule.region==='JP'?'日本':rule.region==='CA'?'カナダ':rule.region==='KR'?'韓国':'米国')+'の競争審査モデル：市場集中度の追加審査が必要（国・業種別売上の代理指標）':'構造指標のみの審査（法的承認ではない）'};
 }
 function maQuote(s,buyer,target,percent,multiplier){
  if(!buyer||!target||buyer.id===target.id)throw Error('買い手と対象企業を別々に指定してください');
@@ -14293,6 +14307,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.corporateTaxUSPre1909FromSeq=1;
  state.worldExpansion.corporateTaxUKModernFromSeq=1;
  state.worldExpansion.corporateTaxUKFiscalFromSeq=1;
+ state.worldExpansion.corporateTaxKRModernFromSeq=1;
  state.worldExpansion.mergerFundingFromSeq=1;
  state.worldExpansion.miningLandFromSeq=1;
  state.worldExpansion.freightRateFromSeq=1;
