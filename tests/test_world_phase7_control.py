@@ -794,6 +794,37 @@ def main():
 }""")
         assert len(jp_bank_limit)==10 and all(jp_bank_limit.values()),jp_bank_limit
         print("PASS Japan connected bank borrower limits: 10/10")
+        br_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'BR',name:'Brazil connected borrower limit'}),root=company(s.playerId,s);
+ const make=name=>initFirm(s,{name,country:'BR',industry:'service',seedBase:650000,publicOwnership:true});
+ const bank=make('Independent bank'),child=make('Controlled borrower'),outsider=make('Independent borrower');
+ bank.plants[0].siteId=worldBankServiceProfile('BR').siteId;bank.plants[0].siteCountry='BR';
+ const set=(year,month)=>{s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ set(2019,12);ensureMAState(s);post(root,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
+ executeMADeal(s,root.id,child.id,70,2.5);
+ for(const f of [bank,child,outsider])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ const risk=worldBankCreditRisk(s,bank),limit=Number(BigInt(risk.equity)*25n/100n);
+ const before=worldBankBorrowerLimit(s,bank,risk)===null&&!worldBankConnectedLimitApplies(s,bank)&&worldBankCreditReady(s,bank,root,limit+1);
+ const closed=!worldBankCanReceive(s,bank)&&!worldBankSiteOpen('BR','BR-RIO',ym(2019,12));
+ const snapBefore=JSON.stringify(s);let premature=false;try{phase7IssueBankLoan(s,bank.id,root.id,1,12)}catch(e){premature=JSON.stringify(s)===snapBefore;}
+ set(2020,1);
+ const open=worldBankCanReceive(s,bank)&&worldBankSiteOpen('BR','BR-RIO',ym(2020,1));
+ const date=worldBankConnectedLimitApplies(s,bank)&&worldBankBorrowerLimit(s,bank,risk)===limit;
+ const exact=worldBankCreditReady(s,bank,root,limit)&&!worldBankCreditReady(s,bank,root,limit+1);
+ const first=Math.floor(limit/2),remaining=limit-first;
+ const a=phase7IssueBankLoan(s,bank.id,root.id,first,36);
+ const group=worldBankConnectedExposure(s,worldBankCreditRisk(s,bank),child)===first;
+ const separate=worldBankConnectedExposure(s,worldBankCreditRisk(s,bank),outsider)===0;
+ const snapshot=JSON.stringify(s);let refused=false;try{phase7IssueBankLoan(s,bank.id,child.id,remaining+1,36)}catch(e){refused=JSON.stringify(s)===snapshot}
+ const b=phase7IssueBankLoan(s,bank.id,child.id,remaining,36);
+ const sum=a.principal+b.principal===limit&&!worldBankCreditReady(s,bank,root,1)&&!worldBankCreditReady(s,bank,child,1);
+ const unrelated=worldBankCreditReady(s,bank,outsider,1);
+ const saved=parsePayload(savePayload(s)),rb=company(bank.id,saved),rc=company(child.id,saved);
+ const restored=!check(saved).length&&worldBankConnectedExposure(saved,worldBankCreditRisk(saved,rb),rc)===limit&&!worldBankCreditReady(saved,rb,rc,1);
+ set(2026,11);const later=worldBankBorrowerLimit(s,bank,worldBankCreditRisk(s,bank))===limit&&!worldBankCreditReady(s,bank,child,1);
+ return {before,closed,premature,open,date,exact,group,separate,refused,sum,unrelated,restored,later};
+}""")
+        assert len(br_bank_limit)==13 and all(br_bank_limit.values()),br_bank_limit
+        print("PASS Brazil connected bank borrower limits: 13/13")
 
         us_pre1909_tax=page.evaluate("""()=>{const s=newWorldGame({country:'US',name:'US pre-1909 federal tax migration'});
  s.year=1908;s.month=10;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);syncWorldIdentities(s);

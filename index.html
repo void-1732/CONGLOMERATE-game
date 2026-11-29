@@ -9767,7 +9767,7 @@ function phase8InternationalCargoPartyAt(s,t,role,journal=Infinity){
  if(!steps.length)return id;
  let prior=Number(t.id.slice(3));const visited=new Set([id]);
  for(const p of steps){const a=p.succession;
-  if(!Number.isSafeInteger(prior)||!Number.isSafeInteger(a.sourceJournal)||!Number.isSafeInteger(a.targetJournal)||a.sourceJournal<=prior||a.targetJournal!==a.sourceJournal+1||p.fromId!==id||visited.has(p.toId))throw Error('国際貨物の法人承継経路が不正：'+t.id);
+  if(!Number.isSafeInteger(prior)||!Number.isSafeInteger(a.sourceJournal)||!Number.isSafeInteger(a.targetJournal)||a.sourceJournal<=prior||a.targetJournal!==a.sourceJournal+1||p.fromId!==id||visited.has(p.toId)||!phase8InternationalCargoStateAt(t,a.sourceJournal)?.outstanding||a.internationalCargoMoves.filter(m=>m.id===t.id&&m.role===role).length!==1)throw Error('国際貨物の法人承継経路が不正：'+t.id);
   prior=a.targetJournal;id=p.toId;visited.add(id);
  }
  return id;
@@ -18121,6 +18121,11 @@ function worldBankConnectedLimitApplies(s,bank){
   // earlier 40% group limit, affiliates below majority control, regulatory capital adjustments and exceptions are not modelled.
   // https://www.fsa.go.jp/access/26/137a.html
   ||(bank.country==='JP'&&month>=ym(2014,12))
+  // Brazil CMN 4677 Arts. 3, 7, 19, 21, 26: ordinary connected client, 25% capital proxy.
+  // No bank segment classification: activate at the common 2020 date, not S1/S2's 2019 date.
+  // Board approvals, economic dependency, prudential consolidation and special exposures remain outside the model.
+  // https://www.bcb.gov.br/ingles/norms/brprudential/Resolution4677.pdf
+  ||(bank.country==='BR'&&month>=ym(2020,1))
   // Switzerland: CAO Art. 95, 97 and 109 / FINMA 2019 risk diversification,
   // ordinary non-bank counterparty limit; book equity and majority control proxies.
   // https://www.fedlex.admin.ch/eli/cc/2012/629/en
@@ -18702,7 +18707,9 @@ const WORLD_BANK_SERVICE_PROFILES=Object.freeze({
  CH:Object.freeze({siteId:'CH-BAS',opensAt:ym(1900,1),source:'https://www.ubs.com/global/en/our-firm/our-history/virtual-museum.html'}),
  AU:Object.freeze({siteId:'AU-SYD',opensAt:ym(1913,1),source:'https://www.commbank.com.au/guidance/newsroom/our-first-sydney-branch-201708.html'}),
  // Conservative model activation with the sourced LEF regime; not the historical first bank.
- IN:Object.freeze({siteId:'IN-BOM',opensAt:ym(2019,4),source:'https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=11573&Mode=0'})
+ IN:Object.freeze({siteId:'IN-BOM',opensAt:ym(2019,4),source:'https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=11573&Mode=0'}),
+ // Conservative model activation at the catalogued Rio site; not the first historical Brazilian bank.
+ BR:Object.freeze({siteId:'BR-RIO',opensAt:ym(2020,1),source:'https://www.bcb.gov.br/ingles/norms/brprudential/Resolution4677.pdf'})
 });
 function worldBankServiceProfile(country){return Object.hasOwn(WORLD_BANK_SERVICE_PROFILES,country)?WORLD_BANK_SERVICE_PROFILES[country]:null;}
 function worldBankSiteOpen(country,siteId,month){

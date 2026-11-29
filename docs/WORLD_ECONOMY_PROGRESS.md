@@ -1183,3 +1183,8 @@ Phase 6 earlier fixed evidence: 6a278f68 development #45399058949, IndexedDB #45
 ### Multi-stage international cargo legal succession regression
 - 2 and 3 successive legal mergers, seller / buyer / both, with and without pending orders: direct 72 scenarios / 1296 conditions; transshipment 120 / 2160; constructed cash, loan, grant and mixed funding 192 / 4608. Total 384 scenarios / 8064 conditions. All passed in alternative-DOM execution of actual game JavaScript with manually advanced calendar; official Chromium CI must confirm. Existing 6048 conditions remain unchanged; 14112 cumulative targeted conditions. Phase 6 separate 10-condition correction. No production changes needed for these tested multi-stage paths.
 - At each hop verify cargo and asset ownership history, original dispatch and journals, balances, consolidated accounting, missing evidence rejection, restoration, pending order authority where applicable, loan borrower/principal and grant restriction expiry. No new phase or workflow.
+
+### 2026-11-29 税関貨物の連続承継・ブラジルの銀行規制
+
+- 仕様119・136の国際貨物について、仕訳時点で未履行の貨物だけを承継し、同じ貨物と当事者の重複登録を拒否する。承継は仕訳順に解決するため、固定の段数上限を追加していない。Playwright で三段階3,588条件、四段階693条件が合格した。通関申告と仕訳の保全、承継先での検収・支払い・返金、改変拒否と保存復元を含む。契約・設備の全種別を通じた正式受入は継続する。
+- 仕様021・044のブラジルについて、リオデジャネイロのモデル拠点で2020年1月から預金・普通融資を利用できる。単一借り手と過半数支配で結ばれた借り手の貸出残高には純資産の25%を上限として適用する。2020年1月はS3〜S5の適用時期を採用したモデルの開放月。制度上のTier 1計算、経済依存関係、分類別例外は未実装。Playwright で施行境界・与信上限・関連先合算・拒否時の状態保全・保存復元の13条件が合格した。[CMN決議4677](https://www.bcb.gov.br/ingles/norms/brprudential/Resolution4677.pdf) [2023年改正](https://www.bcb.gov.br/estabilidadefinanceira/exibenormativo?numero=5077&tipo=RESOLU%C3%87%C3%83O+CMN)
