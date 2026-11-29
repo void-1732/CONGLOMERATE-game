@@ -110,8 +110,9 @@ def audit_monthly_receipts():
  for(;first<Math.min(e.untilMonth??open+36,open+36);first++){
   date(first);
   if(!worldInternationalRouteAvailable(S,id))continue;
-  date(first+1);
-  if(worldInternationalRouteAvailable(S,id)){date(first);found=true;break}
+  // History application is forward-only: restore the entire candidate before probing next month.
+  const before=structuredClone(S);date(first+1);
+  if(worldInternationalRouteAvailable(S,id)){S=before;found=true;break}
  }
  if(!found)throw Error('no open pair');
  // 1994 channel companies are founded in 1900, with matching opening books.
