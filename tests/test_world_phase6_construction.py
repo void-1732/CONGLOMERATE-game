@@ -1443,7 +1443,9 @@ def main():
  worldInternationalActOrder(S,source.id,order.id,'approve');await close();await close();
  const cargo=S.worldExpansion.internationalShipments.find(t=>t.orderId===order.id);
  if(!cargo)throw Error('shipment fixture missing');
- const transitBlocked=reject(()=>siblingMergerEligibility(S,company(survivor.id,S),company(source.id,S),company(survivor.id,S)));
+ const transitEligible=!reject(()=>siblingMergerEligibility(S,company(survivor.id,S),company(source.id,S),company(survivor.id,S)))&&phase8InternationalCargoMoves(S,company(source.id,S),company(survivor.id,S))?.some(m=>m.id===cargo.id&&m.role==='seller'&&m.assetId===route.id)===true;
+ const broken=structuredClone(S);broken.worldExpansion.domesticWarehouses[depot.id].retiredAt=ym(S.year,S.month);
+ const transitBlocked=reject(()=>siblingMergerEligibility(broken,company(survivor.id,broken),company(source.id,broken),company(survivor.id,broken)));
  for(let i=0;i<12&&worldInternationalShipmentOutstanding(S.worldExpansion.internationalShipments.find(t=>t.id===cargo.id));i++)await close();
  const settled=S.worldExpansion.internationalShipments.find(t=>t.id===cargo.id);
  if(settled.status!=='DELIVERED'||worldInternationalShipmentOutstanding(settled))throw Error('delivery fixture incomplete: '+JSON.stringify(settled));
@@ -1460,10 +1462,10 @@ def main():
  const tampered=reject(()=>parsePayload(savePayload(bad)));
  S=parsePayload(savePayload(S));await close();
  const saved=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
- return {linked,noPartial,openEligible,transitBlocked,moved,history,usable,tampered,saved};
+ return {linked,noPartial,openEligible,transitEligible,transitBlocked,moved,history,usable,tampered,saved};
 }""")
-        assert len(infrastructure_linked_transfer)==9 and all(infrastructure_linked_transfer.values()),infrastructure_linked_transfer
-        print("PASS Phase 6/8 linked route and transshipment depot succession: 9/9")
+        assert len(infrastructure_linked_transfer)==10 and all(infrastructure_linked_transfer.values()),infrastructure_linked_transfer
+        print("PASS Phase 6/8 linked route and transshipment depot succession: 10/10")
         purchased_succession=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'Purchased logistics succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
  const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
  const original=add('Original owner'),source=add('Purchaser'),survivor=add('Successor'),final=add('Next purchaser');
