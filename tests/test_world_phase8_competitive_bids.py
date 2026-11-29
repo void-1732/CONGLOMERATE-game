@@ -314,6 +314,34 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
 }""")
         assert len(kr_regulatory)==10 and all(kr_regulatory.values()),kr_regulatory
         print("PASS Korea structural merger review: 10/10")
+        au_regulatory=page.evaluate("""()=>{const rule=phase8MAConcentrationProfile('AU',ym(2008,12)),result={};
+ result.beforeDate=phase8MAConcentrationProfile('AU',ym(2008,11))===null;
+ result.region=rule?.region==='AU';
+ result.lastMonth=phase8MAConcentrationProfile('AU',ym(2025,12))===rule;
+ result.newRegime=phase8MAConcentrationProfile('AU',ym(2026,1))===null;
+ const held=(h,d)=>phase8ConcentrationHeld(rule,BigInt(h),BigInt(d),0n,1n);
+ result.low=!held(1999,500);result.belowDelta=!held(2000,99);
+ result.boundary=held(2000,100);result.highBelow=!held(2001,99);result.high=held(2001,100);
+ result.noChange=!held(9000,0);
+ result.scaledBoundary=phase8ConcentrationHeld(rule,2000n*10000n,100n*10000n,0n,100n);
+ result.scaledBelow=!phase8ConcentrationHeld(rule,2000n*10000n,99n*10000n,0n,100n);
+ const s=newWorldGame({country:'AU',name:'Australian merger screen'}),buyer=company(s.playerId,s),make=name=>initFirm(s,{name,country:'AU',industry:buyer.industry,seedBase:650000,publicOwnership:true});
+ const target=make('Target'),peer=make('Peer');syncWorldIdentities(s);for(const f of s.firms)f.monthly.sales=0;
+ post(buyer,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
+ const set=(y,m)=>{s.year=y;s.month=m;s.monthCommitted=ym(y,m)-1;applyWorldHistory(s);syncWorldIdentities(s)};
+ buyer.monthly.sales=15000;target.monthly.sales=5000;peer.monthly.sales=80000;set(2008,11);
+ result.before=maQuote(s,buyer,target,70,2.5).regulation.status==='unreviewed';set(2008,12);
+ const snap=JSON.stringify(s),q=phase8MARegulatoryReview(s,buyer,target,'PUBLIC',700000);let denied=false;try{phase7ProposeMA(s,buyer.id,target.id,70,2.5)}catch(e){denied=e.message.includes('豪州の競争審査')}
+ result.block=q.status==='held'&&q.deltaHHI===150&&denied&&JSON.stringify(s)===snap;
+ result.partial=maQuote(s,buyer,target,30,2.5).regulation.status==='screened';
+ buyer.monthly.sales=0;const reserve=phase7ProposeMA(s,buyer.id,target.id,70,2.5),cash=acc(buyer,'cash');buyer.monthly.sales=15000;
+ let stale=false;try{phase7SettleMA(s,buyer.id,reserve.id)}catch(e){stale=e.message.includes('豪州の競争審査')}
+ result.stale=stale&&!phase7ReservedCash(s,buyer.id)&&acc(buyer,'cash')===cash;
+ result.clean=!check(parsePayload(savePayload(s))).length;
+ return result;
+}""")
+        assert len(au_regulatory)==17 and all(au_regulatory.values()),au_regulatory
+        print("PASS Australia historical structural merger review: 17/17")
         for insurance_loss in (False, True):
             insurance_succession=page.evaluate("""async(loss)=>{S=newWorldGame({country:'JP',name:'Insurance succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
  const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
