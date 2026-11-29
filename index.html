@@ -9104,7 +9104,7 @@ function phase8LoanLenderAt(s,r,journal=Infinity){
 function phase8InfrastructureLenderEligible(s,r){
  if(r.infrastructureContractId===undefined)return true;
  const c=(s.worldExpansion?.constructionContracts??[]).find(x=>x.id===r.infrastructureContractId),o=c?.funding;
- return !!(c?.status==='COMPLETE'&&c.buyerId===r.borrowerId&&c.finishedAt===r.month&&o?.bankId===r.bankId&&o.payment?.loanId===r.id&&o.payment?.lenderJournal===r.fromJournal&&o.payment?.borrowerJournal===r.toJournal&&o.approval?.loan===r.principal&&o.approval?.rate===r.rate&&r.months===36);
+ return !!(c?.status==='COMPLETE'&&phase8ConstructionBuyerAt(s,c,r.toJournal)===r.borrowerId&&c.finishedAt===r.month&&o?.bankId===r.bankId&&o.payment?.loanId===r.id&&o.payment?.lenderJournal===r.fromJournal&&o.payment?.borrowerJournal===r.toJournal&&o.approval?.loan===r.principal&&o.approval?.rate===r.rate&&r.months===36);
 }
 function phase8BankLenderMoves(s,from,to){
  const moves=[],ids=new Set();let principal=0,allowance=0,interest=0;
@@ -9122,7 +9122,7 @@ function phase8BankLenderMoves(s,from,to){
 }
 // SPEC-119/136: completed domestic construction-route assets and their loans
 // follow the surviving borrower at original gross cost and accumulated depreciation.
-// Existing sales, other asset types and uncompleted contracts remain protected.
+// Existing sales and other unsupported asset types remain protected.
 // SPEC-119/136: unaccepted power offers keep immutable original parties.
 function phase8PowerBuyerAt(s,c,journal=Infinity){
  let id=c.buyerId;
@@ -9295,23 +9295,23 @@ function phase8ConstructionSellerMoves(s,from,to=null){
   if(!['OFFERED','ACTIVE'].includes(c.status)||phase8ConstructionSellerAt(s,c)!==from.id)continue;
   const buyer=company(phase8ConstructionBuyerAt(s,c),s),machine=w.constructionMachines?.[c.sellerPlantId];
   assets??=phase8InfrastructureMoves(s,from);
-  if(!phase8ConstructionBuyerSupported(c)||!buyer||buyer===from||buyer===to||buyer.country!==from.country||(to&&to.country!==from.country)
-   ||!machine||!assets.some(m=>m.id===machine.id&&m.constructionMachine===true)||!worldConstructionTargetReady(s,c)
+  if(!phase8ConstructionBuyerSupported(c)||!buyer||buyer.id===from.id||buyer.id===to?.id||buyer.country!==from.country||(to&&to.country!==from.country)
+   ||c.funding?.bankId===from.id||(to&&c.funding?.bankId===to.id)||!machine||!assets.some(m=>m.id===machine.id&&m.constructionMachine===true)||!worldConstructionTargetReady(s,c)
    ||!Number.isSafeInteger(c.bookCost)||c.bookCost<0)return null;
   cost+=c.bookCost;moves.push({id:c.id,bookCost:c.bookCost});
  }
  return Number.isSafeInteger(cost)&&cost===acc(from,'worldConstructionWip')?moves:null;
 }
 function phase8ConstructionBuyerSupported(c){
- return c.funding===undefined&&['DR','DW','IR','IW','PG'].includes(c.kind);
+ return ['DR','DW','IR','IW','PG'].includes(c.kind);
 }
 function phase8ConstructionBuyerMoves(s,from,to=null){
  const moves=[];
  for(const c of s.worldExpansion?.constructionContracts??[]){
   if(!['OFFERED','ACTIVE'].includes(c.status)||phase8ConstructionBuyerAt(s,c)!==from.id)continue;
   const seller=company(phase8ConstructionSellerAt(s,c),s),terms=worldConstructionTerms(s,c.kind,c.profileId);
-  if(!phase8ConstructionBuyerSupported(c)||!terms||!seller||seller===from||seller===to||seller.country!==from.country||(to&&to.country!==from.country)
-   ||!from.plants.some(p=>p.id===c.buyerPlantId&&worldDomesticSiteActive(p,terms.site))||!worldConstructionTargetReady(s,c))return null;
+  if(!phase8ConstructionBuyerSupported(c)||!terms||!seller||seller.id===from.id||seller.id===to?.id||seller.country!==from.country||(to&&to.country!==from.country)
+   ||c.funding?.bankId===from.id||(to&&c.funding?.bankId===to.id)||!from.plants.some(p=>p.id===c.buyerPlantId&&worldDomesticSiteActive(p,terms.site))||!worldConstructionTargetReady(s,c))return null;
   moves.push({id:c.id});
  }
  return moves;
@@ -9374,7 +9374,7 @@ function phase8InfrastructureMoves(s,firm){
   if(!basis)continue;
   seen.add(asset.id);moves.push({id:asset.id,cashConstructionReceiptId:receipt.id,...basis});
  }
- // A contractor's machine and its evidenced cash-funded construction obligations move together.
+ // A contractor's machine and its evidenced open construction obligations move together.
  for(const m of Object.values(w.constructionMachines??{})){
   if(seen.has(m.id)||m.ownerCompanyId!==firm.id||m.retiredAt!=null||!firm.plants.some(p=>p.id===m.plantId&&worldDomesticSiteActive(p,p.siteId)))continue;
   const jobs=(w.constructionContracts??[]).filter(c=>c.sellerPlantId===m.plantId);
@@ -9739,7 +9739,7 @@ function phase8ValidateSuccession(s,p){
  for(const m of construction){
   const c=(s.worldExpansion.constructionContracts??[]).find(c=>c.id===m?.id),terminal=c&&phase8ConstructionTerminalSequence(s,c);
   if(!c||Object.keys(m).length!==1||constructionIds.has(m.id)||!phase8ConstructionBuyerSupported(c)||Number(c.id.slice(3))>=a.sourceJournal
-   ||[from.id,to.id].includes(phase8ConstructionSellerAt(s,c,a.sourceJournal))||(terminal!==null&&terminal<=a.targetJournal)
+   ||[from.id,to.id].includes(c.funding?.bankId)||[from.id,to.id].includes(phase8ConstructionSellerAt(s,c,a.sourceJournal))||(terminal!==null&&terminal<=a.targetJournal)
    ||(['CANCELLED','FAILED','COMPLETE'].includes(c.status)&&terminal===null)
    ||phase8ConstructionBuyerAt(s,c,a.sourceJournal)!==from.id||phase8ConstructionBuyerAt(s,c,a.targetJournal+1)!==to.id)throw fail();
   constructionIds.add(m.id);
@@ -9756,7 +9756,7 @@ function phase8ValidateSuccession(s,p){
   const c=(s.worldExpansion.constructionContracts??[]).find(c=>c.id===m?.id),terminal=c&&phase8ConstructionTerminalSequence(s,c),machine=c&&s.worldExpansion.constructionMachines?.[c.sellerPlantId];
   const cost=c?.work.filter(w=>w.laborJournal<a.sourceJournal).reduce((n,w)=>n+w.materialCost+w.laborCost,0);
   if(!c||!machine||Object.keys(m).length!==2||constructionSellerIds.has(m.id)||!phase8ConstructionBuyerSupported(c)||Number(c.id.slice(3))>=a.sourceJournal
-   ||[from.id,to.id].includes(phase8ConstructionBuyerAt(s,c,a.sourceJournal))||(terminal!==null&&terminal<=a.targetJournal)
+   ||[from.id,to.id].includes(c.funding?.bankId)||[from.id,to.id].includes(phase8ConstructionBuyerAt(s,c,a.sourceJournal))||(terminal!==null&&terminal<=a.targetJournal)
    ||(['CANCELLED','FAILED','COMPLETE'].includes(c.status)&&terminal===null)
    ||phase8ConstructionSellerAt(s,c,a.sourceJournal)!==from.id||phase8ConstructionSellerAt(s,c,a.targetJournal+1)!==to.id
    ||!Number.isSafeInteger(m.bookCost)||m.bookCost<0||m.bookCost!==cost||!a.infrastructureMoves?.some(x=>x.id===machine.id&&x.constructionMachine===true))throw fail();
@@ -17988,7 +17988,7 @@ function worldValidateConstructionFunding(s,c,buyer,match,expenses){
  if(o===undefined)return;
  const a=o?.approval,p=o?.payment,bank=company(o?.bankId,s),accepted=c.acceptedAt!==null;
  if(!o||typeof o.grantRequested!=='boolean'||!Number.isSafeInteger(o.loanBase)||o.loanBase<0
-  ||(!o.grantRequested&&!o.loanBase)||(o.loanBase?(!bank||bank===buyer||bank.id===c.sellerId||bank.country!==buyer.country||bank.industry!=='service'):o.bankId!==null)
+  ||(!o.grantRequested&&!o.loanBase)||(o.loanBase?(!bank||bank===buyer||bank.id===phase8ConstructionSellerAt(s,c)||bank.country!==buyer.country||bank.industry!=='service'):o.bankId!==null)
   ||(!accepted?a!==null||p!==null:!a))throw Error('インフラ資金契約が不正：'+c.id);
  if(!accepted)return;
  const policy=worldInfrastructurePolicy(buyer.country,c.acceptedAt);
@@ -18483,7 +18483,7 @@ function phase7ValidateBankLoans(s){
   const profile=worldBankServiceProfile(r?.country);
   const validProduct=r?.infrastructureContractId===undefined
    ?profile&&r.month>=profile.opensAt
-   :project?.status==='COMPLETE'&&project.buyerId===r.borrowerId&&project.finishedAt===r.month&&r.months===36
+   :project?.status==='COMPLETE'&&phase8ConstructionBuyerAt(s,project,r.toJournal)===r.borrowerId&&project.finishedAt===r.month&&r.months===36
     &&funding?.bankId===r.bankId&&funding.approval?.loan===r.principal&&funding.approval?.rate===r.rate
     &&funding.payment?.loanId===r.id&&funding.payment?.lenderJournal===r.fromJournal&&funding.payment?.borrowerJournal===r.toJournal;
   if(!validProduct||!bank||!borrower||bank===borrower||bank.country!==r.country||borrower.country!==r.country||bank.industry!=='service'
