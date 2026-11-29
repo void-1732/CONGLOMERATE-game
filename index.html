@@ -9323,11 +9323,23 @@ function phase8ConstructionTerminalSequence(s,c){
 }
 function phase8CashConstructionOrigin(s,asset,receipt,gross){
  const w=s.worldExpansion,c=receipt&&(w.constructionContracts??[]).find(c=>c.id===receipt.contractId);
- if(!asset||!receipt||!c||!['DR','DW','IR','IW','PG'].includes(c.kind)||c.status!=='COMPLETE'||c.funding!==undefined||receipt.funding!==undefined
+ if(!asset||!receipt||!c||!['DR','DW','IR','IW','PG'].includes(c.kind)||c.status!=='COMPLETE'
   ||c.receiptId!==receipt.id||asset.constructionReceiptId!==receipt.id||asset.id!==receipt.assetId||!(c.kind==='PG'?asset.id==='GEN-'+c.buyerPlantId:asset.id.startsWith(c.kind+'-'))
   ||asset.profileId!==c.profileId||asset.installedAt!==receipt.month||c.finishedAt!==receipt.month
   ||receipt.buyerId!==phase8ConstructionBuyerAt(s,c,receipt.costReceipt?.buyerJournal)||receipt.sellerId!==phase8ConstructionSellerAt(s,c,receipt.costReceipt?.sellerJournal)||receipt.amount!==c.fee||receipt.amount!==gross||receipt.bookCost!==c.bookCost)return false;
  const buyer=company(receipt.buyerId,s),seller=company(receipt.sellerId,s),id=Number(receipt.id.slice(4)),match=worldServiceJournalMatcher(s);
+ // No loan is created for cash-paid construction. A grant-only project can
+ // retain the original grant and gross PPE evidence through succession.
+ // A loan-funded project must still use the dedicated loan succession path.
+ const o=c.funding,a=o?.approval,p=o?.payment,g=receipt.funding;
+ if(o===undefined){if(g!==undefined)return false;}
+ else if(!buyer||!g||o.grantRequested!==true||o.loanBase!==0||o.bankId!==null
+  ||!a||!p||!Number.isSafeInteger(a.grant)||a.grant<1||a.grant>gross
+  ||a.loan!==0||a.rate!==0||a.own!==gross-a.grant||g.grant!==a.grant||g.loanId!==null
+  ||p.loanId!==null||p.lenderJournal!==null||p.borrowerJournal!==null||p.grantJournal!==id-4
+  ||phase8ConstructionBuyerAt(s,c,p.grantJournal)!==buyer.id
+  ||(w.bankLoans??[]).some(r=>r.infrastructureContractId===c.id)
+  ||!match(buyer,p.grantJournal,receipt.month,a.grant,'cash','otherRevenue','investing','官民事業の竣工補助金 '+c.id))return false;
  const sales=(w.domesticAssetTransfers??[]).filter(t=>t.assetId===asset.id);
  return !!(buyer&&seller&&receipt.costReceipt?.buyerJournal===id-1&&receipt.costReceipt?.sellerJournal===id-3
   &&worldDomesticAssetOwnerAt(asset,sales,receipt.id,s)===buyer.id
@@ -20980,7 +20992,7 @@ function worldDomesticBlocksReorganization(s,ownerId,plant=null,allowCompletedIn
   ||(!plant&&s.firms.some(f=>f.loans?.some(l=>l.infrastructureContractId&&(f.id===ownerId&&(!allowCompletedInfrastructureLender||!phase8InfrastructureBorrowerAsset(s,f,l))||l.parent===ownerId&&!allowCompletedInfrastructureLender))))
   ||(!plant&&allowCompletedInfrastructureLender&&Object.values(s.worldExpansion?.powerGenerators??{}).some(g=>g.ownerCompanyId===ownerId&&!allowed.has(g.id)))
    ||(!plant&&allowCompletedInfrastructureLender&&(s.worldExpansion?.constructionReceipts??[]).some(t=>{
-    if(!t.funding?.loanId&&(t.funding!==undefined||(s.worldExpansion.domesticAssetTransfers??[]).some(e=>e.assetId===t.assetId)))return false;
+    if(!t.funding?.loanId&&(s.worldExpansion.domesticAssetTransfers??[]).some(e=>e.assetId===t.assetId))return false;
     const asset=phase8InfrastructureAssetById(s,t.assetId);
     return asset?.ownerCompanyId===ownerId&&asset.retiredAt!=null&&!allowed.has(asset.id);
    }))

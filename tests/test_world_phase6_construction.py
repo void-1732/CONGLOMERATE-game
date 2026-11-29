@@ -12,6 +12,43 @@ def run_construction_succession(page, scenario, count, label):
         result = page.evaluate(scenario, mode)
         assert len(result) == count + 6 and all(result.values()), (label, mode, result)
         print(f"PASS Phase 6/8 funded construction {label} {mode}: {count + 6}/{count + 6}")
+        if mode == "grant" and label.startswith("construction_buyer_") and label.endswith("_offered_complete"):
+            carried = page.evaluate("""async ()=>{
+ const w=S.worldExpansion,c=w.constructionContracts.find(c=>c.status==='COMPLETE'&&c.funding?.approval?.grant>0&&c.funding.approval.loan===0);
+ if(!c)throw Error('grant-only completed construction missing');
+ const receipt=w.constructionReceipts.find(r=>r.id===c.receiptId),assetId=receipt.assetId,asset=phase8InfrastructureAssetById(S,assetId);
+ const fromId=asset.ownerCompanyId,from=company(fromId,S),root=company(S.playerId,S),to=S.firms.find(f=>f.name==='Infrastructure lender'),toId=to.id;
+ const fixedReceipt=JSON.stringify(receipt),fixedFunding=JSON.stringify(c.funding),projectId=c.id;
+ const eligible=phase8InfrastructureMoves(S,from).some(m=>m.id===assetId&&m.cashConstructionReceiptId===receipt.id&&m.loanId===undefined);
+ const lockBefore=worldInfrastructurePublicLock(S,asset)===true;
+ const grantCount=()=>S.firms.flatMap(f=>f.journals).filter(j=>j.text==='官民事業の竣工補助金 '+projectId).length;
+ const originalGrantCount=grantCount();
+ const plan=startGroupMerger(S,root.id,fromId,toId);
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+ for(let n=0;n<plan.duration;n++)await close();
+ const done=groupMergerPlans(S).find(p=>p.id===plan.id);
+ if(done?.status!=='completed')throw Error(done?.issue??'grant asset merger incomplete');
+ const nextAsset=phase8InfrastructureAssetById(S,assetId),nextReceipt=S.worldExpansion.constructionReceipts.find(r=>r.id===receipt.id),nextProject=S.worldExpansion.constructionContracts.find(c=>c.id===projectId);
+ const move=done.succession.infrastructureMoves?.find(m=>m.id===assetId),tj=company(toId,S).journals.find(j=>j.id===done.succession.targetJournal);
+ const moved=!!move&&move.cashConstructionReceiptId===receipt.id&&move.loanId===undefined&&move.gross===receipt.amount&&Number.isSafeInteger(move.dep)&&move.dep>=0&&move.dep<=move.gross&&nextAsset.ownerCompanyId===toId;
+ const history=worldDomesticAssetOwnerAt(nextAsset,[],receipt.id,S)===receipt.buyerId&&worldDomesticAssetOwnerAt(nextAsset,[],'J-'+(done.succession.targetJournal-1),S)===fromId&&worldDomesticAssetOwnerAt(nextAsset,[],'J-'+done.succession.targetJournal,S)===toId;
+ const fixed=JSON.stringify(nextReceipt)===fixedReceipt&&JSON.stringify(nextProject.funding)===fixedFunding;
+ const grantUnchanged=originalGrantCount===1&&grantCount()===1&&worldServiceJournalMatcher(S)(company(receipt.buyerId,S),nextProject.funding.payment.grantJournal,receipt.month,receipt.funding.grant,'cash','otherRevenue','investing','官民事業の竣工補助金 '+projectId);
+ const noLoan=!(S.worldExpansion.bankLoans??[]).some(r=>r.infrastructureContractId===projectId)&&!company(toId,S).loans.some(l=>l.infrastructureContractId===projectId);
+ const balances=!!(tj&&move&&journalAccountFlow(tj,'ppe')>=move.gross&&-journalAccountFlow(tj,'accdep')>=move.dep&&nextAsset.accumulatedDepreciation>=move.dep);
+ const samePlant=company(toId,S).plants.some(p=>p.id===c.buyerPlantId);
+ const lockAfter=worldInfrastructurePublicLock(S,nextAsset)===true;
+ const reject=x=>{try{parsePayload(savePayload(x));return false}catch{return true}};
+ const omitted=structuredClone(S),om=groupMergerPlans(omitted).find(p=>p.id===plan.id);om.succession.infrastructureMoves=om.succession.infrastructureMoves.filter(m=>m.id!==assetId);
+ const altered=structuredClone(S);altered.worldExpansion.constructionContracts.find(c=>c.id===projectId).funding.payment.grantJournal++;
+ const missing=reject(omitted),tamper=reject(altered);
+ const clean=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
+ S=parsePayload(savePayload(S));await close();
+ const continuation=phase8InfrastructureAssetById(S,assetId).ownerCompanyId===toId&&worldInfrastructurePublicLock(S,phase8InfrastructureAssetById(S,assetId))===true&&grantCount()===1&&!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
+ return {eligible,lockBefore,moved,history,fixed,grantUnchanged,noLoan,balances,samePlant,lockAfter,missing,tamper,clean,continuation};
+}""")
+            assert len(carried) == 14 and all(carried.values()), (label, "grant-only completed asset", carried)
+            print(f"PASS Phase 6/8 completed grant-only asset {label}: 14/14")
     return cash
 
 def main():
