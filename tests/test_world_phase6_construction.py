@@ -1439,11 +1439,11 @@ def main():
  const noPartial=phase8InfrastructureMoves(unsafe,company(source.id,unsafe)).length===0;
  const opts={routeId:route.id,warehouseId:warehouse.id,productId:'PRD-M14',quantity:1,cargoLitres:2,unitPriceSeller:1200,maxPaymentBuyer:100000,paymentDays:60};
  const order=worldInternationalPlaceOrder(S,importer.id,opts);
- const openBlocked=reject(()=>startGroupMerger(S,survivor.id,source.id,survivor.id));
+ const openEligible=!reject(()=>siblingMergerEligibility(S,survivor,source,survivor))&&phase8LogisticsOrderMoves(S,source,survivor)?.some(m=>m.id===order.id&&m.role==='seller'&&m.assetId===route.id)===true;
  worldInternationalActOrder(S,source.id,order.id,'approve');await close();await close();
  const cargo=S.worldExpansion.internationalShipments.find(t=>t.orderId===order.id);
  if(!cargo)throw Error('shipment fixture missing');
- const transitBlocked=reject(()=>startGroupMerger(S,survivor.id,source.id,survivor.id));
+ const transitBlocked=reject(()=>siblingMergerEligibility(S,company(survivor.id,S),company(source.id,S),company(survivor.id,S)));
  for(let i=0;i<12&&worldInternationalShipmentOutstanding(S.worldExpansion.internationalShipments.find(t=>t.id===cargo.id));i++)await close();
  const settled=S.worldExpansion.internationalShipments.find(t=>t.id===cargo.id);
  if(settled.status!=='DELIVERED'||worldInternationalShipmentOutstanding(settled))throw Error('delivery fixture incomplete: '+JSON.stringify(settled));
@@ -1460,7 +1460,7 @@ def main():
  const tampered=reject(()=>parsePayload(savePayload(bad)));
  S=parsePayload(savePayload(S));await close();
  const saved=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
- return {linked,noPartial,openBlocked,transitBlocked,moved,history,usable,tampered,saved};
+ return {linked,noPartial,openEligible,transitBlocked,moved,history,usable,tampered,saved};
 }""")
         assert len(infrastructure_linked_transfer)==9 and all(infrastructure_linked_transfer.values()),infrastructure_linked_transfer
         print("PASS Phase 6/8 linked route and transshipment depot succession: 9/9")
