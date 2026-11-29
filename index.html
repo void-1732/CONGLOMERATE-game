@@ -9265,8 +9265,8 @@ function phase8DomesticSaleEvidence(s,event){
 // Cash-funded completed domestic construction has no loan record to carry.
 function phase8CashConstructionOrigin(s,asset,receipt,gross){
  const w=s.worldExpansion,c=receipt&&(w.constructionContracts??[]).find(c=>c.id===receipt.contractId);
- if(!asset||!receipt||!c||!['DR','DW'].includes(c.kind)||c.status!=='COMPLETE'||c.funding!==undefined||receipt.funding!==undefined
-  ||c.receiptId!==receipt.id||asset.constructionReceiptId!==receipt.id||asset.id!==receipt.assetId||!asset.id.startsWith(c.kind+'-')
+ if(!asset||!receipt||!c||!['DR','DW','IR','IW','PG'].includes(c.kind)||c.status!=='COMPLETE'||c.funding!==undefined||receipt.funding!==undefined
+  ||c.receiptId!==receipt.id||asset.constructionReceiptId!==receipt.id||asset.id!==receipt.assetId||!(c.kind==='PG'?asset.id==='GEN-'+c.buyerPlantId:asset.id.startsWith(c.kind+'-'))
   ||asset.profileId!==c.profileId||asset.installedAt!==receipt.month||c.finishedAt!==receipt.month
   ||receipt.buyerId!==c.buyerId||receipt.sellerId!==c.sellerId||receipt.amount!==c.fee||receipt.amount!==gross||receipt.bookCost!==c.bookCost)return false;
  const buyer=company(receipt.buyerId,s),seller=company(receipt.sellerId,s),id=Number(receipt.id.slice(4)),match=worldServiceJournalMatcher(s);
@@ -9297,19 +9297,24 @@ function phase8InfrastructureMoves(s,firm){
  // A linked route and its transshipment depot must move together. Historic
  // directly capitalized equipment uses the acquisition journal rather than a loan.
  const w=s.worldExpansion,routes=w.internationalRoutes??{},depots=w.domesticWarehouses??{};
- // An idle, cash-funded domestic construction asset retains its original receipt.
- // Do not admit open freight, custody, linked transshipment, sale or retired assets here.
- for(const asset of [...Object.values(w.domesticRoutes??{}),...Object.values(depots)]){
-  if(seen.has(asset.id)||asset.ownerCompanyId!==firm.id||asset.retiredAt!=null||!asset.constructionReceiptId
+ // An idle, cash-funded construction asset retains its original receipt.
+ // Open freight, custody, linked transshipment and sale remain blocked. A retired asset requires its actual write-off journal.
+ for(const asset of [...Object.values(w.domesticRoutes??{}),...Object.values(depots),...Object.values(routes),...Object.values(w.internationalWarehouses??{}),...Object.values(w.powerGenerators??{})]){
+  if(seen.has(asset.id)||asset.ownerCompanyId!==firm.id||!asset.constructionReceiptId
    ||(w.domesticAssetTransfers??[]).some(t=>t.assetId===asset.id)
    ||(w.domesticOrders??[]).some(o=>o.status==='OPEN'&&(o.routeId===asset.id||o.warehouseId===asset.id))
    ||(w.domesticShipments??[]).some(t=>t.status==='IN_TRANSIT'&&(t.routeId===asset.id||t.warehouseId===asset.id))
-   ||(depots[asset.id]&&(worldDomesticWarehouseReservations(w,asset.id)||Object.values(routes).some(r=>r.transferWarehouseId===asset.id&&r.retiredAt==null))))continue;
+   ||(depots[asset.id]&&(worldDomesticWarehouseReservations(w,asset.id)||Object.values(routes).some(r=>r.transferWarehouseId===asset.id&&r.retiredAt==null)))
+   ||((routes[asset.id]||w.internationalWarehouses?.[asset.id])&&worldInternationalAssetBusy(w,asset.id))
+   ||routes[asset.id]?.transferWarehouseId
+   ||(asset.id.startsWith('GEN-')&&(Object.values(w.powerLines??{}).some(l=>l.targetPlantId===asset.plantId||l.sourcePlantId===asset.plantId)||Object.values(w.publicPowerLines??{}).some(l=>l.plantId===asset.plantId)||(w.powerSupplyContracts??[]).some(c=>c.sourcePlantId===asset.plantId))))continue;
   const receipt=(w.constructionReceipts??[]).find(r=>r.id===asset.constructionReceiptId);
   const c=receipt&&(w.constructionContracts??[]).find(c=>c.id===receipt.contractId),terms=c&&worldConstructionTerms(s,c.kind,c.profileId);
   if(!terms||!firm.plants.some(p=>worldDomesticSiteActive(p,terms.site)&&(c.kind==='DR'||p.id===asset.plantId))
    ||!phase8CashConstructionOrigin(s,asset,receipt,asset.assetValue))continue;
-  seen.add(asset.id);moves.push({id:asset.id,cashConstructionReceiptId:receipt.id,gross:asset.assetValue,dep:asset.accumulatedDepreciation??0});
+  const basis=phase8PowerMoveBasis(s,asset,phase8ConstructionRetirementMemo(c.kind,asset.id),receipt.costReceipt.buyerJournal);
+  if(!basis)continue;
+  seen.add(asset.id);moves.push({id:asset.id,cashConstructionReceiptId:receipt.id,...basis});
  }
  // Direct verified domestic routes with evidenced insured cargo can move as a unit.
  for(const asset of Object.values(w.domesticRoutes??{})){
@@ -9729,12 +9734,12 @@ function phase8ValidateSuccession(s,p){
   const sales=(w.domesticAssetTransfers??[]).filter(t=>t.assetId===m?.id);
   if(m?.cashConstructionReceiptId!==undefined){
    const receipt=(w.constructionReceipts??[]).find(r=>r.id===m.cashConstructionReceiptId);
-   if(!asset||!receipt||assetIds.has(m.id)||Object.keys(m).length!==4||typeof m.cashConstructionReceiptId!=='string'
-    ||!Number.isSafeInteger(m.gross)||m.gross<1||m.gross!==(sales[0]?.gross??asset.assetValue)
-    ||!Number.isSafeInteger(m.dep)||m.dep<0||m.dep>m.gross
-    ||receipt.costReceipt?.buyerJournal>=a.sourceJournal||sales.some(t=>Number(t.id.slice(3))<=a.targetJournal)
-    ||(asset.retirementJournal!=null&&asset.retirementJournal<a.sourceJournal)||(asset.retiredAt!=null&&asset.retiredAt<p.finishedMonth)
-    ||!phase8CashConstructionOrigin(s,asset,receipt,m.gross)
+   const c=receipt&&(w.constructionContracts??[]).find(c=>c.id===receipt.contractId),gross=sales[0]?.gross??asset?.assetValue;
+   if(!asset||!receipt||!c||assetIds.has(m.id)||Object.keys(m).length!==(m.retirementJournal===undefined?4:5)||typeof m.cashConstructionReceiptId!=='string'
+    ||!Number.isSafeInteger(gross)||gross<1||receipt.costReceipt?.buyerJournal>=a.sourceJournal||sales.some(t=>Number(t.id.slice(3))<=a.targetJournal)
+    ||(m.retirementJournal!==undefined?(!phase8PowerMoveBasisValid(s,asset,m,phase8ConstructionRetirementMemo(c.kind,asset.id),receipt.costReceipt.buyerJournal,p))
+      :(!Number.isSafeInteger(m.gross)||m.gross!==gross||!Number.isSafeInteger(m.dep)||m.dep<0||m.dep>m.gross||(asset.retirementJournal!=null&&asset.retirementJournal<a.sourceJournal)||(asset.retiredAt!=null&&asset.retiredAt<p.finishedMonth)))
+    ||!phase8CashConstructionOrigin(s,asset,receipt,gross)
     ||worldDomesticAssetOwnerAt(asset,sales,'J-'+a.sourceJournal,s)!==from.id
     ||worldDomesticAssetOwnerAt(asset,sales,'J-'+a.targetJournal,s)!==to.id)throw fail();
    assetIds.add(m.id);assetGross+=m.gross;assetDep+=m.dep;continue;
@@ -20863,7 +20868,7 @@ function worldDomesticBlocksReorganization(s,ownerId,plant=null,allowCompletedIn
   ||(!plant&&s.firms.some(f=>f.loans?.some(l=>l.infrastructureContractId&&(f.id===ownerId&&(!allowCompletedInfrastructureLender||!phase8InfrastructureBorrowerAsset(s,f,l))||l.parent===ownerId&&!allowCompletedInfrastructureLender))))
   ||(!plant&&allowCompletedInfrastructureLender&&Object.values(s.worldExpansion?.powerGenerators??{}).some(g=>g.ownerCompanyId===ownerId&&!allowed.has(g.id)))
    ||(!plant&&allowCompletedInfrastructureLender&&(s.worldExpansion?.constructionReceipts??[]).some(t=>{
-    if(!t.funding?.loanId)return false;
+    if(!t.funding?.loanId&&(t.funding!==undefined||(s.worldExpansion.domesticAssetTransfers??[]).some(e=>e.assetId===t.assetId)))return false;
     const asset=phase8InfrastructureAssetById(s,t.assetId);
     return asset?.ownerCompanyId===ownerId&&asset.retiredAt!=null&&!allowed.has(asset.id);
    }))
