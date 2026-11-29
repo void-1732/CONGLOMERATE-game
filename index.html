@@ -9199,12 +9199,18 @@ function phase8InfrastructureBorrowerAsset(s,firm,l){
  if(!r||r.id!==l.id||r.infrastructureContractId!==l.infrastructureContractId||phase8LoanBorrowerAt(s,r)!==firm.id)return null;
  return phase8InfrastructureAssetForLoan(s,firm,r);
 }
+function phase8ConstructionRetirementMemo(kind,id){
+ if(kind==='PG')return '世界設備の物理廃止・残存簿価';
+ if(kind==='DR'||kind==='DW')return '国内物流の現物設備廃止・残存簿価損失';
+ if(kind==='IR'||kind==='IW')return '国際物流の現物設備除却 '+id;
+ return null;
+}
 function phase8InfrastructureAssetForLoan(s,firm,r){
  const w=s.worldExpansion;
  if(!r?.infrastructureContractId||!phase8InfrastructureLenderEligible(s,r))return null;
  const c=w.constructionContracts.find(c=>c.id===r.infrastructureContractId),receipt=w.constructionReceipts.find(t=>t.contractId===c.id);
  const asset=receipt&&phase8InfrastructureAssetById(s,receipt.assetId),terms=worldConstructionTerms(s,c.kind,c.profileId);
- if(!['DR','DW','IR','IW','PG'].includes(c.kind)||!asset||!terms||(asset.retiredAt!=null&&(c.kind!=='PG'||!phase8PowerMoveBasis(s,asset,'世界設備の物理廃止・残存簿価',receipt.costReceipt.buyerJournal)))||asset.ownerCompanyId!==firm.id||asset.constructionReceiptId!==receipt.id||asset.assetValue!==receipt.amount||!firm.plants.some(p=>worldDomesticSiteActive(p,terms.site)&&(c.kind==='DR'||p.id===asset.plantId))||(w.domesticAssetTransfers??[]).some(t=>t.assetId===asset.id))return null;
+ if(!['DR','DW','IR','IW','PG'].includes(c.kind)||!asset||!terms||(asset.retiredAt!=null&&!phase8PowerMoveBasis(s,asset,phase8ConstructionRetirementMemo(c.kind,asset.id),receipt.costReceipt.buyerJournal))||asset.ownerCompanyId!==firm.id||asset.constructionReceiptId!==receipt.id||asset.assetValue!==receipt.amount||!firm.plants.some(p=>worldDomesticSiteActive(p,terms.site)&&(c.kind==='DR'||p.id===asset.plantId))||(w.domesticAssetTransfers??[]).some(t=>t.assetId===asset.id))return null;
  if(c.kind==='PG'&&Object.values(w.powerLines??{}).some(l=>l.targetPlantId===asset.plantId))return null;
  if((w.domesticOrders??[]).some(o=>o.status==='OPEN'&&(o.routeId===asset.id||o.warehouseId===asset.id)))return null;
  if(['IR','IW'].includes(c.kind)&&worldInternationalAssetBusy(w,asset.id))return null;
@@ -9237,7 +9243,7 @@ function phase8InfrastructureMoves(s,firm){
  const add=(a,r,paidOff=false)=>{if(!a)return;
   const receipt=s.worldExpansion.constructionReceipts.find(t=>t.id===a.constructionReceiptId);
   // A written-off generator carries its receipt and debt, not a new PPE balance.
-  const basis=a.retiredAt==null?{gross:a.assetValue,dep:a.accumulatedDepreciation??0}:phase8PowerMoveBasis(s,a,'世界設備の物理廃止・残存簿価',receipt?.costReceipt?.buyerJournal);
+  const basis=a.retiredAt==null?{gross:a.assetValue,dep:a.accumulatedDepreciation??0}:phase8PowerMoveBasis(s,a,phase8ConstructionRetirementMemo(a.id.startsWith('GEN-')?'PG':a.id.split('-')[0],a.id),receipt?.costReceipt?.buyerJournal);
   if(!basis)return;if(seen.has(a.id))throw Error('インフラ設備承継が重複');seen.add(a.id);
   moves.push({id:a.id,loanId:r.id,...basis,...(paidOff?{paidOff:true}:{})});
  };
@@ -9329,6 +9335,8 @@ function phase8InfrastructureMoves(s,firm){
    }
   }
  }
+ const retirements=moves.filter(m=>m.retirementJournal!==undefined).map(m=>m.retirementJournal);
+ if(new Set(retirements).size!==retirements.length)throw Error('インフラ設備廃止証憑の重複');
  return moves;
 }
 function phase8BankBorrowerSuccessionSafe(s,from,to){
@@ -9421,8 +9429,9 @@ function phase8ValidateSuccession(s,p){
    ||!im.some(x=>x.id==='GEN-'+c.sourcePlantId))throw fail();
   sellerIds.add(m.id);
  }
- let assetGross=0,assetDep=0;const assetIds=new Set(),assetLoans=new Set(),w=s.worldExpansion;
+ let assetGross=0,assetDep=0;const assetIds=new Set(),assetLoans=new Set(),retirements=new Set(),w=s.worldExpansion;
  for(const m of im){
+  if(m?.retirementJournal!==undefined){if(retirements.has(m.retirementJournal))throw fail();retirements.add(m.retirementJournal);}
   const r=(w.bankLoans??[]).find(r=>r.id===m?.loanId),c=r&&(w.constructionContracts??[]).find(c=>c.id===r.infrastructureContractId),receipt=c&&(w.constructionReceipts??[]).find(t=>t.contractId===c.id),asset=phase8InfrastructureAssetById(s,m?.id);
   const sales=(w.domesticAssetTransfers??[]).filter(t=>t.assetId===m?.id);
   if(m?.directGenerator===true){
@@ -9483,8 +9492,8 @@ function phase8ValidateSuccession(s,p){
   }
   if(m?.direct!==undefined||!r||(m.paidOff===true?(ids.has(r.id)||!phase8InfrastructurePaidOffAt(r,a.sourceJournal)||s.firms.some(f=>f.loans.some(l=>l.id===r.id))):(m.paidOff!==undefined||!ids.has(r.id)))||assetLoans.has(r.id)||assetIds.has(m.id)||!['DR','DW','IR','IW','PG'].includes(c?.kind)||!receipt||!asset||receipt.assetId!==m.id||asset.constructionReceiptId!==receipt.id||!phase8InfrastructureLenderEligible(s,r)||sales.some(t=>Number(t.id.split('-')[1])<=a.targetJournal)
    ||worldDomesticAssetOwnerAt(asset,sales,'J-'+a.sourceJournal,s)!==from.id||worldDomesticAssetOwnerAt(asset,sales,'J-'+a.targetJournal,s)!==to.id
-   ||(c.kind==='PG'?!phase8PowerMoveBasisValid(s,asset,m,'世界設備の物理廃止・残存簿価',receipt.costReceipt.buyerJournal,p)
-     :(m.retirementJournal!==undefined||!Number.isSafeInteger(m.gross)||m.gross<1||m.gross!==receipt.amount||(sales[0]?.gross??asset.assetValue)!==m.gross||!Number.isSafeInteger(m.dep)||m.dep<0||m.dep>m.gross)))throw fail();
+   ||((c.kind==='PG'||m.retirementJournal!==undefined)?!phase8PowerMoveBasisValid(s,asset,m,phase8ConstructionRetirementMemo(c.kind,asset.id),receipt.costReceipt.buyerJournal,p)
+     :((asset.retirementJournal!=null&&asset.retirementJournal<a.sourceJournal)||(asset.retiredAt!=null&&asset.retiredAt<p.finishedMonth)||!Number.isSafeInteger(m.gross)||m.gross<1||m.gross!==receipt.amount||(sales[0]?.gross??asset.assetValue)!==m.gross||!Number.isSafeInteger(m.dep)||m.dep<0||m.dep>m.gross)))throw fail();
   assetIds.add(m.id);assetLoans.add(r.id);assetGross+=m.gross;assetDep+=m.dep;
  }
  // Historical link checks must not depend on which owner holds the route now.
@@ -19930,7 +19939,9 @@ function worldValidateInternationalLogistics(s){
   if(asset.retirementJournal<=sequence||asset.lastDepreciatedAt>asset.retiredAt)
    throw Error('国際物流設備の除却時点が不正：'+id);
   const dep=asset.accumulatedDepreciation??0,net=asset.assetValue-dep;
-  match(owner,asset.retirementJournal,asset.retiredAt,
+  const retirementOwner=company(worldDomesticAssetOwnerAt(asset,[],'J-'+asset.retirementJournal,s),s);
+  if(!retirementOwner)throw Error('国際物流設備の除却所有者が不正：'+id);
+  match(retirementOwner,asset.retirementJournal,asset.retiredAt,
    {...(dep?{accdep:dep}:{}),...(net?{otherExpense:net}:{})},{ppe:asset.assetValue},
    null,'investing','国際物流の現物設備除却 '+id);
  }
@@ -20517,6 +20528,11 @@ function worldDomesticBlocksReorganization(s,ownerId,plant=null,allowCompletedIn
   ||(!plant&&(s.worldExpansion?.constructionContracts??[]).some(c=>['OFFERED','ACTIVE'].includes(c.status)&&c.funding?.bankId===ownerId))
   ||(!plant&&s.firms.some(f=>f.loans?.some(l=>l.infrastructureContractId&&(f.id===ownerId&&(!allowCompletedInfrastructureLender||!phase8InfrastructureBorrowerAsset(s,f,l))||l.parent===ownerId&&!allowCompletedInfrastructureLender))))
   ||(!plant&&allowCompletedInfrastructureLender&&Object.values(s.worldExpansion?.powerGenerators??{}).some(g=>g.ownerCompanyId===ownerId&&!allowed.has(g.id)))
+   ||(!plant&&allowCompletedInfrastructureLender&&(s.worldExpansion?.constructionReceipts??[]).some(t=>{
+    if(!t.funding?.loanId)return false;
+    const asset=phase8InfrastructureAssetById(s,t.assetId);
+    return asset?.ownerCompanyId===ownerId&&asset.retiredAt!=null&&!allowed.has(asset.id);
+   }))
    ||worldDomesticOwnedAssets(s,ownerId).some(asset=>!allowed.has(asset.id)&&(
   !plant||asset.plantId===plant.id||asset.fromSiteId===plant.siteId))
   ||(s.worldExpansion?.medicalRequests??[]).some(r=>['OPEN','PARTIAL'].includes(r.status)
@@ -20557,8 +20573,10 @@ function worldRetireDomesticAsset(s,ownerId,kind,assetId){
  const dep=asset.accumulatedDepreciation??0;
  if(acc(owner,'ppe')<asset.assetValue||-acc(owner,'accdep')<dep)
   throw Error('廃止前に物流設備の償却台帳を確認してください');
+ const retirementJournal=s.seq;
  post(owner,{accdep:dep,otherExpense:asset.assetValue-dep},{ppe:asset.assetValue},
    '国内物流の現物設備廃止・残存簿価損失','investing',s);
+ if(asset.constructionReceiptId)asset.retirementJournal=retirementJournal;
  asset.retiredAt=ym(s.year,s.month);
  return asset;
 }

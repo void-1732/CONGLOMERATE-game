@@ -954,6 +954,420 @@ def main():
 }""")
         assert len(infrastructure_retired_paid_pg)==11 and all(infrastructure_retired_paid_pg.values()),infrastructure_retired_paid_pg
         print("PASS Phase 6/8 retired PG with paid-off loan: 11/11")
+        infrastructure_retired_drOutstanding=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'Infrastructure borrower succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const buyer=add('Infrastructure customer'),seller=add('Infrastructure contractor'),bank=add('Infrastructure lender'),survivor=add('Surviving lender');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of [seller,bank,survivor])executeMADeal(S,root.id,f.id,100,2.5);
+ post(survivor,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);executeMADeal(S,survivor.id,buyer.id,100,2.5);
+ S.year=2001;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ for(const f of [root,buyer,seller,bank,survivor]){post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;}
+ for(const f of [buyer,seller])if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');
+ seller.staff.production=15;seller.staffTarget.production=15;
+ const stock=(key,q,unit)=>{const amount=q*unit;post(seller,{materials:amount},{cash:amount},'試験用調達','operating',S);seller.stock[key]={q,v:amount}};
+ stock('PRD-E14',1,300);stock('PRD-E16',1,400);stock('PRD-E17',1,120);stock('PRD-M03',4,20);stock('PRD-M09',4,10);
+ worldInstallConstructionMachine(S,seller.id,seller.plants[0].id);
+ const c=worldPlaceConstructionContract(S,buyer.id,{kind:'DR',profileId:'JP-SHIMBASHI-YOKOHAMA',buyerPlantId:buyer.plants[0].id,sellerId:seller.id,sellerPlantId:seller.plants[0].id,feeBase:40000,bankId:bank.id,loanBase:10000});
+ const reject=fn=>{try{fn();return false}catch{return true}};
+ const offered=reject(()=>startGroupMerger(S,survivor.id,buyer.id,survivor.id));
+ worldAcceptConstructionContract(S,seller.id,c.id);
+ const pending=reject(()=>startGroupMerger(S,survivor.id,buyer.id,survivor.id));
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+ await close();await close();
+ const completed=S.worldExpansion.constructionContracts.find(x=>x.id===c.id),id=completed.funding.payment?.loanId,r=S.worldExpansion.bankLoans.find(x=>x.id===id);
+ if(!r)throw Error('construction not completed: '+JSON.stringify(completed));
+ const asset=S.worldExpansion.constructionReceipts.find(x=>x.contractId===c.id).assetId;
+ const before=S.worldExpansion.domesticRoutes[asset],gross=before.assetValue,dep=before.accumulatedDepreciation??0;
+ const src=company(buyer.id,S);worldRetireDomesticAsset(S,src.id,'route',asset);
+ const retirement=before.retirementJournal,pre=phase8InfrastructureMoves(S,src).find(m=>m.id===asset);
+ const eligible=pre?.gross===0&&pre.dep===0&&pre.retirementJournal===retirement&&pre.loanId===id;
+ const unsafe=structuredClone(S);phase8InfrastructureAssetById(unsafe,asset).retirementJournal=1;
+ const guarded=!phase8InfrastructureMoves(unsafe,company(buyer.id,unsafe)).some(m=>m.id===asset)&&reject(()=>startGroupMerger(unsafe,survivor.id,buyer.id,survivor.id));
+ const plan=startGroupMerger(S,survivor.id,buyer.id,survivor.id);
+ for(let n=0;n<plan.duration;n++)await close();
+ const done=groupMergerPlans(S).find(p=>p.id===plan.id),row=S.worldExpansion.bankLoans.find(x=>x.id===id),source=company(buyer.id,S),target=company(survivor.id,S),active=target.loans.find(l=>l.id===id);
+ if(done.status!=='completed')throw Error(done.issue);
+ const claim=active?.parent===bank.id&&row.borrowerId===source.id&&!source.loans.some(l=>l.id===id)&&active.outstanding===row.remaining&&phase8LoanBorrowerAt(S,row)===target.id;
+ const equipment=S.worldExpansion.domesticRoutes[asset],move=done.succession.infrastructureMoves[0];
+ const assets=equipment.ownerCompanyId===target.id&&equipment.assetValue===gross&&equipment.accumulatedDepreciation>=dep&&move.id===asset&&move.loanId===id&&move.gross===0&&move.dep===0&&equipment.retirementJournal===retirement&&move.retirementJournal===retirement;
+ const history=S.worldExpansion.constructionContracts.find(x=>x.id===c.id).buyerId===source.id&&phase8LoanBorrowerAt(S,row,row.toJournal)===source.id&&worldDomesticAssetOwnerAt(equipment,[],S.worldExpansion.constructionReceipts.find(x=>x.contractId===c.id).id,S)===source.id;
+ const prev=row.remaining,oldPay=row.payments.length,oldDep=equipment.accumulatedDepreciation;
+ S=parsePayload(savePayload(S));await close();const rr=S.worldExpansion.bankLoans.find(x=>x.id===id),t=company(survivor.id,S);
+ const repayment=rr.remaining<prev&&rr.payments.slice(oldPay).every(p=>t.journals.some(j=>j.id===p.borrowerJournal));
+ const depreciation=S.worldExpansion.domesticRoutes[asset].accumulatedDepreciation===oldDep;
+ const saved=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
+ const bad=structuredClone(S);delete groupMergerPlans(bad).find(p=>p.id===plan.id).succession.infrastructureMoves;
+ const altered=structuredClone(S);groupMergerPlans(altered).find(p=>p.id===plan.id).succession.infrastructureMoves[0].gross++;
+ return {offered,pending,eligible,guarded,claim,assets,history,repayment,depreciation,saved,missing:reject(()=>parsePayload(savePayload(bad))),wrongGross:reject(()=>parsePayload(savePayload(altered)))};
+}""")
+        assert len(infrastructure_retired_drOutstanding)==12 and all(infrastructure_retired_drOutstanding.values()),infrastructure_retired_drOutstanding
+        print("PASS Phase 6/8 retired construction drOutstanding: 12/12")
+        infrastructure_retired_drPaidOff=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'Infrastructure borrower succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const buyer=add('Infrastructure customer'),seller=add('Infrastructure contractor'),bank=add('Infrastructure lender'),survivor=add('Surviving lender');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of [seller,bank,survivor])executeMADeal(S,root.id,f.id,100,2.5);
+ post(survivor,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);executeMADeal(S,survivor.id,buyer.id,100,2.5);
+ S.year=2001;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ for(const f of [root,buyer,seller,bank,survivor]){post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;}
+ for(const f of [buyer,seller])if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');
+ seller.staff.production=15;seller.staffTarget.production=15;
+ const stock=(key,q,unit)=>{const amount=q*unit;post(seller,{materials:amount},{cash:amount},'試験用調達','operating',S);seller.stock[key]={q,v:amount}};
+ stock('PRD-E14',1,300);stock('PRD-E16',1,400);stock('PRD-E17',1,120);stock('PRD-M03',4,20);stock('PRD-M09',4,10);
+ worldInstallConstructionMachine(S,seller.id,seller.plants[0].id);
+ const c=worldPlaceConstructionContract(S,buyer.id,{kind:'DR',profileId:'JP-SHIMBASHI-YOKOHAMA',buyerPlantId:buyer.plants[0].id,sellerId:seller.id,sellerPlantId:seller.plants[0].id,feeBase:40000,bankId:bank.id,loanBase:10000});
+ const reject=fn=>{try{fn();return false}catch{return true}};
+ const offered=reject(()=>startGroupMerger(S,survivor.id,buyer.id,survivor.id));
+ worldAcceptConstructionContract(S,seller.id,c.id);
+ const pending=reject(()=>startGroupMerger(S,survivor.id,buyer.id,survivor.id));
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+ await close();await close();
+ const completed=S.worldExpansion.constructionContracts.find(x=>x.id===c.id),id=completed.funding.payment?.loanId,r=S.worldExpansion.bankLoans.find(x=>x.id===id);
+ if(!r)throw Error('construction not completed: '+JSON.stringify(completed));
+ const asset=S.worldExpansion.constructionReceipts.find(x=>x.contractId===c.id).assetId;
+ const before=S.worldExpansion.domesticRoutes[asset],gross=before.assetValue,dep=before.accumulatedDepreciation??0;
+ // Move the fixture clock to contractual maturity; the actual month engine
+ // posts the full principal, interest and allowance settlement.
+ const due=r.due;S.year=Math.floor(due/12);S.month=due%12+1;S.monthCommitted=due-1;applyWorldHistory(S);syncWorldIdentities(S);
+ await close();
+ const settled=S.worldExpansion.bankLoans.find(x=>x.id===id),src=company(buyer.id,S);
+ const payoff=settled.remaining===0&&!src.loans.some(l=>l.id===id)&&!check(S).length;
+ if(!payoff)throw Error('payoff fixture failed');
+ worldRetireDomesticAsset(S,src.id,'route',asset);const retirement=phase8InfrastructureAssetById(S,asset).retirementJournal;
+ delete phase8InfrastructureAssetById(S,asset).retirementJournal; // legacy save: recover the unique disposal journal.
+ const unsafe=structuredClone(S);phase8InfrastructureAssetById(unsafe,asset).retirementJournal=1;
+ const guarded=!phase8InfrastructureMoves(unsafe,company(buyer.id,unsafe)).some(m=>m.id===asset)&&reject(()=>startGroupMerger(unsafe,survivor.id,buyer.id,survivor.id));
+ const snapshot=JSON.stringify(settled),candidate=phase8InfrastructureMoves(S,src);
+ const eligible=candidate.some(m=>m.id===asset&&m.paidOff===true&&m.loanId===id&&m.gross===0&&m.dep===0&&m.retirementJournal===retirement);
+ const plan=startGroupMerger(S,survivor.id,buyer.id,survivor.id);
+ for(let n=0;n<plan.duration;n++)await close();
+ const done=groupMergerPlans(S).find(p=>p.id===plan.id),equipment=S.worldExpansion.domesticRoutes[asset],target=company(survivor.id,S);
+ if(done.status!=='completed')throw Error(done.issue);
+ const move=done.succession.infrastructureMoves.find(m=>m.id===asset);
+ const assets=equipment.ownerCompanyId===target.id&&equipment.assetValue===gross&&move?.paidOff===true&&move.gross===0&&move.dep===0&&move.retirementJournal===retirement&&equipment.retirementJournal===retirement;
+ const debtUnchanged=JSON.stringify(S.worldExpansion.bankLoans.find(x=>x.id===id))===snapshot&&!done.succession.loanMoves.some(m=>m.id===id)&&!target.loans.some(l=>l.id===id);
+ const history=worldDomesticAssetOwnerAt(equipment,[],S.worldExpansion.constructionReceipts.find(x=>x.contractId===c.id).id,S)===buyer.id;
+ const oldDep=equipment.accumulatedDepreciation;S=parsePayload(savePayload(S));await close();
+ const depreciation=S.worldExpansion.domesticRoutes[asset].accumulatedDepreciation===oldDep;
+ const saved=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
+ const bad=structuredClone(S);delete groupMergerPlans(bad).find(p=>p.id===plan.id).succession.infrastructureMoves;
+ const altered=structuredClone(S);delete groupMergerPlans(altered).find(p=>p.id===plan.id).succession.infrastructureMoves[0].paidOff;
+ return {offered,pending,payoff,eligible,guarded,assets,debtUnchanged,history,depreciation,saved,missing:reject(()=>parsePayload(savePayload(bad))),wrongKind:reject(()=>parsePayload(savePayload(altered)))};
+}""")
+        assert len(infrastructure_retired_drPaidOff)==12 and all(infrastructure_retired_drPaidOff.values()),infrastructure_retired_drPaidOff
+        print("PASS Phase 6/8 retired construction drPaidOff: 12/12")
+        infrastructure_retired_dwOutstanding=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'DW borrower succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const buyer=add('Infrastructure customer'),seller=add('Infrastructure contractor'),bank=add('Infrastructure lender'),survivor=add('Surviving lender');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of [seller,bank,survivor])executeMADeal(S,root.id,f.id,100,2.5);
+ post(survivor,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);executeMADeal(S,survivor.id,buyer.id,100,2.5);
+ S.year=2001;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ for(const f of [root,buyer,seller,bank,survivor]){post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;}
+ for(const f of [buyer,seller]){f.plants[0].siteId='JP-YOK';f.plants[0].siteCountry='JP';}syncWorldIdentities(S);
+ for(const f of [buyer,seller])if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');
+ seller.staff.production=15;seller.staffTarget.production=15;
+ const stock=(key,q,unit)=>{const amount=q*unit;post(seller,{materials:amount},{cash:amount},'試験用調達','operating',S);seller.stock[key]={q,v:amount}};
+ stock('PRD-E14',1,300);for(const key of worldConstructionTerms(S,'DW','JP-YOKOHAMA-SHINKO').equipment)stock(key,1,400);stock('PRD-M03',4,20);stock('PRD-M09',4,10);
+ worldInstallConstructionMachine(S,seller.id,seller.plants[0].id);
+ const c=worldPlaceConstructionContract(S,buyer.id,{kind:'DW',profileId:'JP-YOKOHAMA-SHINKO',buyerPlantId:buyer.plants[0].id,sellerId:seller.id,sellerPlantId:seller.plants[0].id,feeBase:40000,bankId:bank.id,loanBase:10000});
+ const reject=fn=>{try{fn();return false}catch{return true}};
+ const offered=reject(()=>startGroupMerger(S,survivor.id,buyer.id,survivor.id));
+ worldAcceptConstructionContract(S,seller.id,c.id);
+ const pending=reject(()=>startGroupMerger(S,survivor.id,buyer.id,survivor.id));
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+ await close();await close();
+ const completed=S.worldExpansion.constructionContracts.find(x=>x.id===c.id),id=completed.funding.payment?.loanId,r=S.worldExpansion.bankLoans.find(x=>x.id===id);
+ if(!r)throw Error('construction not completed: '+JSON.stringify(completed));
+ const asset=S.worldExpansion.constructionReceipts.find(x=>x.contractId===c.id).assetId;
+ const before=S.worldExpansion.domesticWarehouses[asset],gross=before.assetValue,dep=before.accumulatedDepreciation??0;
+ const src=company(buyer.id,S);worldRetireDomesticAsset(S,src.id,'warehouse',asset);
+ const retirement=before.retirementJournal,pre=phase8InfrastructureMoves(S,src).find(m=>m.id===asset);
+ const eligible=pre?.gross===0&&pre.dep===0&&pre.retirementJournal===retirement&&pre.loanId===id;
+ const unsafe=structuredClone(S);phase8InfrastructureAssetById(unsafe,asset).retirementJournal=1;
+ const guarded=!phase8InfrastructureMoves(unsafe,company(buyer.id,unsafe)).some(m=>m.id===asset)&&reject(()=>startGroupMerger(unsafe,survivor.id,buyer.id,survivor.id));
+ const plan=startGroupMerger(S,survivor.id,buyer.id,survivor.id);
+ for(let n=0;n<plan.duration;n++)await close();
+ const done=groupMergerPlans(S).find(p=>p.id===plan.id),row=S.worldExpansion.bankLoans.find(x=>x.id===id),source=company(buyer.id,S),target=company(survivor.id,S),active=target.loans.find(l=>l.id===id);
+ if(done.status!=='completed')throw Error(done.issue);
+ const claim=active?.parent===bank.id&&row.borrowerId===source.id&&!source.loans.some(l=>l.id===id)&&active.outstanding===row.remaining&&phase8LoanBorrowerAt(S,row)===target.id;
+ const equipment=S.worldExpansion.domesticWarehouses[asset],move=done.succession.infrastructureMoves[0];
+ const assets=equipment.ownerCompanyId===target.id&&equipment.assetValue===gross&&equipment.accumulatedDepreciation>=dep&&move.id===asset&&move.loanId===id&&move.gross===0&&move.dep===0&&equipment.retirementJournal===retirement&&move.retirementJournal===retirement;
+ const history=S.worldExpansion.constructionContracts.find(x=>x.id===c.id).buyerId===source.id&&phase8LoanBorrowerAt(S,row,row.toJournal)===source.id&&worldDomesticAssetOwnerAt(equipment,[],S.worldExpansion.constructionReceipts.find(x=>x.contractId===c.id).id,S)===source.id;
+ const prev=row.remaining,oldPay=row.payments.length,oldDep=equipment.accumulatedDepreciation;
+ S=parsePayload(savePayload(S));await close();const rr=S.worldExpansion.bankLoans.find(x=>x.id===id),t=company(survivor.id,S);
+ const repayment=rr.remaining<prev&&rr.payments.slice(oldPay).every(p=>t.journals.some(j=>j.id===p.borrowerJournal));
+ const depreciation=S.worldExpansion.domesticWarehouses[asset].accumulatedDepreciation===oldDep;
+ const saved=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
+ const bad=structuredClone(S);delete groupMergerPlans(bad).find(p=>p.id===plan.id).succession.infrastructureMoves;
+ const altered=structuredClone(S);groupMergerPlans(altered).find(p=>p.id===plan.id).succession.infrastructureMoves[0].gross++;
+ return {offered,pending,eligible,guarded,claim,assets,history,repayment,depreciation,saved,missing:reject(()=>parsePayload(savePayload(bad))),wrongGross:reject(()=>parsePayload(savePayload(altered)))};
+}""")
+        assert len(infrastructure_retired_dwOutstanding)==12 and all(infrastructure_retired_dwOutstanding.values()),infrastructure_retired_dwOutstanding
+        print("PASS Phase 6/8 retired construction dwOutstanding: 12/12")
+        infrastructure_retired_dwPaidOff=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'DW borrower succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const buyer=add('Infrastructure customer'),seller=add('Infrastructure contractor'),bank=add('Infrastructure lender'),survivor=add('Surviving lender');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of [seller,bank,survivor])executeMADeal(S,root.id,f.id,100,2.5);
+ post(survivor,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);executeMADeal(S,survivor.id,buyer.id,100,2.5);
+ S.year=2001;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ for(const f of [root,buyer,seller,bank,survivor]){post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;}
+ for(const f of [buyer,seller]){f.plants[0].siteId='JP-YOK';f.plants[0].siteCountry='JP';}syncWorldIdentities(S);
+ for(const f of [buyer,seller])if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');
+ seller.staff.production=15;seller.staffTarget.production=15;
+ const stock=(key,q,unit)=>{const amount=q*unit;post(seller,{materials:amount},{cash:amount},'試験用調達','operating',S);seller.stock[key]={q,v:amount}};
+ stock('PRD-E14',1,300);for(const key of worldConstructionTerms(S,'DW','JP-YOKOHAMA-SHINKO').equipment)stock(key,1,400);stock('PRD-M03',4,20);stock('PRD-M09',4,10);
+ worldInstallConstructionMachine(S,seller.id,seller.plants[0].id);
+ const c=worldPlaceConstructionContract(S,buyer.id,{kind:'DW',profileId:'JP-YOKOHAMA-SHINKO',buyerPlantId:buyer.plants[0].id,sellerId:seller.id,sellerPlantId:seller.plants[0].id,feeBase:40000,bankId:bank.id,loanBase:10000});
+ const reject=fn=>{try{fn();return false}catch{return true}};
+ const offered=reject(()=>startGroupMerger(S,survivor.id,buyer.id,survivor.id));
+ worldAcceptConstructionContract(S,seller.id,c.id);
+ const pending=reject(()=>startGroupMerger(S,survivor.id,buyer.id,survivor.id));
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+ await close();await close();
+ const completed=S.worldExpansion.constructionContracts.find(x=>x.id===c.id),id=completed.funding.payment?.loanId,r=S.worldExpansion.bankLoans.find(x=>x.id===id);
+ if(!r)throw Error('construction not completed: '+JSON.stringify(completed));
+ const asset=S.worldExpansion.constructionReceipts.find(x=>x.contractId===c.id).assetId;
+ const before=S.worldExpansion.domesticWarehouses[asset],gross=before.assetValue,dep=before.accumulatedDepreciation??0;
+ // Move the fixture clock to contractual maturity; the actual month engine
+ // posts the full principal, interest and allowance settlement.
+ const due=r.due;S.year=Math.floor(due/12);S.month=due%12+1;S.monthCommitted=due-1;applyWorldHistory(S);syncWorldIdentities(S);
+ await close();
+ const settled=S.worldExpansion.bankLoans.find(x=>x.id===id),src=company(buyer.id,S);
+ const payoff=settled.remaining===0&&!src.loans.some(l=>l.id===id)&&!check(S).length;
+ if(!payoff)throw Error('payoff fixture failed');
+ worldRetireDomesticAsset(S,src.id,'warehouse',asset);const retirement=phase8InfrastructureAssetById(S,asset).retirementJournal;
+ delete phase8InfrastructureAssetById(S,asset).retirementJournal; // legacy save: recover the unique disposal journal.
+ const unsafe=structuredClone(S);phase8InfrastructureAssetById(unsafe,asset).retirementJournal=1;
+ const guarded=!phase8InfrastructureMoves(unsafe,company(buyer.id,unsafe)).some(m=>m.id===asset)&&reject(()=>startGroupMerger(unsafe,survivor.id,buyer.id,survivor.id));
+ const snapshot=JSON.stringify(settled),candidate=phase8InfrastructureMoves(S,src);
+ const eligible=candidate.some(m=>m.id===asset&&m.paidOff===true&&m.loanId===id&&m.gross===0&&m.dep===0&&m.retirementJournal===retirement);
+ const plan=startGroupMerger(S,survivor.id,buyer.id,survivor.id);
+ for(let n=0;n<plan.duration;n++)await close();
+ const done=groupMergerPlans(S).find(p=>p.id===plan.id),equipment=S.worldExpansion.domesticWarehouses[asset],target=company(survivor.id,S);
+ if(done.status!=='completed')throw Error(done.issue);
+ const move=done.succession.infrastructureMoves.find(m=>m.id===asset);
+ const assets=equipment.ownerCompanyId===target.id&&equipment.assetValue===gross&&move?.paidOff===true&&move.gross===0&&move.dep===0&&move.retirementJournal===retirement&&equipment.retirementJournal===retirement;
+ const debtUnchanged=JSON.stringify(S.worldExpansion.bankLoans.find(x=>x.id===id))===snapshot&&!done.succession.loanMoves.some(m=>m.id===id)&&!target.loans.some(l=>l.id===id);
+ const history=worldDomesticAssetOwnerAt(equipment,[],S.worldExpansion.constructionReceipts.find(x=>x.contractId===c.id).id,S)===buyer.id;
+ const oldDep=equipment.accumulatedDepreciation;S=parsePayload(savePayload(S));await close();
+ const depreciation=S.worldExpansion.domesticWarehouses[asset].accumulatedDepreciation===oldDep;
+ const saved=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
+ const bad=structuredClone(S);delete groupMergerPlans(bad).find(p=>p.id===plan.id).succession.infrastructureMoves;
+ const altered=structuredClone(S);delete groupMergerPlans(altered).find(p=>p.id===plan.id).succession.infrastructureMoves[0].paidOff;
+ return {offered,pending,payoff,eligible,guarded,assets,debtUnchanged,history,depreciation,saved,missing:reject(()=>parsePayload(savePayload(bad))),wrongKind:reject(()=>parsePayload(savePayload(altered)))};
+}""")
+        assert len(infrastructure_retired_dwPaidOff)==12 and all(infrastructure_retired_dwPaidOff.values()),infrastructure_retired_dwPaidOff
+        print("PASS Phase 6/8 retired construction dwPaidOff: 12/12")
+        infrastructure_retired_irOutstanding=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'IR borrower succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const buyer=add('Infrastructure customer'),seller=add('Infrastructure contractor'),bank=add('Infrastructure lender'),survivor=add('Surviving lender');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of [seller,bank,survivor])executeMADeal(S,root.id,f.id,100,2.5);
+ post(survivor,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);executeMADeal(S,survivor.id,buyer.id,100,2.5);
+ S.year=1935;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ for(const f of [root,buyer,seller,bank,survivor]){post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;}
+ for(const f of [buyer,seller]){f.plants[0].siteId='JP-YOK';f.plants[0].siteCountry='JP';}syncWorldIdentities(S);
+ for(const f of [buyer,seller])if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');
+ seller.staff.production=15;seller.staffTarget.production=15;
+ const stock=(key,q,unit)=>{const amount=q*unit;post(seller,{materials:amount},{cash:amount},'試験用調達','operating',S);seller.stock[key]={q,v:amount}};
+ stock('PRD-E14',1,300);for(const key of worldConstructionTerms(S,'IR','JP-US-SEATTLE-STEAM').equipment)stock(key,1,400);stock('PRD-M03',4,20);stock('PRD-M09',4,10);
+ worldInstallConstructionMachine(S,seller.id,seller.plants[0].id);
+ const c=worldPlaceConstructionContract(S,buyer.id,{kind:'IR',profileId:'JP-US-SEATTLE-STEAM',buyerPlantId:buyer.plants[0].id,sellerId:seller.id,sellerPlantId:seller.plants[0].id,feeBase:40000,bankId:bank.id,loanBase:10000});
+ const reject=fn=>{try{fn();return false}catch{return true}};
+ const offered=reject(()=>startGroupMerger(S,survivor.id,buyer.id,survivor.id));
+ worldAcceptConstructionContract(S,seller.id,c.id);
+ const pending=reject(()=>startGroupMerger(S,survivor.id,buyer.id,survivor.id));
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+ await close();await close();
+ const completed=S.worldExpansion.constructionContracts.find(x=>x.id===c.id),id=completed.funding.payment?.loanId,r=S.worldExpansion.bankLoans.find(x=>x.id===id);
+ if(!r)throw Error('construction not completed: '+JSON.stringify(completed));
+ const asset=S.worldExpansion.constructionReceipts.find(x=>x.contractId===c.id).assetId;
+ const before=S.worldExpansion.internationalRoutes[asset],gross=before.assetValue,dep=before.accumulatedDepreciation??0;
+ const src=company(buyer.id,S);worldRetireInternationalAsset(S,src.id,asset);
+ const retirement=before.retirementJournal,pre=phase8InfrastructureMoves(S,src).find(m=>m.id===asset);
+ const eligible=pre?.gross===0&&pre.dep===0&&pre.retirementJournal===retirement&&pre.loanId===id;
+ const unsafe=structuredClone(S);phase8InfrastructureAssetById(unsafe,asset).retirementJournal=1;
+ const guarded=!phase8InfrastructureMoves(unsafe,company(buyer.id,unsafe)).some(m=>m.id===asset)&&reject(()=>startGroupMerger(unsafe,survivor.id,buyer.id,survivor.id));
+ const plan=startGroupMerger(S,survivor.id,buyer.id,survivor.id);
+ for(let n=0;n<plan.duration;n++)await close();
+ const done=groupMergerPlans(S).find(p=>p.id===plan.id),row=S.worldExpansion.bankLoans.find(x=>x.id===id),source=company(buyer.id,S),target=company(survivor.id,S),active=target.loans.find(l=>l.id===id);
+ if(done.status!=='completed')throw Error(done.issue);
+ const claim=active?.parent===bank.id&&row.borrowerId===source.id&&!source.loans.some(l=>l.id===id)&&active.outstanding===row.remaining&&phase8LoanBorrowerAt(S,row)===target.id;
+ const equipment=S.worldExpansion.internationalRoutes[asset],move=done.succession.infrastructureMoves[0];
+ const assets=equipment.ownerCompanyId===target.id&&equipment.assetValue===gross&&equipment.accumulatedDepreciation>=dep&&move.id===asset&&move.loanId===id&&move.gross===0&&move.dep===0&&equipment.retirementJournal===retirement&&move.retirementJournal===retirement;
+ const history=S.worldExpansion.constructionContracts.find(x=>x.id===c.id).buyerId===source.id&&phase8LoanBorrowerAt(S,row,row.toJournal)===source.id&&worldDomesticAssetOwnerAt(equipment,[],S.worldExpansion.constructionReceipts.find(x=>x.contractId===c.id).id,S)===source.id;
+ const prev=row.remaining,oldPay=row.payments.length,oldDep=equipment.accumulatedDepreciation;
+ S=parsePayload(savePayload(S));await close();const rr=S.worldExpansion.bankLoans.find(x=>x.id===id),t=company(survivor.id,S);
+ const repayment=rr.remaining<prev&&rr.payments.slice(oldPay).every(p=>t.journals.some(j=>j.id===p.borrowerJournal));
+ const depreciation=S.worldExpansion.internationalRoutes[asset].accumulatedDepreciation===oldDep;
+ const saved=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
+ const bad=structuredClone(S);delete groupMergerPlans(bad).find(p=>p.id===plan.id).succession.infrastructureMoves;
+ const altered=structuredClone(S);groupMergerPlans(altered).find(p=>p.id===plan.id).succession.infrastructureMoves[0].gross++;
+ return {offered,pending,eligible,guarded,claim,assets,history,repayment,depreciation,saved,missing:reject(()=>parsePayload(savePayload(bad))),wrongGross:reject(()=>parsePayload(savePayload(altered)))};
+}""")
+        assert len(infrastructure_retired_irOutstanding)==12 and all(infrastructure_retired_irOutstanding.values()),infrastructure_retired_irOutstanding
+        print("PASS Phase 6/8 retired construction irOutstanding: 12/12")
+        infrastructure_retired_irPaidOff=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'IR borrower succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const buyer=add('Infrastructure customer'),seller=add('Infrastructure contractor'),bank=add('Infrastructure lender'),survivor=add('Surviving lender');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of [seller,bank,survivor])executeMADeal(S,root.id,f.id,100,2.5);
+ post(survivor,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);executeMADeal(S,survivor.id,buyer.id,100,2.5);
+ S.year=1935;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ for(const f of [root,buyer,seller,bank,survivor]){post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;}
+ for(const f of [buyer,seller]){f.plants[0].siteId='JP-YOK';f.plants[0].siteCountry='JP';}syncWorldIdentities(S);
+ for(const f of [buyer,seller])if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');
+ seller.staff.production=15;seller.staffTarget.production=15;
+ const stock=(key,q,unit)=>{const amount=q*unit;post(seller,{materials:amount},{cash:amount},'試験用調達','operating',S);seller.stock[key]={q,v:amount}};
+ stock('PRD-E14',1,300);for(const key of worldConstructionTerms(S,'IR','JP-US-SEATTLE-STEAM').equipment)stock(key,1,400);stock('PRD-M03',4,20);stock('PRD-M09',4,10);
+ worldInstallConstructionMachine(S,seller.id,seller.plants[0].id);
+ const c=worldPlaceConstructionContract(S,buyer.id,{kind:'IR',profileId:'JP-US-SEATTLE-STEAM',buyerPlantId:buyer.plants[0].id,sellerId:seller.id,sellerPlantId:seller.plants[0].id,feeBase:40000,bankId:bank.id,loanBase:10000});
+ const reject=fn=>{try{fn();return false}catch{return true}};
+ const offered=reject(()=>startGroupMerger(S,survivor.id,buyer.id,survivor.id));
+ worldAcceptConstructionContract(S,seller.id,c.id);
+ const pending=reject(()=>startGroupMerger(S,survivor.id,buyer.id,survivor.id));
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+ await close();await close();
+ const completed=S.worldExpansion.constructionContracts.find(x=>x.id===c.id),id=completed.funding.payment?.loanId,r=S.worldExpansion.bankLoans.find(x=>x.id===id);
+ if(!r)throw Error('construction not completed: '+JSON.stringify(completed));
+ const asset=S.worldExpansion.constructionReceipts.find(x=>x.contractId===c.id).assetId;
+ const before=S.worldExpansion.internationalRoutes[asset],gross=before.assetValue,dep=before.accumulatedDepreciation??0;
+ // Move the fixture clock to contractual maturity; the actual month engine
+ // posts the full principal, interest and allowance settlement.
+ const due=r.due;S.year=Math.floor(due/12);S.month=due%12+1;S.monthCommitted=due-1;applyWorldHistory(S);syncWorldIdentities(S);
+ await close();
+ const settled=S.worldExpansion.bankLoans.find(x=>x.id===id),src=company(buyer.id,S);
+ const payoff=settled.remaining===0&&!src.loans.some(l=>l.id===id)&&!check(S).length;
+ if(!payoff)throw Error('payoff fixture failed');
+ worldRetireInternationalAsset(S,src.id,asset);const retirement=phase8InfrastructureAssetById(S,asset).retirementJournal;
+ 
+ const unsafe=structuredClone(S);phase8InfrastructureAssetById(unsafe,asset).retirementJournal=1;
+ const guarded=!phase8InfrastructureMoves(unsafe,company(buyer.id,unsafe)).some(m=>m.id===asset)&&reject(()=>startGroupMerger(unsafe,survivor.id,buyer.id,survivor.id));
+ const snapshot=JSON.stringify(settled),candidate=phase8InfrastructureMoves(S,src);
+ const eligible=candidate.some(m=>m.id===asset&&m.paidOff===true&&m.loanId===id&&m.gross===0&&m.dep===0&&m.retirementJournal===retirement);
+ const plan=startGroupMerger(S,survivor.id,buyer.id,survivor.id);
+ for(let n=0;n<plan.duration;n++)await close();
+ const done=groupMergerPlans(S).find(p=>p.id===plan.id),equipment=S.worldExpansion.internationalRoutes[asset],target=company(survivor.id,S);
+ if(done.status!=='completed')throw Error(done.issue);
+ const move=done.succession.infrastructureMoves.find(m=>m.id===asset);
+ const assets=equipment.ownerCompanyId===target.id&&equipment.assetValue===gross&&move?.paidOff===true&&move.gross===0&&move.dep===0&&move.retirementJournal===retirement&&equipment.retirementJournal===retirement;
+ const debtUnchanged=JSON.stringify(S.worldExpansion.bankLoans.find(x=>x.id===id))===snapshot&&!done.succession.loanMoves.some(m=>m.id===id)&&!target.loans.some(l=>l.id===id);
+ const history=worldDomesticAssetOwnerAt(equipment,[],S.worldExpansion.constructionReceipts.find(x=>x.contractId===c.id).id,S)===buyer.id;
+ const oldDep=equipment.accumulatedDepreciation;S=parsePayload(savePayload(S));await close();
+ const depreciation=S.worldExpansion.internationalRoutes[asset].accumulatedDepreciation===oldDep;
+ const saved=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
+ const bad=structuredClone(S);delete groupMergerPlans(bad).find(p=>p.id===plan.id).succession.infrastructureMoves;
+ const altered=structuredClone(S);delete groupMergerPlans(altered).find(p=>p.id===plan.id).succession.infrastructureMoves[0].paidOff;
+ return {offered,pending,payoff,eligible,guarded,assets,debtUnchanged,history,depreciation,saved,missing:reject(()=>parsePayload(savePayload(bad))),wrongKind:reject(()=>parsePayload(savePayload(altered)))};
+}""")
+        assert len(infrastructure_retired_irPaidOff)==12 and all(infrastructure_retired_irPaidOff.values()),infrastructure_retired_irPaidOff
+        print("PASS Phase 6/8 retired construction irPaidOff: 12/12")
+        infrastructure_retired_iwOutstanding=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'IW borrower succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const buyer=add('Infrastructure customer'),seller=add('Infrastructure contractor'),bank=add('Infrastructure lender'),survivor=add('Surviving lender');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of [seller,bank,survivor])executeMADeal(S,root.id,f.id,100,2.5);
+ post(survivor,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);executeMADeal(S,survivor.id,buyer.id,100,2.5);
+ S.year=1935;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ for(const f of [root,buyer,seller,bank,survivor]){post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;}
+ for(const f of [buyer,seller]){f.plants[0].siteId='JP-YOK';f.plants[0].siteCountry='JP';}syncWorldIdentities(S);
+ for(const f of [buyer,seller])if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');
+ seller.staff.production=15;seller.staffTarget.production=15;
+ const stock=(key,q,unit)=>{const amount=q*unit;post(seller,{materials:amount},{cash:amount},'試験用調達','operating',S);seller.stock[key]={q,v:amount}};
+ stock('PRD-E14',1,300);for(const key of worldConstructionTerms(S,'IW','US-JP-SEATTLE-STEAM').equipment)stock(key,1,400);stock('PRD-M03',4,20);stock('PRD-M09',4,10);
+ worldInstallConstructionMachine(S,seller.id,seller.plants[0].id);
+ const c=worldPlaceConstructionContract(S,buyer.id,{kind:'IW',profileId:'US-JP-SEATTLE-STEAM',buyerPlantId:buyer.plants[0].id,sellerId:seller.id,sellerPlantId:seller.plants[0].id,feeBase:40000,bankId:bank.id,loanBase:10000});
+ const reject=fn=>{try{fn();return false}catch{return true}};
+ const offered=reject(()=>startGroupMerger(S,survivor.id,buyer.id,survivor.id));
+ worldAcceptConstructionContract(S,seller.id,c.id);
+ const pending=reject(()=>startGroupMerger(S,survivor.id,buyer.id,survivor.id));
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+ await close();await close();
+ const completed=S.worldExpansion.constructionContracts.find(x=>x.id===c.id),id=completed.funding.payment?.loanId,r=S.worldExpansion.bankLoans.find(x=>x.id===id);
+ if(!r)throw Error('construction not completed: '+JSON.stringify(completed));
+ const asset=S.worldExpansion.constructionReceipts.find(x=>x.contractId===c.id).assetId;
+ const before=S.worldExpansion.internationalWarehouses[asset],gross=before.assetValue,dep=before.accumulatedDepreciation??0;
+ const src=company(buyer.id,S);worldRetireInternationalAsset(S,src.id,asset);
+ const retirement=before.retirementJournal,pre=phase8InfrastructureMoves(S,src).find(m=>m.id===asset);
+ const eligible=pre?.gross===0&&pre.dep===0&&pre.retirementJournal===retirement&&pre.loanId===id;
+ const unsafe=structuredClone(S);phase8InfrastructureAssetById(unsafe,asset).retirementJournal=1;
+ const guarded=!phase8InfrastructureMoves(unsafe,company(buyer.id,unsafe)).some(m=>m.id===asset)&&reject(()=>startGroupMerger(unsafe,survivor.id,buyer.id,survivor.id));
+ const plan=startGroupMerger(S,survivor.id,buyer.id,survivor.id);
+ for(let n=0;n<plan.duration;n++)await close();
+ const done=groupMergerPlans(S).find(p=>p.id===plan.id),row=S.worldExpansion.bankLoans.find(x=>x.id===id),source=company(buyer.id,S),target=company(survivor.id,S),active=target.loans.find(l=>l.id===id);
+ if(done.status!=='completed')throw Error(done.issue);
+ const claim=active?.parent===bank.id&&row.borrowerId===source.id&&!source.loans.some(l=>l.id===id)&&active.outstanding===row.remaining&&phase8LoanBorrowerAt(S,row)===target.id;
+ const equipment=S.worldExpansion.internationalWarehouses[asset],move=done.succession.infrastructureMoves[0];
+ const assets=equipment.ownerCompanyId===target.id&&equipment.assetValue===gross&&equipment.accumulatedDepreciation>=dep&&move.id===asset&&move.loanId===id&&move.gross===0&&move.dep===0&&equipment.retirementJournal===retirement&&move.retirementJournal===retirement;
+ const history=S.worldExpansion.constructionContracts.find(x=>x.id===c.id).buyerId===source.id&&phase8LoanBorrowerAt(S,row,row.toJournal)===source.id&&worldDomesticAssetOwnerAt(equipment,[],S.worldExpansion.constructionReceipts.find(x=>x.contractId===c.id).id,S)===source.id;
+ const prev=row.remaining,oldPay=row.payments.length,oldDep=equipment.accumulatedDepreciation;
+ S=parsePayload(savePayload(S));await close();const rr=S.worldExpansion.bankLoans.find(x=>x.id===id),t=company(survivor.id,S);
+ const repayment=rr.remaining<prev&&rr.payments.slice(oldPay).every(p=>t.journals.some(j=>j.id===p.borrowerJournal));
+ const depreciation=S.worldExpansion.internationalWarehouses[asset].accumulatedDepreciation===oldDep;
+ const saved=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
+ const bad=structuredClone(S);delete groupMergerPlans(bad).find(p=>p.id===plan.id).succession.infrastructureMoves;
+ const altered=structuredClone(S);groupMergerPlans(altered).find(p=>p.id===plan.id).succession.infrastructureMoves[0].gross++;
+ return {offered,pending,eligible,guarded,claim,assets,history,repayment,depreciation,saved,missing:reject(()=>parsePayload(savePayload(bad))),wrongGross:reject(()=>parsePayload(savePayload(altered)))};
+}""")
+        assert len(infrastructure_retired_iwOutstanding)==12 and all(infrastructure_retired_iwOutstanding.values()),infrastructure_retired_iwOutstanding
+        print("PASS Phase 6/8 retired construction iwOutstanding: 12/12")
+        infrastructure_retired_iwPaidOff=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'IW borrower succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const buyer=add('Infrastructure customer'),seller=add('Infrastructure contractor'),bank=add('Infrastructure lender'),survivor=add('Surviving lender');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of [seller,bank,survivor])executeMADeal(S,root.id,f.id,100,2.5);
+ post(survivor,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);executeMADeal(S,survivor.id,buyer.id,100,2.5);
+ S.year=1935;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ for(const f of [root,buyer,seller,bank,survivor]){post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;}
+ for(const f of [buyer,seller]){f.plants[0].siteId='JP-YOK';f.plants[0].siteCountry='JP';}syncWorldIdentities(S);
+ for(const f of [buyer,seller])if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');
+ seller.staff.production=15;seller.staffTarget.production=15;
+ const stock=(key,q,unit)=>{const amount=q*unit;post(seller,{materials:amount},{cash:amount},'試験用調達','operating',S);seller.stock[key]={q,v:amount}};
+ stock('PRD-E14',1,300);for(const key of worldConstructionTerms(S,'IW','US-JP-SEATTLE-STEAM').equipment)stock(key,1,400);stock('PRD-M03',4,20);stock('PRD-M09',4,10);
+ worldInstallConstructionMachine(S,seller.id,seller.plants[0].id);
+ const c=worldPlaceConstructionContract(S,buyer.id,{kind:'IW',profileId:'US-JP-SEATTLE-STEAM',buyerPlantId:buyer.plants[0].id,sellerId:seller.id,sellerPlantId:seller.plants[0].id,feeBase:40000,bankId:bank.id,loanBase:10000});
+ const reject=fn=>{try{fn();return false}catch{return true}};
+ const offered=reject(()=>startGroupMerger(S,survivor.id,buyer.id,survivor.id));
+ worldAcceptConstructionContract(S,seller.id,c.id);
+ const pending=reject(()=>startGroupMerger(S,survivor.id,buyer.id,survivor.id));
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+ await close();await close();
+ const completed=S.worldExpansion.constructionContracts.find(x=>x.id===c.id),id=completed.funding.payment?.loanId,r=S.worldExpansion.bankLoans.find(x=>x.id===id);
+ if(!r)throw Error('construction not completed: '+JSON.stringify(completed));
+ const asset=S.worldExpansion.constructionReceipts.find(x=>x.contractId===c.id).assetId;
+ const before=S.worldExpansion.internationalWarehouses[asset],gross=before.assetValue,dep=before.accumulatedDepreciation??0;
+ // Move the fixture clock to contractual maturity; the actual month engine
+ // posts the full principal, interest and allowance settlement.
+ const due=r.due;S.year=Math.floor(due/12);S.month=due%12+1;S.monthCommitted=due-1;applyWorldHistory(S);syncWorldIdentities(S);
+ await close();
+ const settled=S.worldExpansion.bankLoans.find(x=>x.id===id),src=company(buyer.id,S);
+ const payoff=settled.remaining===0&&!src.loans.some(l=>l.id===id)&&!check(S).length;
+ if(!payoff)throw Error('payoff fixture failed');
+ worldRetireInternationalAsset(S,src.id,asset);const retirement=phase8InfrastructureAssetById(S,asset).retirementJournal;
+ 
+ const unsafe=structuredClone(S);phase8InfrastructureAssetById(unsafe,asset).retirementJournal=1;
+ const guarded=!phase8InfrastructureMoves(unsafe,company(buyer.id,unsafe)).some(m=>m.id===asset)&&reject(()=>startGroupMerger(unsafe,survivor.id,buyer.id,survivor.id));
+ const snapshot=JSON.stringify(settled),candidate=phase8InfrastructureMoves(S,src);
+ const eligible=candidate.some(m=>m.id===asset&&m.paidOff===true&&m.loanId===id&&m.gross===0&&m.dep===0&&m.retirementJournal===retirement);
+ const plan=startGroupMerger(S,survivor.id,buyer.id,survivor.id);
+ for(let n=0;n<plan.duration;n++)await close();
+ const done=groupMergerPlans(S).find(p=>p.id===plan.id),equipment=S.worldExpansion.internationalWarehouses[asset],target=company(survivor.id,S);
+ if(done.status!=='completed')throw Error(done.issue);
+ const move=done.succession.infrastructureMoves.find(m=>m.id===asset);
+ const assets=equipment.ownerCompanyId===target.id&&equipment.assetValue===gross&&move?.paidOff===true&&move.gross===0&&move.dep===0&&move.retirementJournal===retirement&&equipment.retirementJournal===retirement;
+ const debtUnchanged=JSON.stringify(S.worldExpansion.bankLoans.find(x=>x.id===id))===snapshot&&!done.succession.loanMoves.some(m=>m.id===id)&&!target.loans.some(l=>l.id===id);
+ const history=worldDomesticAssetOwnerAt(equipment,[],S.worldExpansion.constructionReceipts.find(x=>x.contractId===c.id).id,S)===buyer.id;
+ const oldDep=equipment.accumulatedDepreciation;S=parsePayload(savePayload(S));await close();
+ const depreciation=S.worldExpansion.internationalWarehouses[asset].accumulatedDepreciation===oldDep;
+ const saved=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
+ const bad=structuredClone(S);delete groupMergerPlans(bad).find(p=>p.id===plan.id).succession.infrastructureMoves;
+ const altered=structuredClone(S);delete groupMergerPlans(altered).find(p=>p.id===plan.id).succession.infrastructureMoves[0].paidOff;
+ return {offered,pending,payoff,eligible,guarded,assets,debtUnchanged,history,depreciation,saved,missing:reject(()=>parsePayload(savePayload(bad))),wrongKind:reject(()=>parsePayload(savePayload(altered)))};
+}""")
+        assert len(infrastructure_retired_iwPaidOff)==12 and all(infrastructure_retired_iwPaidOff.values()),infrastructure_retired_iwPaidOff
+        print("PASS Phase 6/8 retired construction iwPaidOff: 12/12")
         infrastructure_linked_transfer=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'Linked transshipment succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
  const add=(name,country='JP')=>initFirm(S,{name,country,industry:'service',seedBase:650000,publicOwnership:true});
  const source=add('Transfer operator'),survivor=add('Successor'),importer=add('Seattle importer','US');
