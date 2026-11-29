@@ -404,8 +404,9 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
         customs_cases += [["KE-UK-MOMBASA-COFFEE", 1923, 4, role, stage, True]
                           for role in ("seller", "buyer", "both")
                           for stage in ("reassessed", "reassessed_claims", "gap", "refund")]
-        for customs_case in customs_cases:
-            customs_succession = page.evaluate("""([profile,year,month,role,stage,legacy])=>{
+        multi_customs_cases = [case + [True] for case in customs_cases]
+        for customs_case in customs_cases + multi_customs_cases:
+            customs_succession = page.evaluate("""([profile,year,month,role,stage,legacy,multi=false])=>{
  const p=WORLD_INTERNATIONAL_CORRIDORS[profile],rule=WORLD_INTERNATIONAL_CUSTOMS[profile],product=rule.productId;
  S=newWorldGame({country:'UK',name:'Customs succession'});saveAuto=async()=>true;requestOperationSaveV037=()=>true;
  const root=company(S.playerId,S);VIEW_FIRM=root.id;
@@ -414,7 +415,8 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  at(ym(year,month));
  const make=(name,country)=>initFirm(S,{name,country,industry:'service',seedBase:650000,publicOwnership:true});
  const seller=make('Exporter',findSite(p.from).country),buyer=make('Importer',findSite(p.to).country),sn=role!=='buyer'?make('Exporter successor',seller.country):null,bn=role!=='seller'?make('Importer successor',buyer.country):null;
- const firms=[seller,buyer,sn,bn].filter(Boolean);syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ const sn2=multi&&sn?make('Second exporter successor',seller.country):null,bn2=multi&&bn?make('Second importer successor',buyer.country):null;
+ const firms=[seller,buyer,sn,bn,sn2,bn2].filter(Boolean);syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
  for(const f of firms)executeMADeal(S,root.id,f.id,100,2.5);
  for(const f of [root,...firms]){const c=localFromBase(10000000,f.country,S);post(f,{cash:c},{capital:c},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');for(const m of f.models)f.plans[m.id]=0;}
  seller.plants[0].siteId=p.from;seller.plants[0].siteCountry=seller.country;buyer.plants[0].siteId=p.to;buyer.plants[0].siteCountry=buyer.country;syncWorldIdentities(S);
@@ -449,11 +451,39 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  const preserved=JSON.stringify(cargo())===prior&&JSON.stringify(cargo().customs)===originalDeclaration;
  const parties=participants.every((x,i)=>phase8InternationalCargoPartyAt(S,cargo(),x.role)===x.to&&phase8InternationalCargoPartyAt(S,cargo(),x.role,t.journals.dispatch)===x.from);
  const accounts=participants.every((x,i)=>Object.entries(expected[i]).every(([k,v])=>!acc(company(x.from,S),k)&&acc(company(x.to,S),k)===v));
+ const chain={};
+ if(multi){
+  S=parsePayload(savePayload(S));
+  const second=participants.map(x=>({role:x.role,from:x.to,to:x.role==='seller'?sn2.id:bn2.id}));
+  const p2=second.map(x=>startGroupMerger(S,root.id,x.from,x.to));
+  for(let i=0;i<Math.max(...p2.map(p=>p.duration));i++){advance();processGroupMergers(S,[]);}
+  const d2=p2.map(p=>groupMergerPlans(S).find(x=>x.id===p.id));
+  if(d2.some(p=>p.status!=='completed'))throw Error('second merge '+JSON.stringify(d2.map(p=>p.issue)));
+  chain.secondCompleted=d2.every(p=>p.status==='completed');
+  const history=()=>second.every((x,i)=>{
+   const a=done[i].succession,b=d2[i].succession,t=cargo();
+   return a.targetJournal<b.sourceJournal&&phase8InternationalCargoPartyAt(S,t,x.role,a.targetJournal)===participants[i].from&&phase8InternationalCargoPartyAt(S,t,x.role,a.targetJournal+1)===x.from&&phase8InternationalCargoPartyAt(S,t,x.role,b.sourceJournal)===x.from&&phase8InternationalCargoPartyAt(S,t,x.role,b.targetJournal+1)===x.to&&phase8InternationalCargoPartyAt(S,t,x.role)===x.to;
+  });
+  chain.secondHistory=history();
+  chain.secondAccounts=second.every((x,i)=>Object.entries(expected[i]).every(([k,v])=>!acc(company(participants[i].from,S),k)&&!acc(company(x.from,S),k)&&acc(company(x.to,S),k)===v));
+  chain.secondAssets=second.every((x,i)=>{
+   const a=done[i].succession,b=d2[i].succession,t=cargo(),asset=x.role==='seller'?S.worldExpansion.internationalRoutes[t.routeId]:S.worldExpansion.internationalWarehouses[t.warehouseId];
+   return asset.ownerCompanyId===x.to&&worldDomesticAssetOwnerAt(asset,[],'J-'+a.targetJournal,S)===x.from&&worldDomesticAssetOwnerAt(asset,[],'J-'+b.sourceJournal,S)===x.from&&worldDomesticAssetOwnerAt(asset,[],'J-'+b.targetJournal,S)===x.to;
+  });
+  chain.secondPreserved=JSON.stringify(cargo())===prior&&JSON.stringify(cargo().customs)===originalDeclaration;
+  chain.secondGuard=second.every((x,i)=>{
+   const bad=structuredClone(S),p=groupMergerPlans(bad).find(p=>p.id===d2[i].id);
+   p.succession.sourceJournal=done[i].succession.targetJournal;
+   return deny(()=>phase8InternationalCargoPartyAt(bad,bad.worldExpansion.internationalShipments.find(t=>t.id===cargo().id),x.role))&&deny(()=>parsePayload(savePayload(bad)));
+  });
+  S=parsePayload(savePayload(S));
+  chain.secondRestore=history()&&!check(S).length&&!consolidate(S).errors.length&&JSON.stringify(cargo().customs)===originalDeclaration;
+ }
  const importer=cargo().customs.importerId===buyer.id;
  const restore=parsePayload(savePayload(S));S=restore;
  const clean=!check(S).length&&!consolidate(S).errors.length;
  const tamper=mutations.every(m=>{const bad=structuredClone(S),tt=bad.worldExpansion.internationalShipments.find(z=>z.id===t.id);m(tt);return deny(()=>parsePayload(savePayload(bad)));});
- const b=company(bn?.id??buyer.id,S),f=company(sn?.id??seller.id,S);
+ const b=company(bn2?.id??bn?.id??buyer.id,S),f=company(sn2?.id??sn?.id??seller.id,S);
  if(stage==='released'||stage==='reassessed'){const item=b.stock[product],v=consume(b,product,item.q);post(b,{otherExpense:v},{materials:v},'試験用在庫除去','operating',S);}
  if(stage==='refund'){post(f,{cash:t.prepaidSeller},{capital:t.prepaidSeller},'返金用増資','financing',S);worldInternationalSettleCredit(S);}
  else if(stage==='gap'){worldInternationalReceiveShipments(S);worldInternationalRefundShipment(S,t.id);}
@@ -462,10 +492,12 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  const cleared=[f,b].every(x=>PHASE8_INTL_CARGO_ACCOUNTS.every(k=>!acc(x,k)));
  const finalClean=!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;
  const assessment=!['reassessed','reassessed_claims'].includes(stage)||(final.customs.assessmentId==='UK-COFFEE-DUTY-1924'&&final.customs.assessedDuty===19&&final.dutyBuyer===39);
- return {stageOK,preGuard,preserved,parties,accounts,importer,clean,tamper,terminal,cleared,finalClean,assessment};
+ return {stageOK,preGuard,preserved,parties,accounts,importer,clean,tamper,terminal,cleared,finalClean,assessment,...chain};
 }""", customs_case)
-            assert len(customs_succession)==12 and all(customs_succession.values()), (customs_case, customs_succession)
+            expected_count = 19 if len(customs_case) == 7 else 12
+            assert len(customs_succession)==expected_count and all(customs_succession.values()), (customs_case, customs_succession)
         print(f"PASS Phase 8 all sourced customs succession: {len(customs_cases)*12}/{len(customs_cases)*12}")
+        print(f"PASS Phase 8 two-hop customs succession: {len(multi_customs_cases)*19}/{len(multi_customs_cases)*19}")
         for insurance_loss in (False, True):
             insurance_succession=page.evaluate("""async(loss)=>{S=newWorldGame({country:'JP',name:'Insurance succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
  const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});

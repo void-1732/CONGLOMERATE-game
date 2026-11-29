@@ -9764,7 +9764,12 @@ const PHASE8_INTL_CARGO_ACCOUNTS=['worldShipmentStock','worldCustomerAdvances','
 function phase8InternationalCargoPartyAt(s,t,role,journal=Infinity){
  let id=t[role+'Id'];
  const steps=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.targetJournal<journal&&p.succession.internationalCargoMoves?.some(m=>m.id===t.id&&m.role===role)).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
- for(const p of steps){if(p.fromId!==id)throw Error('国際貨物の法人承継経路が不正：'+t.id);id=p.toId;}
+ if(!steps.length)return id;
+ let prior=Number(t.id.slice(3));const visited=new Set([id]);
+ for(const p of steps){const a=p.succession;
+  if(!Number.isSafeInteger(prior)||!Number.isSafeInteger(a.sourceJournal)||!Number.isSafeInteger(a.targetJournal)||a.sourceJournal<=prior||a.targetJournal!==a.sourceJournal+1||p.fromId!==id||visited.has(p.toId))throw Error('国際貨物の法人承継経路が不正：'+t.id);
+  prior=a.targetJournal;id=p.toId;visited.add(id);
+ }
  return id;
 }
 function phase8InternationalCargoStateAt(t,journal=Infinity){
@@ -18112,6 +18117,10 @@ function worldBankConnectedLimitApplies(s,bank){
  const month=ym(s.year,s.month);
  return (['DE','FR','UK','SE','NL','IT','ES','AT','PL','GR','BE','PT','LU','IE'].includes(bank.country)&&month>=ym(2014,1))
   ||(bank.country==='AU'&&month>=ym(2020,1))
+  // Japan: revised large exposure limit from 1 December 2014. Ordinary borrower-group proxy only;
+  // earlier 40% group limit, affiliates below majority control, regulatory capital adjustments and exceptions are not modelled.
+  // https://www.fsa.go.jp/access/26/137a.html
+  ||(bank.country==='JP'&&month>=ym(2014,12))
   // Switzerland: CAO Art. 95, 97 and 109 / FINMA 2019 risk diversification,
   // ordinary non-bank counterparty limit; book equity and majority control proxies.
   // https://www.fedlex.admin.ch/eli/cc/2012/629/en
