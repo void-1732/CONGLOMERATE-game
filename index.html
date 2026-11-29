@@ -3197,7 +3197,11 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const targetJournal=s.seq;
  post(to,tDr,tCr,'完全子会社間吸収統合・資産負債承継','investing',s);
  const succession=s.worldExpansion&&s.seq>targetJournal?{sourceJournal,targetJournal,restricted,loanMoves,...(lenderMoves.length?{lenderMoves}:{})}:null;
- if(succession)to.journals.at(-1).mergerRestrictedCash=restricted;
+ if(succession){to.journals.at(-1).mergerRestrictedCash=restricted;
+  const interest=lenderMoves.reduce((n,m)=>n+(m.interest??0),0);
+  if(interest){succession.lenderScheduledAr=from.receivables.reduce((n,r)=>n+r.amount,0);
+   to.journals.at(-1).mergerLenderInterest=lenderMoves.filter(m=>m.interest).map(m=>({id:m.id,amount:m.interest}));}
+ }
  to.plants.push(...from.plants);from.plants=[];
  to.models.push(...from.models);from.models=[];
  for(const [key,g] of Object.entries(from.goods)){
@@ -8970,7 +8974,8 @@ function phase8MergerBusinessCase(s,buyer,target){
 }
 // SPEC-119/136: ordinary scheduled external receivables and payables can
 // follow the existing ledger/row transfer. No referenced contract is inferred.
-function phase8ScheduledClaimsSafe(target){
+function phase8ScheduledClaimsSafe(target,loanInterest=0){
+ if(!Number.isSafeInteger(loanInterest)||loanInterest<0)return false;
  const sum=(rows,keys,account)=>{
   let total=0;
   for(const r of rows){
@@ -8981,7 +8986,7 @@ function phase8ScheduledClaimsSafe(target){
  };
  const allowed=['payable','taxDue'];
  if(target.payables.some(r=>!r||!allowed.includes(r.account??'payable')))return false;
- return sum(target.receivables,['amount','due','note'],null)===acc(target,'ar')
+ return sum(target.receivables,['amount','due','note'],null)===acc(target,'ar')-loanInterest
   &&allowed.every(account=>sum(target.payables.filter(r=>(r.account??'payable')===account),['amount','due','note','account'],account)===-acc(target,account));
 }
 // SPEC-119/136: borrower-side succession of ordinary, same-currency bank loans.
@@ -9005,16 +9010,17 @@ function phase8InfrastructureLenderEligible(s,r){
  return !!(c?.status==='COMPLETE'&&c.buyerId===r.borrowerId&&c.finishedAt===r.month&&o?.bankId===r.bankId&&o.payment?.loanId===r.id&&o.payment?.lenderJournal===r.fromJournal&&o.payment?.borrowerJournal===r.toJournal&&o.approval?.loan===r.principal&&o.approval?.rate===r.rate&&r.months===36);
 }
 function phase8BankLenderMoves(s,from,to){
- const moves=[],ids=new Set();let principal=0,allowance=0;
+ const moves=[],ids=new Set();let principal=0,allowance=0,interest=0;
  for(const debtor of s.firms)for(const l of debtor.loans??[]){
   if(l.parent!==from.id)continue;
   const r=(s.worldExpansion.bankLoans??[]).find(r=>r.id===l.bankLoanId);
-  if(!r||ids.has(r.id)||r.id!==l.id||r.infrastructureContractId!==l.infrastructureContractId||!phase8InfrastructureLenderEligible(s,r)||debtor.id===to.id||debtor.id===from.id||r.country!==from.country||from.country!==to.country||phase8LoanLenderAt(s,r)!==from.id||phase8LoanBorrowerAt(s,r)!==debtor.id||r.remaining!==l.outstanding||l.parentRemaining!==l.outstanding||(l.parentInterestRemaining??0)!==0||(l.interestOutstanding??0)!==0||!l.acquisitionFunding)return null;
+  if(!r||ids.has(r.id)||r.id!==l.id||r.infrastructureContractId!==l.infrastructureContractId||!phase8InfrastructureLenderEligible(s,r)||debtor.id===to.id||debtor.id===from.id||r.country!==from.country||from.country!==to.country||phase8LoanLenderAt(s,r)!==from.id||phase8LoanBorrowerAt(s,r)!==debtor.id||r.remaining!==l.outstanding||l.parentRemaining!==l.outstanding||!l.acquisitionFunding)return null;
   const loss=r.allowance??0;if(!Number.isSafeInteger(r.remaining)||r.remaining<1||!Number.isSafeInteger(loss)||loss<0||loss>r.remaining)return null;
-  ids.add(r.id);principal+=r.remaining;allowance+=loss;moves.push({id:r.id,principal:r.remaining,allowance:loss});
+  const unpaid=l.interestOutstanding??0;if(!Number.isSafeInteger(unpaid)||unpaid<0||l.parentInterestRemaining!==unpaid)return null;
+   ids.add(r.id);principal+=r.remaining;allowance+=loss;interest+=unpaid;moves.push({id:r.id,principal:r.remaining,allowance:loss,...(unpaid?{interest:unpaid}:{})});
  }
  if(!Number.isSafeInteger(principal)||!Number.isSafeInteger(allowance)||principal!==acc(from,'loanrec')||allowance!==-acc(from,'bankLoanAllowance'))return null;
- if(moves.length&&(!phase8ScheduledClaimsSafe(from)||to.industry!=='service'))return null;
+ if(moves.length&&(!phase8ScheduledClaimsSafe(from,interest)||to.industry!=='service'))return null;
  return moves;
 }
 function phase8BankBorrowerSuccessionSafe(s,from,to){
@@ -9040,13 +9046,17 @@ function phase8ValidateSuccession(s,p){
  const ids=new Set();let principal=0,interest=0;
  for(const l of a.loanMoves){const r=(s.worldExpansion.bankLoans??[]).find(r=>r.id===l?.id);if(!r||ids.has(l.id)||phase8LoanLenderAt(s,r,a.sourceJournal)===to.id||phase8LoanLenderAt(s,r,a.sourceJournal)===from.id||r.infrastructureContractId!==undefined||r.country!==from.country||phase8LoanBorrowerAt(s,r,a.sourceJournal)!==from.id||phase8LoanBorrowerAt(s,r,a.targetJournal+1)!==to.id||!Number.isSafeInteger(l.principal)||l.principal<0||!Number.isSafeInteger(l.interest)||l.interest<0||r.principal-r.payments.filter(x=>x.kind==='principal'&&x.borrowerJournal<a.sourceJournal).reduce((n,x)=>n+x.amount,0)!==l.principal)throw fail();ids.add(l.id);principal+=l.principal;interest+=l.interest;}
  if(ids.size&&((fj&&(journalAccountFlow(fj,'debt')!==principal||journalAccountFlow(fj,'interestDue')!==interest))||(tj&&(journalAccountFlow(tj,'debt')!==-principal||journalAccountFlow(tj,'interestDue')!==-interest))))throw fail();
- const lm=a.lenderMoves??[];if(!Array.isArray(lm))throw fail();let claims=0,loss=0;const lenderIds=new Set();
- for(const m of lm){const r=(s.worldExpansion.bankLoans??[]).find(r=>r.id===m?.id);if(!r||lenderIds.has(r.id)||!phase8InfrastructureLenderEligible(s,r)||r.country!==from.country||phase8LoanLenderAt(s,r,a.sourceJournal)!==from.id||phase8LoanLenderAt(s,r,a.targetJournal+1)!==to.id||[from.id,to.id].includes(phase8LoanBorrowerAt(s,r,a.sourceJournal))||!Number.isSafeInteger(m.principal)||m.principal<1||!Number.isSafeInteger(m.allowance)||m.allowance<0||m.allowance>m.principal||r.principal-r.payments.filter(x=>x.kind==='principal'&&x.bankJournal<a.sourceJournal).reduce((n,x)=>n+x.amount,0)!==m.principal||(r.lossChanges??[]).filter(x=>x.journal<a.sourceJournal).reduce((n,x)=>n+x.delta,0)!==m.allowance)throw fail();lenderIds.add(r.id);claims+=m.principal;loss+=m.allowance;}
+ const lm=a.lenderMoves??[];if(!Array.isArray(lm))throw fail();let claims=0,loss=0,lenderInterest=0;const lenderIds=new Set();
+ for(const m of lm){const r=(s.worldExpansion.bankLoans??[]).find(r=>r.id===m?.id);if(!r||lenderIds.has(r.id)||!phase8InfrastructureLenderEligible(s,r)||r.country!==from.country||phase8LoanLenderAt(s,r,a.sourceJournal)!==from.id||phase8LoanLenderAt(s,r,a.targetJournal+1)!==to.id||[from.id,to.id].includes(phase8LoanBorrowerAt(s,r,a.sourceJournal))||!Number.isSafeInteger(m.principal)||m.principal<1||!Number.isSafeInteger(m.allowance)||m.allowance<0||m.allowance>m.principal||r.principal-r.payments.filter(x=>x.kind==='principal'&&x.bankJournal<a.sourceJournal).reduce((n,x)=>n+x.amount,0)!==m.principal||(r.lossChanges??[]).filter(x=>x.journal<a.sourceJournal).reduce((n,x)=>n+x.delta,0)!==m.allowance)throw fail();const unpaid=m.interest??0;if(!Number.isSafeInteger(unpaid)||unpaid<0)throw fail();lenderIds.add(r.id);claims+=m.principal;loss+=m.allowance;lenderInterest+=unpaid;}
+ const interestEvidence=lm.filter(m=>m.interest).map(m=>({id:m.id,amount:m.interest}));
+ if(!Number.isSafeInteger(lenderInterest)||(tj&&JSON.stringify(tj.mergerLenderInterest??[])!==JSON.stringify(interestEvidence)))throw fail();
+ if(lenderInterest||a.lenderScheduledAr!==undefined){const scheduled=a.lenderScheduledAr;if(!Number.isSafeInteger(scheduled)||scheduled<0||!Number.isSafeInteger(scheduled+lenderInterest)||!lenderInterest||(fj&&journalAccountFlow(fj,'ar')!==-(scheduled+lenderInterest))||(tj&&journalAccountFlow(tj,'ar')!==scheduled+lenderInterest))throw fail();}
  if((fj&&(journalAccountFlow(fj,'loanrec')!==-claims||journalAccountFlow(fj,'bankLoanAllowance')!==loss))||(tj&&(journalAccountFlow(tj,'loanrec')!==claims||journalAccountFlow(tj,'bankLoanAllowance')!==-loss)))throw fail();
 }
 function phase8MergerSettlementSafe(s,buyer,target){
  // Do not implicitly reassign an unsupported third-party claim, reservation, or world ledger.
- if(phase7ReservedCash(s,buyer.id)||phase7ReservedCash(s,target.id)||!phase8BankBorrowerSuccessionSafe(s,target,buyer)||phase8BankLenderMoves(s,target,buyer)===null||!phase8ScheduledClaimsSafe(target)
+ const lenderMoves=phase8BankLenderMoves(s,target,buyer);
+ if(phase7ReservedCash(s,buyer.id)||phase7ReservedCash(s,target.id)||!phase8BankBorrowerSuccessionSafe(s,target,buyer)||lenderMoves===null||!phase8ScheduledClaimsSafe(target,lenderMoves.reduce((n,m)=>n+(m.interest??0),0))
   ||worldDomesticBlocksReorganization(s,target.id,null,true))return false;
  return !Object.values(s.worldExpansion?.powerGenerators??{}).some(g=>g.ownerCompanyId===target.id)
   &&!Object.values(s.worldExpansion?.powerLines??{}).some(g=>g.ownerCompanyId===target.id);
