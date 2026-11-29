@@ -9385,7 +9385,7 @@ function phase8DirectOrderAssetOrigin(s,asset,gross){
 }
 // Retain the existing acquisition-specific evidence for order-bearing assets.
 function phase8LogisticsOrderMoveAsset(m){
- return (m?.direct===true&&/^IR-/.test(m.id))||m?.directOrderAsset===true||(typeof m?.saleId==='string'&&/^(DR|DW)-/.test(m.id))
+ return (m?.direct===true&&/^IR-/.test(m.id))||m?.directInternationalCargo===true||m?.directOrderAsset===true||(typeof m?.saleId==='string'&&/^(DR|DW)-/.test(m.id))
   ||((typeof m?.cashConstructionReceiptId==='string'||typeof m?.loanId==='string')&&m.retirementJournal===undefined&&/^(DR|DW|IR|IW)-/.test(m.id));
 }
 function phase8StandaloneOrderAsset(w,asset){
@@ -9419,7 +9419,7 @@ function phase8LogisticsOrderMoves(s,from,to=null){
    assets??=phase8InfrastructureMoves(s,from);
    if(!other||!isActiveCorporateFirm(other)||other.id===from.id||other.id===to?.id||(to&&to.country!==from.country)
     ||(international?other.country===from.country:other.country!==from.country)||!asset||asset.ownerCompanyId!==from.id||asset.retiredAt!=null
-    ||!from.plants.some(p=>p.id===plantId)||!assets.some(m=>m.id===asset.id&&phase8LogisticsOrderMoveAsset(m))||!(phase8StandaloneOrderAsset(w,asset)||(international&&role==='seller'&&phase8TransferOrderNetworkSafe(w,asset)&&assets.some(m=>m.id===asset.transferWarehouseId)))
+    ||!from.plants.some(p=>p.id===plantId)||!assets.some(m=>m.id===asset.id&&phase8LogisticsOrderMoveAsset(m))||!(phase8StandaloneOrderAsset(w,asset)||(international&&assets.some(m=>m.id===asset.id&&m.directInternationalCargo===true))||(international&&role==='seller'&&phase8TransferOrderNetworkSafe(w,asset)&&assets.some(m=>m.id===asset.transferWarehouseId)))
     ||(to&&international&&role==='seller'&&Object.values(w.internationalRoutes??{}).some(r=>r.ownerCompanyId===to.id&&r.profileId===asset.profileId&&r.retiredAt==null)))return null;
    moves.push({id:o.id,role,assetId:asset.id});
   }
@@ -9489,7 +9489,7 @@ function phase8InfrastructureMoves(s,firm){
  }
  // Direct standalone international assets follow their evidenced cargo, including settled cargo.
  for(const asset of [...Object.values(routes),...Object.values(w.internationalWarehouses??{})]){
-  if(seen.has(asset.id)||asset.ownerCompanyId!==firm.id||asset.retiredAt!=null||asset.constructionReceiptId||asset.transferWarehouseId||phase8HasOpenAssetOrder(w,asset.id)||worldStoredAt(w,asset.id).length
+  if(seen.has(asset.id)||asset.ownerCompanyId!==firm.id||asset.retiredAt!=null||asset.constructionReceiptId||asset.transferWarehouseId||worldStoredAt(w,asset.id).length
    ||!firm.plants.some(p=>p.id===asset.plantId&&worldDomesticSiteActive(p,p.siteId))||!phase8DirectOrderAssetOrigin(s,asset,asset.assetValue))continue;
   const cargo=(w.internationalShipments??[]).filter(t=>t.routeId===asset.id||t.warehouseId===asset.id);
   if(!cargo.length||cargo.some(t=>t.transfer&&worldInternationalShipmentOutstanding(t)))continue;
