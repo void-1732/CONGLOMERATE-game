@@ -3186,6 +3186,11 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const restricted=s.worldExpansion?phase7RestrictedCash(s,from):0,loanMoves=s.worldExpansion?from.loans.filter(l=>l.bankLoanId).map(l=>({id:l.id,principal:l.outstanding,interest:l.interestOutstanding??0})):[];
  ensureV09Firm(from,s);ensureV09Firm(to,s);ensureV11Firm(from);ensureV11Firm(to);ensureFactoryV21(from);ensureFactoryV21(to);
  const lenderMoves=s.worldExpansion?phase8BankLenderMoves(s,from,to):[];
+ const infrastructureMoves=s.worldExpansion?from.loans.filter(l=>l.infrastructureContractId).map(l=>{
+  const a=phase8InfrastructureBorrowerAsset(s,from,l);
+  if(!a)throw Error('未対応のインフラ設備承継');
+  return {id:a.id,loanId:l.id,gross:a.assetValue,dep:a.accumulatedDepreciation??0};
+ }):[];
  const fDr={},fCr={},tDr={},tCr={};
  for(const k of ['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['loanrec','bankLoanAllowance']:[])]){
   const n=acc(from,k);if(n>0){fCr[k]=n;tDr[k]=n;}else if(n<0){fDr[k]=-n;tCr[k]=-n;}
@@ -3198,6 +3203,9 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  post(to,tDr,tCr,'完全子会社間吸収統合・資産負債承継','investing',s);
  const succession=s.worldExpansion&&s.seq>targetJournal?{sourceJournal,targetJournal,restricted,loanMoves,...(lenderMoves.length?{lenderMoves}:{})}:null;
  if(succession){to.journals.at(-1).mergerRestrictedCash=restricted;
+  if(infrastructureMoves.length){succession.infrastructureMoves=infrastructureMoves;
+   to.journals.at(-1).mergerInfrastructureAssets=infrastructureMoves.map(m=>({...m}));}
+
   const interest=lenderMoves.reduce((n,m)=>n+(m.interest??0),0);
   if(interest){succession.lenderScheduledAr=from.receivables.reduce((n,r)=>n+r.amount,0);
    to.journals.at(-1).mergerLenderInterest=lenderMoves.filter(m=>m.interest).map(m=>({id:m.id,amount:m.interest}));}
@@ -3215,6 +3223,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  for(const k of ['partPlans','siteComponents']){Object.assign(to.interplant[k],from.interplant[k]);from.interplant[k]={};}
  for(const k of ['plans','siteModules','routes','staffAssignments']){Object.assign(to.factoryOps[k],from.factoryOps[k]);from.factoryOps[k]={};}
  to.loans.push(...from.loans);from.loans=[];
+ for(const move of infrastructureMoves)s.worldExpansion.domesticRoutes[move.id].ownerCompanyId=to.id;
  for(const move of lenderMoves){const r=s.worldExpansion.bankLoans.find(r=>r.id===move.id),debtor=company(phase8LoanBorrowerAt(s,r),s);debtor.loans.find(l=>l.id===move.id).parent=to.id;}
  mergerTransferHeldShares(s,from,to,sharesToTransfer);
  to.payables.push(...from.payables);from.payables=[];to.receivables.push(...from.receivables);from.receivables=[];
@@ -9023,11 +9032,22 @@ function phase8BankLenderMoves(s,from,to){
  if(moves.length&&(!phase8ScheduledClaimsSafe(from,interest)||to.industry!=='service'))return null;
  return moves;
 }
+// SPEC-119/136: completed domestic construction-route assets and their loans
+// follow the surviving borrower at original gross cost and accumulated depreciation.
+// Existing sales, other asset types and uncompleted contracts remain protected.
+function phase8InfrastructureBorrowerAsset(s,firm,l){
+ const w=s.worldExpansion,r=(w?.bankLoans??[]).find(r=>r.id===l.bankLoanId);
+ if(!r||!r.infrastructureContractId||r.id!==l.id||r.infrastructureContractId!==l.infrastructureContractId||!phase8InfrastructureLenderEligible(s,r)||phase8LoanBorrowerAt(s,r)!==firm.id)return null;
+ const c=w.constructionContracts.find(c=>c.id===r.infrastructureContractId),receipt=w.constructionReceipts.find(t=>t.contractId===c.id);
+ const asset=receipt&&w.domesticRoutes?.[receipt.assetId];
+ if(c.kind!=='DR'||!asset||asset.retiredAt!=null||asset.ownerCompanyId!==firm.id||asset.constructionReceiptId!==receipt.id||asset.assetValue!==receipt.amount||!firm.plants.some(p=>worldDomesticSiteActive(p,asset.fromSiteId))||(w.domesticAssetTransfers??[]).some(t=>t.assetId===asset.id))return null;
+ return asset;
+}
 function phase8BankBorrowerSuccessionSafe(s,from,to){
  let principal=0,interest=0;const ids=new Set();
  for(const l of from.loans){
   const r=(s.worldExpansion.bankLoans??[]).find(r=>r.id===l.bankLoanId);
-  if(!r||l.id!==r.id||ids.has(l.id)||l.infrastructureContractId!==undefined||r.infrastructureContractId!==undefined||phase8LoanLenderAt(s,r)===to.id||phase8LoanLenderAt(s,r)===from.id||l.parent!==phase8LoanLenderAt(s,r)||r.country!==from.country||from.country!==to.country||phase8LoanBorrowerAt(s,r)!==from.id||r.remaining!==l.outstanding||to.loans.some(x=>x.id===l.id))return false;
+  if(!r||l.id!==r.id||ids.has(l.id)||l.infrastructureContractId!==r.infrastructureContractId||(r.infrastructureContractId!==undefined&&!phase8InfrastructureBorrowerAsset(s,from,l))||phase8LoanLenderAt(s,r)===to.id||phase8LoanLenderAt(s,r)===from.id||l.parent!==phase8LoanLenderAt(s,r)||r.country!==from.country||from.country!==to.country||phase8LoanBorrowerAt(s,r)!==from.id||r.remaining!==l.outstanding||to.loans.some(x=>x.id===l.id))return false;
   const i=l.interestOutstanding??0;if(!Number.isSafeInteger(l.outstanding)||l.outstanding<0||!Number.isSafeInteger(i)||i<0||l.parentInterestRemaining!==i)return false;
   ids.add(l.id);principal+=l.outstanding;interest+=i;
  }
@@ -9044,8 +9064,20 @@ function phase8ValidateSuccession(s,p){
  if(fj&&tj&&(cashOfJournal(fj)!==-cashOfJournal(tj)||journalAccountFlow(fj,'debt')!==-journalAccountFlow(tj,'debt')||journalAccountFlow(fj,'interestDue')!==-journalAccountFlow(tj,'interestDue')))throw fail();
  if(fj){const state=phase7FundingState(from),deposits=phase7DepositJournalIndex(s,from);for(const j of from.journals){if(j.id>=fj.id)break;phase7FundingAfter(state,j,deposits.get(j.id));}if(a.restricted!==Math.min(Math.max(0,-cashOfJournal(fj)),state.restricted))throw fail();}
  const ids=new Set();let principal=0,interest=0;
- for(const l of a.loanMoves){const r=(s.worldExpansion.bankLoans??[]).find(r=>r.id===l?.id);if(!r||ids.has(l.id)||phase8LoanLenderAt(s,r,a.sourceJournal)===to.id||phase8LoanLenderAt(s,r,a.sourceJournal)===from.id||r.infrastructureContractId!==undefined||r.country!==from.country||phase8LoanBorrowerAt(s,r,a.sourceJournal)!==from.id||phase8LoanBorrowerAt(s,r,a.targetJournal+1)!==to.id||!Number.isSafeInteger(l.principal)||l.principal<0||!Number.isSafeInteger(l.interest)||l.interest<0||r.principal-r.payments.filter(x=>x.kind==='principal'&&x.borrowerJournal<a.sourceJournal).reduce((n,x)=>n+x.amount,0)!==l.principal)throw fail();ids.add(l.id);principal+=l.principal;interest+=l.interest;}
+ for(const l of a.loanMoves){const r=(s.worldExpansion.bankLoans??[]).find(r=>r.id===l?.id);if(!r||ids.has(l.id)||phase8LoanLenderAt(s,r,a.sourceJournal)===to.id||phase8LoanLenderAt(s,r,a.sourceJournal)===from.id||(r.infrastructureContractId!==undefined&&(!phase8InfrastructureLenderEligible(s,r)||!a.infrastructureMoves?.some(m=>m.loanId===r.id)))||r.country!==from.country||phase8LoanBorrowerAt(s,r,a.sourceJournal)!==from.id||phase8LoanBorrowerAt(s,r,a.targetJournal+1)!==to.id||!Number.isSafeInteger(l.principal)||l.principal<0||!Number.isSafeInteger(l.interest)||l.interest<0||r.principal-r.payments.filter(x=>x.kind==='principal'&&x.borrowerJournal<a.sourceJournal).reduce((n,x)=>n+x.amount,0)!==l.principal)throw fail();ids.add(l.id);principal+=l.principal;interest+=l.interest;}
  if(ids.size&&((fj&&(journalAccountFlow(fj,'debt')!==principal||journalAccountFlow(fj,'interestDue')!==interest))||(tj&&(journalAccountFlow(tj,'debt')!==-principal||journalAccountFlow(tj,'interestDue')!==-interest))))throw fail();
+ const im=a.infrastructureMoves??[];
+ if(!Array.isArray(im)||(tj&&JSON.stringify(tj.mergerInfrastructureAssets??[])!==JSON.stringify(im)))throw fail();
+ let assetGross=0,assetDep=0;const assetIds=new Set(),assetLoans=new Set(),w=s.worldExpansion;
+ for(const m of im){
+  const r=(w.bankLoans??[]).find(r=>r.id===m?.loanId),c=r&&(w.constructionContracts??[]).find(c=>c.id===r.infrastructureContractId),receipt=c&&(w.constructionReceipts??[]).find(t=>t.contractId===c.id),asset=w.domesticRoutes?.[m?.id];
+  const sales=(w.domesticAssetTransfers??[]).filter(t=>t.assetId===m?.id);
+  if(!r||!ids.has(r.id)||assetLoans.has(r.id)||assetIds.has(m.id)||c?.kind!=='DR'||!receipt||!asset||receipt.assetId!==m.id||asset.constructionReceiptId!==receipt.id||!phase8InfrastructureLenderEligible(s,r)||sales.some(t=>Number(t.id.split('-')[1])<=a.targetJournal)
+   ||worldDomesticAssetOwnerAt(asset,sales,'J-'+a.sourceJournal,s)!==from.id||worldDomesticAssetOwnerAt(asset,sales,'J-'+a.targetJournal,s)!==to.id
+   ||!Number.isSafeInteger(m.gross)||m.gross<1||m.gross!==receipt.amount||(sales[0]?.gross??asset.assetValue)!==m.gross||!Number.isSafeInteger(m.dep)||m.dep<0||m.dep>m.gross)throw fail();
+  assetIds.add(m.id);assetLoans.add(r.id);assetGross+=m.gross;assetDep+=m.dep;
+ }
+ if(!Number.isSafeInteger(assetGross)||!Number.isSafeInteger(assetDep)||(im.length&&((fj&&(-journalAccountFlow(fj,'ppe')<assetGross||journalAccountFlow(fj,'accdep')<assetDep))||(tj&&(journalAccountFlow(tj,'ppe')<assetGross||-journalAccountFlow(tj,'accdep')<assetDep)))))throw fail();
  const lm=a.lenderMoves??[];if(!Array.isArray(lm))throw fail();let claims=0,loss=0,lenderInterest=0;const lenderIds=new Set();
  for(const m of lm){const r=(s.worldExpansion.bankLoans??[]).find(r=>r.id===m?.id);if(!r||lenderIds.has(r.id)||!phase8InfrastructureLenderEligible(s,r)||r.country!==from.country||phase8LoanLenderAt(s,r,a.sourceJournal)!==from.id||phase8LoanLenderAt(s,r,a.targetJournal+1)!==to.id||[from.id,to.id].includes(phase8LoanBorrowerAt(s,r,a.sourceJournal))||!Number.isSafeInteger(m.principal)||m.principal<1||!Number.isSafeInteger(m.allowance)||m.allowance<0||m.allowance>m.principal||r.principal-r.payments.filter(x=>x.kind==='principal'&&x.bankJournal<a.sourceJournal).reduce((n,x)=>n+x.amount,0)!==m.principal||(r.lossChanges??[]).filter(x=>x.journal<a.sourceJournal).reduce((n,x)=>n+x.delta,0)!==m.allowance)throw fail();const unpaid=m.interest??0;if(!Number.isSafeInteger(unpaid)||unpaid<0)throw fail();lenderIds.add(r.id);claims+=m.principal;loss+=m.allowance;lenderInterest+=unpaid;}
  const interestEvidence=lm.filter(m=>m.interest).map(m=>({id:m.id,amount:m.interest}));
@@ -17301,7 +17333,7 @@ function worldValidateConstruction(s){
    ||!asset||asset.id!==t.assetId||(!power&&!asset.id.startsWith(c.kind+'-'))
    ||(power&&(asset.plantId!==c.buyerPlantId||!buyer.plants.some(p=>p.id===asset.plantId&&p.siteId===worldConstructionTerms(s,'PG',c.profileId)?.site)||(asset.generationKind??'coal')!==worldConstructionTerms(s,'PG',c.profileId)?.generationKind))
    ||asset.profileId!==c.profileId||asset.installedAt!==t.month||asset.constructionReceiptId!==t.id
-   ||(transfers[0]?.gross??asset.assetValue)!==t.amount||worldDomesticAssetOwnerAt(asset,transfers,t.id)!==buyer.id
+   ||(transfers[0]?.gross??asset.assetValue)!==t.amount||worldDomesticAssetOwnerAt(asset,transfers,t.id,s)!==buyer.id
    ||asset.constructionMaintenance!==Math.max(1,localFromBase(worldConstructionTerms(s,c.kind,c.profileId).maintenanceBase,buyer.country,s))
    ||(c.funding?(t.funding?.grant!==c.funding.approval.grant||t.funding?.loanId!==c.funding.payment.loanId):t.funding!==undefined)
    ||(t.funding?.grant>0&&((asset.retiredAt!=null&&asset.retiredAt<t.month+36)||transfers.some(x=>x.when<t.month+36)))
@@ -17318,7 +17350,7 @@ function worldValidateConstruction(s){
  for(const f of s.firms)for(const loan of f.loans??[])if(loan.infrastructureContractId){
   const project=byId.get(loan.infrastructureContractId),o=project?.funding;
   const r=loan.bankLoanId&&(w.bankLoans??[]).find(x=>x.id===loan.bankLoanId);
-  if(!o||project.buyerId!==f.id||o.payment?.loanId!==loan.id||(r?phase8LoanLenderAt(s,r):o.bankId)!==loan.parent
+  if(!o||(r?phase8LoanBorrowerAt(s,r):project.buyerId)!==f.id||o.payment?.loanId!==loan.id||(r?phase8LoanLenderAt(s,r):o.bankId)!==loan.parent
    ||loan.due!==project.finishedAt+36||loan.rate!==o.approval.rate||loan.outstanding<0||loan.outstanding>o.approval.loan
    ||loan.parentRemaining!==loan.outstanding||loan.parentInterestRemaining!==(loan.interestOutstanding??0))
    throw Error('インフラ融資の債権・債務残高が不正：'+loan.id);
@@ -18039,12 +18071,15 @@ function worldFinishStorageServices(s,events=[]){
   events.push('倉庫保管完了 '+t.id+' / '+t.quantity+' kg');
  }
 }
-function worldDomesticAssetOwnerAt(asset,events,id){
+function worldDomesticAssetOwnerAt(asset,events,id,s){
  const seq=Number(id.split('-')[1]);
+ const mergers=(s?.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.infrastructureMoves?.some(m=>m.id===asset.id)).map(p=>({id:'MG-'+p.succession.targetJournal,fromCompanyId:p.fromId,toCompanyId:p.toId}));
+ if(mergers.length)events=[...events,...mergers].sort((a,b)=>Number(a.id.split('-')[1])-Number(b.id.split('-')[1]));
  let owner=asset.ownerCompanyId;
  for(let i=events.length-1;i>=0;i--){
   const event=events[i];
   if(Number(event.id.split('-')[1])<=seq)break;
+  if(owner!==event.toCompanyId)return null;
   owner=event.fromCompanyId;
  }
  return owner;
@@ -19423,7 +19458,7 @@ function worldValidateInternationalLogistics(s){
     depot=w.domesticWarehouses?.[r.transferWarehouseId];
    const history=(w.domesticAssetTransfers??[]).filter(event=>event.assetId===depot?.id);
    if(!depot||depot.profileId!==rail.warehouse||depot.installedAt>r.installedAt
-    ||worldDomesticAssetOwnerAt(depot,history,id)!==owner.id
+    ||worldDomesticAssetOwnerAt(depot,history,id,s)!==owner.id
     ||rail.from!==p.from||rail.to!==sea.from||sea.to!==p.to)
     throw Error('鉄道と海運に接続する積替え倉庫の参照が不正：'+id);
   }else if(Object.hasOwn(r,'transferWarehouseId'))throw Error('積替えなしの路線に倉庫参照があります：'+id);
@@ -19976,6 +20011,7 @@ function worldDomesticAssetBasis(s,ownerId){
  },{gross:0,dep:0});
 }
 function worldDomesticBlocksReorganization(s,ownerId,plant=null,allowCompletedInfrastructureLender=false){
+ const firm=company(ownerId,s),allowed=(!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&firm)?new Set(firm.loans.map(l=>phase8InfrastructureBorrowerAsset(s,firm,l)?.id).filter(Boolean)):new Set();
  return Object.values(s.worldExpansion?.resourceDeposits??{}).some(d=>['MODEL_DISCOVERED','MODEL_KNOWN'].includes(d.status)&&d.ownerCompanyId===ownerId&&(!plant||d.plantId===plant.id))
   ||(!plant&&Object.values(s.worldExpansion?.miningLandTitles??{}).some(t=>t.firmId===ownerId))
   ||(s.worldExpansion?.powerSupplyContracts??[]).some(c=>(c.buyerId===ownerId&&(!plant||c.targetPlantId===plant.id))||(c.sellerId===ownerId&&(!plant||c.sourcePlantId===plant.id)))
@@ -19984,9 +20020,9 @@ function worldDomesticBlocksReorganization(s,ownerId,plant=null,allowCompletedIn
   ||(s.worldExpansion?.constructionContracts??[]).some(c=>['OFFERED','ACTIVE'].includes(c.status)&&((c.buyerId===ownerId&&(!plant||c.buyerPlantId===plant.id))||(c.sellerId===ownerId&&(!plant||c.sellerPlantId===plant.id))))
   ||(s.worldExpansion?.infrastructureJvs??[]).some(j=>j.projectId===ownerId&&(!plant||j.plantId===plant.id))
   ||(!plant&&(s.worldExpansion?.constructionContracts??[]).some(c=>['OFFERED','ACTIVE'].includes(c.status)&&c.funding?.bankId===ownerId))
-  ||(!plant&&s.firms.some(f=>f.loans?.some(l=>l.infrastructureContractId&&(f.id===ownerId||l.parent===ownerId&&!allowCompletedInfrastructureLender))))
-  ||worldDomesticOwnedAssets(s,ownerId).some(asset=>
-  !plant||asset.plantId===plant.id||asset.fromSiteId===plant.siteId)
+  ||(!plant&&s.firms.some(f=>f.loans?.some(l=>l.infrastructureContractId&&(f.id===ownerId&&(!allowCompletedInfrastructureLender||!phase8InfrastructureBorrowerAsset(s,f,l))||l.parent===ownerId&&!allowCompletedInfrastructureLender))))
+  ||worldDomesticOwnedAssets(s,ownerId).some(asset=>!allowed.has(asset.id)&&(
+  !plant||asset.plantId===plant.id||asset.fromSiteId===plant.siteId))
   ||(s.worldExpansion?.medicalRequests??[]).some(r=>['OPEN','PARTIAL'].includes(r.status)
    &&((r.clientId===ownerId&&(!plant||r.plantId===plant.id))
     ||(r.providerId===ownerId&&(!plant||s.worldExpansion.medicalClinics[r.clinicId]?.plantId===plant.id))))
@@ -20205,8 +20241,8 @@ function worldValidateDomesticOrders(s,transferByAsset){
    ||!validMonth(o.placedAt)||o.placedAt<lastMonth||!route?.profileId||!warehouse
    ||route.installedAt>o.placedAt||warehouse.installedAt>o.placedAt
    ||(route.retiredAt!=null&&route.retiredAt<o.placedAt)||(warehouse.retiredAt!=null&&warehouse.retiredAt<o.placedAt)
-   ||worldDomesticAssetOwnerAt(route,routeChain,o.id)!==o.sellerId
-   ||worldDomesticAssetOwnerAt(warehouse,warehouseChain,o.id)!==o.buyerId||o.sellerId===o.buyerId
+   ||worldDomesticAssetOwnerAt(route,routeChain,o.id,s)!==o.sellerId
+   ||worldDomesticAssetOwnerAt(warehouse,warehouseChain,o.id,s)!==o.buyerId||o.sellerId===o.buyerId
    ||(nextTransfer?.fromPlantId??warehouse.plantId)!==o.buyerPlantId||typeof o.sellerPlantId!=='string'
    ||WORLD_DOMESTIC_CORRIDORS[route.profileId].warehouse!==warehouse.profileId
    ||!product||!['resource','material'].includes(product.category)||worldProductUnitClass(o.productId)!=='mass'
@@ -20260,7 +20296,7 @@ function worldValidateStorageServices(s,transferByAsset){
    group=warehouse&&(transferByAsset.get(warehouse.id)??[]);
   if(!/^WST-\d+$/.test(t?.id)||!Number.isSafeInteger(id)||id<=sequence||id>=s.seq||t.journal!==id-1
    ||!client||!provider||client===provider||client.country!==provider.country||!profile
-   ||worldDomesticAssetOwnerAt(warehouse,group,t.id)!==provider.id
+   ||worldDomesticAssetOwnerAt(warehouse,group,t.id,s)!==provider.id
    ||typeof t.plantId!=='string'
    ||!profile.eligible(t.productId)
    ||!Number.isSafeInteger(t.quantity)||t.quantity<1||t.quantity>profile.capacity
@@ -20561,10 +20597,10 @@ function worldValidateDomesticLogistics(s){
   const nextWarehouseTransfer=warehouseChain.find(event=>Number(event.id.split('-')[1])>Number(t.id?.split('-')[1]));
   if(!/^DS-\d+$/.test(t.id)||ids.has(t.id)||!route||!seller||!buyer
    ||seller.id===buyer.id||seller.country!==buyer.country
-   ||worldDomesticAssetOwnerAt(route,transferByAsset.get(route.id)??[],t.id)!==seller.id
+   ||worldDomesticAssetOwnerAt(route,transferByAsset.get(route.id)??[],t.id,s)!==seller.id
    ||(t.status==='IN_TRANSIT'&&(!sp||!bp||route.ownerCompanyId!==seller.id))
    ||(profile&&(!warehouse||warehouse.profileId!==profile.warehouse||warehouse.installedAt>t.dispatchedAt
-      ||worldDomesticAssetOwnerAt(warehouse,warehouseChain,t.id)!==buyer.id
+      ||worldDomesticAssetOwnerAt(warehouse,warehouseChain,t.id,s)!==buyer.id
       ||(nextWarehouseTransfer?.fromPlantId??warehouse.plantId)!==t.buyerPlantId
       ||(receiving.products&&!receiving.products.includes(t.productId))
       ||t.fuelId!==profile.fuel||t.fuelQuantity!==worldDomesticFreightUnits(route,t.quantity)))
