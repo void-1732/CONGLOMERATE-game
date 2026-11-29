@@ -3156,7 +3156,7 @@ function siblingMergerEligibility(s,parent,from,to,actor='player'){
  if(worldDomesticBlocksReorganization(s,from.id,null,true))
   throw Error('統合元の国内物流設備・未検収貨物を先に移管または精算してください');
  if(s.worldExpansion&&phase8InsuranceMoves(s,from,to)===null)throw Error('貨物保険の承継残高または自己取引が不正');
- if(s.worldExpansion&&phase8MedicalClientMoves(s,from,to)===null)throw Error('医療依頼の承継または自己取引が不正');
+ if(s.worldExpansion&&(phase8MedicalClientMoves(s,from,to)===null||phase8MedicalProviderSelfContract(s,from,to)))throw Error('医療依頼の承継または自己取引が不正');
  if(s.worldExpansion&&phase8StorageProviderMoves(s,from,to)===null)throw Error('倉庫保管の供給者承継または自己取引が不正');
  if(s.worldExpansion&&phase8StorageMoves(s,from,to)===null)throw Error('倉庫保管契約の承継残高または自己取引が不正');
  if(s.worldExpansion&&phase8PowerMergerSelfContract(s,from.id,to.id))
@@ -9206,7 +9206,7 @@ function phase8PowerBuyerMoves(s,firm){
 }
 function phase8InfrastructureAssetById(s,id){
  const w=s.worldExpansion;
- return w.domesticRoutes?.[id]??w.domesticWarehouses?.[id]??w.internationalRoutes?.[id]??w.internationalWarehouses?.[id]??w.publicPowerLines?.[id]??(typeof id==='string'&&id.startsWith('LINE-')?w.powerLines?.[id.slice(5)]:undefined)??(typeof id==='string'&&id.startsWith('GEN-')?w.powerGenerators?.[id.slice(4)]:undefined);
+ return w.medicalClinics?.[id]??w.domesticRoutes?.[id]??w.domesticWarehouses?.[id]??w.internationalRoutes?.[id]??w.internationalWarehouses?.[id]??w.publicPowerLines?.[id]??(typeof id==='string'&&id.startsWith('LINE-')?w.powerLines?.[id.slice(5)]:undefined)??(typeof id==='string'&&id.startsWith('GEN-')?w.powerGenerators?.[id.slice(4)]:undefined);
 }
 function phase8InfrastructureBorrowerAsset(s,firm,l){
  const r=(s.worldExpansion?.bankLoans??[]).find(r=>r.id===l.bankLoanId);
@@ -9309,6 +9309,15 @@ function phase8InfrastructureMoves(s,firm){
    ||!firm.plants.some(p=>p.id===asset.plantId&&worldDomesticSiteActive(p,WORLD_DOMESTIC_WAREHOUSE_PROFILES[asset.profileId]?.site))
    ||!phase8DirectTransshipmentOrigin(s,asset,asset.assetValue))continue;
   seen.add(asset.id);moves.push({id:asset.id,direct:true,gross:asset.assetValue,dep:asset.accumulatedDepreciation??0});
+ }
+ // Direct medical acquisition follows the clinic and its plant.
+ for(const clinic of Object.values(w.medicalClinics??{})){
+  if(clinic.ownerCompanyId!==firm.id||seen.has(clinic.id)||!firm.plants.some(p=>p.id===clinic.plantId&&p.siteId===WORLD_MEDICAL_PROFILE.siteId))continue;
+  const original=company(worldDomesticAssetOwnerAt(clinic,[],clinic.id,s),s);
+  if(!original||!worldServiceJournalMatcher(s)(original,clinic.journal,clinic.installedAt,clinic.assetValue,'ppe','materials','investing','医療機器E27の現物設置'))continue;
+  const basis=phase8PowerMoveBasis(s,clinic,'国内物流の現物設備廃止・残存簿価損失',clinic.journal);
+  if(!basis)continue;
+  seen.add(clinic.id);moves.push({id:clinic.id,directMedical:true,...basis});
  }
  // Transfer the complete evidenced power network, including zero-book-value
  // retired direct assets. Never resurrect a written-off cost as PPE.
@@ -9465,11 +9474,18 @@ function phase8MedicalClientAt(s,r,journal=Infinity){
  for(const p of steps){if(p.fromId!==id)throw Error('医療依頼の利用者承継経路が不正：'+r.id);id=p.toId;}
  return id;
 }
+function phase8MedicalProviderAt(s,r,journal=Infinity){
+ const clinic=s.worldExpansion?.medicalClinics?.[r.clinicId];
+ return clinic?worldDomesticAssetOwnerAt(clinic,[],'J-'+journal,s):null;
+}
+function phase8MedicalProviderSelfContract(s,from,to){
+ return (s.worldExpansion?.medicalRequests??[]).some(r=>['OPEN','PARTIAL'].includes(r.status)&&phase8MedicalProviderAt(s,r)===from.id&&phase8MedicalClientAt(s,r)===to.id);
+}
 function phase8MedicalClientMoves(s,from,to=null){
  const moves=[],ids=new Set();
  for(const r of s.worldExpansion?.medicalRequests??[]){
   if(!['OPEN','PARTIAL'].includes(r.status)||phase8MedicalClientAt(s,r)!==from.id)continue;
-  const provider=company(r.providerId,s),clinic=s.worldExpansion.medicalClinics?.[r.clinicId];
+  const provider=company(phase8MedicalProviderAt(s,r),s),clinic=s.worldExpansion.medicalClinics?.[r.clinicId];
   if(!provider||provider===from||provider===to||!clinic||clinic.retiredAt!=null||clinic.ownerCompanyId!==provider.id||provider.country!==from.country||(to&&to.country!==from.country)||!from.plants.some(p=>p.id===r.plantId&&p.siteId===WORLD_MEDICAL_PROFILE.siteId)||ids.has(r.id))return null;
   ids.add(r.id);moves.push({id:r.id,remaining:r.quantity-r.performedQuantity});
  }
@@ -9525,11 +9541,19 @@ function phase8ValidateSuccession(s,p){
  for(const m of medical){
   const r=(s.worldExpansion.medicalRequests??[]).find(r=>r.id===m?.id);
   const performed=(s.worldExpansion.medicalTreatments??[]).filter(t=>t.requestId===r?.id&&t.journal<a.sourceJournal).reduce((n,t)=>n+t.quantity,0);
-  if(!r||Object.keys(m).length!==2||medicalIds.has(m.id)||Number(r.id.slice(4))>=a.sourceJournal||[from.id,to.id].includes(r.providerId)
+  if(!r||Object.keys(m).length!==2||medicalIds.has(m.id)||Number(r.id.slice(4))>=a.sourceJournal||[from.id,to.id].includes(phase8MedicalProviderAt(s,r,a.sourceJournal))
    ||!Number.isSafeInteger(m.remaining)||m.remaining<1||m.remaining!==r.quantity-performed
    ||(r.status==='CANCELLED'&&(!Number.isSafeInteger(r.cancelledSequence)||r.cancelledSequence<=a.targetJournal))
    ||phase8MedicalClientAt(s,r,a.sourceJournal)!==from.id||phase8MedicalClientAt(s,r,a.targetJournal+1)!==to.id)throw fail();
   medicalIds.add(m.id);
+ }
+ for(const r of s.worldExpansion.medicalRequests??[]){
+  if(Number(r.id.slice(4))>=a.sourceJournal)continue;
+  const performed=(s.worldExpansion.medicalTreatments??[]).filter(t=>t.requestId===r.id&&t.journal<a.sourceJournal).reduce((n,t)=>n+t.quantity,0);
+  if(performed>=r.quantity||(r.status==='CANCELLED'&&(r.cancelledSequence!==undefined?r.cancelledSequence<a.sourceJournal:r.cancelledAt<=p.finishedMonth)))continue;
+  const provider=phase8MedicalProviderAt(s,r,a.sourceJournal),client=phase8MedicalClientAt(s,r,a.sourceJournal);
+  if(client===from.id&&!medicalIds.has(r.id))throw fail();
+  if(provider===from.id&&client===to.id)throw fail();
  }
  const dm=a.depositMoves??[];
  if(!Array.isArray(dm))throw fail();
@@ -9575,6 +9599,15 @@ function phase8ValidateSuccession(s,p){
   if(m?.retirementJournal!==undefined){if(retirements.has(m.retirementJournal))throw fail();retirements.add(m.retirementJournal);}
   const r=(w.bankLoans??[]).find(r=>r.id===m?.loanId),c=r&&(w.constructionContracts??[]).find(c=>c.id===r.infrastructureContractId),receipt=c&&(w.constructionReceipts??[]).find(t=>t.contractId===c.id),asset=phase8InfrastructureAssetById(s,m?.id);
   const sales=(w.domesticAssetTransfers??[]).filter(t=>t.assetId===m?.id);
+  if(m?.directMedical===true){
+   const clinic=w.medicalClinics?.[m.id],original=clinic&&company(worldDomesticAssetOwnerAt(clinic,[],clinic.id,s),s);
+   if(!clinic||!original||assetIds.has(m.id)||from.industry!=='service'||to.industry!=='service'||m.loanId!==undefined||m.saleId!==undefined||m.direct!==undefined||m.paidOff!==undefined||m.publicLine!==undefined||m.directGenerator!==undefined||m.privateBuyerLine!==undefined||m.selfPowerLine!==undefined
+    ||clinic.journal>=a.sourceJournal||!phase8PowerMoveBasisValid(s,clinic,m,'国内物流の現物設備廃止・残存簿価損失',clinic.journal,p)
+    ||!worldServiceJournalMatcher(s)(original,clinic.journal,clinic.installedAt,clinic.assetValue,'ppe','materials','investing','医療機器E27の現物設置')
+    ||worldDomesticAssetOwnerAt(clinic,[],'J-'+a.sourceJournal,s)!==from.id||worldDomesticAssetOwnerAt(clinic,[],'J-'+a.targetJournal,s)!==to.id)throw fail();
+   assetIds.add(m.id);assetGross+=m.gross;assetDep+=m.dep;continue;
+  }
+  if(m?.directMedical!==undefined)throw fail();
   if(m?.directGenerator===true){
    const g=asset;
    if(!g||w.powerGenerators?.[g.plantId]!==g||g.constructionReceiptId||assetIds.has(m.id)||m.loanId!==undefined||m.saleId!==undefined||m.direct!==undefined||m.paidOff!==undefined||m.publicLine!==undefined||m.privateBuyerLine!==undefined||m.selfPowerLine!==undefined
@@ -9665,7 +9698,7 @@ function phase8MergerSettlementSafe(s,buyer,target){
  // Do not implicitly reassign an unsupported third-party claim, reservation, or world ledger.
  const lenderMoves=phase8BankLenderMoves(s,target,buyer);
  if(phase7ReservedCash(s,buyer.id)||phase7ReservedCash(s,target.id)||!phase8BankBorrowerSuccessionSafe(s,target,buyer)||lenderMoves===null||phase8DepositMoves(s,target,buyer)===null||!phase8ScheduledClaimsSafe(target,lenderMoves.reduce((n,m)=>n+(m.interest??0),0))
-  ||phase8InsuranceMoves(s,target,buyer)===null||phase8StorageMoves(s,target,buyer)===null||phase8StorageProviderMoves(s,target,buyer)===null||phase8MedicalClientMoves(s,target,buyer)===null||worldDomesticBlocksReorganization(s,target.id,null,true)||phase8PowerMergerSelfContract(s,target.id,buyer.id))return false;
+  ||phase8InsuranceMoves(s,target,buyer)===null||phase8StorageMoves(s,target,buyer)===null||phase8StorageProviderMoves(s,target,buyer)===null||phase8MedicalClientMoves(s,target,buyer)===null||phase8MedicalProviderSelfContract(s,target,buyer)||worldDomesticBlocksReorganization(s,target.id,null,true)||phase8PowerMergerSelfContract(s,target.id,buyer.id))return false;
  return !Object.values(s.worldExpansion?.powerGenerators??{}).some(g=>g.ownerCompanyId===target.id&&!phase8InfrastructureMoves(s,target).some(m=>m.id===g.id))
   &&!Object.values(s.worldExpansion?.powerLines??{}).some(g=>g.ownerCompanyId===target.id&&!phase8InfrastructureMoves(s,target).some(m=>m.id===g.id));
 }
@@ -18482,7 +18515,7 @@ function worldPerformMedicalService(s,providerId,requestId,quantity){
  const request=(s.worldExpansion?.medicalRequests??[]).find(r=>r.id===requestId),
   clinic=s.worldExpansion?.medicalClinics?.[request?.clinicId],
   provider=company(providerId,s),client=company(request&&phase8MedicalClientAt(s,request),s),month=ym(s.year,s.month);
- if(!request||!clinic||clinic.ownerCompanyId!==providerId||!provider||!client
+ if(!request||!clinic||clinic.ownerCompanyId!==providerId||phase8MedicalProviderAt(s,request)!==providerId||!provider||!client||provider===client
   ||!controller(s,providerId)||!controller(s,client.id)
   ||!['OPEN','PARTIAL'].includes(request.status)
   ||!worldDomesticSiteActive(client.plants.find(p=>p.id===request.plantId),WORLD_MEDICAL_PROFILE.siteId)
@@ -18533,13 +18566,13 @@ function worldValidateMedicalServices(s){
  const matches=worldServiceJournalMatcher(s),installed=new Set(),requestsById=new Map(),totals=new Map(),slots=new Map();
  const powers=new Map(treatments.length?[...(w.energyReceipts??[]),...(w.powerTransfers??[])].map(t=>[t.id,t]):[]);
  for(const [id,c] of Object.entries(clinics)){
-  const owner=company(c?.ownerCompanyId,s),number=Number(id.split('-')[1]);
+  const owner=company(c?.ownerCompanyId,s),original=c&&company(worldDomesticAssetOwnerAt(c,[],id,s),s),number=Number(id.split('-')[1]);
   if(!c||c.id!==id||!/^WMC-\d+$/.test(id)||!Number.isSafeInteger(number)||number>=s.seq
    ||c.journal!==number-1||!owner||owner.country!==profile.country||owner.industry!=='service'
    ||!Number.isSafeInteger(c.workers)||c.workers<1||(c.powerRequired!==undefined&&c.powerRequired!==true)||c.installedAt<profile.opensAt||c.installedAt>now
    ||!owner.plants.some(p=>p.id===c.plantId&&p.siteId===profile.siteId)
    ||(c.retiredAt===null&&installed.has(c.plantId))
-   ||!matches(owner,c.journal,c.installedAt,c.assetValue,'ppe','materials','investing'))
+   ||!original||!matches(original,c.journal,c.installedAt,c.assetValue,'ppe','materials','investing'))
    throw Error('医療機器E27の取得・施設・従事者割当が不正：'+id);
   worldValidateEnergyAsset(c,s);
   if(c.retiredAt==null)installed.add(c.plantId);
@@ -18547,12 +18580,12 @@ function worldValidateMedicalServices(s){
  let previous=0;
  for(const r of requests){
   const number=Number(r?.id?.split('-')[1]),clinic=clinics[r?.clinicId],
-   provider=company(r?.providerId,s),origin=company(r?.clientId,s),client=company(r&&phase8MedicalClientAt(s,r),s);
+   provider=company(r&&phase8MedicalProviderAt(s,r),s),origin=company(r?.clientId,s),client=company(r&&phase8MedicalClientAt(s,r),s);
   const open=['OPEN','PARTIAL'].includes(r.status);
   let siteOwner=client,visited=new Set();
   while(!open&&siteOwner?.reorgStatus==='integrated'&&!visited.has(siteOwner.id)){visited.add(siteOwner.id);siteOwner=company(siteOwner.integrationInto,s);}
   if(!/^WMR-\d+$/.test(r?.id)||!Number.isSafeInteger(number)||number<=previous||number>=s.seq
-   ||requestsById.has(r.id)||!clinic||!provider||!origin||!client||provider===origin||provider===client
+   ||requestsById.has(r.id)||!clinic||!provider||!origin||!client||r.providerId===r.clientId||r.providerId!==phase8MedicalProviderAt(s,r,number)||(open&&(provider===client||!isActiveCorporateFirm(provider)||!isActiveCorporateFirm(client)))
    ||clinic.ownerCompanyId!==provider.id||origin.country!==profile.country||client.country!==profile.country
    ||!siteOwner?.plants.some(p=>p.id===r.plantId&&p.siteId===profile.siteId)
    ||!Number.isSafeInteger(r.month)||r.month<clinic.installedAt||r.month>now
@@ -18572,7 +18605,7 @@ function worldValidateMedicalServices(s){
    provider=company(t?.providerId,s),client=company(t?.clientId,s);
   if(!/^WMT-\d+$/.test(t?.id)||!Number.isSafeInteger(number)||number<=previous||number>=s.seq
    ||t.journal!==number-2||!r||!clinic||!provider||!client
-   ||t.clinicId!==r.clinicId||t.providerId!==r.providerId||t.clientId!==phase8MedicalClientAt(s,r,t.journal)||(r.cancelledSequence!==undefined&&t.journal>=r.cancelledSequence)
+   ||t.clinicId!==r.clinicId||t.providerId!==phase8MedicalProviderAt(s,r,t.journal)||t.clientId!==phase8MedicalClientAt(s,r,t.journal)||(r.cancelledSequence!==undefined&&t.journal>=r.cancelledSequence)
    ||!Number.isSafeInteger(t.month)||t.month<r.month||t.month>now
    ||(clinic.retiredAt!==null&&t.month>clinic.retiredAt)
    ||!Number.isSafeInteger(t.quantity)||t.quantity<1||t.quantity>r.quantity
@@ -20682,11 +20715,12 @@ function worldDomesticBlocksReorganization(s,ownerId,plant=null,allowCompletedIn
     const asset=phase8InfrastructureAssetById(s,t.assetId);
     return asset?.ownerCompanyId===ownerId&&asset.retiredAt!=null&&!allowed.has(asset.id);
    }))
+   ||(!plant&&allowCompletedInfrastructureLender&&Object.values(s.worldExpansion?.medicalClinics??{}).some(c=>c.ownerCompanyId===ownerId&&!allowed.has(c.id)))
    ||worldDomesticOwnedAssets(s,ownerId).some(asset=>!allowed.has(asset.id)&&(
   !plant||asset.plantId===plant.id||asset.fromSiteId===plant.siteId))
   ||(s.worldExpansion?.medicalRequests??[]).some(r=>['OPEN','PARTIAL'].includes(r.status)
    &&((phase8MedicalClientAt(s,r)===ownerId&&!allowedMedical.has(r.id)&&(!plant||r.plantId===plant.id))
-    ||(r.providerId===ownerId&&(!plant||s.worldExpansion.medicalClinics[r.clinicId]?.plantId===plant.id))))
+    ||(phase8MedicalProviderAt(s,r)===ownerId&&!allowed.has(r.clinicId)&&(!plant||s.worldExpansion.medicalClinics[r.clinicId]?.plantId===plant.id))))
   ||((plant||!allowCompletedInfrastructureLender)&&(s.worldExpansion?.bankDeposits??[]).some(t=>t.returnedAt===null&&(
    (!plant&&phase8DepositPartyAt(s,t,'client')===ownerId)||(phase8DepositPartyAt(s,t,'bank')===ownerId&&(!plant||plant.siteId===worldBankServiceProfile(company(ownerId,s)?.country)?.siteId)))))
   ||(s.worldExpansion?.passengerTrips??[]).some(t=>t.status==='BOOKED'&&t.firmId===ownerId
@@ -20725,7 +20759,7 @@ function worldRetireDomesticAsset(s,ownerId,kind,assetId){
  const retirementJournal=s.seq;
  post(owner,{accdep:dep,otherExpense:asset.assetValue-dep},{ppe:asset.assetValue},
    '国内物流の現物設備廃止・残存簿価損失','investing',s);
- if(asset.constructionReceiptId)asset.retirementJournal=retirementJournal;
+ if(asset.constructionReceiptId||kind==='medical')asset.retirementJournal=retirementJournal;
  asset.retiredAt=ym(s.year,s.month);
  return asset;
 }
@@ -21683,7 +21717,7 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
  if(serviceClinics.length){
   actions.push(form('medical-retire','医療施設を閉鎖',select('clinic','所有医療施設',
    serviceClinics.map(c=>option(c.id,c.id+' / 医療従事者'+c.workers+'人')).join(''))));
-  const queued=(w.medicalRequests??[]).filter(r=>r.providerId===firm.id&&['OPEN','PARTIAL'].includes(r.status));
+  const queued=(w.medicalRequests??[]).filter(r=>phase8MedicalProviderAt(S,r)===firm.id&&['OPEN','PARTIAL'].includes(r.status));
   if(queued.length)actions.push(form('medical-perform','医療を実施して精算',
    select('request','未実施の依頼',queued.map(r=>option(r.id,r.id+' / 残'+(r.quantity-r.performedQuantity)+'件')).join(''))
    +number('quantity','実施件数',medical.patientsPerDevice)));
