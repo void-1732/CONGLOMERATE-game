@@ -277,6 +277,67 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
         assert len(bank_succession)==15 and all(bank_succession.values()),bank_succession
         print("PASS Phase 8 ordinary bank borrower succession: 15/15")
 
+        lender_succession=page.evaluate("""async()=>{const s=newWorldGame({country:'JP',name:'Bank lender succession'}),root=company(s.playerId,s);
+ const buyer=initFirm(s,{name:'Parent bank',country:'JP',industry:'service',seedBase:2000000,publicOwnership:true});
+ const bank=initFirm(s,{name:'Subsidiary lender',country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ syncWorldIdentities(s);ensureMAState(s);
+ post(root,{cash:50000000000},{capital:50000000000},'検証用資本','financing',s);
+ executeMADeal(s,root.id,buyer.id,100,2.5);
+ for(const f of [buyer,bank])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ executeMADeal(s,buyer.id,bank.id,70,2.5);
+ const loan=phase7IssueBankLoan(s,bank.id,root.id,360000,12),id=loan.id;
+ const plan=startGroupMerger(s,buyer.id,bank.id,buyer.id);
+ const advance=st=>{const m=ym(st.year,st.month)+1;st.year=Math.floor(m/12);st.month=m%12+1;st.monthCommitted=m-1;applyWorldHistory(st);syncWorldIdentities(st);};
+ const finance=st=>{for(const f of st.firms){f._profitStart=financials(f).profit;f._salesNow=0;f._unitsNow=0;}financeMonthly(st,[])};
+ advance(s);finance(s);const oldPay=loan.payments.length,remaining=loan.remaining,tax=-acc(company(bank.id,s),'taxDue');
+ for(let n=0;n<plan.duration;n++){advance(s);processGroupMergers(s,[]);}
+ const done=groupMergerPlans(s).find(p=>p.id===plan.id),b=company(buyer.id,s),t=company(bank.id,s),r=s.worldExpansion.bankLoans.find(x=>x.id===id);
+ if(done.status!=='completed')throw Error(done.issue);
+ const active=company(root.id,s).loans.find(l=>l.id===id);
+ const original=r.bankId===t.id&&r.payments.length===oldPay&&phase8LoanLenderAt(s,r,r.fromJournal)===t.id;
+ const claims=acc(b,'loanrec')===remaining&&!acc(t,'loanrec')&&active.parent===b.id&&active.outstanding===remaining&&phase8LoanLenderAt(s,r)===b.id;
+ const taxMoved=tax>0&&acc(t,'taxDue')===0&&b.payables.some(p=>p.account==='taxDue'&&p.amount===tax)&&-acc(b,'taxDue')>=tax;
+ const restored=parsePayload(savePayload(s));advance(restored);finance(restored);
+ const rr=restored.worldExpansion.bankLoans.find(x=>x.id===id),rb=company(b.id,restored);
+ const payment=rr.remaining<remaining&&rr.payments.length>oldPay&&rr.payments.slice(oldPay).every(p=>rb.journals.some(j=>j.id===p.bankJournal))&&acc(rb,'loanrec')===rr.remaining;
+ const saved=!check(restored).length&&!check(parsePayload(savePayload(restored))).length&&!consolidate(restored).errors.length;
+ const rejects=mut=>{const x=structuredClone(restored);mut(x,groupMergerPlans(x).find(p=>p.id===plan.id));try{parsePayload(savePayload(x));return false}catch(e){return true}};
+ return {original,claims,taxMoved,payment,saved,duplicate:rejects((x,p)=>p.succession.lenderMoves.push({...p.succession.lenderMoves[0]})),wrongPrincipal:rejects((x,p)=>p.succession.lenderMoves[0].principal++),missing:rejects((x,p)=>delete p.succession.lenderMoves),wrongLender:rejects((x,p)=>company(root.id,x).loans.find(l=>l.id===id).parent=p.fromId)};
+}""")
+        assert len(lender_succession)==9 and all(lender_succession.values()),lender_succession
+        print("PASS Phase 8 ordinary bank lender succession: 9/9")
+
+        lender_allowance=page.evaluate("""async()=>{const s=newWorldGame({country:'JP',name:'Bank lender succession'}),root=company(s.playerId,s);
+ const buyer=initFirm(s,{name:'Parent bank',country:'JP',industry:'service',seedBase:2000000,publicOwnership:true});
+ const bank=initFirm(s,{name:'Subsidiary lender',country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ syncWorldIdentities(s);ensureMAState(s);
+ post(root,{cash:50000000000},{capital:50000000000},'検証用資本','financing',s);
+ executeMADeal(s,root.id,buyer.id,100,2.5);
+ for(const f of [buyer,bank])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ executeMADeal(s,buyer.id,bank.id,70,2.5);
+ const loan=phase7IssueBankLoan(s,bank.id,root.id,360000,12),id=loan.id;
+ const plan=startGroupMerger(s,buyer.id,bank.id,buyer.id);
+ const advance=st=>{const m=ym(st.year,st.month)+1;st.year=Math.floor(m/12);st.month=m%12+1;st.monthCommitted=m-1;applyWorldHistory(st);syncWorldIdentities(st);};
+ const finance=st=>{for(const f of st.firms){f._profitStart=financials(f).profit;f._salesNow=0;f._unitsNow=0;}financeMonthly(st,[])};
+ advance(s);finance(s);const oldPay=loan.payments.length,remaining=loan.remaining,tax=-acc(company(bank.id,s),'taxDue');
+ advance(s);phase7UpdateBankCreditLosses(s);const allowance=loan.allowance;for(let n=0;n<plan.duration;n++){advance(s);processGroupMergers(s,[]);}
+ const done=groupMergerPlans(s).find(p=>p.id===plan.id),b=company(buyer.id,s),t=company(bank.id,s),r=s.worldExpansion.bankLoans.find(x=>x.id===id);
+ if(done.status!=='completed')throw Error(done.issue);
+ const active=company(root.id,s).loans.find(l=>l.id===id);
+ const original=r.bankId===t.id&&r.payments.length===oldPay&&phase8LoanLenderAt(s,r,r.fromJournal)===t.id;
+ const claims=acc(b,'loanrec')===remaining&&!acc(t,'loanrec')&&active.parent===b.id&&active.outstanding===remaining&&phase8LoanLenderAt(s,r)===b.id;
+ const allowanceMoved=allowance>0&&acc(t,'bankLoanAllowance')===0&&acc(b,'bankLoanAllowance')===-allowance&&r.allowance===allowance;
+ const taxMoved=tax>0&&acc(t,'taxDue')===0&&b.payables.some(p=>p.account==='taxDue'&&p.amount===tax)&&-acc(b,'taxDue')>=tax;
+ const restored=parsePayload(savePayload(s));advance(restored);finance(restored);
+ const rr=restored.worldExpansion.bankLoans.find(x=>x.id===id),rb=company(b.id,restored);
+ const payment=rr.remaining<remaining&&rr.payments.length>oldPay&&rr.payments.slice(oldPay).every(p=>rb.journals.some(j=>j.id===p.bankJournal))&&acc(rb,'loanrec')===rr.remaining;
+ const saved=!check(restored).length&&!check(parsePayload(savePayload(restored))).length&&!consolidate(restored).errors.length;
+ const rejects=mut=>{const x=structuredClone(restored);mut(x,groupMergerPlans(x).find(p=>p.id===plan.id));try{parsePayload(savePayload(x));return false}catch(e){return true}};
+ return {original,claims,allowanceMoved,taxMoved,payment,saved,duplicate:rejects((x,p)=>p.succession.lenderMoves.push({...p.succession.lenderMoves[0]})),wrongPrincipal:rejects((x,p)=>p.succession.lenderMoves[0].principal++),missing:rejects((x,p)=>delete p.succession.lenderMoves),wrongAllowance:rejects((x,p)=>p.succession.lenderMoves[0].allowance++),wrongLender:rejects((x,p)=>company(root.id,x).loans.find(l=>l.id===id).parent=p.fromId)};
+}""")
+        assert len(lender_allowance)==11 and all(lender_allowance.values()),lender_allowance
+        print("PASS Phase 8 bank lender allowance succession: 11/11")
+
         scheduled_claims=page.evaluate("""()=>{const s=newWorldGame({country:'JP',name:'Scheduled external claims succession'}),buyer=initFirm(s,{name:'Parent',country:'JP',industry:'service',seedBase:2000000}),target=initFirm(s,{name:'Minority',country:'JP',industry:'service',seedBase:450000});
  syncWorldIdentities(s);ensureMAState(s);post(buyer,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
  buyer.monthly.profit=20000;target.monthly.profit=100;executeMADeal(s,buyer.id,target.id,70,2.5,'ai');
