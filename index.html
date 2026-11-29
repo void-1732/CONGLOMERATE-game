@@ -3230,7 +3230,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  for(const k of ['partPlans','siteComponents']){Object.assign(to.interplant[k],from.interplant[k]);from.interplant[k]={};}
  for(const k of ['plans','siteModules','routes','staffAssignments']){Object.assign(to.factoryOps[k],from.factoryOps[k]);from.factoryOps[k]={};}
  to.loans.push(...from.loans);from.loans=[];
- for(const move of infrastructureMoves)s.worldExpansion.domesticRoutes[move.id].ownerCompanyId=to.id;
+ for(const move of infrastructureMoves)phase8InfrastructureAssetById(s,move.id).ownerCompanyId=to.id;
  for(const move of lenderMoves){const r=s.worldExpansion.bankLoans.find(r=>r.id===move.id),debtor=company(phase8LoanBorrowerAt(s,r),s);debtor.loans.find(l=>l.id===move.id).parent=to.id;}
  mergerTransferHeldShares(s,from,to,sharesToTransfer);
  to.payables.push(...from.payables);from.payables=[];to.receivables.push(...from.receivables);from.receivables=[];
@@ -9044,12 +9044,19 @@ function phase8BankLenderMoves(s,from,to){
 // SPEC-119/136: completed domestic construction-route assets and their loans
 // follow the surviving borrower at original gross cost and accumulated depreciation.
 // Existing sales, other asset types and uncompleted contracts remain protected.
+function phase8InfrastructureAssetById(s,id){
+ const w=s.worldExpansion;
+ return w.domesticRoutes?.[id]??w.domesticWarehouses?.[id]??w.internationalRoutes?.[id]??w.internationalWarehouses?.[id];
+}
 function phase8InfrastructureBorrowerAsset(s,firm,l){
  const w=s.worldExpansion,r=(w?.bankLoans??[]).find(r=>r.id===l.bankLoanId);
  if(!r||!r.infrastructureContractId||r.id!==l.id||r.infrastructureContractId!==l.infrastructureContractId||!phase8InfrastructureLenderEligible(s,r)||phase8LoanBorrowerAt(s,r)!==firm.id)return null;
  const c=w.constructionContracts.find(c=>c.id===r.infrastructureContractId),receipt=w.constructionReceipts.find(t=>t.contractId===c.id);
- const asset=receipt&&w.domesticRoutes?.[receipt.assetId];
- if(c.kind!=='DR'||!asset||asset.retiredAt!=null||asset.ownerCompanyId!==firm.id||asset.constructionReceiptId!==receipt.id||asset.assetValue!==receipt.amount||!firm.plants.some(p=>worldDomesticSiteActive(p,asset.fromSiteId))||(w.domesticAssetTransfers??[]).some(t=>t.assetId===asset.id))return null;
+ const asset=receipt&&phase8InfrastructureAssetById(s,receipt.assetId),terms=worldConstructionTerms(s,c.kind,c.profileId);
+ if(!['DR','DW','IR','IW'].includes(c.kind)||!asset||!terms||asset.retiredAt!=null||asset.ownerCompanyId!==firm.id||asset.constructionReceiptId!==receipt.id||asset.assetValue!==receipt.amount||!firm.plants.some(p=>worldDomesticSiteActive(p,terms.site)&&(c.kind==='DR'||p.id===asset.plantId))||(w.domesticAssetTransfers??[]).some(t=>t.assetId===asset.id))return null;
+ if(c.kind==='IR'&&asset.transferWarehouseId||c.kind==='DW'&&Object.values(w.internationalRoutes??{}).some(r=>r.transferWarehouseId===asset.id))return null;
+ if((w.domesticOrders??[]).some(o=>o.status==='OPEN'&&(o.routeId===asset.id||o.warehouseId===asset.id)))return null;
+ if(['IR','IW'].includes(c.kind)&&worldInternationalAssetBusy(w,asset.id))return null;
  return asset;
 }
 function phase8BankBorrowerSuccessionSafe(s,from,to){
@@ -9124,9 +9131,9 @@ function phase8ValidateSuccession(s,p){
  if(!Array.isArray(im)||(tj&&JSON.stringify(tj.mergerInfrastructureAssets??[])!==JSON.stringify(im)))throw fail();
  let assetGross=0,assetDep=0;const assetIds=new Set(),assetLoans=new Set(),w=s.worldExpansion;
  for(const m of im){
-  const r=(w.bankLoans??[]).find(r=>r.id===m?.loanId),c=r&&(w.constructionContracts??[]).find(c=>c.id===r.infrastructureContractId),receipt=c&&(w.constructionReceipts??[]).find(t=>t.contractId===c.id),asset=w.domesticRoutes?.[m?.id];
+  const r=(w.bankLoans??[]).find(r=>r.id===m?.loanId),c=r&&(w.constructionContracts??[]).find(c=>c.id===r.infrastructureContractId),receipt=c&&(w.constructionReceipts??[]).find(t=>t.contractId===c.id),asset=phase8InfrastructureAssetById(s,m?.id);
   const sales=(w.domesticAssetTransfers??[]).filter(t=>t.assetId===m?.id);
-  if(!r||!ids.has(r.id)||assetLoans.has(r.id)||assetIds.has(m.id)||c?.kind!=='DR'||!receipt||!asset||receipt.assetId!==m.id||asset.constructionReceiptId!==receipt.id||!phase8InfrastructureLenderEligible(s,r)||sales.some(t=>Number(t.id.split('-')[1])<=a.targetJournal)
+  if(!r||!ids.has(r.id)||assetLoans.has(r.id)||assetIds.has(m.id)||!['DR','DW','IR','IW'].includes(c?.kind)||!receipt||!asset||receipt.assetId!==m.id||asset.constructionReceiptId!==receipt.id||!phase8InfrastructureLenderEligible(s,r)||sales.some(t=>Number(t.id.split('-')[1])<=a.targetJournal)
    ||worldDomesticAssetOwnerAt(asset,sales,'J-'+a.sourceJournal,s)!==from.id||worldDomesticAssetOwnerAt(asset,sales,'J-'+a.targetJournal,s)!==to.id
    ||!Number.isSafeInteger(m.gross)||m.gross<1||m.gross!==receipt.amount||(sales[0]?.gross??asset.assetValue)!==m.gross||!Number.isSafeInteger(m.dep)||m.dep<0||m.dep>m.gross)throw fail();
   assetIds.add(m.id);assetLoans.add(r.id);assetGross+=m.gross;assetDep+=m.dep;
@@ -19535,8 +19542,9 @@ function worldValidateInternationalLogistics(s){
    buyer=company(o.buyerId,s),seller=company(o.sellerId,s),seq=Number(o.id?.slice(3));
   const accepted=o.status==='FILLED'||o.status==='PARTIAL';
   if(!/^IO-[1-9]\d*$/.test(o.id)||!Number.isSafeInteger(seq)||seq<=orderSequence||seq>=s.seq
-   ||!route||!h||route.profileId!==h.profileId||route.ownerCompanyId!==o.sellerId
-   ||h.ownerCompanyId!==o.buyerId||!buyer||!seller||buyer.country===seller.country
+   ||!route||!h||route.profileId!==h.profileId||worldDomesticAssetOwnerAt(route,[],o.id,s)!==o.sellerId
+   ||worldDomesticAssetOwnerAt(h,[],o.id,s)!==o.buyerId||!buyer||!seller||buyer.country===seller.country
+   ||(o.status==='OPEN'&&(route.ownerCompanyId!==o.sellerId||h.ownerCompanyId!==o.buyerId))
    ||!Number.isSafeInteger(o.quantity)||o.quantity<1||o.quantity>100000
    ||!Number.isSafeInteger(o.unitPriceSeller)||o.unitPriceSeller<1||o.unitPriceSeller>10000000
    ||!Number.isSafeInteger(o.maxPaymentBuyer)||o.maxPaymentBuyer<1||o.maxPaymentBuyer>1000000000
@@ -19577,7 +19585,8 @@ function worldValidateInternationalLogistics(s){
    ||seq>=s.seq||!order||order.shipmentId!==t.id
    ||order.routeId!==t.routeId||order.warehouseId!==t.warehouseId
    ||order.productId!==t.productId||order.acceptedQty!==t.quantity
-   ||!r||!h||!seller||!buyer||r.ownerCompanyId!==seller.id||h.ownerCompanyId!==buyer.id
+   ||!r||!h||!seller||!buyer||worldDomesticAssetOwnerAt(r,[],t.id,s)!==seller.id||worldDomesticAssetOwnerAt(h,[],t.id,s)!==buyer.id
+   ||(worldInternationalShipmentOutstanding(t)&&(r.ownerCompanyId!==seller.id||h.ownerCompanyId!==buyer.id))
    ||r.plantId!==t.sellerPlantId||h.plantId!==t.buyerPlantId
    ||!['FILLED','PARTIAL'].includes(order.status)
    ||!['IN_TRANSIT','DELIVERED','REFUND_PENDING','REFUNDED'].includes(t.status)
