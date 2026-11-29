@@ -240,6 +240,34 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
         assert len(regulatory)==13 and all(regulatory.values()),regulatory
         print("PASS Phase 8 US historical structural competition review: 13/13")
 
+        eu_regulatory=page.evaluate("""()=>{const result={};
+ const rule=phase8MAConcentrationProfile('DE',ym(2004,3));
+ result.date=phase8MAConcentrationProfile('DE',ym(2004,2))===null&&rule?.region==='EU'&&phase8MAConcentrationProfile('FR',ym(2004,3))===rule;
+ result.other=phase8MAConcentrationProfile('JP',ym(2004,3))===null;
+ const held=(h,d)=>phase8ConcentrationHeld(rule,BigInt(h),BigInt(d),0n,1n);
+ result.low=!held(999,400);
+ result.middle=!held(1000,249)&&held(1000,250)&&!held(2000,249)&&held(2000,250);
+ result.high=!held(2001,149)&&held(2001,150);
+ result.unchanged=!held(9000,0);
+ for(const country of ['DE','FR']){
+  const s=newWorldGame({country,name:'EU concentration review'}),buyer=company(s.playerId,s);
+  const make=name=>initFirm(s,{name,country,industry:buyer.industry,seedBase:650000,publicOwnership:true});
+  const target=make('Target'),peer=make('Peer');syncWorldIdentities(s);
+  for(const f of s.firms)f.monthly.sales=0;
+  s.year=2004;s.month=3;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);syncWorldIdentities(s);
+  buyer.monthly.sales=15000;target.monthly.sales=5000;peer.monthly.sales=80000;
+  const q=phase8MARegulatoryReview(s,buyer,target,'PUBLIC',700000),before=JSON.stringify(s);
+  let reject=false;try{maQuote(s,buyer,target,70,2.5)}catch(e){reject=e.message.includes('EUの競争審査')}
+  result[country+'_hold']=q.status==='held'&&q.deltaHHI===150&&q.postHHI===6800&&reject&&JSON.stringify(s)===before;
+  result[country+'_partial']=maQuote(s,buyer,target,30,2.5).regulation.status==='screened';
+  peer.monthly.sales=100000;
+  result[country+'_screen']=maQuote(s,buyer,target,70,2.5).regulation.status==='screened';
+ }
+ return result;
+}""")
+        assert len(eu_regulatory)==12 and all(eu_regulatory.values()),eu_regulatory
+        print("PASS Phase 8 DE/FR EU structural competition review: 12/12")
+
         browser.close()
     print(f"Phase 8 competitive quotes: {len(CASES)}/{len(CASES)} passed")
 

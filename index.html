@@ -8345,7 +8345,23 @@ const WORLD_MA_HHI_RULES=Object.freeze([
  Object.freeze({country:'US',from:ym(2010,9),hhi:2500,delta:200,share:null,source:'https://www.justice.gov/sites/default/files/atr/legacy/2010/08/19/hmg-2010.pdf'}),
  Object.freeze({country:'US',from:ym(2024,1),hhi:1800,delta:100,share:30,source:'https://www.justice.gov/atr/merger-guidelines/applying-merger-guidelines/guideline-1'})
 ]);
-function phase8MAConcentrationProfile(country,month){return WORLD_MA_HHI_RULES.findLast(r=>r.country===country&&r.from<=month)??null;}
+// EU 2004 horizontal merger guidelines, paras 19–21. Country/industry sales
+// remain a proxy: this is a conservative review hold, not a jurisdiction or legal finding.
+const WORLD_MA_EU_2004=Object.freeze({region:'EU',from:ym(2004,3),source:'https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX%3A52004XC0205%2802%29'});
+function phase8MAConcentrationProfile(country,month){
+ if(['DE','FR'].includes(country)&&month>=WORLD_MA_EU_2004.from)return WORLD_MA_EU_2004;
+ return WORLD_MA_HHI_RULES.findLast(r=>r.country===country&&r.from<=month)??null;
+}
+function phase8ConcentrationHeld(rule,post,change,merged,total){
+ if(change<=0n)return false;
+ const denom=total*total;
+ if(rule.region==='EU'){
+  if(post<1000n*denom)return false;
+  if(post<=2000n*denom)return change>=250n*denom;
+  return change>=150n*denom;
+ }
+ return change>BigInt(rule.delta)*denom&&(post>BigInt(rule.hhi)*denom||(rule.share!==null&&merged*100n>BigInt(rule.share)*total));
+}
 function phase8GroupSales(s,country,industry){
  const parent=new Map(s.firms.map(f=>[f.id,f.id]));
  const find=id=>{let p=parent.get(id);while(p!==parent.get(p))p=parent.get(p);return p;};
@@ -8368,8 +8384,8 @@ function phase8MARegulatoryReview(s,buyer,target,fromId,qty){
  const before=phase8GroupSales(s,target.country,target.industry),after=phase8GroupSales({...s,firms:s.firms.map(f=>f.id===target.id?copy:f)},target.country,target.industry);
  if(!before||!after||before.total<=0n||before.total!==after.total)return {status:'unreviewed',reason:'売上実績不足',source:rule.source};
  const denom=before.total*before.total,post=after.squares*10000n,change=(after.squares-before.squares)*10000n,merged=after.sales.get(after.find(target.id))??0n;
- const blocked=change>BigInt(rule.delta)*denom&&(post>BigInt(rule.hhi)*denom||(rule.share!==null&&merged*100n>BigInt(rule.share)*after.total));
- return {status:blocked?'held':'screened',source:rule.source,from:rule.from,postHHI:Number(post)/Number(denom),deltaHHI:Number(change)/Number(denom),combinedShare:100*Number(merged)/Number(after.total),reason:blocked?'米国の競争審査モデル：市場集中度の基準を超過（国・業種別売上の代理指標）':'構造指標のみの審査'};
+ const blocked=phase8ConcentrationHeld(rule,post,change,merged,after.total);
+ return {status:blocked?'held':'screened',source:rule.source,from:rule.from,postHHI:Number(post)/Number(denom),deltaHHI:Number(change)/Number(denom),combinedShare:100*Number(merged)/Number(after.total),reason:blocked?(rule.region==='EU'?'EU':'米国')+'の競争審査モデル：市場集中度の追加審査が必要（国・業種別売上の代理指標）':'構造指標のみの審査（法的承認ではない）'};
 }
 function maQuote(s,buyer,target,percent,multiplier){
  if(!buyer||!target||buyer.id===target.id)throw Error('買い手と対象企業を別々に指定してください');
