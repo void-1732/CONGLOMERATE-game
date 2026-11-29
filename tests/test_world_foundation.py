@@ -224,6 +224,19 @@ def main():
                   return {unchanged,rejected,legacy:parsePayload(savePayload(legacy)).config.difficulty==='easy'};
                 }""")
                 assert all(difficulty.values()), difficulty
+                gdp = page.evaluate("""() => {
+                  const rows=Object.values(WORLD_REFERENCE_GDP);
+                  return {countries:rows.length,initial:rows.filter(row=>row[0]!==null).length,
+                    observations:rows.reduce((n,row)=>n+row.filter(value=>value!==null).length,0),
+                    japan:worldReferenceGdp('JP',1900),usModern:worldReferenceGdp('US',2020),
+                    missing:worldReferenceGdp('IE',1900),after:worldReferenceGdp('JP',2023)};
+                }""")
+                assert gdp == {"countries":46,"initial":31,"observations":4880,"japan":93642,
+                               "usModern":18027360,"missing":None,"after":None}, gdp
+                page.evaluate("()=>{PAGE='worldPolicy';render()}")
+                page.locator("summary").filter(has_text="従来の世界マクロ分析を開く").click()
+                assert page.locator('[data-gdp-country="JP"]').inner_text() == "93,642"
+                assert page.get_by_role("link", name="Maddison Project Database 2023（CC BY 4.0）").is_visible()
                 test_catalog_and_history(page)
                 test_market_opening(page)
                 page.evaluate("() => { PAGE='worldMap'; render(); }")
