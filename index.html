@@ -9405,6 +9405,25 @@ function phase8TransferOrderNetworkSafe(w,route){
  return linked.length>0&&linked.every(r=>r.ownerCompanyId===route.ownerCompanyId&&!worldStoredAt(w,r.id).length
   &&!(w.internationalShipments??[]).some(t=>worldInternationalShipmentOutstanding(t)&&(t.routeId===r.id||t.transfer?.warehouseId===depot.id)));
 }
+// Existing transfer freight may move only with the intact evidenced network.
+// Domestic freight, customer storage and unrelated reservations stay blocked.
+function phase8TransferCargoNetworkSafe(w,route){
+ const depot=w.domesticWarehouses?.[route?.transferWarehouseId];
+ if(!route||route.retiredAt!=null||!depot||depot.retiredAt!=null||depot.ownerCompanyId!==route.ownerCompanyId
+  ||worldStoredAt(w,depot.id).length||(w.domesticShipments??[]).some(t=>t.status==='IN_TRANSIT'&&t.warehouseId===depot.id)
+  ||(w.domesticOrders??[]).some(o=>o.status==='OPEN'&&o.warehouseId===depot.id)
+  ||(w.storageServices??[]).some(t=>t.warehouseId===depot.id&&t.closedAt===null))return false;
+ const linked=Object.values(w.internationalRoutes??{}).filter(r=>r.transferWarehouseId===depot.id&&r.retiredAt==null);
+ const cargo=(w.internationalShipments??[]).filter(t=>worldInternationalShipmentOutstanding(t)&&(linked.some(r=>r.id===t.routeId)||t.transfer?.warehouseId===depot.id));
+ return cargo.length>0&&linked.every(r=>r.ownerCompanyId===route.ownerCompanyId&&!r.constructionReceiptId&&!worldStoredAt(w,r.id).length)
+  &&cargo.every(t=>t.transfer?.warehouseId===depot.id&&linked.some(r=>r.id===t.routeId));
+}
+function phase8InternationalCargoMoveAsset(w,m,t,role,moves){
+ if(m?.id!==(role==='seller'?t.routeId:t.warehouseId))return false;
+ if(!t.transfer||role==='buyer')return m.directInternationalCargo===true;
+ const route=w.internationalRoutes?.[m.id];
+ return m.direct===true&&route?.transferWarehouseId===t.transfer.warehouseId&&moves.some(x=>x.id===t.transfer.warehouseId&&(x.direct===true||typeof x.saleId==='string'));
+}
 function phase8HasOpenAssetOrder(w,id){
  return phase8LogisticsOrderRows(w).some(o=>o.status==='OPEN'&&(o.routeId===id||o.warehouseId===id));
 }
@@ -9419,7 +9438,7 @@ function phase8LogisticsOrderMoves(s,from,to=null){
    assets??=phase8InfrastructureMoves(s,from);
    if(!other||!isActiveCorporateFirm(other)||other.id===from.id||other.id===to?.id||(to&&to.country!==from.country)
     ||(international?other.country===from.country:other.country!==from.country)||!asset||asset.ownerCompanyId!==from.id||asset.retiredAt!=null
-    ||!from.plants.some(p=>p.id===plantId)||!assets.some(m=>m.id===asset.id&&phase8LogisticsOrderMoveAsset(m))||!(phase8StandaloneOrderAsset(w,asset)||(international&&assets.some(m=>m.id===asset.id&&m.directInternationalCargo===true))||(international&&role==='seller'&&phase8TransferOrderNetworkSafe(w,asset)&&assets.some(m=>m.id===asset.transferWarehouseId)))
+    ||!from.plants.some(p=>p.id===plantId)||!assets.some(m=>m.id===asset.id&&phase8LogisticsOrderMoveAsset(m))||!(phase8StandaloneOrderAsset(w,asset)||(international&&assets.some(m=>m.id===asset.id&&m.directInternationalCargo===true))||(international&&role==='seller'&&(phase8TransferOrderNetworkSafe(w,asset)||phase8TransferCargoNetworkSafe(w,asset))&&assets.some(m=>m.id===asset.transferWarehouseId)))
     ||(to&&international&&role==='seller'&&Object.values(w.internationalRoutes??{}).some(r=>r.ownerCompanyId===to.id&&r.profileId===asset.profileId&&r.retiredAt==null)))return null;
    moves.push({id:o.id,role,assetId:asset.id});
   }
@@ -9492,7 +9511,7 @@ function phase8InfrastructureMoves(s,firm){
   if(seen.has(asset.id)||asset.ownerCompanyId!==firm.id||asset.retiredAt!=null||asset.constructionReceiptId||asset.transferWarehouseId||worldStoredAt(w,asset.id).length
    ||!firm.plants.some(p=>p.id===asset.plantId&&worldDomesticSiteActive(p,p.siteId))||!phase8DirectOrderAssetOrigin(s,asset,asset.assetValue))continue;
   const cargo=(w.internationalShipments??[]).filter(t=>t.routeId===asset.id||t.warehouseId===asset.id);
-  if(!cargo.length||cargo.some(t=>t.transfer&&worldInternationalShipmentOutstanding(t)))continue;
+  if(!cargo.length)continue;
   seen.add(asset.id);moves.push({id:asset.id,directInternationalCargo:true,gross:asset.assetValue,dep:asset.accumulatedDepreciation??0});
  }
  // Direct order-only assets follow pending orders. Other cargo, custody,
@@ -9538,7 +9557,7 @@ function phase8InfrastructureMoves(s,firm){
    ||!firm.plants.some(p=>worldDomesticSiteActive(p,asset.fromSiteId??WORLD_DOMESTIC_WAREHOUSE_PROFILES[asset.profileId]?.site)&&(asset.id.startsWith('DR-')||p.id===asset.plantId))
    ||(phase8HasOpenAssetOrder(w,asset.id)&&!phase8StandaloneOrderAsset(w,asset))
    ||(w.domesticShipments??[]).some(t=>t.status==='IN_TRANSIT'&&(t.routeId===asset.id||t.warehouseId===asset.id))
-   ||(depots[asset.id]&&worldDomesticWarehouseReservations(w,asset.id)))continue;
+   ||(depots[asset.id]&&worldDomesticWarehouseReservations(w,asset.id)&&!Object.values(routes).some(r=>r.transferWarehouseId===asset.id&&phase8TransferCargoNetworkSafe(w,r))))continue;
   seen.add(asset.id);moves.push({id:asset.id,saleId:last.id,gross:asset.assetValue,dep:asset.accumulatedDepreciation??0});
  }
  for(const route of Object.values(routes)){
@@ -9548,7 +9567,7 @@ function phase8InfrastructureMoves(s,firm){
    if(!asset||seen.has(asset.id)||asset.ownerCompanyId!==firm.id||asset.retiredAt!=null||asset.constructionReceiptId
     ||(w.domesticAssetTransfers??[]).some(t=>t.assetId===asset.id)
     ||!firm.plants.some(p=>p.id===asset.plantId&&worldDomesticSiteActive(p,p.siteId))
-    ||(worldInternationalAssetBusy(w,route.id)&&!(phase8HasOpenAssetOrder(w,route.id)&&phase8TransferOrderNetworkSafe(w,route)))||(w.domesticOrders??[]).some(o=>o.status==='OPEN'&&o.warehouseId===asset.id)
+    ||(worldInternationalAssetBusy(w,route.id)&&!(phase8HasOpenAssetOrder(w,route.id)&&phase8TransferOrderNetworkSafe(w,route))&&!phase8TransferCargoNetworkSafe(w,route))||(w.domesticOrders??[]).some(o=>o.status==='OPEN'&&o.warehouseId===asset.id)
     ||!phase8DirectTransshipmentOrigin(s,asset,asset.assetValue))continue;
    seen.add(asset.id);moves.push({id:asset.id,direct:true,gross:asset.assetValue,dep:asset.accumulatedDepreciation??0});
   }
@@ -9767,8 +9786,8 @@ function phase8InternationalCargoMoves(s,from,to=null){
    const other=company(phase8InternationalCargoPartyAt(s,t,role==='seller'?'buyer':'seller'),s);
    const asset=role==='seller'?w.internationalRoutes[t.routeId]:w.internationalWarehouses[t.warehouseId];
    assets??=phase8InfrastructureMoves(s,from);
-   if(t.transfer||!other||!isActiveCorporateFirm(other)||other===from||other===to||other.country===from.country||(to&&to.country!==from.country)
-    ||!asset||asset.ownerCompanyId!==from.id||asset.retiredAt!=null||!assets.some(m=>m.id===asset.id&&m.directInternationalCargo===true)
+   if(!other||!isActiveCorporateFirm(other)||other===from||other===to||other.country===from.country||(to&&to.country!==from.country)
+    ||!asset||asset.ownerCompanyId!==from.id||asset.retiredAt!=null||!assets.some(m=>phase8InternationalCargoMoveAsset(w,m,t,role,assets))
     ||(to&&role==='seller'&&Object.values(w.internationalRoutes).some(r=>r.ownerCompanyId===to.id&&r.profileId===asset.profileId&&r.retiredAt==null)))return null;
    moves.push({id:t.id,role,assetId:asset.id,accounts:phase8InternationalCargoAccountsAt(t,role)});
   }
@@ -9784,8 +9803,8 @@ function phase8ValidateInternationalCargoSuccession(s,p,from,to,fj,tj,fail){
   for(const role of ['seller','buyer']){
    if(phase8InternationalCargoPartyAt(s,t,role,a.sourceJournal)!==from.id)continue;
    const other=company(phase8InternationalCargoPartyAt(s,t,role==='seller'?'buyer':'seller',a.sourceJournal),s),assetId=role==='seller'?t.routeId:t.warehouseId;
-   if(t.transfer||!other||other===from||other===to||other.country===from.country||phase8InternationalCargoPartyAt(s,t,role,a.targetJournal+1)!==to.id
-    ||!a.infrastructureMoves?.some(m=>m.id===assetId&&m.directInternationalCargo===true))throw fail();
+   if(!other||other===from||other===to||other.country===from.country||phase8InternationalCargoPartyAt(s,t,role,a.targetJournal+1)!==to.id
+    ||!a.infrastructureMoves?.some(m=>phase8InternationalCargoMoveAsset(w,m,t,role,a.infrastructureMoves)))throw fail();
    expected.push({id:t.id,role,assetId,accounts:phase8InternationalCargoAccountsAt(t,role,a.sourceJournal)});
   }
  }
@@ -20576,8 +20595,10 @@ function worldValidateInternationalTransfer(s,t,route,profile,month){
   ||(t.status==='DELIVERED'&&handoff.boardedAt===null)
   ||t.dueAt!==(handoff.boardedAt===null?t.dispatchedAt+profile.transitMonths:handoff.boardedAt+sea.transitMonths))
   throw Error('国際貨物の鉄道・保管・船積み履歴が不正：'+t.id);
+ const sales=(w.domesticAssetTransfers??[]).filter(x=>x.assetId===warehouse.id);
+ if(worldDomesticAssetOwnerAt(warehouse,sales,t.id,s)!==t.sellerId)throw Error('積替え倉庫の原始貨物所有者が不正：'+t.id);
  if(t.status==='IN_TRANSIT'&&handoff.boardedAt===null
-  &&(warehouse.ownerCompanyId!==t.sellerId||warehouse.retiredAt!=null
+  &&(warehouse.ownerCompanyId!==phase8InternationalCargoPartyAt(s,t,'seller')||warehouse.retiredAt!=null
     ||worldDomesticWarehouseReservations(w,warehouse.id)>WORLD_DOMESTIC_WAREHOUSE_PROFILES[rail.warehouse].capacity))
   throw Error('横浜の積替え倉庫の所有権または受入引当が不正：'+t.id);
 }
