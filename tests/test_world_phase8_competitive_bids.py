@@ -598,6 +598,78 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
 }""", insurance_loss)
             assert len(insurance_succession)==10 and all(insurance_succession.values()),insurance_succession
         print("PASS Phase 8 open cargo insurer succession: 20/20")
+        for refund, via_order in ((False, False), (True, False), (False, True), (True, True)):
+            uninsured = page.evaluate("""async([refund,viaOrder])=>{
+ S=newWorldGame({country:'JP',name:'Domestic freight without cover'});saveAuto=async()=>true;
+ S.year=2001;S.month=1;S.monthCommitted=ym(2001,1)-1;applyWorldHistory(S);
+ const root=company(S.playerId,S);VIEW_FIRM=root.id;ensureMAState(S);
+ post(root,{cash:50000000000},{capital:50000000000},'検証用資本','financing',S);
+ const make=name=>{
+  const firm=initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+  syncWorldIdentities(S);executeMADeal(S,root.id,firm.id,100,2.5);
+  firm.auto=false;firm.delegate.mode='manual';firm.rnd.budgetBase=0;
+  post(firm,{cash:1000000000},{capital:1000000000},'検証用資本','financing',S);
+  if(!firm.research.tree.done.includes('production-1'))firm.research.tree.done.push('production-1');
+  return firm;
+ };
+ const seller=make('Original carrier'),buyer=make('Receiver'),first=make('First successor'),second=make('Second successor');
+ const put=(firm,id,q,v)=>{post(firm,{materials:v},{cash:v},'検証用仕入','operating',S);firm.stock[id]={q,v};};
+ for(const [id,q,v] of [['PRD-E16',1,1200],['PRD-E17',1,300],['PRD-R04',8,40],['PRD-R19',10,100]])put(seller,id,q,v);
+ buyer.plants[0].siteId='JP-YOK';put(buyer,'PRD-E20',1,120);syncPlant(buyer);syncWorldIdentities(S);
+ const route=worldRegisterDomesticRoute(S,seller.id,'JP-TOK','JP-YOK',29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
+ const warehouse=worldInstallDomesticWarehouse(S,buyer.id,buyer.plants[0].id,'JP-YOKOHAMA-SHINKO');
+ const close=async()=>{
+  const m=S.monthCommitted;await runMonth();
+  if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));
+ };
+ let cargo;
+ if(viaOrder){
+  const order=worldPlaceDomesticOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R19',quantity:3,unitPrice:10,maxFreight:1000000});
+  worldActOnDomesticOrder(S,seller.id,order.id,'approve');await close();worldResolveDomesticOrders(S,[]);
+  cargo=S.worldExpansion.domesticShipments.find(t=>t.orderId===order.id);
+ }else{
+  cargo=worldDispatchDomesticShipment(S,route.id,seller.id,seller.plants[0].id,buyer.id,buyer.plants[0].id,'PRD-R19',3,10);
+ }
+ if(cargo?.status!=='IN_TRANSIT')throw Error('Cargo did not dispatch');
+ const getCargo=s=>s.worldExpansion.domesticShipments.find(t=>t.id===cargo.id);
+ const consignee=company(buyer.id,S);consignee.plants[0].paused=true;syncPlant(consignee);
+ const deny=fn=>{try{fn();return false;}catch{return true;}};
+ const noSelf=deny(()=>startGroupMerger(S,root.id,seller.id,buyer.id));
+ const merge=async(from,to)=>{
+  const plan=startGroupMerger(S,root.id,from.id,to.id);
+  for(let i=0;i<plan.duration;i++)await close();
+  const done=groupMergerPlans(S).find(p=>p.id===plan.id);
+  if(done.status!=='completed')throw Error(done.issue);
+  return done;
+ };
+ const a=await merge(seller,first);
+ S=parsePayload(savePayload(S));
+ const b=await merge(first,second),current=getCargo(S),active=company(second.id,S);
+ const moves=[a,b].every(p=>p.succession.cargoSellerMoves.some(m=>m.id===current.id&&m.policyId===null&&m.premium===0));
+ const chain=current.sellerId===seller.id&&phase8CargoSellerAt(S,current,a.succession.sourceJournal)===seller.id
+  &&phase8CargoSellerAt(S,current,b.succession.sourceJournal)===first.id&&phase8CargoSellerAt(S,current)===second.id;
+ const balances=acc(active,'worldShipmentStock')===current.bookCost&&-acc(active,'worldCustomerAdvances')===current.prepaid
+  &&[seller,first].every(f=>!acc(company(f.id,S),'worldShipmentStock')&&!acc(company(f.id,S),'worldCustomerAdvances'));
+ const badChange=mutate=>{
+  const bad=structuredClone(S),p=groupMergerPlans(bad).find(p=>p.id===b.id);mutate(p);
+  return deny(()=>parsePayload(savePayload(bad)));
+ };
+ const guards=[p=>p.toId=seller.id,p=>p.succession.cargoSellerMoves.push({...p.succession.cargoSellerMoves[0]}),
+  p=>p.succession.cargoSellerMoves[0].policyId='WIN-0'].every(badChange);
+ S=parsePayload(savePayload(S));
+ const restored=phase8CargoSellerAt(S,getCargo(S))===second.id&&S.worldExpansion.domesticRoutes[route.id].ownerCompanyId===second.id
+  &&!check(S).length&&!consolidate(S).errors.length;
+ if(refund)worldRefundDomesticShipment(S,cargo.id);
+ else{const f=company(buyer.id,S);f.plants[0].paused=false;syncPlant(f);await close();}
+ const final=getCargo(S),f=company(second.id,S);
+ const settlement=final.status===(refund?'REFUNDED':'DELIVERED')&&!acc(f,'worldShipmentStock')&&!acc(f,'worldCustomerAdvances')
+  &&!acc(company(buyer.id,S),'worldSupplierAdvances')&&f.journals.some(j=>j.id===final.accounting.terminal);
+ return {noSelf,moves,chain,balances,guards,restored,settlement,
+  noInsurance:!(S.worldExpansion.cargoInsurance??[]).some(p=>p.shipmentId===cargo.id)&&!acc(f,'worldInsurancePrepaid'),
+  clean:!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length};
+}""", [refund, via_order])
+            assert len(uninsured) == 9 and all(uninsured.values()), (refund, via_order, uninsured)
+        print("PASS Phase 8 uninsured domestic freight succession: 36/36")
         for cargo_loss, cargo_ordered in ((False, False), (True, False), (False, True), (True, True)):
             cargo_seller_succession=page.evaluate("""async([loss,ordered])=>{S=newWorldGame({country:'JP',name:'Insured cargo seller succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
  const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});

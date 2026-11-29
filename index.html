@@ -9623,17 +9623,18 @@ function phase8InfrastructureMoves(s,firm){
   if(!jobs.length||jobs.some(c=>!phase8ConstructionBuyerSupported(c))||!phase8ConstructionMachineOrigin(s,m))continue;
   seen.add(m.id);moves.push({id:m.id,constructionMachine:true,gross:m.assetValue,dep:m.accumulatedDepreciation??0});
  }
- // Direct verified domestic routes with evidenced insured cargo can move as a unit.
+ // Verified domestic routes and their cargo move together. Keep the original
+ // evidence type for routes already covered by the insured succession path.
  for(const asset of Object.values(w.domesticRoutes??{})){
   if(seen.has(asset.id)||asset.ownerCompanyId!==firm.id||asset.retiredAt!=null||!asset.profileId||asset.constructionReceiptId
    ||(w.domesticAssetTransfers??[]).some(t=>t.assetId===asset.id)
    ||(w.domesticOrders??[]).some(o=>o.routeId===asset.id&&o.status==='OPEN')
    ||!firm.plants.some(p=>p.siteId===asset.fromSiteId))continue;
   const cargo=(w.domesticShipments??[]).filter(t=>t.routeId===asset.id);
-  if(!cargo.some(t=>(w.cargoInsurance??[]).some(p=>p.shipmentId===t.id))||cargo.some(t=>t.status==='IN_TRANSIT'&&!(w.cargoInsurance??[]).some(p=>p.shipmentId===t.id&&p.closedAt===null)))continue;
-  const original=company(worldDomesticAssetOwnerAt(asset,[],asset.id,s),s);
-  if(!original||!worldServiceJournalMatcher(s)(original,Number(asset.id.slice(3))-1,asset.installedAt,asset.assetValue,'ppe','materials','investing','国内物流の現物輸送機材を資産化'))continue;
-  seen.add(asset.id);moves.push({id:asset.id,directInsuredRoute:true,gross:asset.assetValue,dep:asset.accumulatedDepreciation??0});
+  if(!cargo.length||!phase8DirectOrderAssetOrigin(s,asset,asset.assetValue))continue;
+  const policies=(w.cargoInsurance??[]).filter(p=>cargo.some(t=>t.id===p.shipmentId));
+  const insured=policies.length>0&&cargo.every(t=>t.status!=='IN_TRANSIT'||policies.some(p=>p.shipmentId===t.id&&p.closedAt===null));
+  seen.add(asset.id);moves.push({id:asset.id,...(insured?{directInsuredRoute:true}:{directDomesticCargo:true}),gross:asset.assetValue,dep:asset.accumulatedDepreciation??0});
  }
  // A purchased domestic asset keeps its current post-sale basis. Its original
  // acquisition and every sale journal remain attached to the historical parties.
@@ -9909,18 +9910,25 @@ function phase8ValidateInternationalCargoSuccession(s,p,from,to,fj,tj,fail){
  for(const k of PHASE8_INTL_CARGO_ACCOUNTS.slice(3))if((fj&&journalAccountFlow(fj,k)!==-(totals[k]??0))||(tj&&journalAccountFlow(tj,k)!==(totals[k]??0)))throw fail();
  return totals;
 }
-function phase8CargoSellerAt(s,t,journal=Infinity){
- let id=t.sellerId;
- const steps=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.targetJournal<journal&&p.succession.cargoSellerMoves?.some(m=>m.id===t.id)).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
- for(const p of steps){if(p.fromId!==id)throw Error('国内貨物の売り手承継経路が不正：'+t.id);id=p.toId;}
+function phase8DomesticCargoPartyAt(s,t,role,journal){
+ let id=t[role+'Id'];
+ const field=role==='seller'?'cargoSellerMoves':'cargoBuyerMoves';
+ const steps=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.targetJournal<journal&&p.succession[field]?.some(m=>m.id===t.id)).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
+ if(!steps.length)return id;
+ let prior=Number(t.id.slice(3));
+ const visited=new Set([id]);
+ for(const p of steps){
+  const a=p.succession,terminal=t.accounting?.terminal;
+  if(!Number.isSafeInteger(prior)||!Number.isSafeInteger(a.sourceJournal)||!Number.isSafeInteger(a.targetJournal)
+   ||a.sourceJournal<=prior||a.targetJournal!==a.sourceJournal+1||(terminal!=null&&terminal<=a.targetJournal)
+   ||p.fromId!==id||visited.has(p.toId)||a[field].filter(m=>m.id===t.id).length!==1)
+   throw Error('国内貨物の法人承継経路が不正：'+t.id);
+  prior=a.targetJournal;id=p.toId;visited.add(id);
+ }
  return id;
 }
-function phase8CargoBuyerAt(s,t,journal=Infinity){
- let id=t.buyerId;
- const steps=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.targetJournal<journal&&p.succession.cargoBuyerMoves?.some(m=>m.id===t.id)).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
- for(const p of steps){if(p.fromId!==id)throw Error('国内貨物の買い手承継経路が不正：'+t.id);id=p.toId;}
- return id;
-}
+function phase8CargoSellerAt(s,t,journal=Infinity){return phase8DomesticCargoPartyAt(s,t,'seller',journal);}
+function phase8CargoBuyerAt(s,t,journal=Infinity){return phase8DomesticCargoPartyAt(s,t,'buyer',journal);}
 function phase8CargoBuyerMoves(s,from,to=null){
  const w=s.worldExpansion,moves=[];let advance=0,assets=null;
  for(const t of w.domesticShipments??[]){
@@ -9945,9 +9953,15 @@ function phase8CargoSellerMoves(s,from,to=null){
  for(const t of w.domesticShipments??[]){
   if(t.status!=='IN_TRANSIT'||phase8CargoSellerAt(s,t)!==from.id)continue;
   assets??=phase8InfrastructureMoves(s,from);
-  const p=(w.cargoInsurance??[]).find(p=>p.shipmentId===t.id&&p.closedAt===null),provider=p&&company(phase8InsuranceProviderAt(s,p),s),buyer=company(phase8CargoBuyerAt(s,t),s),route=w.domesticRoutes[t.routeId];
-  if(!p||!provider||!buyer||provider===from||provider===to||buyer===from||buyer===to||!route||route.ownerCompanyId!==from.id||!assets.some(m=>m.id===route.id&&m.directInsuredRoute===true)||!from.plants.some(x=>x.id===t.sellerPlantId)||phase8InsuranceClientAt(s,p)!==from.id||(to&&to.country!==from.country))return null;
-  stock+=t.bookCost;advance+=t.prepaid;premium+=p.premium;moves.push({id:t.id,policyId:p.id,bookCost:t.bookCost,prepaid:t.prepaid,premium:p.premium});
+  const policy=(w.cargoInsurance??[]).find(p=>p.shipmentId===t.id);
+  const provider=policy&&company(phase8InsuranceProviderAt(s,policy),s),buyer=company(phase8CargoBuyerAt(s,t),s),route=w.domesticRoutes[t.routeId];
+  if(!buyer||buyer===from||buyer===to||!route||route.ownerCompanyId!==from.id
+   ||!assets.some(m=>m.id===route.id&&(m.directDomesticCargo===true||(policy&&m.directInsuredRoute===true)))
+   ||!from.plants.some(x=>x.id===t.sellerPlantId)||(to&&to.country!==from.country)
+   ||(policy&&(!provider||provider===from||provider===to||policy.closedAt!==null||phase8InsuranceClientAt(s,policy)!==from.id)))return null;
+  const insurancePremium=policy?.premium??0;
+  stock+=t.bookCost;advance+=t.prepaid;premium+=insurancePremium;
+  moves.push({id:t.id,policyId:policy?.id??null,bookCost:t.bookCost,prepaid:t.prepaid,premium:insurancePremium});
  }
  const intl=phase8InternationalCargoTotals(s,from.id);
  return [stock,advance,premium].every(Number.isSafeInteger)&&stock+(intl.worldShipmentStock??0)===acc(from,'worldShipmentStock')&&advance-(intl.worldCustomerAdvances??0)===-acc(from,'worldCustomerAdvances')&&premium===acc(from,'worldInsurancePrepaid')?moves:null;
@@ -10019,12 +10033,15 @@ function phase8ValidateSuccession(s,p){
  const cargoMoves=a.cargoSellerMoves??[],cargoIds=new Set();let cargoStock=0,cargoAdvance=0,cargoPremium=0;
  if(!Array.isArray(cargoMoves)||(tj&&JSON.stringify(tj.mergerCargoSellerContracts??[])!==JSON.stringify(cargoMoves)))throw fail();
  for(const m of cargoMoves){
-  const t=(s.worldExpansion.domesticShipments??[]).find(t=>t.id===m?.id),policy=t&&(s.worldExpansion.cargoInsurance??[]).find(p=>p.shipmentId===t.id);
-  if(!t||!policy||Object.keys(m).length!==5||cargoIds.has(m.id)||m.policyId!==policy.id||m.bookCost!==t.bookCost||m.prepaid!==t.prepaid||m.premium!==policy.premium
-   ||Number(t.id.slice(3))>=a.sourceJournal||policy.journal>=a.sourceJournal||!t.accounting||(t.accounting.terminal!==null&&t.accounting.terminal<=a.targetJournal)
-   ||[from.id,to.id].includes(phase8CargoBuyerAt(s,t,a.sourceJournal))||[from.id,to.id].includes(phase8InsuranceProviderAt(s,policy,a.sourceJournal))
-   ||phase8CargoSellerAt(s,t,a.sourceJournal)!==from.id||phase8CargoSellerAt(s,t,a.targetJournal+1)!==to.id||phase8InsuranceClientAt(s,policy,a.sourceJournal)!==from.id||phase8InsuranceClientAt(s,policy,a.targetJournal+1)!==to.id
-   ||!a.infrastructureMoves?.some(x=>x.id===t.routeId&&x.directInsuredRoute===true))throw fail();
+  const t=(s.worldExpansion.domesticShipments??[]).find(t=>t.id===m?.id);
+  const policy=t&&(s.worldExpansion.cargoInsurance??[]).find(p=>p.shipmentId===t.id&&p.journal<a.sourceJournal);
+  if(!t||Object.keys(m).length!==5||cargoIds.has(m.id)||m.policyId!==(policy?.id??null)||m.bookCost!==t.bookCost||m.prepaid!==t.prepaid||m.premium!==(policy?.premium??0)
+   ||Number(t.id.slice(3))>=a.sourceJournal||!t.accounting||(t.accounting.terminal!==null&&t.accounting.terminal<=a.targetJournal)
+   ||[from.id,to.id].includes(phase8CargoBuyerAt(s,t,a.sourceJournal))
+   ||phase8CargoSellerAt(s,t,a.sourceJournal)!==from.id||phase8CargoSellerAt(s,t,a.targetJournal+1)!==to.id
+   ||(policy&&([from.id,to.id].includes(phase8InsuranceProviderAt(s,policy,a.sourceJournal))
+    ||phase8InsuranceClientAt(s,policy,a.sourceJournal)!==from.id||phase8InsuranceClientAt(s,policy,a.targetJournal+1)!==to.id))
+   ||!a.infrastructureMoves?.some(x=>x.id===t.routeId&&(x.directDomesticCargo===true||(policy&&x.directInsuredRoute===true))))throw fail();
   cargoIds.add(m.id);cargoStock+=m.bookCost;cargoAdvance+=m.prepaid;cargoPremium+=m.premium;
  }
  cargoStock+=intlCargoTotals.worldShipmentStock??0;cargoAdvance-=intlCargoTotals.worldCustomerAdvances??0;
@@ -10203,16 +10220,17 @@ function phase8ValidateSuccession(s,p){
     ||worldDomesticAssetOwnerAt(asset,sales,'J-'+a.targetJournal,s)!==to.id)throw fail();
    assetIds.add(m.id);assetGross+=m.gross;assetDep+=m.dep;continue;
   }
-  if(m?.directInsuredRoute===true){
+  if(m?.directInsuredRoute===true||m?.directDomesticCargo===true){
    const route=w.domesticRoutes?.[m.id],origin=route&&company(worldDomesticAssetOwnerAt(route,sales,route.id,s),s),gross=sales[0]?.gross??route?.assetValue;
    if(!route||!origin||assetIds.has(m.id)||!route.profileId||route.constructionReceiptId||sales.some(t=>Number(t.id.slice(3))<=a.targetJournal)||Object.keys(m).length!==4
     ||!Number.isSafeInteger(m.gross)||m.gross!==gross||!Number.isSafeInteger(m.dep)||m.dep<0||m.dep>m.gross
     ||Number(route.id.slice(3))>=a.sourceJournal||(route.retiredAt!==null&&route.retiredAt<p.finishedMonth)
+    ||(m.directDomesticCargo===true&&!(w.domesticShipments??[]).some(t=>t.routeId===route.id&&Number(t.id.slice(3))<a.sourceJournal))
     ||!worldServiceJournalMatcher(s)(origin,Number(route.id.slice(3))-1,route.installedAt,gross,'ppe','materials','investing','国内物流の現物輸送機材を資産化')
     ||worldDomesticAssetOwnerAt(route,sales,'J-'+a.sourceJournal,s)!==from.id||worldDomesticAssetOwnerAt(route,sales,'J-'+a.targetJournal,s)!==to.id)throw fail();
    assetIds.add(m.id);assetGross+=m.gross;assetDep+=m.dep;continue;
   }
-  if(m?.directInsuredRoute!==undefined)throw fail();
+  if(m?.directInsuredRoute!==undefined||m?.directDomesticCargo!==undefined)throw fail();
   if(m?.directMedical===true){
    const clinic=w.medicalClinics?.[m.id],original=clinic&&company(worldDomesticAssetOwnerAt(clinic,[],clinic.id,s),s);
    if(!clinic||!original||assetIds.has(m.id)||from.industry!=='service'||to.industry!=='service'||m.loanId!==undefined||m.saleId!==undefined||m.direct!==undefined||m.paidOff!==undefined||m.publicLine!==undefined||m.directGenerator!==undefined||m.privateBuyerLine!==undefined||m.selfPowerLine!==undefined
@@ -21869,7 +21887,7 @@ function worldValidateCargoInsurance(s){
    id=Number(p?.id?.split('-')[1]);
   if(!/^WIN-\d+$/.test(p?.id)||!Number.isSafeInteger(id)||id<=seq||id>=s.seq||p.journal!==id-3
    ||!cargo||Number(cargo.id.split('-')[1])>=p.journal||covered.has(cargo.id)||cargo.dispatchedAt!==p.month
-   ||!client||!originalClient||!origin||!provider||originalClient===origin||client===provider||originalClient.id!==cargo.sellerId||client.id!==phase8CargoSellerAt(s,cargo,p.closeJournal??Infinity)||originalClient.country!==origin.country||client.country!==provider.country
+   ||!client||!originalClient||!origin||!provider||originalClient===origin||client===provider||originalClient.id!==phase8CargoSellerAt(s,cargo,p.journal)||client.id!==phase8CargoSellerAt(s,cargo,p.closeJournal??Infinity)||originalClient.country!==origin.country||client.country!==provider.country
    ||!w.domesticRoutes?.[cargo.routeId]?.profileId||provider.industry!=='service'
    ||!Number.isSafeInteger(p.coverage)||p.coverage<1||p.coverage>cargo.bookCost
    ||!Number.isSafeInteger(p.premium)||p.premium<1||p.premium>p.coverage
