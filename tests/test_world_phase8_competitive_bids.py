@@ -885,6 +885,38 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
         assert len(scheduled_claims)==6 and all(scheduled_claims.values()),scheduled_claims
         print("PASS Phase 8 scheduled claims succession: 6/6")
 
+        international_inventory_succession=page.evaluate("""async()=>{
+ S=newWorldGame({country:'UK',name:'International inventory profit succession'});saveAuto=async()=>true;requestOperationSaveV037=()=>true;
+ const root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const make=(name,country)=>initFirm(S,{name,country,industry:'service',seedBase:650000,publicOwnership:true});
+ const seller=make('Exporter','FR'),buyer=make('Importer','UK'),successor=make('Importer successor','UK');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of [seller,buyer,successor])executeMADeal(S,root.id,f.id,100,2.5);
+ S.year=2001;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ for(const f of [root,seller,buyer,successor]){post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');for(const m of f.models)f.plans[m.id]=0;}
+ seller.plants[0].siteId='FR-PAR';seller.plants[0].siteCountry='FR';buyer.plants[0].siteId='UK-LON';buyer.plants[0].siteCountry='UK';syncWorldIdentities(S);
+ const put=(f,id,q,v)=>{post(f,{materials:v},{cash:v},'試験用調達','operating',S);f.stock[id]={q,v}};
+ put(seller,'PRD-E15',1,2500);put(seller,'PRD-M16',30,300);put(seller,'PRD-R19',12,600);put(buyer,'PRD-E20',1,200);put(successor,'PRD-R19',3,90);
+ const profile='FR-UK-CHANNEL-1994',route=worldInternationalRegisterRoute(S,seller.id,profile),warehouse=worldInternationalInstallWarehouse(S,buyer.id,buyer.plants[0].id,profile);
+ const o=worldInternationalPlaceOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R19',quantity:2,unitPriceSeller:100,maxPaymentBuyer:100000,paymentDays:0});worldInternationalActOrder(S,seller.id,o.id,'approve');
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+ const cargo=()=>S.worldExpansion.internationalShipments.find(t=>t.orderId===o.id);
+ for(let i=0;i<6&&cargo()?.status!=='DELIVERED';i++)await close();
+ const t=cargo();if(!t||t.status!=='DELIVERED'||worldInternationalShipmentOutstanding(t))throw Error('shipment fixture missing');
+ const snapshot=JSON.stringify(t),fromId=buyer.id,toId=successor.id;
+ const sourceStock=structuredClone(company(fromId,S).stock[t.productId]),targetStock=structuredClone(company(toId,S).stock[t.productId]);
+ const initial=sourceStock.internationalCostLayers?.[t.id]===worldInternationalMargin(t)&&worldInternationalMargin(t)>0;
+ const pre=consolidate(S).adjustments.internationalInventoryProfit;
+ worldRetireInternationalAsset(S,fromId,warehouse.id);
+ const p=startGroupMerger(S,root.id,fromId,toId);
+ for(let i=0;i<p.duration;i++)await close();
+ const done=groupMergerPlans(S).find(x=>x.id===p.id),after=company(toId,S).stock[t.productId],g=consolidate(S);
+ const restored=parsePayload(savePayload(S)),restoredStock=company(toId,restored).stock[t.productId],restoredGroup=consolidate(restored);
+ return {done:done.status==='completed',initial,consolidated:pre>0&&g.adjustments.internationalInventoryProfit===pre,combined:after.q===sourceStock.q+targetStock.q&&after.v===sourceStock.v+targetStock.v,layer:JSON.stringify(after.internationalCostLayers)===JSON.stringify(sourceStock.internationalCostLayers),sourceEmpty:!company(fromId,S).stock[t.productId].q&&!company(fromId,S).stock[t.productId].internationalCostLayers,history:JSON.stringify(cargo())===snapshot,saved:!check(S).length&&!check(restored).length&&!g.errors.length&&!restoredGroup.errors.length,restored:JSON.stringify(restoredStock)===JSON.stringify(after)&&restoredGroup.adjustments.internationalInventoryProfit===pre};
+}""")
+        assert len(international_inventory_succession)==9 and all(international_inventory_succession.values()),international_inventory_succession
+        print("PASS Phase 8 international inventory provenance and consolidation succession: 9/9")
+
         for international, acquisition in ((False, 'direct'), (True, 'direct'), (False, 'sale'), (False, 'cash'), (True, 'cash'), (False, 'loan'), (True, 'loan'), (False, 'grant'), (True, 'grant'), (False, 'grant_loan'), (True, 'grant_loan'), (True, 'transfer'), (True, 'transfer_sale')):
             for role in ("seller", "buyer", "both"):
                 for terminal in (("ship", "cancel", "reject", "credit") if international else ("ship", "cancel", "reject")):
