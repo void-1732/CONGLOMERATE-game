@@ -8468,7 +8468,11 @@ const WORLD_MA_KR_2015=Object.freeze({region:'KR',from:ym(2016,1),source:'https:
 // ACCC Merger Guidelines 2008 (21 November), para 7.14; first full month.
 // Historical HHI screen only; the 2026 mandatory notification regime is not modelled here.
 const WORLD_MA_AU_2008=Object.freeze({region:'AU',from:ym(2008,12),until:ym(2026,1),source:'https://www.accc.gov.au/system/files/Merger%20guidelines%20-%20Final.PDF'});
+// CADE Guideline H, released 27 July 2016; the first full month is August.
+ // HHI is an initial structural screen only, not statutory notification or clearance.
+const WORLD_MA_BR_2016=Object.freeze({region:'BR',from:ym(2016,8),source:'https://cdn.cade.gov.br/Portal/centrais-de-conteudo/publicacoes/guias-do-cade/Guide-for-Horizontal-Merger-Review.pdf#page=24'});
 function phase8MAConcentrationProfile(country,month){
+ if(country==='BR'&&month>=WORLD_MA_BR_2016.from)return WORLD_MA_BR_2016;
  if(country==='AU'&&month>=WORLD_MA_AU_2008.from&&month<WORLD_MA_AU_2008.until)return WORLD_MA_AU_2008;
  if(country==='KR'&&month>=WORLD_MA_KR_2015.from)return WORLD_MA_KR_2015;
  if((['DE','FR','SE','NL','IT','ES','AT','GR','BE','PT','LU','IE'].includes(country)&&month>=WORLD_MA_EU_2004.from)||(country==='PL'&&month>=ym(2004,5)))return WORLD_MA_EU_2004;
@@ -8480,6 +8484,11 @@ function phase8ConcentrationHeld(rule,post,change,merged,total){
  const denom=total*total;
  // Treat the exact thresholds conservatively; this is a review hold, not legal prohibition.
  if(rule.region==='AU')return post>=2000n*denom&&change>=100n*denom;
+ if(rule.region==='BR'){
+  if(post<1500n*denom)return false;
+  if(post<=2500n*denom)return change>100n*denom;
+  return change>=100n*denom;
+ }
  if(rule.region==='KR'){
   if(post<1200n*denom)return false;
   if(post<2500n*denom)return change>=250n*denom;
@@ -8520,7 +8529,7 @@ function phase8MARegulatoryReview(s,buyer,target,fromId,qty){
  if(!before||!after||before.total<=0n||before.total!==after.total)return {status:'unreviewed',reason:'売上実績不足',source:rule.source};
  const denom=before.total*before.total,post=after.squares*10000n,change=(after.squares-before.squares)*10000n,merged=after.sales.get(after.find(target.id))??0n;
  const blocked=phase8ConcentrationHeld(rule,post,change,merged,after.total);
- return {status:blocked?'held':'screened',source:rule.source,from:rule.from,postHHI:Number(post)/Number(denom),deltaHHI:Number(change)/Number(denom),combinedShare:100*Number(merged)/Number(after.total),reason:blocked?(rule.region==='EU'?'EU':rule.region==='JP'?'日本':rule.region==='CA'?'カナダ':rule.region==='KR'?'韓国':rule.region==='AU'?'豪州':'米国')+'の競争審査モデル：市場集中度の追加審査が必要（国・業種別売上の代理指標）':'構造指標のみの審査（法的承認ではない）'};
+ return {status:blocked?'held':'screened',source:rule.source,from:rule.from,postHHI:Number(post)/Number(denom),deltaHHI:Number(change)/Number(denom),combinedShare:100*Number(merged)/Number(after.total),reason:blocked?(rule.region==='EU'?'EU':rule.region==='JP'?'日本':rule.region==='CA'?'カナダ':rule.region==='KR'?'韓国':rule.region==='AU'?'豪州':rule.region==='BR'?'ブラジル':'米国')+'の競争審査モデル：市場集中度の追加審査が必要（国・業種別売上の代理指標）':'構造指標のみの審査（法的承認ではない）'};
 }
 function maQuote(s,buyer,target,percent,multiplier){
  if(!buyer||!target||buyer.id===target.id)throw Error('買い手と対象企業を別々に指定してください');
@@ -9797,6 +9806,9 @@ function phase8InternationalCargoMoves(s,from,to=null){
    if(phase8InternationalCargoPartyAt(s,t,role)!==from.id)continue;
    const other=company(phase8InternationalCargoPartyAt(s,t,role==='seller'?'buyer':'seller'),s);
    const asset=role==='seller'?w.internationalRoutes[t.routeId]:w.internationalWarehouses[t.warehouseId];
+   const profileId=w.internationalRoutes[t.routeId]?.profileId,profile=worldInternationalProfileOrNull(profileId,s);
+   const rule=worldInternationalCustomsRule(s,profileId,t.productId,t.dueAt,t.journals?.dispatch);
+   if(!worldInternationalCustomsEvidenceValid(rule,t,profile,ym(s.year,s.month)))return null;
    assets??=phase8InfrastructureMoves(s,from);
    if(!other||!isActiveCorporateFirm(other)||other===from||other===to||other.country===from.country||(to&&to.country!==from.country)
     ||!asset||asset.ownerCompanyId!==from.id||asset.retiredAt!=null||!assets.some(m=>phase8InternationalCargoMoveAsset(w,m,t,role,assets))
@@ -18100,6 +18112,11 @@ function worldBankConnectedLimitApplies(s,bank){
  const month=ym(s.year,s.month);
  return (['DE','FR','UK','SE','NL','IT','ES','AT','PL','GR','BE','PT','LU','IE'].includes(bank.country)&&month>=ym(2014,1))
   ||(bank.country==='AU'&&month>=ym(2020,1))
+  // Switzerland: CAO Art. 95, 97 and 109 / FINMA 2019 risk diversification,
+  // ordinary non-bank counterparty limit; book equity and majority control proxies.
+  // https://www.fedlex.admin.ch/eli/cc/2012/629/en
+  // https://www.finma.ch/en/news/2017/12/20171220-mm-rs-risikoverteilung/
+  ||(bank.country==='CH'&&month>=ym(2019,1))
   // Canada: OSFI B-2 Large Exposure Limits (1994-12); next game month, equity proxy only.
   // https://www.osfi-bsif.gc.ca/en/guidance/guidance-library/large-exposure-limits-1994
   ||(bank.country==='CA'&&month>=ym(1995,1))
@@ -20265,6 +20282,25 @@ function worldInternationalDeclaration(rule,t,arrivalAt=null,releasedAt=null){
   cargoLitres:t.cargoLitres,dutiableValue:Math.round(t.goodsSeller*t.sellerRate/t.buyerRate),
   duty:t.dutyBuyer,arrivalAt,releasedAt};
 }
+// Keep the original customs declaration as dispatch evidence, even after a
+// legal succession. Recheck its tariff basis, original importer and chronology
+// before moving any outstanding cargo; never substitute the current owner.
+function worldInternationalCustomsEvidenceValid(rule,t,profile,month){
+ if(!rule)return !Object.hasOwn(t,'customs');
+ if(!profile||!t.customs||typeof t.customs!=='object'||Array.isArray(t.customs))return false;
+ const {arrivalAt,releasedAt}=t.customs;
+ const declaration=worldInternationalDeclaration(rule,t,arrivalAt,releasedAt);
+ const terminal=t.receivedAt??t.refund?.confirmedAt??t.refundedAt??month;
+ return t.tariffBps===rule.tariffBps&&Number.isSafeInteger(t.dutyBuyer)&&t.dutyBuyer>=0
+  &&t.dutyBuyer===worldInternationalDutyBuyer(rule,t.tariffBps,t.goodsSeller,t.sellerRate,t.buyerRate,t.quantity)
+  &&rule.siteId===profile.to&&rule.productId===t.productId
+  &&Object.keys(t.customs).length===Object.keys(declaration).length
+  &&Object.keys(declaration).every(key=>Object.hasOwn(t.customs,key)&&t.customs[key]===declaration[key])
+  &&(arrivalAt===null||(Number.isSafeInteger(arrivalAt)&&arrivalAt>=t.dueAt&&arrivalAt<=terminal))
+  &&(releasedAt===null||(arrivalAt!==null&&!!worldInternationalCustomsAtArrival(rule,arrivalAt)&&Number.isSafeInteger(releasedAt)
+   &&releasedAt>=arrivalAt+rule.reviewMonths&&releasedAt<=terminal))
+  &&(t.status!=='DELIVERED'||releasedAt!==null);
+}
 function worldInternationalFuelRequired(profile,quantity){
  if(profile.transfer){
   const rail=WORLD_DOMESTIC_CORRIDORS[profile.transfer.railId],sea=WORLD_INTERNATIONAL_CORRIDORS[profile.transfer.seaId];
@@ -20803,20 +20839,8 @@ function worldValidateInternationalLogistics(s){
     throw Error('除却済み国際設備と貨物の決済履歴が不一致：'+t.id);
   }
   worldValidateInternationalTransfer(s,t,r,profile,month);
-  if(rule){
-   const {arrivalAt,releasedAt}=t.customs??{};
-   const declaration=worldInternationalDeclaration(rule,t,arrivalAt,releasedAt);
-   const terminal=t.receivedAt??t.refund?.confirmedAt??t.refundedAt??month;
-   if(t.tariffBps!==rule.tariffBps||t.dutyBuyer===undefined||!t.customs
-    ||rule.siteId!==profile.to||rule.productId!==t.productId
-    ||Object.keys(t.customs).length!==Object.keys(declaration).length
-    ||Object.keys(declaration).some(key=>!Object.hasOwn(t.customs,key)||t.customs[key]!==declaration[key])
-    ||(arrivalAt!==null&&(!Number.isSafeInteger(arrivalAt)||arrivalAt<t.dueAt||arrivalAt>terminal))
-    ||(releasedAt!==null&&(arrivalAt===null||!worldInternationalCustomsAtArrival(rule,arrivalAt)||!Number.isSafeInteger(releasedAt)
-      ||releasedAt<arrivalAt+rule.reviewMonths||releasedAt>terminal))
-    ||(t.status==='DELIVERED'&&releasedAt===null))
-    throw Error('税関の貨物申告・搬入・輸入許可の記録が不正：'+t.id);
-  }else if(Object.hasOwn(t,'customs'))throw Error('この区間の史料付き通関制度は未登録です：'+t.id);
+  if(!worldInternationalCustomsEvidenceValid(rule,t,profile,month))
+   throw Error((rule?'税関の貨物申告・搬入・輸入許可の記録が不正：':'この区間の史料付き通関制度は未登録です：')+t.id);
   seenShipments.add(t.id);
   shipmentSequence=seq;
   const routeMonth=t.routeId+'|'+t.dispatchedAt,used=(routeMonths.get(routeMonth)??0)+load.loadKg;
