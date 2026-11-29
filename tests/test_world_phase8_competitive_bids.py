@@ -917,6 +917,60 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
         assert len(international_inventory_succession)==9 and all(international_inventory_succession.values()),international_inventory_succession
         print("PASS Phase 8 international inventory provenance and consolidation succession: 9/9")
 
+        for stage in ("prepaid", "unpaid", "claims", "refund", "bank", "bank_refund"):
+            for role in ("seller", "buyer", "both"):
+                international_cargo_succession=page.evaluate("""([role,stage])=>{
+ S=newWorldGame({country:'UK',name:'International cargo legal succession'});saveAuto=async()=>true;requestOperationSaveV037=()=>true;
+ const root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const bank=stage==='bank'||stage==='bank_refund';
+ S.year=bank?1913:2001;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ const make=(name,country)=>initFirm(S,{name,country,industry:'service',seedBase:650000,publicOwnership:true});
+ const seller=make('Exporter',bank?'NZ':'FR'),buyer=make('Importer','UK'),sellerNext=role!=='buyer'?make('Exporter successor',seller.country):null,buyerNext=role!=='seller'?make('Importer successor','UK'):null;
+ const firms=[seller,buyer,sellerNext,buyerNext].filter(Boolean);
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of firms)executeMADeal(S,root.id,f.id,100,2.5);
+ for(const f of [root,...firms]){const c=localFromBase(10000000,f.country,S);post(f,{cash:c},{capital:c},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');for(const m of f.models)f.plans[m.id]=0;}
+ seller.plants[0].siteId=bank?'NZ-WLG':'FR-PAR';seller.plants[0].siteCountry=seller.country;buyer.plants[0].siteId='UK-LON';buyer.plants[0].siteCountry='UK';syncWorldIdentities(S);
+ const put=(f,id,q,v)=>{post(f,{materials:v},{cash:v},'試験用調達','operating',S);f.stock[id]={q,v}};
+ const product=bank?'PRD-R21':'PRD-R19';
+ if(bank){put(seller,'PRD-E18',1,2400);put(seller,'PRD-R04',100,1000);put(buyer,'PRD-E21',1,900);}
+ else{put(seller,'PRD-E15',1,2500);put(seller,'PRD-M16',30,300);}
+ put(seller,product,12,bank?60:600);put(buyer,'PRD-E20',1,200);
+ const profile=bank?'NZ-UK-WELLINGTON-WOOL':'FR-UK-CHANNEL-1994',route=worldInternationalRegisterRoute(S,seller.id,profile),warehouse=worldInternationalInstallWarehouse(S,buyer.id,buyer.plants[0].id,profile);
+ const o=worldInternationalPlaceOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:product,quantity:2,...(bank?{cargoLitres:8}:{}),unitPriceSeller:bank?12:100,maxPaymentBuyer:100000,paymentDays:bank?30:['prepaid','refund'].includes(stage)?0:90});worldInternationalActOrder(S,seller.id,o.id,'approve');
+ const advance=()=>{const m=ym(S.year,S.month)+1;S.year=Math.floor(m/12);S.month=m%12+1;S.monthCommitted=m-1;applyWorldHistory(S);syncWorldIdentities(S);};
+ const cargo=()=>S.worldExpansion.internationalShipments.find(t=>t.orderId===o.id),denied=fn=>{try{fn();return false}catch{return true}};
+ advance();worldInternationalResolveOrders(S);
+ const t=cargo();if(!t||t.status!=='IN_TRANSIT')throw Error('dispatch missing: '+JSON.stringify(S.worldExpansion.internationalOrders));
+ if(bank){advance();worldInternationalSettleCredit(S);if(!t.credit.remittance.sentJournal||t.credit.paidAt!==null)throw Error('remittance fixture');}
+ if(stage==='claims'){while(ym(S.year,S.month)<t.dueAt)advance();worldInternationalReceiveShipments(S);if(t.status!=='DELIVERED'||t.credit.paidAt!==null)throw Error('claim fixture');}
+ if(stage==='refund'){while(ym(S.year,S.month)<=t.dueAt)advance();const f=company(seller.id,S),cash=acc(f,'cash');post(f,{ppe:cash},{cash},'返金資金不足の検証','investing',S);worldInternationalRefundShipment(S,t.id);if(t.status!=='REFUND_PENDING')throw Error('refund fixture');}
+ const before=JSON.stringify(t),participants=[...(sellerNext?[{role:'seller',from:seller.id,to:sellerNext.id,assetId:route.id}]:[]),...(buyerNext?[{role:'buyer',from:buyer.id,to:buyerNext.id,assetId:warehouse.id}]:[])],expected=participants.map(p=>phase8InternationalCargoAccountsAt(t,p.role)),beforeGroup=consolidate(S);
+ if(check(S).length||beforeGroup.errors.length)throw Error('precheck '+JSON.stringify([...check(S),...beforeGroup.errors]));
+ const plans=participants.map(p=>startGroupMerger(S,root.id,p.from,p.to));
+ for(let i=0;i<Math.max(...plans.map(p=>p.duration));i++){advance();processGroupMergers(S,[]);}
+ const done=plans.map(p=>groupMergerPlans(S).find(x=>x.id===p.id));if(done.some(p=>p.status!=='completed'))throw Error('merger: '+JSON.stringify(done.map(p=>p.issue)));
+ const accounts=participants.every((p,i)=>Object.entries(expected[i]).every(([k,v])=>acc(company(p.from,S),k)===0&&acc(company(p.to,S),k)===v));
+ const evidence=participants.every((p,i)=>JSON.stringify(done[i].succession.internationalCargoMoves)===JSON.stringify([{id:t.id,role:p.role,assetId:p.assetId,accounts:expected[i]}])&&done[i].succession.infrastructureMoves.some(m=>m.id===p.assetId&&m.directInternationalCargo===true));
+ const parties=participants.every(p=>phase8InternationalCargoPartyAt(S,cargo(),p.role)===p.to&&phase8InternationalCargoPartyAt(S,cargo(),p.role,t.journals.dispatch)===p.from);
+ const unchanged=JSON.stringify(cargo())===before;
+ const bad=participants.every((p,i)=>{const x=structuredClone(S),m=groupMergerPlans(x).find(q=>q.id===plans[i].id);delete m.succession.internationalCargoMoves;delete company(p.to,x).journals.find(j=>j.id===m.succession.targetJournal).mergerInternationalCargo;return denied(()=>parsePayload(savePayload(x)));});
+ const forged=participants.every((p,i)=>{const x=structuredClone(S),m=groupMergerPlans(x).find(q=>q.id===plans[i].id);m.succession.internationalCargoMoves[0].accounts.worldShipmentStock=123;return denied(()=>parsePayload(savePayload(x)));});
+ const activeSeller=sellerNext?.id??seller.id,activeBuyer=buyerNext?.id??buyer.id,afterGroup=consolidate(S);
+ const consolidation=!afterGroup.errors.length&&afterGroup.adjustments.internationalCreditEliminated===beforeGroup.adjustments.internationalCreditEliminated&&afterGroup.adjustments.internationalInventoryProfit===beforeGroup.adjustments.internationalInventoryProfit;
+ S=parsePayload(savePayload(S));const held=!check(S).length&&participants.every(p=>worldInternationalTradePanel(company(p.to,S),true).includes(t.id));
+ while(ym(S.year,S.month)<=cargo().dueAt||ym(S.year,S.month)<(cargo().credit?.dueMonth??0))advance();
+ if(stage==='bank_refund'){worldInternationalRefundShipment(S,t.id);}
+ else if(stage==='refund'){const f=company(activeSeller,S);post(f,{cash:t.prepaidSeller},{capital:t.prepaidSeller},'返金資金補充','financing',S);worldInternationalSettleCredit(S);}
+ else{worldInternationalSettleCredit(S);worldInternationalReceiveShipments(S);worldInternationalSettleCredit(S);}
+ const final=cargo();const terminal=['refund','bank_refund'].includes(stage)?final.status==='REFUNDED':final.status==='DELIVERED'&&worldInternationalAdvanceFunded(final);
+ const cleared=[activeSeller,activeBuyer].every(id=>PHASE8_INTL_CARGO_ACCOUNTS.every(k=>!acc(company(id,S),k)));
+ const restored=parsePayload(savePayload(S)),valid=!check(restored).length&&!consolidate(restored).errors.length;
+ return {accounts,evidence,parties,unchanged,bad,forged,consolidation,held,terminal,cleared,valid};
+}""", [role, stage])
+                assert len(international_cargo_succession)==11 and all(international_cargo_succession.values()), (stage, role, international_cargo_succession)
+                print(f"PASS Phase 8 international cargo succession {stage} {role}: 11/11")
+
         for international, acquisition in ((False, 'direct'), (True, 'direct'), (False, 'sale'), (False, 'cash'), (True, 'cash'), (False, 'loan'), (True, 'loan'), (False, 'grant'), (True, 'grant'), (False, 'grant_loan'), (True, 'grant_loan'), (True, 'transfer'), (True, 'transfer_sale')):
             for role in ("seller", "buyer", "both"):
                 for terminal in (("ship", "cancel", "reject", "credit") if international else ("ship", "cancel", "reject")):
