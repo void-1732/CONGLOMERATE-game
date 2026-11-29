@@ -441,10 +441,20 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  const settled=cancel?final.status==='CANCELLED'&&final.cancelledBy===source.id&&acc(client,'cash')===pre&&activity.length===1:final.status==='COMPLETE'&&final.performedQuantity===3&&acc(client,'cash')===pre-2*final.unitFee&&activity.some(t=>t.providerId===target.id&&t.quantity===2);
  const history=final.providerId===provider.id&&old?.providerId===provider.id&&old.quantity===1;
  const clean=!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;
- return {candidate,self,inherited,chain,bad,rejectMissing,saved,oldDenied,settled,history,clean};
+ const next=add('Second successor');syncWorldIdentities(S);executeMADeal(S,root.id,next.id,100,2.5);next.auto=false;next.delegate.mode='manual';next.rnd.budgetBase=0;
+ if(cancel)worldRetireDomesticAsset(S,target.id,'medical',clinic.id);
+ const candidate2=phase8InfrastructureMoves(S,company(target.id,S)).find(m=>m.id===clinic.id);
+ const plan2nd=startGroupMerger(S,root.id,target.id,next.id);
+ for(let n=0;n<plan2nd.duration;n++)await close();
+ const done2=groupMergerPlans(S).find(p=>p.id===plan2nd.id);if(done2.status!=='completed')throw Error(done2.issue);
+ const latest=S.worldExpansion.medicalClinics[clinic.id],move=done2.succession.infrastructureMoves.find(m=>m.id===clinic.id);
+ const second=latest.ownerCompanyId===next.id&&phase8MedicalProviderAt(S,final,first.journal)===provider.id&&phase8MedicalProviderAt(S,final)===next.id;
+ const basis=cancel?candidate2.gross===0&&candidate2.dep===0&&move.gross===0&&move.dep===0&&Number.isSafeInteger(move.retirementJournal):move.gross===latest.assetValue;
+ const restored=!!parsePayload(savePayload(S))&&!check(S).length&&!consolidate(S).errors.length;
+ return {candidate,self,inherited,chain,bad,rejectMissing,saved,oldDenied,settled,history,clean,second,basis,restored};
 }""", medical_provider_cancel)
-            assert len(medical_provider_succession)==11 and all(medical_provider_succession.values()),medical_provider_succession
-        print("PASS Phase 8 medical provider succession: 22/22")
+            assert len(medical_provider_succession)==14 and all(medical_provider_succession.values()),medical_provider_succession
+        print("PASS Phase 8 medical provider succession: 28/28")
         storage_provider_succession=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'Storage succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
  const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
  const source=add('Depositor'),target=add('Successor'),provider=add('Warehouse');
