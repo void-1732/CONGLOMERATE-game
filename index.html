@@ -4227,6 +4227,7 @@ function phase7ValidateLoanSchedules(s){
   2800,2600,2400,2300,2100,2000,2000,1900,1900,1900,
   1900,1900,1900
  ]);
+ const WORLD_PT_MAIN_TAX_BPS=Object.freeze([2000,1900,1800,1700]);
  const WORLD_EARLY_CORPORATE_TAX_SOURCES=Object.freeze({
   UK_FA_1966:'https://www.legislation.gov.uk/ukpga/1966/18/pdfs/ukpga_19660018_en.pdf',
   UK_FA_1967:'https://www.legislation.gov.uk/ukpga/1967/54/enacted',
@@ -4240,9 +4241,11 @@ function phase7ValidateLoanSchedules(s){
   HMRC_FY1980_2016:'https://assets.publishing.service.gov.uk/government/uploads/system/uploads/attachment_data/file/637953/table_A-6_Aug17.pdf',
   HMRC_FY2017_2022:'https://www.gov.uk/government/statistics/paye-and-corporate-tax-receipts-from-the-banking-sector-2026/background-information-for-paye-and-corporate-tax-receipts-from-the-banking-sector-2026',
    HMRC_FY2022_2026:'https://www.gov.uk/government/publications/rates-and-allowances-corporation-tax/rates-and-allowances-corporation-tax',
-  JP_TAX_COMMISSION_FISCAL_RATES:'https://www.cao.go.jp/zei-cho/history/1996-2009/gijiroku/houjin/1999/pdf/ho001_01.pdf'
+  JP_TAX_COMMISSION_FISCAL_RATES:'https://www.cao.go.jp/zei-cho/history/1996-2009/gijiroku/houjin/1999/pdf/ho001_01.pdf',
+  PT_IRC_2025:'https://diariodarepublica.pt/dr/detalhe/lei/45-a-2024-901667918',
+  PT_IRC_2026_2028:'https://diariodarepublica.pt/dr/detalhe/lei/64-2025-944874408'
  });
- function phase7CorporateTaxProfile(country,year,month=1,legacy=false,japaneseLegacy=false,ukEarlyLegacy=false,usEarlyLegacy=false,ukModernLegacy=false,ukFiscalLegacy=false,krModernLegacy=false){
+ function phase7CorporateTaxProfile(country,year,month=1,legacy=false,japaneseLegacy=false,ukEarlyLegacy=false,usEarlyLegacy=false,ukModernLegacy=false,ukFiscalLegacy=false,krModernLegacy=false,ptModernLegacy=false){
   if(!legacy){
    // Federal corporation income tax only; other federal and state taxes are outside this rate.
    if(country==='US'&&!usEarlyLegacy&&year>=1900&&year<1909)return {bps:0,dataYear:year,status:'observed',country,sourceId:'IRS_PRE_1909'};
@@ -4254,6 +4257,14 @@ function phase7ValidateLoanSchedules(s){
    // NTS https://d.nts.go.kr/nts/cm/cntnts/cntntsView.do?cntntsId=7746&mi=2372
    // Local Tax Act https://www.law.go.kr/LSW/lsInfoP.do?chrClsCd=010202&efYd=20260101&lsiSeq=282559&urlMode=lsEfInfoR&viewCls=lsRvsDocInfoR
    if(country==='KR'&&!krModernLegacy&&year>=2023){const dataYear=Math.min(year,2026);return {bps:dataYear>=2026?2750:2640,dataYear,status:year===dataYear?'observed':'carried',country,sourceId:'KR_NTS_LTA_2023_2026'};}
+   if(country==='PT'&&!ptModernLegacy&&year>=2025){
+    const dataYear=Math.min(year,2028);
+    // Mainland top-rate estimate includes the 9% highest state band and 1.5% municipal ceiling.
+    // https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/CIRC_2R/pages/irc87a.aspx
+    // https://diariodarepublica.pt/dr/legislacao-consolidada/lei/2013-105795409-131574593
+    const bps=WORLD_PT_MAIN_TAX_BPS[dataYear-2025]+900+150;
+    return {bps,dataYear,status:dataYear===year?'observed':'carried',country,sourceId:dataYear===2025?'PT_IRC_2025':'PT_IRC_2026_2028'};
+   }
    const financialYear=month<4?year-1:year;
    // Main non-ring-fence rate only; small profits and marginal relief are not simulated.
    if(country==='UK'&&!ukModernLegacy&&year>=2023){const dataYear=Math.min(2026,financialYear);return {bps:dataYear===2022?1900:2500,dataYear,status:dataYear===financialYear?'observed':'carried',country,sourceId:'HMRC_FY2022_2026'};}
@@ -4285,13 +4296,14 @@ function phase7ValidateLoanSchedules(s){
  }
  function phase7ValidateTaxAssessments(s){
   const cutoff=s.worldExpansion.corporateTaxFromSeq??s.seq,japanCutoff=s.worldExpansion.corporateTaxJPFromSeq??s.seq,ukCutoff=s.worldExpansion.corporateTaxUKEarlyFromSeq??s.seq,usEarlyCutoff=s.worldExpansion.corporateTaxUSPre1909FromSeq??s.seq,ukModernCutoff=s.worldExpansion.corporateTaxUKModernFromSeq??s.seq,ukFiscalCutoff=s.worldExpansion.corporateTaxUKFiscalFromSeq??s.seq,krCutoff=s.worldExpansion.corporateTaxKRModernFromSeq??s.seq;
-  if([cutoff,japanCutoff,ukCutoff,usEarlyCutoff,ukModernCutoff,ukFiscalCutoff,krCutoff].some(seq=>!Number.isSafeInteger(seq)||seq<1||seq>s.seq))throw Error('法人税率の適用開始が不正');
+  const ptCutoff=s.worldExpansion.corporateTaxPTModernFromSeq??s.seq;
+  if([cutoff,japanCutoff,ukCutoff,usEarlyCutoff,ukModernCutoff,ukFiscalCutoff,krCutoff,ptCutoff].some(seq=>!Number.isSafeInteger(seq)||seq<1||seq>s.seq))throw Error('法人税率の適用開始が不正');
   for(const f of s.firms)for(const j of f.journals){
    if(j.taxAssessment===undefined){
     if(j.id>=cutoff&&j.text==='当月法人税見込計上')throw Error('法人税率の監査証憑がありません：'+f.id);
     continue;
    }
-   const a=j.taxAssessment,p=phase7CorporateTaxProfile(f.country,Math.floor(j.when/12),j.when%12+1,j.id<cutoff,j.id<japanCutoff,j.id<ukCutoff,j.id<usEarlyCutoff,j.id<ukModernCutoff,j.id<ukFiscalCutoff,j.id<krCutoff);
+   const a=j.taxAssessment,p=phase7CorporateTaxProfile(f.country,Math.floor(j.when/12),j.when%12+1,j.id<cutoff,j.id<japanCutoff,j.id<ukCutoff,j.id<usEarlyCutoff,j.id<ukModernCutoff,j.id<ukFiscalCutoff,j.id<krCutoff,j.id<ptCutoff);
    if(!a||a.country!==f.country||!Object.hasOwn(WORLD_ENGINE_TERRITORY,f.country)||!Number.isSafeInteger(a.taxableProfit)||a.taxableProfit<1
     ||a.bps!==p.bps||a.status!==p.status||a.dataYear!==p.dataYear||a.sourceId!==p.sourceId||j.text!=='当月法人税見込計上'||j.kind!=='operating'
     ||j.amount!==Math.round(a.taxableProfit*a.bps/10000)||j.dr.length!==1||j.cr.length!==1||j.dr[0][0]!=='taxExpense'||j.cr[0][0]!=='taxDue'||j.dr[0][1]!==j.amount||j.cr[0][1]!==j.amount)
@@ -4336,7 +4348,7 @@ function phase7ValidateLoanSchedules(s){
  for(const f of s.firms){
   const prevProfit=f._profitStart??0,delta=financials(f).profit-prevProfit;
   const profile=s.worldExpansion?phase7CorporateTaxProfile(f.country,s.year,s.month,
-   s.worldExpansion.corporateTaxFromSeq===undefined,s.worldExpansion.corporateTaxJPFromSeq===undefined,s.worldExpansion.corporateTaxUKEarlyFromSeq===undefined,s.worldExpansion.corporateTaxUSPre1909FromSeq===undefined,s.worldExpansion.corporateTaxUKModernFromSeq===undefined,s.worldExpansion.corporateTaxUKFiscalFromSeq===undefined,s.worldExpansion.corporateTaxKRModernFromSeq===undefined):{bps:1500};
+   s.worldExpansion.corporateTaxFromSeq===undefined,s.worldExpansion.corporateTaxJPFromSeq===undefined,s.worldExpansion.corporateTaxUKEarlyFromSeq===undefined,s.worldExpansion.corporateTaxUSPre1909FromSeq===undefined,s.worldExpansion.corporateTaxUKModernFromSeq===undefined,s.worldExpansion.corporateTaxUKFiscalFromSeq===undefined,s.worldExpansion.corporateTaxKRModernFromSeq===undefined,s.worldExpansion.corporateTaxPTModernFromSeq===undefined):{bps:1500};
   const tax=Math.max(0,Math.round(delta*profile.bps/10000));
   if(tax){post(f,{taxExpense:tax},{taxDue:tax},'当月法人税見込計上','operating',s);
    if(s.worldExpansion)f.journals.at(-1).taxAssessment={...profile,taxableProfit:delta};
@@ -7071,6 +7083,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.corporateTaxUKModernFromSeq??=s.seq;
   s.worldExpansion.corporateTaxUKFiscalFromSeq??=s.seq;
   s.worldExpansion.corporateTaxKRModernFromSeq??=s.seq;
+  s.worldExpansion.corporateTaxPTModernFromSeq??=s.seq;
   s.worldExpansion.mergerFundingFromSeq??=s.seq;
  s.worldExpansion.miningLandFromSeq??=s.seq;
   const errs=check(s);
@@ -8200,9 +8213,31 @@ function corporateSubsidiariesPage(){
  return titlePage('子会社経営','法人の選択、名称変更、子会社設立、資本払込、グループ内貸付と商品売買を管理します。',tag('単体会計・内部取引を維持'))+(!edit?noaccess():'')+`<div class="grid"><section class="panel span12"><h2>支配下法人の選択</h2><p class="hint">表示法人：${esc(f.name)}。法人を切り替えると、以下の操作対象も切り替わります。非支配企業の参照は画面上部の法人切替で行えます。</p><div class="scroll"><table><thead><tr><th>法人</th><th>所在国</th><th>業態</th><th>区分</th><th class="num">現金（円相当）</th><th>操作</th></tr></thead><tbody>${summaries}</tbody></table></div></section>${safePanels}${groupSynergyPanel(f)}</div>`;
 }
 
+function corporateArchivePanel(s){
+ const retired=s.firms.filter(f=>f.reorgStatus==='integrated'||f.lifecycle?.phase==='withdrawn');
+ if(!retired.length)return '';
+ const mergers=new Map((s.groupMergerPlans??[]).filter(p=>p.status==='completed').map(p=>[p.fromId,p]));
+ const reorganizations=new Map((s.reorgHistory??[])
+  .filter(r=>['business-integration','parent-merger','sibling-merger'].includes(r.kind)).map(r=>[r.source,r]));
+ const date=month=>Number.isSafeInteger(month)?Math.floor(month/12)+'年'+(month%12+1)+'月':'—';
+ const rows=retired.map(f=>{
+  const merger=mergers.get(f.id),reorganization=reorganizations.get(f.id);
+  const integrated=f.reorgStatus==='integrated',successorId=integrated?(merger?.toId??f.integrationInto):null;
+  const month=integrated?(merger?.finishedMonth??reorganization?.month):f.lifecycle.exited;
+  const status=integrated?(merger||reorganization?.kind.endsWith('-merger')?'合併完了':'事業統合済'):'市場撤退';
+  const successor=successorId?(company(successorId,s)?.name??successorId):'—';
+  return {month,html:`<tr data-archived-firm="${esc(f.id)}"><td>${esc(f.name)}<div class="hint">${esc(f.id)}</div></td>
+   <td>${esc(NAMES[f.country]||f.country)}</td><td>${date(f.lifecycle?.founded)}</td>
+   <td>${status}</td><td>${date(month)}</td><td>${esc(successor)}</td></tr>`};
+ }).sort((a,b)=>(b.month??-1)-(a.month??-1));
+ return `<section class="panel span12"><details><summary>非稼働法人の沿革（${retired.length}社）</summary>
+  <div class="scroll"><table><thead><tr><th>法人</th><th>所属国</th><th>設立年月</th><th>状態</th><th>確定年月</th><th>存続・統合先法人</th></tr></thead>
+  <tbody>${rows.map(row=>row.html).join('')}</tbody></table></div></details></section>`;
+}
+
 function corporateMergerPage(){
  const f=current(),edit=canEdit(f),plans=groupMergerPlans(S),active=plans.filter(mergerPlanActive).length;
- return titlePage('合併・再編','100%子会社の合併申請、進捗・取消、既存の簿価事業移管を管理します。',tag('月末処理・会計検証を維持'))+(!edit?noaccess():'')+`<div class="kpis">${card('進行・保留中',active+'件','月末処理で進行する合併','')}${card('合併計画の総件数',plans.length+'件','取消・完了を含む履歴','')}${card('事業移管履歴',nfmt(S.reorgHistory?.length||0)+'件','既存の簿価事業移管','')}</div><div class="grid">${siblingMergerPanel(f,edit)}${reorganizationPanel(f,edit)}<section class="panel span12"><p class="hint">合併は申請後に所定の月次処理で進行します。旧「全事業を移管」は法的合併ではなく、法人の会計台帳を残したまま事業資産を移転します。株式そのものの売買はM&Aから実行してください。</p><div class="row"><button class="btn" data-page="ma">M&A・経営統合へ</button><button class="btn" data-page="corporateHoldings">保有株式の確認へ</button></div></section></div>`;
+ return titlePage('合併・再編','100%子会社の合併申請、進捗・取消、既存の簿価事業移管を管理します。',tag('月末処理・会計検証を維持'))+(!edit?noaccess():'')+`<div class="kpis">${card('進行・保留中',active+'件','月末処理で進行する合併','')}${card('合併計画の総件数',plans.length+'件','取消・完了を含む履歴','')}${card('事業移管履歴',nfmt(S.reorgHistory?.length||0)+'件','既存の簿価事業移管','')}</div><div class="grid">${siblingMergerPanel(f,edit)}${reorganizationPanel(f,edit)}${corporateArchivePanel(S)}<section class="panel span12"><p class="hint">合併は申請後に所定の月次処理で進行します。旧「全事業を移管」は法的合併ではなく、法人の会計台帳を残したまま事業資産を移転します。株式そのものの売買はM&Aから実行してください。</p><div class="row"><button class="btn" data-page="ma">M&A・経営統合へ</button><button class="btn" data-page="corporateHoldings">保有株式の確認へ</button></div></section></div>`;
 }
 
 
@@ -15047,6 +15082,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.corporateTaxUKModernFromSeq=1;
  state.worldExpansion.corporateTaxUKFiscalFromSeq=1;
  state.worldExpansion.corporateTaxKRModernFromSeq=1;
+ state.worldExpansion.corporateTaxPTModernFromSeq=1;
  state.worldExpansion.mergerFundingFromSeq=1;
  state.worldExpansion.miningLandFromSeq=1;
  state.worldExpansion.freightRateFromSeq=1;
@@ -18703,6 +18739,8 @@ const WORLD_BANK_SERVICE_PROFILES=Object.freeze({
  US:Object.freeze({siteId:'US-NYC',opensAt:ym(1900,1),source:'https://archaeology.cityofnewyork.us/collection/nyc-timeline/the-founding-of-the-bank-of-new-york'}),
  DE:Object.freeze({siteId:'DE-BER',opensAt:ym(1900,1),source:'https://www.db.com/who-we-are/history/'}),
  FR:Object.freeze({siteId:'FR-PAR',opensAt:ym(1900,1),source:'https://www.societegenerale.com/en/group/about-us/history'}),
+ IT:Object.freeze({siteId:'IT-GEN',opensAt:ym(1900,1),source:'https://www.unioncamere.gov.it/imprese-storiche/unicredit-spa'}),
+ ES:Object.freeze({siteId:'ES-BIL',opensAt:ym(1900,1),source:'https://www.bbva.com/es/economia-y-finanzas/breve-historia-bbva-i/'}),
  CA:Object.freeze({siteId:'CA-MTL',opensAt:ym(1900,1),source:'https://ourheritagebmo.com/montreal-main-branch/'}),
  CH:Object.freeze({siteId:'CH-BAS',opensAt:ym(1900,1),source:'https://www.ubs.com/global/en/our-firm/our-history/virtual-museum.html'}),
  AU:Object.freeze({siteId:'AU-SYD',opensAt:ym(1913,1),source:'https://www.commbank.com.au/guidance/newsroom/our-first-sydney-branch-201708.html'}),

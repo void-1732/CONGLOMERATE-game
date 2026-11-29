@@ -11,6 +11,8 @@ def main():
         browser = pw.chromium.launch()
         page = browser.new_page()
         page.goto((ROOT / "index.html").as_uri(), wait_until="load")
+        page.wait_for_function("STORAGE_READY")
+        page.evaluate("()=>{window.renderMergerArchive=render}")
         for proposals, expected in CASES:
             actual = page.evaluate("(rows) => phase8SelectCompetitiveBid(rows)?.buyerId ?? null", proposals)
             assert actual == expected, (proposals, actual, expected)
@@ -127,15 +129,36 @@ def main():
  const b2=company(b.id,saved),t2=company(t.id,saved),plan=groupMergerPlans(saved).find(m=>m.id===plans[0].id);
  const completed=plan.status==='completed';
  if(!completed)throw Error('Merger incomplete: '+plan.issue);
+ const restored=parsePayload(savePayload(saved));
+ window.mergerArchiveFixture={restored,source:t2.id,successor:b2.id,month:plan.finishedMonth};
  return {business,notPlayer,early,planned,once,completed,
   activeCount:saved.firms.filter(isActiveCorporateFirm).length===count-1,
   archive:t2.reorgStatus==='integrated'&&t2.integrationInto===b2.id,
   assetSuccession:acc(b2,'ppe')===assets&&acc(b2,'cash')===cash&&b2.staff.production===staff,
   preservedOwner:t2.owners[0].id===b2.id,
-  saved:!check(parsePayload(savePayload(saved))).length,
+  saved:!check(restored).length,
   clean:!check(saved).length&&!consolidate(saved,b2.id).errors.length};
 }""")
         assert len(merger)==12 and all(merger.values()),merger
+        archive_fixture = page.evaluate("""()=>{
+          const {restored,source,successor,month}=window.mergerArchiveFixture;
+          window.beforeMergerArchive={state:S,firm:VIEW_FIRM,page:PAGE};
+          S=restored;VIEW_FIRM=S.playerId;PAGE='corporateMerger';window.renderMergerArchive();
+          return {source,successorName:company(successor).name,date:Math.floor(month/12)+'年'+(month%12+1)+'月'};
+        }""")
+        source_id = archive_fixture["source"]
+        page.locator("summary").filter(has_text="非稼働法人の沿革").click()
+        archive_row = page.locator(f'[data-archived-firm="{source_id}"]')
+        assert archive_row.is_visible()
+        cells = archive_row.get_by_role("cell").all_text_contents()
+        assert "AI service target" in cells[0] and cells[3:] == ["合併完了", archive_fixture["date"], archive_fixture["successorName"]], cells
+        assert page.locator(f'#companySelect option[value="{source_id}"]').count() == 0
+        assert page.evaluate("id=>!maFiltered().some(f=>f.id===id)", source_id)
+        page.evaluate("""()=>{
+          const previous=window.beforeMergerArchive;
+          S=previous.state;VIEW_FIRM=previous.firm;PAGE=previous.page;window.renderMergerArchive();
+        }""")
+        print("PASS Phase 8 SPEC-133: restored merger archive and active-company exclusion: 4/4")
         minority = page.evaluate("""()=>{const s=newWorldGame({country:'JP',name:'Minority merger scenario'}),buyer=initFirm(s,{name:'Parent',country:'JP',industry:'service',seedBase:2000000}),target=initFirm(s,{name:'Minority',country:'JP',industry:'service',seedBase:450000});syncWorldIdentities(s);ensureMAState(s);post(buyer,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);buyer.monthly.profit=20000;target.monthly.profit=100;executeMADeal(s,buyer.id,target.id,70,2.5,'ai');const pmi=s.maPlans.find(x=>x.buyer===buyer.id&&x.target===target.id);pmi.done=true;pmi.mode='completed';pmi.months=pmi.duration;pmi.progress=100;const before=JSON.stringify([buyer.owners,target.owners,buyer.ledger,target.ledger]),oldCash=acc(buyer,'cash')+acc(target,'cash'),oldAssets=acc(buyer,'ppe')+acc(target,'ppe'),q=phase8MinorityExchangeQuote(s,buyer,target),ev=[],plans=phase8PlanWhollyOwnedMergers(s,ev);if(plans.length!==1)throw Error('no plan');const plan=plans[0];const frozen=JSON.stringify([buyer.owners,target.owners,buyer.ledger,target.ledger])===before;const saved=parsePayload(savePayload(s));const altered=structuredClone(saved),tamper=altered.groupMergerPlans.find(x=>x.id===plan.id);tamper.exchange.newShares++;let bad=false;try{parsePayload(savePayload(altered))}catch(e){bad=true;}const blocked=structuredClone(saved),bt=company(target.id,blocked),bb=company(buyer.id,blocked);const changedBlock=bt.shareBlocks.find(x=>x.holding>0);changedBlock.reserve=2.6;const frozenBlocked=JSON.stringify([bb.owners,bt.owners,bb.ledger,bt.ledger]);const advance=(state)=>{for(let n=0;n<plan.duration;n++){const m=ym(state.year,state.month)+1;state.year=Math.floor(m/12);state.month=m%12+1;state.monthCommitted=m-1;applyWorldHistory(state);processGroupMergers(state,ev);}};advance(blocked);const blockedClean=blocked.groupMergerPlans.find(x=>x.id===plan.id).status==='blocked'&&JSON.stringify([company(buyer.id,blocked).owners,company(target.id,blocked).owners,company(buyer.id,blocked).ledger,company(target.id,blocked).ledger])===frozenBlocked;advance(saved);const b=company(buyer.id,saved),t=company(target.id,saved),done=saved.groupMergerPlans.find(x=>x.id===plan.id);const receiptTamper=structuredClone(saved);receiptTamper.groupMergerPlans.find(x=>x.id===plan.id).exchangeReceipt.newShares++;let receiptBad=false;try{parsePayload(savePayload(receiptTamper))}catch(e){receiptBad=true;}const reject=mutate=>{const x=structuredClone(saved),p=x.groupMergerPlans.find(z=>z.id===plan.id),b=company(buyer.id,x),j=b.journals.find(j=>j.id===p.exchangeReceipt.journal);mutate(x,p,b,j);try{parsePayload(savePayload(x));return false}catch(e){return e.message.includes('株式交換')}};
 const receiptChecks={missingJournal:reject((x,p)=>p.exchangeReceipt.journal=1),wrongDebit:reject((x,p,b,j)=>j.dr[0][0]='ppe'),wrongKind:reject((x,p,b,j)=>j.kind='operating'),wrongMonth:reject((x,p,b,j)=>j.when--),wrongCredit:reject((x,p,b,j)=>j.cr[0][0]='otherRevenue'),wrongLink:reject((x,p)=>x.equityLinks.find(l=>l.buyerJournal===p.exchangeReceipt.journal).month--)};
 return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minorityShares===300000&&q.newShares>0,consent:q.allocations.every(a=>BigInt(a.newShares)*BigInt(q.buyerValue)*BigInt(q.targetRegistry.issued)*10000n>=BigInt(a.oldShares)*BigInt(q.targetValue)*BigInt(q.activeShares)*BigInt(q.premiumBps)),frozen,planStored:done.exchange.newShares===q.newShares,tamper:bad,completed:done.status==='completed',issued:b.shareRegistry.issued===q.postShares,receipt:done.exchangeReceipt?.newShares===q.newShares,minorityPreserved:q.allocations.every(a=>b.shareRegistry.external.find(x=>x.id===a.id).count===(q.buyerRegistry.external.find(x=>x.id===a.id)?.count??0)+a.newShares),noCashPayment:acc(b,'cash')===oldCash,assets:acc(b,'ppe')===oldAssets,archive:t.reorgStatus==='integrated'&&t.owners[0].id===b.id,clean:!check(saved).length&&!consolidate(saved,b.id).errors.length,restored:!check(parsePayload(savePayload(saved))).length,blockedClean,receiptTamper:receiptBad};}""")

@@ -1188,3 +1188,9 @@ Phase 6 earlier fixed evidence: 6a278f68 development #45399058949, IndexedDB #45
 
 - 仕様119・136の国際貨物について、仕訳時点で未履行の貨物だけを承継し、同じ貨物と当事者の重複登録を拒否する。承継は仕訳順に解決するため、固定の段数上限を追加していない。Playwright で三段階3,588条件、四段階693条件が合格した。通関申告と仕訳の保全、承継先での検収・支払い・返金、改変拒否と保存復元を含む。契約・設備の全種別を通じた正式受入は継続する。
 - 仕様021・044のブラジルについて、リオデジャネイロのモデル拠点で2020年1月から預金・普通融資を利用できる。単一借り手と過半数支配で結ばれた借り手の貸出残高には純資産の25%を上限として適用する。2020年1月はS3〜S5の適用時期を採用したモデルの開放月。制度上のTier 1計算、経済依存関係、分類別例外は未実装。Playwright で施行境界・与信上限・関連先合算・拒否時の状態保全・保存復元の13条件が合格した。[CMN決議4677](https://www.bcb.gov.br/ingles/norms/brprudential/Resolution4677.pdf) [2023年改正](https://www.bcb.gov.br/estabilidadefinanceira/exibenormativo?numero=5077&tipo=RESOLU%C3%87%C3%83O+CMN)
+
+### イタリア・スペインの銀行、ポルトガルの法人税、合併済み法人の沿革
+
+- 仕様021・044について、ジェノヴァとビルバオの既存拠点を1900年から銀行業務に接続した。ユーロ建てで普通預金・融資を処理し、2014年1月から既存のEU大口与信モデルを適用する。従来28条件に両法域16条件を追加し、Playwright で44条件が合格した。[イタリア商工会議所連合の銀行史](https://www.unioncamere.gov.it/imprese-storiche/unicredit-spa) [ビルバオ銀行の開業記録](https://www.bbva.com/es/economia-y-finanzas/breve-historia-bbva-i/) [EU規則575/2013](https://eur-lex.europa.eu/eli/reg/2013/575/oj/eng)
+- 仕様082について、ポルトガル本土の法人税本税を2025年20%、2026年19%、2027年18%、2028年17%とし、既存の最高限界税率モデルでは国の追加税率最高9%と市町村の上限1.5%を加算する。月次見積と仕訳監査に適用し、旧セーブの計上済み税額は仕訳IDで保持する。累進税額、自治体別税率、年度途中の個別課税期間は対象外。Playwright で11条件が合格した。[2025年予算法](https://diariodarepublica.pt/dr/detalhe/lei/45-a-2024-901667918) [2026〜2028年の改正法](https://diariodarepublica.pt/dr/detalhe/lei/64-2025-944874408) [国の追加税](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/CIRC_2R/pages/irc87a.aspx) [市町村の追加税](https://diariodarepublica.pt/dr/legislacao-consolidada/lei/2013-105795409-131574593)
+- 仕様133について、「合併・再編」から合併・事業統合・市場撤退した法人のID、設立年月、確定年月、存続・統合先を参照できるようにした。旧データに記録がない年月は空欄とする。実際に合併した法人を保存から復元し、沿革表示と通常の法人選択・M&A一覧からの除外を4条件で確認した。

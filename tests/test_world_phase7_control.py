@@ -631,6 +631,47 @@ def main():
 }""")
         assert len(kr_modern_tax)==10 and all(kr_modern_tax.values()),kr_modern_tax
         print("PASS Korea 2023-26 combined top tax: 10/10")
+        pt_modern_tax = page.evaluate("""()=>{
+ const state=newWorldGame({country:'PT',name:'Portugal IRC assessment'});
+ const setMonth=(s,year,month)=>{
+  s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;
+  applyWorldHistory(s);syncWorldIdentities(s);
+ };
+ const assess=s=>{
+  for(const f of s.firms){f._profitStart=financials(f).profit;f._salesNow=0;f._unitsNow=0;}
+  const firm=company(s.playerId,s);
+  post(firm,{cash:100000},{otherRevenue:100000},'検証用営業収益','operating',s);
+  financeMonthly(s,[]);
+  return firm.journals.findLast(j=>j.taxAssessment);
+ };
+ setMonth(state,2025,11);
+ delete state.worldExpansion.corporateTaxPTModernFromSeq;
+ const prior=assess(state),cutoff=state.seq,loaded=parsePayload(savePayload(state));
+ setMonth(loaded,2025,12);const dec=assess(loaded);
+ setMonth(loaded,2026,1);const jan=assess(loaded);
+ const saved=parsePayload(savePayload(loaded)),firm=company(saved.playerId,saved);
+ const reject=mutate=>{
+  const bad=structuredClone(saved);mutate(bad);
+  try{parsePayload(savePayload(bad));return false;}catch(e){return e.message.includes('法人税率');}
+ };
+ const p2027=phase7CorporateTaxProfile('PT',2027),p2028=phase7CorporateTaxProfile('PT',2028);
+ const p2029=phase7CorporateTaxProfile('PT',2029);
+ return {
+  legacy:prior.amount===31500&&prior.taxAssessment.sourceId===undefined,
+  cutoff:loaded.worldExpansion.corporateTaxPTModernFromSeq===cutoff,
+  oldYear:phase7CorporateTaxProfile('PT',2024,12).bps===3150,
+  dec:dec.amount===30500&&dec.taxAssessment.dataYear===2025&&dec.taxAssessment.sourceId==='PT_IRC_2025',
+  jan:jan.amount===29500&&jan.taxAssessment.sourceId==='PT_IRC_2026_2028',
+  scheduled:p2027.bps===2850&&p2028.bps===2750&&p2028.status==='observed',
+  carried:p2029.bps===2750&&p2029.dataYear===2028&&p2029.status==='carried',
+  save:!check(saved).length&&acc(firm,'taxExpense')===91500&&acc(firm,'taxDue')===-29500,
+  rateForgery:reject(bad=>company(bad.playerId,bad).journals.find(j=>j.id===jan.id).taxAssessment.bps++),
+  sourceForgery:reject(bad=>company(bad.playerId,bad).journals.find(j=>j.id===dec.id).taxAssessment.sourceId='PT_IRC_2026_2028'),
+  cutoffForgery:reject(bad=>bad.worldExpansion.corporateTaxPTModernFromSeq=1)
+ };
+}""")
+        assert len(pt_modern_tax) == 11 and all(pt_modern_tax.values()), pt_modern_tax
+        print("PASS Portugal 2025–28 corporate tax: 11/11")
         us_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'US',name:'US unsecured lending limit'}),root=company(s.playerId,s);
  const bank=initFirm(s,{name:'US bank',country:'US',industry:'service',seedBase:650000,publicOwnership:true});
  bank.plants[0].siteId=worldBankServiceProfile('US').siteId;bank.plants[0].siteCountry='US';

@@ -150,7 +150,7 @@ def main():
         assert all(london_result.values()), london_result
         regions=page.evaluate("""()=>{
  const result={},reject=fn=>{try{fn();return false}catch{return true}};
- for(const country of ['US','DE','FR','CA','CH']){
+ for(const country of ['US','DE','FR','CA','CH','IT','ES']){
   const s=newWorldGame({country,name:'Regional bank '+country});
   const parent=company(s.playerId,s),profile=worldBankServiceProfile(country);
   if(parent.country!==country||!s.world[country])throw Error('Invalid starting market '+country);
@@ -171,6 +171,20 @@ def main():
   result[country+'Accounting']=acc(parent,'cash')===cash-100+120&&acc(bank,'cash')===bankCash-120&&acc(bank,'worldBankReserve')===100&&loan.country===country;
   const saved=parsePayload(savePayload(s));result[country+'Save']=!check(saved).length&&!consolidate(saved).errors.length;
   worldWithdrawBankDeposit(s,parent.id,dep.id);result[country+'Withdraw']=acc(bank,'worldBankReserve')===0&&acc(parent,'worldBankDeposits')===0;
+  if(country==='IT'||country==='ES'){
+   result[country+'Branch']=factorySiteAvailable(bank,findSite(profile.siteId),s)&&firmCurrency(bank,s)==='EUR';
+   result[country+'BeforeCRR']=worldBankBorrowerLimit(s,bank,worldBankCreditRisk(s,bank))===null;
+   s.year=2014;s.month=1;s.monthCommitted=ym(2014,1)-1;applyWorldHistory(s);syncWorldIdentities(s);
+   const branchCapital=localFromBase(100000,country,s);
+   post(bank,{cash:branchCapital},{capital:branchCapital},'銀行の検証用資本','financing',s);
+   const risk=worldBankCreditRisk(s,bank),limit=Number(BigInt(risk.equity)*25n/100n);
+   const remaining=limit-loan.principal,prior=JSON.stringify(s);
+   const denied=reject(()=>phase7IssueBankLoan(s,bank.id,parent.id,remaining+1,12))&&JSON.stringify(s)===prior;
+   const final=phase7IssueBankLoan(s,bank.id,parent.id,remaining,12);
+   const restored=parsePayload(savePayload(s)),lender=company(bank.id,restored),borrower=company(parent.id,restored);
+   result[country+'CRR']=denied&&final.principal===remaining&&acc(lender,'loanrec')===limit
+      &&!worldBankCreditReady(restored,lender,borrower,1)&&!check(restored).length&&!consolidate(restored).errors.length;
+  }
  }
  const au=newWorldGame({country:'JP',name:'Sydney opening'});
  au.year=1912;au.month=12;au.monthCommitted=ym(1912,12)-1;applyWorldHistory(au);syncWorldIdentities(au);
@@ -182,7 +196,8 @@ def main():
  result.AUSave=!check(parsePayload(savePayload(au))).length;
  return result;
 }""")
-        assert len(regions)==28 and all(regions.values()), regions
+        assert len(regions)==44 and all(regions.values()), regions
+        print(f"PASS regional banking, including Genoa and Bilbao: {len(regions)}/{len(regions)}")
         assert not errors, errors
         browser.close()
     print("PASS demand deposits and bank loans: Tokyo regression, London GBP accounting, branch commissioning, closure and save")
