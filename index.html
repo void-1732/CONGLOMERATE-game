@@ -7395,10 +7395,14 @@ function worldSegmentMarketPanel(){const code=VIEW_COUNTRY,w=S.world[code],deman
 
 function playerSalesPanel(){const f=current();ensureFirmGameplay(f);const last=f.marketHistory.at(-1);const markets=last?.markets||{};const list=Object.keys(S.world);const ownSales=list.reduce((a,c)=>a+(markets[c]?.units||0),0);
  return `<section class="panel span12"><h2>自社販売分析 — 直近確定月</h2><p class="hint">対象：${esc(f.name)} / ${last?Math.floor(last.month/12)+'年'+(last.month%12+1)+'月':'月次処理前'} / 国別の実販売、仮の地域需要、各車種の内訳。需要は全市場値であり自社の受注数ではありません。</p><div class="scroll"><table><thead><tr><th>市場</th><th class="num">国全体の潜在需要</th><th class="num">自社販売</th><th class="num">市場販売比（参考）</th><th>製品別販売内訳</th></tr></thead><tbody>${list.map(c=>{const x=markets[c]||{},qty=x.units||0,model=Object.entries(x.models||{}).map(([k,v])=>`${esc(f.models.find(m=>m.id===k)?.name||k)}：${v.units}`).join(' / ')||'―';const d=last?.demand?.[c]??S.world[c].demand;return `<tr><td>${NAMES[c]}</td><td class="num">${nfmt(d)}</td><td class="num"><b>${nfmt(qty)}</b></td><td class="num">${nfmt(d?100*qty/d:0)}%</td><td>${model}</td></tr>`}).join('')}</tbody></table></div><div class="footnote">自社販売合計：${nfmt(ownSales)}台・件。需要・シェアは仮モデルでの参考比較です。国全体の潜在需要と実際の競合販売総量は異なるため、厳密な実市場シェアではありません。</div></section>`;}
-function marketPage(){const w=S.world[VIEW_COUNTRY];return titlePage('全世界の市場分析','自社グループと独立した世界全体の景気・金融・原材料・競合環境を確認します。',`${tag('短期景気＋長期成長')}`)+`<div class="grid">${card('地域市場需要',nfmt(w.demand)+' 台/月','競争力スコアで一回配分','span3')}${card('景気変動指数',nfmt((100+w.cycle*100)),'100が中立水準','span3')}${card('物価変動率',nfmt((w.inflation*100))+'%','年率相当の内部仮値','span3')}${card('政策金利',nfmt(w.rate*100)+'%','契約金利とは区別','span3')}
+function marketPage(){
+ const w=S.world[VIEW_COUNTRY],series=worldMacroSeries(S,VIEW_COUNTRY,120),end=ym(S.year,S.month)-1;
+ const oldestRecent=series[Math.max(0,series.length-12)]?.month??end;
+ const trade=phase8TradeByJurisdiction(S,Math.min(end-11,oldestRecent),end);
+ return titlePage('全世界の市場分析','自社グループと独立した世界全体の景気・金融・原材料・競合環境を確認します。',`${tag('短期景気＋長期成長')}`)+`<div class="grid">${card('地域市場需要',nfmt(w.demand)+' 台/月','競争力スコアで一回配分','span3')}${card('景気変動指数',nfmt((100+w.cycle*100)),'100が中立水準','span3')}${card('物価変動率',nfmt((w.inflation*100))+'%','年率相当の内部仮値','span3')}${card('政策金利',nfmt(w.rate*100)+'%','契約金利とは区別','span3')}
  <section class="panel span7"><h2>国・地域別マクロ経済</h2><div class="scroll"><table><thead><tr><th>国</th><th class="num">人口（百万人）</th><th class="num">相対所得</th><th class="num">自動車需要</th><th class="num">失業率</th><th class="num">為替（円相当）</th></tr></thead><tbody>${Object.entries(S.world).map(([c,v])=>`<tr><td><strong>${NAMES[c]}</strong></td><td class="num">${nfmt(v.pop)}</td><td class="num">${nfmt(v.wealth)}</td><td class="num">${nfmt(v.demand)}</td><td class="num">${nfmt(v.unemployment*100)}%</td><td class="num">${nfmt(v.fx)}</td></tr>`).join('')}</tbody></table></div><div class="footnote">開始時の人口は歴史人口推計の参考概数を使用。以降の人口成長、国別需要・所得・為替・価格等は試作計算であり、歴史上の実測統計を示すものではありません。</div></section>
  <section class="panel span5"><h2>${NAMES[VIEW_COUNTRY]}の原材料市場</h2>${rowstat('鋼材価格',nfmt(w.steelPrice)+'円相当 / 単位')}${rowstat('ゴム価格',nfmt(w.rubberPrice)+'円相当 / 単位')}${rowstat('鋼材供給能力',nfmt(w.steelSupply)+'単位/月')}${rowstat('ゴム供給能力',nfmt(w.rubberSupply)+'単位/月')}${rowstat('労働平均月給',nfmt(w.wage)+'円相当')}${rowstat('戦争ショック',w.war?tag('発生中','warn'):tag('なし','good'))}</section>
- <section class="panel span12"><h2>競合企業・活動地域</h2><div class="scroll"><table><thead><tr><th>企業</th><th>国</th><th>事業</th><th>経営方針</th><th class="num">完成品在庫</th><th class="num">先月販売</th><th class="num">財務純資産（円相当）</th></tr></thead><tbody>${S.firms.map(f=>`<tr><td>${esc(f.name)} ${controller(S,f.id)?tag('傘下','good'):''}</td><td>${NAMES[f.country]}</td><td>${industryName(f.industry)}</td><td>${strategyName(f.strategy)}</td><td class="num">${nfmt(totalGoods(f))}</td><td class="num">${nfmt(f.monthly.units)}</td><td class="num">${baseMoney(baseFromLocal(financials(f).equity,f.country))}</td></tr>`).join('')}</tbody></table></div></section>${phase8TradePanel(S)}${worldMacroHistoryPanel(S,VIEW_COUNTRY)}${worldSegmentMarketPanel()}${competitorEcosystemPanel()}</div>`}
+ <section class="panel span12"><h2>競合企業・活動地域</h2><div class="scroll"><table><thead><tr><th>企業</th><th>国</th><th>事業</th><th>経営方針</th><th class="num">完成品在庫</th><th class="num">先月販売</th><th class="num">財務純資産（円相当）</th></tr></thead><tbody>${S.firms.filter(isActiveCorporateFirm).map(f=>`<tr><td>${esc(f.name)} ${controller(S,f.id)?tag('傘下','good'):''}</td><td>${NAMES[f.country]}</td><td>${industryName(f.industry)}</td><td>${strategyName(f.strategy)}</td><td class="num">${nfmt(totalGoods(f))}</td><td class="num">${nfmt(f.monthly.units)}</td><td class="num">${baseMoney(baseFromLocal(financials(f).equity,f.country))}</td></tr>`).join('')}</tbody></table></div></section>${phase8TradePanel(S,trade)}${worldMacroHistoryPanel(S,VIEW_COUNTRY,series,trade)}${worldSegmentMarketPanel()}${competitorEcosystemPanel()}</div>`}
 function strategyName(x){return {growth:'成長',profit:'採算',tech:'技術',quality:'品質',balanced:'均衡'}[x]||x}
 function productSalesOverviewV023(f){const rows=f.models.filter(m=>m.status==='active'||m.status==='legacy').map(m=>{const inv=f.goods[m.id]?.q||0,now=Object.values(f.marketThisMonth||{}).reduce((sum,v)=>sum+(v.models?.[m.id]?.units||0),0);return `<tr><td><b>${esc(m.name)}</b><div class="tiny muted">${esc(designLabel('exterior',m.design?.exterior||'balanced'))}</div></td><td class="num">${nfmt(now)}</td><td class="num">${nfmt(inv)}</td><td class="num">${nfmt(m.quality)}</td><td class="num">${esc(gradeName(m))}</td></tr>`}).join('');return `<section class="panel span12"><h2>車種別 販売・在庫サマリー</h2><div class="scroll"><table><thead><tr><th>車種と外観</th><th class="num">直近販売</th><th class="num">完成車在庫</th><th class="num">品質</th><th>グレード</th></tr></thead><tbody>${rows||'<tr><td colspan="5">まだ車種がありません</td></tr>'}</tbody></table></div><p class="hint">実績は最後に確定した月の集計を使用。国別・購買層別の詳細は「自社グループ市場分析」で確認できます。</p></section>`}
 let PRODUCT_VIEW='design';
@@ -8542,7 +8546,11 @@ function phase8MAConcentrationProfile(country,month){
  if(country==='BR'&&month>=WORLD_MA_BR_2016.from)return WORLD_MA_BR_2016;
  if(country==='AU'&&month>=WORLD_MA_AU_2008.from&&month<WORLD_MA_AU_2008.until)return WORLD_MA_AU_2008;
  if(country==='KR'&&month>=WORLD_MA_KR_2015.from)return WORLD_MA_KR_2015;
- if((['DE','FR','SE','NL','IT','ES','AT','GR','BE','PT','LU','IE'].includes(country)&&month>=WORLD_MA_EU_2004.from)||(country==='PL'&&month>=ym(2004,5)))return WORLD_MA_EU_2004;
+ // The Withdrawal Agreement (Arts. 126–127) kept EU rules in force through December 2020.
+ // https://eur-lex.europa.eu/eli/treaty/withd_2020/2020-06-13/eng
+ const euMarket=['DE','FR','SE','NL','IT','ES','AT','GR','BE','PT','LU','IE'].includes(country)
+  ||(country==='UK'&&month<ym(2021,1));
+ if((euMarket&&month>=WORLD_MA_EU_2004.from)||(country==='PL'&&month>=ym(2004,5)))return WORLD_MA_EU_2004;
  if(country==='JP'&&month>=WORLD_MA_JP_2007.from)return WORLD_MA_JP_2007;
  return WORLD_MA_HHI_RULES.findLast(r=>r.country===country&&r.from<=month)??null;
 }
@@ -15594,9 +15602,11 @@ function worldMacroSeries(s,code,limit=120){
   const row=f.rows.find(r=>r[0]===code);return row?[{month:f.month,row}]:[];
  });
 }
-function worldMacroHistoryPanel(s,code){
+function worldMacroHistoryPanel(s,code,series=worldMacroSeries(s,code,120),trade=null){
  if(!s.worldExpansion)return '';
- const series=worldMacroSeries(s,code,120),recent=series.slice(-12).reverse();
+ const recent=series.slice(-12).reverse();
+ const tradeRows=trade??(recent.length?phase8TradeByJurisdiction(s,recent.at(-1).month,recent[0].month):[]);
+ const balance=new Map(tradeRows.map(row=>[row.month+'|'+row.jurisdictionId,row.exports-row.imports]));
  const date=m=>Math.floor(m/12)+'/'+String(m%12+1).padStart(2,'0');
  const percent=x=>(x*100).toFixed(2)+'%';
  const values=series.flatMap(x=>[x.row[4],x.row[5],x.row[6]]);
@@ -15604,14 +15614,18 @@ function worldMacroHistoryPanel(s,code){
  const chart=series.length?'<svg viewBox="0 0 640 200" role="img" aria-label="インフレ率・失業率・政策金利の推移" style="width:100%;max-height:220px"><path d="M40 10 V170 H620" fill="none" stroke="currentColor" opacity=".35"/>'+
   [[4,'#d97706'],[5,'#2563eb'],[6,'#059669']].map(([idx,color])=>'<polyline fill="none" stroke="'+color+'" stroke-width="2" points="'+series.map((x,i)=>(40+580*i/Math.max(1,series.length-1)).toFixed(2)+','+(170-160*(x.row[idx]-lo)/span).toFixed(2)).join(' ')+'"/>').join('')+
   '<text x="40" y="193" font-size="11" fill="currentColor">'+date(series[0].month)+'</text><text x="620" y="193" text-anchor="end" font-size="11" fill="currentColor">'+date(series.at(-1).month)+'</text></svg>':'<p class="hint">月次確定後に表示します。</p>';
- const rows=recent.map(({month,row:r})=>'<tr><td>'+date(month)+'</td><td>'+esc(WORLD_JURISDICTIONS.get(r[1])?.name??r[1]??'未確定')+'</td><td class="num">'+nfmt(r[2])+'</td><td class="num">'+nfmt(r[8])+'</td><td class="num">'+percent(r[4])+'</td><td class="num">'+percent(r[5])+'</td><td class="num">'+percent(r[6])+'</td></tr>').join('');
- return '<section class="panel span12" data-world-macro-history><h2>'+esc(NAMES[code]??code)+'：月次マクロ履歴</h2><p class="hint">最大100年保存・直近10年グラフ。オレンジ：インフレ、青：失業率、緑：政策金利。生産規模指数は人口×相対所得によるモデル値（基準100）で、実測GDPではありません。</p>'+chart+'<div class="scroll"><table><thead><tr><th>確定月</th><th>当時の管轄</th><th>人口（百万人）</th><th>生産規模指数</th><th>インフレ</th><th>失業率</th><th>政策金利</th></tr></thead><tbody>'+rows+'</tbody></table></div></section>';
+ const rows=recent.map(({month,row:r})=>{
+  const net=r[1]?baseMoney(balance.get(month+'|'+r[1])??0):'—';
+  return '<tr><td>'+date(month)+'</td><td>'+esc(WORLD_JURISDICTIONS.get(r[1])?.name??r[1]??'未確定')+'</td><td class="num">'+nfmt(r[2])+'</td><td class="num">'+nfmt(r[8])+'</td><td class="num">'+percent(r[4])+'</td><td class="num">'+percent(r[5])+'</td><td class="num">'+percent(r[6])+'</td><td class="num">'+net+'</td></tr>';
+ }).join('');
+ return '<section class="panel span12" data-world-macro-history><h2>'+esc(NAMES[code]??code)+'：月次マクロ履歴</h2><p class="hint">最大100年保存・直近10年グラフ。オレンジ：インフレ、青：失業率、緑：政策金利。生産規模指数は人口×相対所得によるモデル値（基準100）で、実測GDPではありません。</p>'+chart+'<div class="scroll"><table><thead><tr><th>確定月</th><th>当時の管轄</th><th>人口（百万人）</th><th>生産規模指数</th><th>インフレ</th><th>失業率</th><th>政策金利</th><th>商品貿易収支（管轄国・円相当）</th></tr></thead><tbody>'+rows+'</tbody></table></div></section>';
 }
-function phase8TradePanel(s){
+function phase8TradePanel(s,trade=null){
  if(!s.worldExpansion)return '';
- const end=ym(s.year,s.month)-1,rows=phase8TradeByJurisdiction(s,end-11,end);
+ const end=ym(s.year,s.month)-1,rows=trade??phase8TradeByJurisdiction(s,end-11,end);
  const summary=new Map();
  for(const r of rows){
+  if(r.month<end-11||r.month>end)continue;
   const row=summary.get(r.jurisdictionId)??{exports:0,imports:0,yearExports:0,yearImports:0};
   row.yearExports+=r.exports;row.yearImports+=r.imports;
   if(r.month===end){row.exports=r.exports;row.imports=r.imports;}

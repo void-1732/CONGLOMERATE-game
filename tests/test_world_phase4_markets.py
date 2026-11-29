@@ -239,7 +239,8 @@ def test_steamship_export(page, market_data):
       document.querySelector('#subName').value=destination+' importer';
       document.querySelector('#subCountry').value=buyerCountry;
       document.querySelector('#subIndustry').value='manufacturing';
-      document.querySelector('#subCapital').value='650000';
+      const capital=document.querySelector('#subCapital');
+      capital.value=String(Math.max(650000,Number(capital.min)));
       createSub();
       const buyer=S.firms.find(f=>f.name===destination+' importer'),depot=buyer.plants[0];
       depot.siteId=destination;syncWorldIdentities(S);
@@ -770,7 +771,8 @@ def test_nigeria_colonial_cocoa(page):
       document.querySelector('#subName').value='Lagos cocoa producer';
       document.querySelector('#subCountry').value='NG';
       document.querySelector('#subIndustry').value='manufacturing';
-      document.querySelector('#subCapital').value='650000';
+      const capital=document.querySelector('#subCapital');
+      capital.value=String(Math.max(650000,Number(capital.min)));
       createSub();
       const seller=S.firms.find(f=>f.name==='Lagos cocoa producer'),port=seller.plants[0],depot=buyer.plants[0];
       depot.siteId='UK-LIV';
@@ -1000,7 +1002,8 @@ def test_dated_colonial_export(page, data):
       document.querySelector('#subName').value=site+' sourced exporter';
       document.querySelector('#subCountry').value=country;
       document.querySelector('#subIndustry').value='manufacturing';
-      document.querySelector('#subCapital').value='650000';
+      const capital=document.querySelector('#subCapital');
+      capital.value=String(Math.max(650000,Number(capital.min)));
       createSub();
       const seller=S.firms.find(f=>f.name===site+' sourced exporter'),port=seller.plants[0],depot=buyer.plants[0];
       depot.siteId=destination;
@@ -1207,7 +1210,8 @@ def test_saudi_rice_import(page):
       document.querySelector('#subName').value='Jeddah rice importer';
       document.querySelector('#subCountry').value='SA';
       document.querySelector('#subIndustry').value='manufacturing';
-      document.querySelector('#subCapital').value='650000';
+      const capital=document.querySelector('#subCapital');
+      capital.value=String(Math.max(650000,Number(capital.min)));
       createSub();
       const buyer=S.firms.find(f=>f.name==='Jeddah rice importer'),whPlant=buyer.plants[0];
       for(const f of [buyer,seller]){

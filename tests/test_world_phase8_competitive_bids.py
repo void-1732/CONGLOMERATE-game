@@ -95,12 +95,20 @@ def main():
             &&company(firm.id,restored).journals.find(j=>j.id===receipt.journal).amount===receipt.goodsSeller;
           const balance=trade.find(t=>t.jurisdictionId==='JUR-JP')?.exports===value
             &&trade.find(t=>t.jurisdictionId==='JUR-UK')?.imports===value;
+          const history=code=>{
+            const doc=new DOMParser().parseFromString(worldMacroHistoryPanel(restored,code),'text/html');
+            return [...doc.querySelectorAll('[data-world-macro-history] tbody tr td:last-child')].map(td=>td.textContent);
+          };
+          const [exports,exportDispatch]=history('JP'),[imports,importDispatch]=history('UK');
+          const macroBalances=exports===baseMoney(value)&&imports===baseMoney(-value);
+          const macroDispatch=exportDispatch===baseMoney(0)&&importDispatch===baseMoney(0);
           receipt.sellerRate++;
           let rejects=false;try{parsePayload(savePayload(restored));}catch(e){rejects=e.message.includes('輸出検収');}
-          return {noDispatchTrade,noEarlyReceipt,posted,balance,rejects};
+          return {noDispatchTrade,noEarlyReceipt,posted,balance,rejects,macroBalances,macroDispatch};
         }""")
-        assert len(vehicles) == 5 and all(vehicles.values()), vehicles
+        assert len(vehicles) == 7 and all(vehicles.values()), vehicles
         print("Phase 8 finished vehicle trade: dispatch exclusion, real delivery, saved accounting and tamper rejection")
+        print("PASS national macro trade balance from actual vehicle deliveries: 2/2")
         merger=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'AI merger scenario'}),root=company(s.playerId,s);
  const buyer=initFirm(s,{name:'AI service parent',country:'JP',industry:'service',seedBase:2000000});
@@ -154,11 +162,17 @@ def main():
         assert "AI service target" in cells[0] and cells[3:] == ["合併完了", archive_fixture["date"], archive_fixture["successorName"]], cells
         assert page.locator(f'#companySelect option[value="{source_id}"]').count() == 0
         assert page.evaluate("id=>!maFiltered().some(f=>f.id===id)", source_id)
+        page.evaluate("()=>{PAGE='worldPolicy';window.renderMergerArchive()}")
+        page.locator("summary").filter(has_text="従来の世界マクロ分析を開く").click()
+        heading = page.get_by_role("heading", name="競合企業・活動地域", exact=True)
+        competitors = heading.locator("xpath=..").get_by_role("row")
+        assert competitors.filter(has_text=archive_fixture["successorName"]).first.is_visible()
+        assert competitors.filter(has_text="AI service target").count() == 0
         page.evaluate("""()=>{
           const previous=window.beforeMergerArchive;
           S=previous.state;VIEW_FIRM=previous.firm;PAGE=previous.page;window.renderMergerArchive();
         }""")
-        print("PASS Phase 8 SPEC-133: restored merger archive and active-company exclusion: 4/4")
+        print("PASS Phase 8 SPEC-133: restored merger archive and active-company exclusion: 5/5")
         minority = page.evaluate("""()=>{const s=newWorldGame({country:'JP',name:'Minority merger scenario'}),buyer=initFirm(s,{name:'Parent',country:'JP',industry:'service',seedBase:2000000}),target=initFirm(s,{name:'Minority',country:'JP',industry:'service',seedBase:450000});syncWorldIdentities(s);ensureMAState(s);post(buyer,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);buyer.monthly.profit=20000;target.monthly.profit=100;executeMADeal(s,buyer.id,target.id,70,2.5,'ai');const pmi=s.maPlans.find(x=>x.buyer===buyer.id&&x.target===target.id);pmi.done=true;pmi.mode='completed';pmi.months=pmi.duration;pmi.progress=100;const before=JSON.stringify([buyer.owners,target.owners,buyer.ledger,target.ledger]),oldCash=acc(buyer,'cash')+acc(target,'cash'),oldAssets=acc(buyer,'ppe')+acc(target,'ppe'),q=phase8MinorityExchangeQuote(s,buyer,target),ev=[],plans=phase8PlanWhollyOwnedMergers(s,ev);if(plans.length!==1)throw Error('no plan');const plan=plans[0];const frozen=JSON.stringify([buyer.owners,target.owners,buyer.ledger,target.ledger])===before;const saved=parsePayload(savePayload(s));const altered=structuredClone(saved),tamper=altered.groupMergerPlans.find(x=>x.id===plan.id);tamper.exchange.newShares++;let bad=false;try{parsePayload(savePayload(altered))}catch(e){bad=true;}const blocked=structuredClone(saved),bt=company(target.id,blocked),bb=company(buyer.id,blocked);const changedBlock=bt.shareBlocks.find(x=>x.holding>0);changedBlock.reserve=2.6;const frozenBlocked=JSON.stringify([bb.owners,bt.owners,bb.ledger,bt.ledger]);const advance=(state)=>{for(let n=0;n<plan.duration;n++){const m=ym(state.year,state.month)+1;state.year=Math.floor(m/12);state.month=m%12+1;state.monthCommitted=m-1;applyWorldHistory(state);processGroupMergers(state,ev);}};advance(blocked);const blockedClean=blocked.groupMergerPlans.find(x=>x.id===plan.id).status==='blocked'&&JSON.stringify([company(buyer.id,blocked).owners,company(target.id,blocked).owners,company(buyer.id,blocked).ledger,company(target.id,blocked).ledger])===frozenBlocked;advance(saved);const b=company(buyer.id,saved),t=company(target.id,saved),done=saved.groupMergerPlans.find(x=>x.id===plan.id);const receiptTamper=structuredClone(saved);receiptTamper.groupMergerPlans.find(x=>x.id===plan.id).exchangeReceipt.newShares++;let receiptBad=false;try{parsePayload(savePayload(receiptTamper))}catch(e){receiptBad=true;}const reject=mutate=>{const x=structuredClone(saved),p=x.groupMergerPlans.find(z=>z.id===plan.id),b=company(buyer.id,x),j=b.journals.find(j=>j.id===p.exchangeReceipt.journal);mutate(x,p,b,j);try{parsePayload(savePayload(x));return false}catch(e){return e.message.includes('株式交換')}};
 const receiptChecks={missingJournal:reject((x,p)=>p.exchangeReceipt.journal=1),wrongDebit:reject((x,p,b,j)=>j.dr[0][0]='ppe'),wrongKind:reject((x,p,b,j)=>j.kind='operating'),wrongMonth:reject((x,p,b,j)=>j.when--),wrongCredit:reject((x,p,b,j)=>j.cr[0][0]='otherRevenue'),wrongLink:reject((x,p)=>x.equityLinks.find(l=>l.buyerJournal===p.exchangeReceipt.journal).month--)};
 return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minorityShares===300000&&q.newShares>0,consent:q.allocations.every(a=>BigInt(a.newShares)*BigInt(q.buyerValue)*BigInt(q.targetRegistry.issued)*10000n>=BigInt(a.oldShares)*BigInt(q.targetValue)*BigInt(q.activeShares)*BigInt(q.premiumBps)),frozen,planStored:done.exchange.newShares===q.newShares,tamper:bad,completed:done.status==='completed',issued:b.shareRegistry.issued===q.postShares,receipt:done.exchangeReceipt?.newShares===q.newShares,minorityPreserved:q.allocations.every(a=>b.shareRegistry.external.find(x=>x.id===a.id).count===(q.buyerRegistry.external.find(x=>x.id===a.id)?.count??0)+a.newShares),noCashPayment:acc(b,'cash')===oldCash,assets:acc(b,'ppe')===oldAssets,archive:t.reorgStatus==='integrated'&&t.owners[0].id===b.id,clean:!check(saved).length&&!consolidate(saved,b.id).errors.length,restored:!check(parsePayload(savePayload(saved))).length,blockedClean,receiptTamper:receiptBad};}""")
@@ -2047,6 +2061,31 @@ const chainChecks={chainEvidence:true,chainBalances:true,chainMissing:true,chain
 }""")
         assert len(eu_regulatory)==12 and all(eu_regulatory.values()),eu_regulatory
         print("PASS Phase 8 DE/FR EU structural competition review: 12/12")
+        uk_eu_regulatory = page.evaluate("""()=>{
+ const state=newWorldGame({country:'UK',name:'UK EU merger review'}),buyer=company(state.playerId,state);
+ const make=name=>initFirm(state,{name,country:'UK',industry:buyer.industry,seedBase:650000,publicOwnership:true});
+ const target=make('Target'),peer=make('Peer');syncWorldIdentities(state);
+ for(const firm of state.firms)firm.monthly.sales=0;
+ buyer.monthly.sales=15000;target.monthly.sales=5000;peer.monthly.sales=80000;
+ const review=(s,year,month)=>{
+  s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);
+  return phase8MARegulatoryReview(s,company(buyer.id,s),company(target.id,s),'PUBLIC',700000);
+ };
+ const before=review(state,2004,2),first=review(state,2004,3),snapshot=JSON.stringify(state);
+ let refused=false;
+ try{maQuote(state,buyer,target,70,2.5);}catch(e){refused=e.message.includes('EUの競争審査')&&JSON.stringify(state)===snapshot;}
+ const transition=review(state,2020,2),december=review(state,2020,12);
+ const restored=parsePayload(savePayload(state));
+ const after=review(restored,2021,1);
+ return {
+  before:before.status==='unreviewed',
+  first:first.status==='held'&&first.postHHI===6800&&first.deltaHHI===150&&first.source===WORLD_MA_EU_2004.source,
+  refused,transition:transition.status==='held',december:december.status==='held',
+  after:after.status==='unreviewed',saved:!check(restored).length
+ };
+}""")
+        assert len(uk_eu_regulatory) == 7 and all(uk_eu_regulatory.values()), uk_eu_regulatory
+        print("PASS UK historical EU structural competition review: 7/7")
 
         browser.close()
     print(f"Phase 8 competitive quotes: {len(CASES)}/{len(CASES)} passed")
