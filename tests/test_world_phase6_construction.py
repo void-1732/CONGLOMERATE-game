@@ -1090,6 +1090,208 @@ def main():
 }""")
         assert len(active_power_succession)==9 and all(active_power_succession.values()),active_power_succession
         print("PASS Phase 6/8 active power buyer and private line succession: 9/9")
+        for accept_before in (False, True):
+            seller_succession=page.evaluate("""async(acceptBefore)=>{S=newWorldGame({country:'JP',name:'Power seller succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const source=add('Original supplier'),survivor=add('Successor supplier'),buyer=add('Independent recipient');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of [buyer,survivor])executeMADeal(S,root.id,f.id,100,2.5);
+ post(survivor,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);executeMADeal(S,survivor.id,source.id,100,2.5);
+ S.year=2001;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ for(const f of [root,source,survivor,buyer]){post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');}
+ const stock=(f,key,q,unit)=>{const amount=q*unit;post(f,{materials:amount},{cash:amount},'試験用購入','operating',S);const st=f.stock[key]??={q:0,v:0};st.q+=q;st.v+=amount};
+ stock(source,'PRD-E04',1,300);stock(source,'PRD-R04',100,20);stock(buyer,'PRD-M06',2,100);
+ const a=source.plants[0],p=buyer.plants[0];
+ const g=worldInstallGenerator(S,source.id,a.id,'coal'),journal=g.acquisitionJournal;delete g.acquisitionJournal;
+ worldSetGridPlan(S,source.id,a.id,'fuel',3);
+ const options={sellerId:source.id,sourcePlantId:a.id,targetPlantId:p.id,requestKwh:10,unitPriceBase:3};
+ const cancelled=worldOfferPowerSupply(S,buyer.id,options);worldCancelPowerOffer(S,buyer.id,cancelled.id);
+ const c=worldOfferPowerSupply(S,buyer.id,options);
+ const reject=fn=>{try{fn();return false}catch{return true}};
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+ if(acceptBefore)worldAcceptPowerSupply(S,source.id,c.id);
+ const snapshot=JSON.stringify(c);
+ await close();
+ const previous=S.worldExpansion.powerTransfers?.find(x=>x.contractId===c.id),historical=JSON.stringify(previous);
+ if(acceptBefore&&!previous)throw Error('prior seller delivery missing');
+ const candidate=phase8InfrastructureMoves(S,company(source.id,S)).some(m=>m.id===g.id&&m.directGenerator&&m.acquisitionJournal===journal);
+ const invalid=structuredClone(S);company(source.id,invalid).journals.find(j=>j.id===journal).text='不明';
+ const guarded=!phase8InfrastructureMoves(invalid,company(source.id,invalid)).some(m=>m.id===g.id);
+ const self=phase8PowerMergerSelfContract(S,source.id,buyer.id)&&phase8PowerMergerSelfContract(S,buyer.id,source.id);
+ const plan=startGroupMerger(S,survivor.id,source.id,survivor.id);
+ for(let n=0;n<plan.duration;n++)await close();
+ const done=groupMergerPlans(S).find(x=>x.id===plan.id),w=S.worldExpansion,target=company(survivor.id,S),contract=w.powerSupplyContracts.find(x=>x.id===c.id);
+ if(done.status!=='completed')throw Error(done.issue);
+ const moved=done.succession.powerSellerMoves.length===2&&done.succession.infrastructureMoves.some(m=>m.id===g.id&&m.directGenerator)
+  &&w.powerGenerators[a.id].ownerCompanyId===target.id&&w.powerGenerators[a.id].acquisitionJournal===journal&&JSON.stringify(contract)===snapshot;
+ const roles=phase8PowerSellerAt(S,contract)===target.id&&phase8PowerSellerAt(S,contract,Number(contract.id.slice(4)))===source.id&&phase8PowerSellerAt(S,w.powerSupplyContracts.find(x=>x.id===cancelled.id))===target.id;
+ const history=!acceptBefore||(JSON.stringify(w.powerTransfers.find(x=>x.id===previous.id))===historical&&phase8PowerSellerAt(S,contract,previous.costReceipt.sellerJournal)===source.id&&company(source.id,S).journals.some(j=>j.id===previous.costReceipt.sellerJournal));
+ const forged=structuredClone(S);groupMergerPlans(forged).find(x=>x.id===plan.id).succession.powerSellerMoves.pop();
+ const tamper=reject(()=>parsePayload(savePayload(forged)));
+ S=parsePayload(savePayload(S));
+ const rights=acceptBefore||reject(()=>worldAcceptPowerSupply(S,source.id,c.id));
+ if(!acceptBefore)worldAcceptPowerSupply(S,target.id,c.id);
+ const line=S.worldExpansion.powerLines[p.id],bound=line.sourceFirmId===source.id&&phase8PowerLineSellerAt(S,line)===target.id;
+ const prior=S.worldExpansion.powerTransfers?.length??0;await close();
+ const after=S.worldExpansion.powerTransfers.at(-1);
+ const paid=S.worldExpansion.powerTransfers.length>prior&&after.contractId===c.id&&after.sellerId===target.id&&after.buyerId===buyer.id&&company(target.id,S).journals.some(j=>j.id===after.costReceipt.sellerJournal);
+ const saved=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
+ return {candidate,guarded,self,moved,roles,history,tamper,rights,bound,paid,saved};
+}""", accept_before)
+            assert len(seller_succession)==11 and all(seller_succession.values()),seller_succession
+        print("PASS Phase 6/8 offered and active power seller succession: 22/22")
+        for grid_mode in (0, 1, 2):
+            own_grid_succession=page.evaluate("""async(mode)=>{S=newWorldGame({country:'JP',name:'Own grid succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const source=add('Original grid owner'),survivor=add('Grid successor');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ executeMADeal(S,root.id,survivor.id,100,2.5);
+ post(survivor,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);executeMADeal(S,survivor.id,source.id,100,2.5);
+ S.year=2001;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ for(const f of [root,source,survivor]){post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');}
+ const a=source.plants[0];a.siteId='JP-TOK';a.siteCountry='JP';
+ const plant=(site,name)=>{const p={id:'P'+S.seq++,name,siteId:site,siteCountry:'JP',capacity:15,kind:'assembly',scale:'small',condition:100,focus:'all',construction:null,lastProduced:0,lastUtilization:0};
+  const cost=localFromBase(siteInvestmentQuote(site,'small','assembly',S),'JP');post(source,{ppe:cost},{cash:cost},'検証用の有償拠点','investing',S);source.plants.push(p);return p;};
+ const b=plant('JP-TOK','Local receiver'),d=plant('JP-YOK','Regional receiver');syncPlant(source);syncWorldIdentities(S);
+ const stock=(key,q,unit)=>{const amount=q*unit;post(source,{materials:amount},{cash:amount},'試験用購入','operating',S);const st=source.stock[key]??={q:0,v:0};st.q+=q;st.v+=amount};
+ stock('PRD-E04',1,300);stock('PRD-R04',100,20);stock('PRD-M06',10,100);stock('PRD-E29',1,200);
+ const g=worldInstallGenerator(S,source.id,a.id,'coal'),l=worldInstallPowerLine(S,source.id,a.id,b.id),q=worldInstallPowerLine(S,source.id,a.id,d.id),u=worldInstallPublicPowerLine(S,source.id,a.id,'JP-TOK');
+ worldSetGridPlan(S,source.id,a.id,'fuel',5);worldSetGridPlan(S,source.id,b.id,'request',5);worldSetGridPlan(S,source.id,d.id,'request',5);
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+ const reject=fn=>{try{fn();return false}catch{return true}};
+ await close();
+ const prior=S.worldExpansion.powerTransfers.filter(x=>x.ownerCompanyId===source.id),historical=JSON.stringify(prior);
+ if(!prior.some(x=>x.lineId===l.id)||!prior.some(x=>x.lineId===q.id))throw Error('own grid transfers missing');
+ const w0=S.worldExpansion;
+ delete w0.powerLines[b.id].acquisitionJournal; // recover a unique legacy acquisition journal
+ if(mode>=1){worldRetireEnergyAsset(S,source.id,d.id,'line');worldRetirePublicPowerLine(S,source.id,u.id);}
+ if(mode===2){worldRetireEnergyAsset(S,source.id,b.id,'line');worldRetireEnergyAsset(S,source.id,a.id,'generator');}
+ const ids=[g.id,l.id,q.id,u.id],retired=mode===0?[]:mode===1?[q.id,u.id]:ids;
+ const moves=phase8InfrastructureMoves(S,company(source.id,S));
+ const complete=moves.length===4&&ids.every(id=>moves.some(m=>m.id===id));
+ const basis=moves.every(m=>retired.includes(m.id)?m.gross===0&&m.dep===0&&Number.isSafeInteger(m.retirementJournal):m.gross>0&&m.dep>0&&m.retirementJournal===undefined);
+ const damaged=structuredClone(S),broken=damaged.worldExpansion.powerLines[d.id];
+ const badId=mode>=1?broken.retirementJournal:broken.acquisitionJournal;
+ company(source.id,damaged).journals.find(j=>j.id===badId).text='破損証憑';
+ const noPartial=!phase8InfrastructureMoves(damaged,company(source.id,damaged)).some(m=>ids.includes(m.id));
+ const plan=startGroupMerger(S,survivor.id,source.id,survivor.id);
+ for(let n=0;n<plan.duration;n++)await close();
+ const done=groupMergerPlans(S).find(x=>x.id===plan.id),w=S.worldExpansion,target=company(survivor.id,S);
+ if(done.status!=='completed')throw Error(done.issue);
+ const records=[w.powerGenerators[a.id],w.powerLines[b.id],w.powerLines[d.id],w.publicPowerLines[u.id]];
+ const moved=records.every(x=>x.ownerCompanyId===target.id)&&done.succession.infrastructureMoves.length===4&&target.plants.some(p=>p.id===d.id);
+ const zero=done.succession.infrastructureMoves.every(m=>retired.includes(m.id)?m.gross===0&&m.dep===0&&Number.isSafeInteger(m.retirementJournal):m.gross>0);
+ const preserved=JSON.stringify(w.powerTransfers.filter(x=>prior.some(y=>x.id===y.id)))===historical&&records.every(x=>worldDomesticAssetOwnerAt(x,[],'J-'+done.succession.sourceJournal,S)===source.id);
+ const oldRights=reject(()=>worldSetGridPlan(S,source.id,a.id,'fuel',5));
+ const forged=structuredClone(S),fm=groupMergerPlans(forged).find(x=>x.id===plan.id).succession.infrastructureMoves.find(m=>m.id===q.id);fm.gross++;
+ const tamper=reject(()=>parsePayload(savePayload(forged)));
+ S=parsePayload(savePayload(S));const n=S.worldExpansion.powerTransfers.length;await close();
+ const after=S.worldExpansion.powerTransfers.slice(n),continued=mode===2?after.length===0:after.some(x=>x.lineId===l.id&&x.ownerCompanyId===target.id)&&(mode===0?after.some(x=>x.lineId===q.id):!after.some(x=>x.lineId===q.id));
+ const saved=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
+ return {complete,basis,noPartial,moved,zero,preserved,oldRights,tamper,continued,saved};
+}""", grid_mode)
+            assert len(own_grid_succession)==10 and all(own_grid_succession.values()),own_grid_succession
+        print("PASS Phase 6/8 own grid and retired assets: 30/30")
+        retired_receiver=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'Power offer buyer succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const source=add('Original recipient'),survivor=add('Successor recipient'),supplier=add('Independent generator');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of [supplier,survivor])executeMADeal(S,root.id,f.id,100,2.5);
+ post(survivor,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);executeMADeal(S,survivor.id,source.id,100,2.5);
+ S.year=2001;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ for(const f of [root,source,survivor,supplier]){post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');}
+ const stock=(f,key,q,unit)=>{const amount=q*unit;post(f,{materials:amount},{cash:amount},'試験用購入','operating',S);const st=f.stock[key]??={q:0,v:0};st.q+=q;st.v+=amount};
+ stock(supplier,'PRD-E04',1,300);stock(supplier,'PRD-R04',100,20);stock(source,'PRD-M06',2,100);
+ const a=supplier.plants[0],p=source.plants[0];
+ worldInstallGenerator(S,supplier.id,a.id,'coal');worldSetGridPlan(S,supplier.id,a.id,'fuel',3);
+ const options={sellerId:supplier.id,sourcePlantId:a.id,targetPlantId:p.id,requestKwh:10,unitPriceBase:3};
+ const cancelled=worldOfferPowerSupply(S,source.id,options);worldCancelPowerOffer(S,source.id,cancelled.id);
+ const c=worldOfferPowerSupply(S,source.id,options),snapshot=JSON.stringify(c);
+ const reject=fn=>{try{fn();return false}catch{return true}};
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+ const originalLine=worldAcceptPowerSupply(S,supplier.id,c.id),acquisition=originalLine.acquisitionJournal;
+ // Simulate a valid legacy line whose acquisition journal was not yet indexed.
+ delete originalLine.acquisitionJournal;
+ await close();
+ const previous=S.worldExpansion.powerTransfers.find(x=>x.contractId===c.id);
+ if(!previous)throw Error('prior electricity delivery missing');
+ worldRetireEnergyAsset(S,source.id,p.id,'line');
+ const retired=S.worldExpansion.powerLines[p.id].retirementJournal;
+ const originalTransfer=JSON.stringify(previous),before=phase8InfrastructureMoves(S,company(source.id,S));
+ const candidate=before.some(m=>m.id===originalLine.id&&m.acquisitionJournal===acquisition&&m.privateBuyerLine===true&&m.gross===0&&m.dep===0&&m.retirementJournal===retired);
+ const unknown=structuredClone(S),oldBuyer=company(source.id,unknown),asset=unknown.worldExpansion.powerLines[p.id];
+ const badOrigin=oldBuyer.journals.find(j=>j.id===acquisition);badOrigin.text='不明';
+ const guarded=!phase8InfrastructureMoves(unknown,oldBuyer).some(m=>m.id===asset.id);
+ const plan=startGroupMerger(S,survivor.id,source.id,survivor.id);
+ for(let n=0;n<plan.duration;n++)await close();
+ const done=groupMergerPlans(S).find(x=>x.id===plan.id),w=S.worldExpansion,target=company(survivor.id,S),line=w.powerLines[p.id],contract=w.powerSupplyContracts.find(x=>x.id===c.id);
+ if(done.status!=='completed')throw Error(done.issue);
+ const moved=done.succession.powerBuyerMoves.length===2&&done.succession.infrastructureMoves.some(m=>m.id===line.id&&m.privateBuyerLine===true)
+  &&line.ownerCompanyId===target.id&&line.sourceFirmId===supplier.id&&line.acquisitionJournal===acquisition&&contract.buyerId===source.id;
+ const basis=line.assetValue===originalLine.assetValue&&line.accumulatedDepreciation>0&&line.retirementJournal===retired&&line.retiredAt!=null;
+ const history=JSON.stringify(w.powerTransfers.find(t=>t.id===previous.id))===originalTransfer&&phase8PowerBuyerAt(S,contract,previous.costReceipt.buyerJournal)===source.id&&worldDomesticAssetOwnerAt(line,[],previous.id,S)===source.id;
+ const oldSource=company(source.id,S),oldJournal=oldSource.journals.find(j=>j.id===previous.costReceipt.buyerJournal);
+ const originalPaid=oldJournal&&oldJournal.text.includes('法人間電力の実受電');
+ const tampered=structuredClone(S);delete groupMergerPlans(tampered).find(x=>x.id===plan.id).succession.infrastructureMoves;
+ const rejected=reject(()=>parsePayload(savePayload(tampered)));
+ const prior=w.powerTransfers.length;S=parsePayload(savePayload(S));await close();
+ const after=S.worldExpansion.powerTransfers.at(-1);
+ const continued=S.worldExpansion.powerTransfers.length===prior&&after.contractId===c.id&&after.buyerId===source.id;
+ const saved=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
+ return {candidate,guarded,moved,basis,history,originalPaid,rejected,continued,saved};
+}""")
+        assert len(retired_receiver)==9 and all(retired_receiver.values()),retired_receiver
+        retired_supplier=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'Power seller succession'});saveAuto=async()=>true;const acceptBefore=true,root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const source=add('Original supplier'),survivor=add('Successor supplier'),buyer=add('Independent recipient');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of [buyer,survivor])executeMADeal(S,root.id,f.id,100,2.5);
+ post(survivor,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);executeMADeal(S,survivor.id,source.id,100,2.5);
+ S.year=2001;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ for(const f of [root,source,survivor,buyer]){post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');}
+ const stock=(f,key,q,unit)=>{const amount=q*unit;post(f,{materials:amount},{cash:amount},'試験用購入','operating',S);const st=f.stock[key]??={q:0,v:0};st.q+=q;st.v+=amount};
+ stock(source,'PRD-E04',1,300);stock(source,'PRD-R04',100,20);stock(buyer,'PRD-M06',2,100);
+ const a=source.plants[0],p=buyer.plants[0];
+ const g=worldInstallGenerator(S,source.id,a.id,'coal'),journal=g.acquisitionJournal;delete g.acquisitionJournal;
+ worldSetGridPlan(S,source.id,a.id,'fuel',3);
+ const options={sellerId:source.id,sourcePlantId:a.id,targetPlantId:p.id,requestKwh:10,unitPriceBase:3};
+ const cancelled=worldOfferPowerSupply(S,buyer.id,options);worldCancelPowerOffer(S,buyer.id,cancelled.id);
+ const c=worldOfferPowerSupply(S,buyer.id,options);
+ const reject=fn=>{try{fn();return false}catch{return true}};
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+ if(acceptBefore)worldAcceptPowerSupply(S,source.id,c.id);
+ const snapshot=JSON.stringify(c);
+ await close();
+ const previous=S.worldExpansion.powerTransfers?.find(x=>x.contractId===c.id),historical=JSON.stringify(previous);
+ if(!previous)throw Error('prior seller delivery missing');
+ worldRetireEnergyAsset(S,buyer.id,p.id,'line');worldRetireEnergyAsset(S,source.id,a.id,'generator');
+ const retirement=S.worldExpansion.powerGenerators[a.id].retirementJournal;
+ const candidate=phase8InfrastructureMoves(S,company(source.id,S)).some(m=>m.id===g.id&&m.directGenerator&&m.acquisitionJournal===journal&&m.gross===0&&m.dep===0&&m.retirementJournal===retirement);
+ const invalid=structuredClone(S);company(source.id,invalid).journals.find(j=>j.id===journal).text='不明';
+ const guarded=!phase8InfrastructureMoves(invalid,company(source.id,invalid)).some(m=>m.id===g.id);
+ const self=phase8PowerMergerSelfContract(S,source.id,buyer.id)&&phase8PowerMergerSelfContract(S,buyer.id,source.id);
+ const plan=startGroupMerger(S,survivor.id,source.id,survivor.id);
+ for(let n=0;n<plan.duration;n++)await close();
+ const done=groupMergerPlans(S).find(x=>x.id===plan.id),w=S.worldExpansion,target=company(survivor.id,S),contract=w.powerSupplyContracts.find(x=>x.id===c.id);
+ if(done.status!=='completed')throw Error(done.issue);
+ const moved=done.succession.powerSellerMoves.length===2&&done.succession.infrastructureMoves.some(m=>m.id===g.id&&m.directGenerator)
+  &&w.powerGenerators[a.id].ownerCompanyId===target.id&&w.powerGenerators[a.id].acquisitionJournal===journal&&JSON.stringify(contract)===snapshot;
+ const roles=phase8PowerSellerAt(S,contract)===target.id&&phase8PowerSellerAt(S,contract,Number(contract.id.slice(4)))===source.id&&phase8PowerSellerAt(S,w.powerSupplyContracts.find(x=>x.id===cancelled.id))===target.id;
+ const history=!acceptBefore||(JSON.stringify(w.powerTransfers.find(x=>x.id===previous.id))===historical&&phase8PowerSellerAt(S,contract,previous.costReceipt.sellerJournal)===source.id&&company(source.id,S).journals.some(j=>j.id===previous.costReceipt.sellerJournal));
+ const forged=structuredClone(S);groupMergerPlans(forged).find(x=>x.id===plan.id).succession.powerSellerMoves.pop();
+ const tamper=reject(()=>parsePayload(savePayload(forged)));
+ S=parsePayload(savePayload(S));
+ const rights=acceptBefore||reject(()=>worldAcceptPowerSupply(S,source.id,c.id));
+ if(!acceptBefore)worldAcceptPowerSupply(S,target.id,c.id);
+ const line=S.worldExpansion.powerLines[p.id],bound=line.sourceFirmId===source.id&&phase8PowerLineSellerAt(S,line)===target.id;
+ const prior=S.worldExpansion.powerTransfers?.length??0;await close();
+ const after=S.worldExpansion.powerTransfers.at(-1);
+ const paid=S.worldExpansion.powerTransfers.length===prior&&after.contractId===c.id&&after.sellerId===source.id&&S.worldExpansion.powerGenerators[a.id].retirementJournal===retirement;
+ const saved=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
+ return {candidate,guarded,self,moved,roles,history,tamper,rights,bound,paid,saved};
+}""")
+        assert len(retired_supplier)==11 and all(retired_supplier.values()),retired_supplier
+        print("PASS Phase 6/8 retired private contract buyer and seller succession: 20/20")
         autonomous=page.evaluate("""async()=>{
           S=newWorldGame({country:'JP',name:'Domestic freight customer'});saveAuto=async()=>true;
           S.year=1980;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);
