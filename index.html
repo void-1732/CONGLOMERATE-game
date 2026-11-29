@@ -9245,8 +9245,8 @@ function phase8InfrastructureAssetForLoan(s,firm,r){
  const asset=receipt&&phase8InfrastructureAssetById(s,receipt.assetId),terms=worldConstructionTerms(s,c.kind,c.profileId);
  if(!['DR','DW','IR','IW','PG'].includes(c.kind)||!asset||!terms||(asset.retiredAt!=null&&!phase8PowerMoveBasis(s,asset,phase8ConstructionRetirementMemo(c.kind,asset.id),receipt.costReceipt.buyerJournal))||asset.ownerCompanyId!==firm.id||asset.constructionReceiptId!==receipt.id||asset.assetValue!==receipt.amount||!firm.plants.some(p=>worldDomesticSiteActive(p,terms.site)&&(c.kind==='DR'||p.id===asset.plantId))||(w.domesticAssetTransfers??[]).some(t=>t.assetId===asset.id))return null;
  if(c.kind==='PG'&&Object.values(w.powerLines??{}).some(l=>l.targetPlantId===asset.plantId))return null;
- if((w.domesticOrders??[]).some(o=>o.status==='OPEN'&&(o.routeId===asset.id||o.warehouseId===asset.id)))return null;
- if(['IR','IW'].includes(c.kind)&&worldInternationalAssetBusy(w,asset.id))return null;
+ if(phase8HasOpenAssetOrder(w,asset.id)&&!phase8StandaloneOrderAsset(w,asset))return null;
+ if(['IR','IW'].includes(c.kind)&&worldInternationalAssetBusy(w,asset.id)&&!(phase8HasOpenAssetOrder(w,asset.id)&&phase8StandaloneOrderAsset(w,asset)))return null;
  return asset;
 }
 // A repaid loan is historical evidence, not an outstanding debt. Asset ownership
@@ -9380,6 +9380,21 @@ function phase8DirectOrderAssetOrigin(s,asset,gross){
  const origin=company(worldDomesticAssetOwnerAt(asset,sales,id,s),s);
  return !!origin&&worldServiceJournalMatcher(s)(origin,seq-1,asset.installedAt,gross,'ppe','materials','investing',memos[kind]);
 }
+// Retain the existing acquisition-specific evidence for order-bearing assets.
+function phase8LogisticsOrderMoveAsset(m){
+ return m?.directOrderAsset===true||(typeof m?.saleId==='string'&&/^(DR|DW)-/.test(m.id))
+  ||((typeof m?.cashConstructionReceiptId==='string'||typeof m?.loanId==='string')&&m.retirementJournal===undefined&&/^(DR|DW|IR|IW)-/.test(m.id));
+}
+function phase8StandaloneOrderAsset(w,asset){
+ return !!asset&&asset.retiredAt==null&&!asset.transferWarehouseId
+  &&!(w.domesticShipments??[]).some(t=>t.status==='IN_TRANSIT'&&(t.routeId===asset.id||t.warehouseId===asset.id))
+  &&!(w.internationalShipments??[]).some(t=>worldInternationalShipmentOutstanding(t)&&(t.routeId===asset.id||t.warehouseId===asset.id||t.transfer?.warehouseId===asset.id))
+  &&!worldStoredAt(w,asset.id).length
+  &&!Object.values(w.internationalRoutes??{}).some(r=>r.transferWarehouseId===asset.id&&r.retiredAt==null);
+}
+function phase8HasOpenAssetOrder(w,id){
+ return phase8LogisticsOrderRows(w).some(o=>o.status==='OPEN'&&(o.routeId===id||o.warehouseId===id));
+}
 function phase8LogisticsOrderMoves(s,from,to=null){
  const w=s.worldExpansion,moves=[];let assets=null;
  for(const o of phase8LogisticsOrderRows(w)){
@@ -9391,7 +9406,7 @@ function phase8LogisticsOrderMoves(s,from,to=null){
    assets??=phase8InfrastructureMoves(s,from);
    if(!other||!isActiveCorporateFirm(other)||other.id===from.id||other.id===to?.id||(to&&to.country!==from.country)
     ||(international?other.country===from.country:other.country!==from.country)||!asset||asset.ownerCompanyId!==from.id||asset.retiredAt!=null
-    ||!from.plants.some(p=>p.id===plantId)||!assets.some(m=>m.id===asset.id&&m.directOrderAsset===true)
+    ||!from.plants.some(p=>p.id===plantId)||!assets.some(m=>m.id===asset.id&&phase8LogisticsOrderMoveAsset(m))||!phase8StandaloneOrderAsset(w,asset)
     ||(to&&international&&role==='seller'&&Object.values(w.internationalRoutes??{}).some(r=>r.ownerCompanyId===to.id&&r.profileId===asset.profileId&&r.retiredAt==null)))return null;
    moves.push({id:o.id,role,assetId:asset.id});
   }
@@ -9402,7 +9417,7 @@ function phase8ValidateLogisticsOrderSuccession(s,p,from,to,tj){
  const a=p.succession,w=s.worldExpansion,fail=()=>Error('物流発注の承継証拠が不正');
  const moves=a.logisticsOrderMoves??[],orders=phase8LogisticsOrderRows(w),seen=new Set();
  if(!Array.isArray(moves)||(tj&&JSON.stringify(tj.mergerLogisticsOrders??[])!==JSON.stringify(moves)))throw fail();
- if(!moves.length&&!a.infrastructureMoves?.some(m=>m.directOrderAsset===true))return;
+ if(!moves.length&&!a.infrastructureMoves?.some(phase8LogisticsOrderMoveAsset))return;
  for(const m of moves){
   const o=orders.find(o=>o.id===m?.id),role=m?.role,key=m?.id+'|'+role;
   if(!o||!['seller','buyer'].includes(role)||Object.keys(m).length!==3||seen.has(key)||Number(o.id.slice(3))>=a.sourceJournal||o.placedAt>p.finishedMonth)throw fail();
@@ -9410,7 +9425,7 @@ function phase8ValidateLogisticsOrderSuccession(s,p,from,to,tj){
   const other=company(phase8LogisticsOrderPartyAt(s,o,role==='seller'?'buyer':'seller',a.sourceJournal),s);
   if(!asset||asset.id!==m.assetId||!other||[from.id,to.id].includes(other.id)||(o.id.startsWith('IO-')?other.country===from.country:other.country!==from.country)
    ||(o.status!=='OPEN'&&(!Number.isSafeInteger(terminal)||terminal<=a.targetJournal))||phase8LogisticsOrderPartyAt(s,o,role,a.sourceJournal)!==from.id
-   ||phase8LogisticsOrderPartyAt(s,o,role,a.targetJournal+1)!==to.id||!a.infrastructureMoves?.some(x=>x.id===asset.id&&x.directOrderAsset===true))throw fail();
+   ||phase8LogisticsOrderPartyAt(s,o,role,a.targetJournal+1)!==to.id||!a.infrastructureMoves?.some(x=>x.id===asset.id&&phase8LogisticsOrderMoveAsset(x)))throw fail();
   seen.add(key);
  }
  for(const o of orders){
@@ -9440,15 +9455,15 @@ function phase8InfrastructureMoves(s,firm){
  // A linked route and its transshipment depot must move together. Historic
  // directly capitalized equipment uses the acquisition journal rather than a loan.
  const w=s.worldExpansion,routes=w.internationalRoutes??{},depots=w.domesticWarehouses??{};
- // An idle, cash-funded construction asset retains its original receipt.
- // Open freight, custody, linked transshipment and sale remain blocked. A retired asset requires its actual write-off journal.
+ // A cash-funded construction asset retains its original receipt, including standalone open orders.
+ // Outstanding cargo, custody, linked transshipment and sale remain blocked here. A retired asset requires its actual write-off journal.
  for(const asset of [...Object.values(w.domesticRoutes??{}),...Object.values(depots),...Object.values(routes),...Object.values(w.internationalWarehouses??{}),...Object.values(w.powerGenerators??{})]){
   if(seen.has(asset.id)||asset.ownerCompanyId!==firm.id||!asset.constructionReceiptId
    ||(w.domesticAssetTransfers??[]).some(t=>t.assetId===asset.id)
-   ||(w.domesticOrders??[]).some(o=>o.status==='OPEN'&&(o.routeId===asset.id||o.warehouseId===asset.id))
+   ||(phase8HasOpenAssetOrder(w,asset.id)&&!phase8StandaloneOrderAsset(w,asset))
    ||(w.domesticShipments??[]).some(t=>t.status==='IN_TRANSIT'&&(t.routeId===asset.id||t.warehouseId===asset.id))
    ||(depots[asset.id]&&(worldDomesticWarehouseReservations(w,asset.id)||Object.values(routes).some(r=>r.transferWarehouseId===asset.id&&r.retiredAt==null)))
-   ||((routes[asset.id]||w.internationalWarehouses?.[asset.id])&&worldInternationalAssetBusy(w,asset.id))
+   ||((routes[asset.id]||w.internationalWarehouses?.[asset.id])&&worldInternationalAssetBusy(w,asset.id)&&!(phase8HasOpenAssetOrder(w,asset.id)&&phase8StandaloneOrderAsset(w,asset)))
    ||routes[asset.id]?.transferWarehouseId
    ||(asset.id.startsWith('GEN-')&&(Object.values(w.powerLines??{}).some(l=>l.targetPlantId===asset.plantId||l.sourcePlantId===asset.plantId)||Object.values(w.publicPowerLines??{}).some(l=>l.plantId===asset.plantId)||(w.powerSupplyContracts??[]).some(c=>c.sourcePlantId===asset.plantId))))continue;
   const receipt=(w.constructionReceipts??[]).find(r=>r.id===asset.constructionReceiptId);
@@ -9500,7 +9515,7 @@ function phase8InfrastructureMoves(s,firm){
   if(!last||last.net!==asset.assetValue||!sales.every(e=>phase8DomesticSaleEvidence(s,e))
    ||worldDomesticAssetOwnerAt(asset,sales,last.id,s)!==last.toCompanyId
    ||!firm.plants.some(p=>worldDomesticSiteActive(p,asset.fromSiteId??WORLD_DOMESTIC_WAREHOUSE_PROFILES[asset.profileId]?.site)&&(asset.id.startsWith('DR-')||p.id===asset.plantId))
-   ||(w.domesticOrders??[]).some(o=>o.status==='OPEN'&&(o.routeId===asset.id||o.warehouseId===asset.id))
+   ||(phase8HasOpenAssetOrder(w,asset.id)&&!phase8StandaloneOrderAsset(w,asset))
    ||(w.domesticShipments??[]).some(t=>t.status==='IN_TRANSIT'&&(t.routeId===asset.id||t.warehouseId===asset.id))
    ||(depots[asset.id]&&worldDomesticWarehouseReservations(w,asset.id)))continue;
   seen.add(asset.id);moves.push({id:asset.id,saleId:last.id,gross:asset.assetValue,dep:asset.accumulatedDepreciation??0});
