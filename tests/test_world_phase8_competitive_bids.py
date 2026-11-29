@@ -356,6 +356,51 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
 }""", insurance_loss)
             assert len(insurance_succession)==10 and all(insurance_succession.values()),insurance_succession
         print("PASS Phase 8 open cargo insurer succession: 20/20")
+        for medical_cancel in (False, True):
+            medical_succession=page.evaluate("""async(cancel)=>{S=newWorldGame({country:'JP',name:'Medical client succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const source=add('Patient firm'),target=add('Successor'),provider=add('Clinic');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of [source,target,provider])executeMADeal(S,root.id,f.id,100,2.5);
+ S.year=2001;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ for(const f of [root,source,target,provider]){post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;f.staff.sales=5;f.staffTarget.sales=5;}
+ for(const tech of ['production-1','energy-1'])if(!provider.research.tree.done.includes(tech))provider.research.tree.done.push(tech);
+ const put=(f,id,q,v)=>{post(f,{materials:v},{cash:v},'試験用仕入','operating',S);f.stock[id]??={q:0,v:0};f.stock[id].q+=q;f.stock[id].v+=v};
+ put(provider,'PRD-E27',1,1500);put(provider,'PRD-E04',1,300);put(provider,'PRD-R04',10,900);
+ worldInstallGenerator(S,provider.id,provider.plants[0].id);
+ const clinic=worldInstallMedicalClinic(S,provider.id,provider.plants[0].id,2);
+ worldGeneratePower(S,provider.id,clinic.plantId,1);
+ const request=worldRequestMedicalService(S,source.id,clinic.id,source.plants[0].id,3);
+ const first=worldPerformMedicalService(S,provider.id,request.id,1),snapshot=JSON.stringify(request);
+ const reject=fn=>{try{fn();return false}catch{return true}};
+ const candidate=phase8MedicalClientMoves(S,source,target)?.some(m=>m.id===request.id&&m.remaining===2);
+ const self=reject(()=>startGroupMerger(S,root.id,source.id,provider.id));
+ const guard=reject(()=>startGroupMerger(S,root.id,provider.id,target.id));
+ const plan=startGroupMerger(S,root.id,source.id,target.id);
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC))};
+ for(let n=0;n<plan.duration;n++)await close();
+ const done=groupMergerPlans(S).find(p=>p.id===plan.id);if(done.status!=='completed')throw Error(done.issue);
+ const row=S.worldExpansion.medicalRequests.find(r=>r.id===request.id),b=company(target.id,S);
+ const inherited=JSON.stringify(row)===snapshot&&done.succession.medicalClientMoves[0].remaining===2&&b.plants.some(p=>p.id===row.plantId);
+ const chain=phase8MedicalClientAt(S,row,first.journal)===source.id&&phase8MedicalClientAt(S,row)===target.id;
+ const tamper=structuredClone(S);groupMergerPlans(tamper).find(p=>p.id===plan.id).succession.medicalClientMoves[0].remaining++;
+ const bad=reject(()=>parsePayload(savePayload(tamper)));
+ const missing=structuredClone(S);delete groupMergerPlans(missing).find(p=>p.id===plan.id).succession.medicalClientMoves;
+ const rejectMissing=reject(()=>parsePayload(savePayload(missing)));
+ S=parsePayload(savePayload(S));const saved=!check(S).length&&!consolidate(S).errors.length;
+ const client=company(target.id,S),pre=acc(client,'cash'),p=company(provider.id,S);
+ const oldDenied=reject(()=>worldCancelMedicalRequest(S,source.id,request.id));
+ if(cancel)worldCancelMedicalRequest(S,target.id,request.id);
+ else {put(p,'PRD-R04',1,90);worldGeneratePower(S,p.id,clinic.plantId,1);worldPerformMedicalService(S,p.id,request.id,2);}
+ const final=S.worldExpansion.medicalRequests.find(r=>r.id===request.id);
+ const activity=worldServiceActivity(S,'PRD-S08'),old=activity.find(t=>t.ref===first.id);
+ const settled=cancel?final.status==='CANCELLED'&&final.cancelledBy===target.id&&acc(client,'cash')===pre&&activity.length===1:final.status==='COMPLETE'&&final.performedQuantity===3&&acc(client,'cash')===pre-2*final.unitFee&&activity.some(t=>t.customerId===target.id&&t.quantity===2);
+ const history=final.clientId===source.id&&old?.customerId===source.id&&old.quantity===1;
+ const clean=!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;
+ return {candidate,self,guard,inherited,chain,bad,rejectMissing,saved,oldDenied,settled,history,clean};
+}""", medical_cancel)
+            assert len(medical_succession)==12 and all(medical_succession.values()),medical_succession
+        print("PASS Phase 8 partial medical request client succession: 24/24")
         storage_provider_succession=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'Storage succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
  const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
  const source=add('Depositor'),target=add('Successor'),provider=add('Warehouse');
