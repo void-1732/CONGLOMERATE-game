@@ -16861,9 +16861,17 @@ function worldBankCreditRisk(s,bank){
 // Book equity proxies unimpaired capital/surplus. No collateral exemptions or
 // related-borrower legal tests are simulated; existing loans are not rewritten.
 function worldBankBorrowerLimit(s,bank,risk){
- if(bank.country!=='US'||ym(s.year,s.month)<ym(1983,5))return null;
+ const month=ym(s.year,s.month);
+ // US: existing unsecured single-borrower limit. EU: CRR Art.395/521,
+ // https://www.legislation.gov.uk/eur/2013/575/part/FOUR/adopted
+ // https://eur-lex.europa.eu/eli/reg/2019/876/oj
+ // Game equity is a proxy for eligible/Tier 1 capital; no exemptions,
+ // collateral mitigation or connected-client group aggregation yet.
+ const pct=bank.country==='US'&&month>=ym(1983,5)?15n:
+  ['DE','FR'].includes(bank.country)&&month>=ym(2014,1)?25n:null;
+ if(pct===null)return null;
  if(!Number.isSafeInteger(risk.equity)||risk.equity<0)throw Error('銀行自己資本が不正');
- return Number(BigInt(risk.equity)*15n/100n);
+ return Number(BigInt(risk.equity)*pct/100n);
 }
 function worldBankCreditReady(s,bank,buyer,principal){
  if(!bank||!buyer||bank===buyer||!Number.isSafeInteger(principal)||principal<1
