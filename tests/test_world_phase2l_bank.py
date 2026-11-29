@@ -150,7 +150,8 @@ def main():
         assert all(london_result.values()), london_result
         regions=page.evaluate("""()=>{
  const result={},reject=fn=>{try{fn();return false}catch{return true}};
- for(const country of ['US','DE','FR','CA','CH','IT','ES']){
+ const expandedCrrBanks={IT:'EUR',ES:'EUR',NL:'EUR',BE:'EUR',SE:'SEK'};
+ for(const country of ['US','DE','FR','CA','CH',...Object.keys(expandedCrrBanks)]){
   const s=newWorldGame({country,name:'Regional bank '+country});
   const parent=company(s.playerId,s),profile=worldBankServiceProfile(country);
   if(parent.country!==country||!s.world[country])throw Error('Invalid starting market '+country);
@@ -171,8 +172,8 @@ def main():
   result[country+'Accounting']=acc(parent,'cash')===cash-100+120&&acc(bank,'cash')===bankCash-120&&acc(bank,'worldBankReserve')===100&&loan.country===country;
   const saved=parsePayload(savePayload(s));result[country+'Save']=!check(saved).length&&!consolidate(saved).errors.length;
   worldWithdrawBankDeposit(s,parent.id,dep.id);result[country+'Withdraw']=acc(bank,'worldBankReserve')===0&&acc(parent,'worldBankDeposits')===0;
-  if(country==='IT'||country==='ES'){
-   result[country+'Branch']=factorySiteAvailable(bank,findSite(profile.siteId),s)&&firmCurrency(bank,s)==='EUR';
+  if(expandedCrrBanks[country]){
+   result[country+'Branch']=factorySiteAvailable(bank,findSite(profile.siteId),s)&&firmCurrency(bank,s)===expandedCrrBanks[country];
    result[country+'BeforeCRR']=worldBankBorrowerLimit(s,bank,worldBankCreditRisk(s,bank))===null;
    s.year=2014;s.month=1;s.monthCommitted=ym(2014,1)-1;applyWorldHistory(s);syncWorldIdentities(s);
    const branchCapital=localFromBase(100000,country,s);
@@ -196,8 +197,8 @@ def main():
  result.AUSave=!check(parsePayload(savePayload(au))).length;
  return result;
 }""")
-        assert len(regions)==44 and all(regions.values()), regions
-        print(f"PASS regional banking, including Genoa and Bilbao: {len(regions)}/{len(regions)}")
+        assert len(regions)==68 and all(regions.values()), regions
+        print(f"PASS regional banking, including Genoa, Bilbao, Rotterdam, Brussels and Gothenburg: {len(regions)}/{len(regions)}")
         assert not errors, errors
         browser.close()
     print("PASS demand deposits and bank loans: Tokyo regression, London GBP accounting, branch commissioning, closure and save")

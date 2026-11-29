@@ -1205,3 +1205,5 @@ Phase 6 earlier fixed evidence: 6a278f68 development #45399058949, IndexedDB #45
 ### 年次GDPの参照表
 
 - 仕様070・146の世界マクロ画面に Maddison Project Database 2023 の年次GDPを表示する。Jutta Bolt と Jan Luiten van Zanden による46か国・地域の原資料から、1900〜2022年の1人当たりGDPと年央人口を掛け、2011年価格の購買力平価換算で百万国際ドルに丸めた4,880件を収録した。1900年は31か国・地域。欠測年・2023年以後は「—」と表示する。原資料の地域集計を採用し、ゲーム上の月次産出指数には引き続き人口と所得の試算を用いる。Playwright で件数、基準値、欠測、実画面の表示と出典を検証する。原資料のライセンスは CC BY 4.0。[データセット](https://doi.org/10.34894/INZBF2) [作成者の論文](https://doi.org/10.1111/joes.12618)
+
+- 仕様021・044の銀行業をロッテルダム、ブリュッセル、ヨーテボリの既存拠点に追加した。1900年から既存の帳簿通貨で普通預金・融資が利用でき、2014年1月から共通EU大口与信モデルが適用される。Playwright で対象3法域の拠点、休業時拒否、入出金、与信と保存復元を検証した。地域銀行回帰は従来44条件と追加24条件の計68条件。 [オランダ国立公文書館](https://www.nationaalarchief.nl/onderzoeken/archief/2.18.33/beschrijving/context) [旧ベルギー・ジェネラル銀行史](https://histoire.bnpparibas/en/generale-bank-a-major-player-in-the-development-of-belgian-industry/) [スウェーデン歴史博物館](https://samlingar.shm.se/person/F9409F88-37E1-4DF9-BC14-76191BDD69A7)
