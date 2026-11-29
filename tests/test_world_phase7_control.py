@@ -564,6 +564,18 @@ def main():
 }""")
         assert all(early_tax.values()),early_tax
         print("PASS Phase 7 SPEC-082: historical US/UK/JP rates, fiscal-year boundaries and preserved saved assessments")
+        uk_early=page.evaluate("""()=>{const s=newWorldGame({country:'UK',name:'UK enacted tax'});s.year=1967;s.month=3;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);syncWorldIdentities(s);
+ const assess=st=>{for(const f of st.firms){f._profitStart=financials(f).profit;f._salesNow=0;f._unitsNow=0;}const f=company(st.playerId,st);post(f,{cash:100000},{otherRevenue:100000},'検証用営業収益','operating',st);financeMonthly(st,[]);return f.journals.findLast(j=>j.taxAssessment)};
+ delete s.worldExpansion.corporateTaxUKEarlyFromSeq;const prior=assess(s),cutoff=s.seq,loaded=parsePayload(savePayload(s));loaded.month++;loaded.monthCommitted=ym(loaded.year,loaded.month)-1;
+ const current=assess(loaded),saved=parsePayload(savePayload(loaded));
+ const reject=mutate=>{const x=structuredClone(saved);mutate(company(x.playerId,x).journals.find(j=>j.id===current.id));try{parsePayload(savePayload(x));return false}catch(e){return e.message.includes('法人税率')}};
+ return {legacy:prior.amount===15000&&prior.taxAssessment.status==='provisional',migration:loaded.worldExpansion.corporateTaxUKEarlyFromSeq===cutoff,
+  actual:current.amount===42500&&current.taxAssessment.sourceId==='UK_FA_1968',saved:!check(saved).length&&acc(company(saved.playerId,saved),'taxExpense')===57500,
+  missing:reject(j=>delete j.taxAssessment),wrongRate:reject(j=>j.taxAssessment.bps++),wrongSource:reject(j=>j.taxAssessment.sourceId='UK_FA_1969'),
+  boundaries:phase7CorporateTaxProfile('UK',1964,3).status==='provisional'&&[4000,4000,4000,4250,4500,4500,4000,4000,4000,5200].every((bps,i)=>phase7CorporateTaxProfile('UK',1964+i,4).bps===bps)};
+}""")
+        assert len(uk_early)==8 and all(uk_early.values()),uk_early
+        print("PASS Phase 7 UK enacted fiscal-year tax and audit: 8 checks")
         banking=page.evaluate("""async()=>{
  S=newWorldGame({country:'JP',name:'Ordinary bank customer'});VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';saveAuto=async()=>true;
  const root=company(S.playerId,S),rootId=root.id;
