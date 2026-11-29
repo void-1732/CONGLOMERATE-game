@@ -1179,3 +1179,7 @@ Phase 6 earlier fixed evidence: 6a278f68 development #45399058949, IndexedDB #45
 - 前HEAD 6268c4db のPR Development #46255590677 は旧Phase6の一律輸送中拒否判定で不合格。旧禁止ケースを有効な一体承継許可と欠損・除却された積替え設備を伴う輸送中承継拒否に分離し、旧9条件から10条件へ拡張。実ゲームJS 10/10。
 - 独立IR/IWの現金・融資・補助金・融資補助金併用取得について、完成設備の原始建設/資金証憑、借入元本・返済・補助金ロックと国際貨物の会計・未成立発注を同時に承継。積替え依存の建設取得経路・倉庫は未対応。現金・融資・補助金・併用それぞれ24シナリオ396/396、計96シナリオ1584/1584。承継後の実月処理・返済・改ざん拒否を含む。
 - 実ゲームJS（代替DOM・保存I/O・JSON複製）で旧4464/4464を再確認、新1584/1584、合計6048/6048。旧Phase6修正10/10は別枠。既存CIに追加し、新HEAD正式結果は別途確認。新規工程・workflow追加なし。
+
+### Multi-stage international cargo legal succession regression
+- 2 and 3 successive legal mergers, seller / buyer / both, with and without pending orders: direct 72 scenarios / 1296 conditions; transshipment 120 / 2160; constructed cash, loan, grant and mixed funding 192 / 4608. Total 384 scenarios / 8064 conditions. All passed in alternative-DOM execution of actual game JavaScript with manually advanced calendar; official Chromium CI must confirm. Existing 6048 conditions remain unchanged; 14112 cumulative targeted conditions. Phase 6 separate 10-condition correction. No production changes needed for these tested multi-stage paths.
+- At each hop verify cargo and asset ownership history, original dispatch and journals, balances, consolidated accounting, missing evidence rejection, restoration, pending order authority where applicable, loan borrower/principal and grant restriction expiry. No new phase or workflow.
