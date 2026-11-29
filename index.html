@@ -9085,6 +9085,16 @@ function phase8DirectTransshipmentOrigin(s,asset,gross){
  const original=company(worldDomesticAssetOwnerAt(asset,sales,asset.id,s),s);
  return !asset.constructionReceiptId&&original&&match(original,seq-1,asset.installedAt,gross,'ppe','materials','investing',memo);
 }
+function phase8DomesticSaleEvidence(s,event){
+ const seq=Number(event.id.split('-')[1]),from=company(event.fromCompanyId,s),to=company(event.toCompanyId,s);
+ if(!from||!to||!Number.isSafeInteger(seq)||event.sellerJournal!==seq-2||event.buyerJournal!==seq-1)return false;
+ const sale=from.journals.find(j=>j.id===event.sellerJournal),purchase=to.journals.find(j=>j.id===event.buyerJournal);
+ const archived=(f,id)=>f.journals.length===10000&&id<f.journals[0].id;
+ return (sale?sale.when===event.when&&sale.kind==='investing'&&sale.text==='国内物流現物設備の簿価譲渡'
+  &&journalAccountFlow(sale,'ppe')===-event.gross&&journalAccountFlow(sale,'accdep')===event.dep&&cashOfJournal(sale)===event.net:archived(from,event.sellerJournal))
+  &&(purchase?purchase.when===event.when&&purchase.kind==='investing'&&purchase.text==='国内物流現物設備の有償取得'
+  &&journalAccountFlow(purchase,'ppe')===event.net&&cashOfJournal(purchase)===-event.net:archived(to,event.buyerJournal));
+}
 function phase8InfrastructureMoves(s,firm){
  const moves=[],seen=new Set();
  const add=(a,r,paidOff=false)=>{if(!a)return;if(seen.has(a.id))throw Error('インフラ設備承継が重複');seen.add(a.id);moves.push({id:a.id,loanId:r.id,gross:a.assetValue,dep:a.accumulatedDepreciation??0,...(paidOff?{paidOff:true}:{})});};
@@ -9099,6 +9109,19 @@ function phase8InfrastructureMoves(s,firm){
  // A linked route and its transshipment depot must move together. Historic
  // directly capitalized equipment uses the acquisition journal rather than a loan.
  const w=s.worldExpansion,routes=w.internationalRoutes??{},depots=w.domesticWarehouses??{};
+ // A purchased domestic asset keeps its current post-sale basis. Its original
+ // acquisition and every sale journal remain attached to the historical parties.
+ for(const asset of [...Object.values(w.domesticRoutes??{}),...Object.values(depots)]){
+  if(seen.has(asset.id)||asset.ownerCompanyId!==firm.id||asset.retiredAt!=null)continue;
+  const sales=(w.domesticAssetTransfers??[]).filter(t=>t.assetId===asset.id),last=sales.at(-1);
+  if(!last||last.net!==asset.assetValue||!sales.every(e=>phase8DomesticSaleEvidence(s,e))
+   ||worldDomesticAssetOwnerAt(asset,sales,last.id,s)!==last.toCompanyId
+   ||!firm.plants.some(p=>worldDomesticSiteActive(p,asset.fromSiteId??WORLD_DOMESTIC_WAREHOUSE_PROFILES[asset.profileId]?.site)&&(asset.id.startsWith('DR-')||p.id===asset.plantId))
+   ||(w.domesticOrders??[]).some(o=>o.status==='OPEN'&&(o.routeId===asset.id||o.warehouseId===asset.id))
+   ||(w.domesticShipments??[]).some(t=>t.status==='IN_TRANSIT'&&(t.routeId===asset.id||t.warehouseId===asset.id))
+   ||(depots[asset.id]&&worldDomesticWarehouseReservations(w,asset.id)))continue;
+  seen.add(asset.id);moves.push({id:asset.id,saleId:last.id,gross:asset.assetValue,dep:asset.accumulatedDepreciation??0});
+ }
  for(const route of Object.values(routes)){
   if(route.ownerCompanyId!==firm.id||route.retiredAt!=null||!route.transferWarehouseId)continue;
   const depot=depots[route.transferWarehouseId];
@@ -9198,6 +9221,14 @@ function phase8ValidateSuccession(s,p){
  for(const m of im){
   const r=(w.bankLoans??[]).find(r=>r.id===m?.loanId),c=r&&(w.constructionContracts??[]).find(c=>c.id===r.infrastructureContractId),receipt=c&&(w.constructionReceipts??[]).find(t=>t.contractId===c.id),asset=phase8InfrastructureAssetById(s,m?.id);
   const sales=(w.domesticAssetTransfers??[]).filter(t=>t.assetId===m?.id);
+  if(m?.saleId!==undefined){
+   const prior=sales.filter(t=>Number(t.id.split('-')[1])<a.sourceJournal),last=prior.at(-1);
+   if(!asset||!last||last.id!==m.saleId||m.loanId!==undefined||m.direct!==undefined||m.paidOff!==undefined||assetIds.has(m.id)
+    ||!Number.isSafeInteger(m.gross)||m.gross<1||m.gross!==last.net||!Number.isSafeInteger(m.dep)||m.dep<0||m.dep>m.gross
+    ||!prior.every(e=>phase8DomesticSaleEvidence(s,e))
+    ||worldDomesticAssetOwnerAt(asset,sales,'J-'+a.sourceJournal,s)!==from.id||worldDomesticAssetOwnerAt(asset,sales,'J-'+a.targetJournal,s)!==to.id)throw fail();
+   assetIds.add(m.id);assetGross+=m.gross;assetDep+=m.dep;continue;
+  }
   if(m?.direct===true){
    const directRoute=w.internationalRoutes?.[m.id],directDepot=w.domesticWarehouses?.[m.id];
    if(!asset||m.loanId!==undefined||m.paidOff!==undefined||assetIds.has(m.id)||(!directRoute?.transferWarehouseId&&!directDepot)
@@ -20714,11 +20745,12 @@ function worldValidateDomesticLogistics(s){
  for(const event of transfers){
   const asset=event.kind==='route'?routes[event.assetId]:event.kind==='warehouse'?warehouses[event.assetId]:null;
   const seq=Number(event.id?.split('-')[1]),from=company(event.fromCompanyId,s),to=company(event.toCompanyId,s);
-  const chain=transferByAsset.get(event.assetId)??[],previous=chain.at(-1);
+  const chain=transferByAsset.get(event.assetId)??[],previous=chain.at(-1),fullChain=transfers.filter(t=>t.assetId===event.assetId);
   if(!asset||!from||!to||from===to||from.country!==to.country
+   ||worldDomesticAssetOwnerAt(asset,fullChain,'J-'+(seq-1),s)!==from.id||worldDomesticAssetOwnerAt(asset,fullChain,event.id,s)!==to.id
    ||!/^DT-\d+$/.test(event.id)||!Number.isSafeInteger(seq)||seq<=lastTransfer||seq>=s.seq
    ||!Number.isSafeInteger(event.when)||event.when<asset.installedAt||event.when>month
-   ||(previous&&(previous.toCompanyId!==from.id||previous.when>event.when
+   ||(previous&&(previous.when>event.when
       ||previous.net!==event.gross||previous.monthlyDepreciation!==event.monthlyDepreciation
       ||(event.kind==='warehouse'&&previous.toPlantId!==event.fromPlantId)))
    ||!Number.isSafeInteger(event.gross)||!Number.isSafeInteger(event.dep)||event.dep<0
@@ -20737,7 +20769,7 @@ function worldValidateDomesticLogistics(s){
  }
  function validateTitle(asset){
   const event=transferByAsset.get(asset.id)?.at(-1);
-  if(event?(event.toCompanyId!==asset.ownerCompanyId||event.net!==asset.assetValue
+  if(event?(worldDomesticAssetOwnerAt(asset,transferByAsset.get(asset.id),event.id,s)!==event.toCompanyId||event.net!==asset.assetValue
    ||event.monthlyDepreciation!==asset.monthlyDepreciation
    ||(event.kind==='warehouse'&&event.toPlantId!==asset.plantId)):asset.monthlyDepreciation!=null)
    throw Error('物流設備の所有権台帳が不正：'+asset.id);

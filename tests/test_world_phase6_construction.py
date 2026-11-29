@@ -898,6 +898,53 @@ def main():
 }""")
         assert len(infrastructure_linked_transfer)==9 and all(infrastructure_linked_transfer.values()),infrastructure_linked_transfer
         print("PASS Phase 6/8 linked route and transshipment depot succession: 9/9")
+        purchased_succession=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'Purchased logistics succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
+ const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const original=add('Original owner'),source=add('Purchaser'),survivor=add('Successor'),final=add('Next purchaser');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of [original,survivor,final])executeMADeal(S,root.id,f.id,100,2.5);
+ post(survivor,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);executeMADeal(S,survivor.id,source.id,100,2.5);
+ S.year=2001;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ for(const f of [root,original,source,survivor,final]){post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;}
+ for(const f of [original,source,survivor,final]){
+  f.plants[0].siteId='JP-TOK';f.plants[0].siteCountry='JP';
+  const p={id:'P'+S.seq++,name:'横浜新港',siteId:'JP-YOK',siteCountry:'JP',capacity:15,kind:'assembly',scale:'small',condition:100,focus:'all',construction:null,lastProduced:0,lastUtilization:0};
+  const cost=localFromBase(siteInvestmentQuote('JP-YOK','small','assembly',S),'JP');
+  post(f,{ppe:cost},{cash:cost},'検証用の有償荷役拠点','investing',S);f.plants.push(p);syncPlant(f);if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');
+ }
+ syncWorldIdentities(S);
+ for(const [key,value] of [['PRD-E16',12000],['PRD-E17',1200],['PRD-E20',12000]]){post(original,{materials:value},{cash:value},'試験用調達','operating',S);original.stock[key]={q:1,v:value}}
+ const profile='JP-SHIMBASHI-YOKOHAMA',terms=WORLD_DOMESTIC_CORRIDORS[profile];
+ const route=worldRegisterDomesticRoute(S,original.id,terms.from,terms.to,terms.km,'VERIFIED',profile),depot=worldInstallDomesticWarehouse(S,original.id,original.plants[1].id,'JP-YOKOHAMA-SHINKO');
+ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+ const reject=fn=>{try{fn();return false}catch{return true}};
+ await close();
+ const sell=(kind,id,from,to,i)=>worldTransferDomesticAsset(S,{kind,assetId:id,fromCompanyId:from,toCompanyId:to,toPlantId:company(to,S).plants[i].id});
+ const dr=sell('route',route.id,original.id,source.id,0),dw=sell('warehouse',depot.id,original.id,source.id,1);
+ const basis=dr.net>0&&dw.net>0&&dr.dep>0&&dw.dep>0;
+ await close();
+ const movedBefore=phase8InfrastructureMoves(S,company(source.id,S));
+ const candidates=movedBefore.length===2&&[dr,dw].every(e=>movedBefore.some(m=>m.saleId===e.id&&m.gross===e.net&&m.dep>0));
+ const snapshot=JSON.stringify(S.worldExpansion.domesticAssetTransfers);
+ const plan=startGroupMerger(S,survivor.id,source.id,survivor.id);
+ for(let n=0;n<plan.duration;n++)await close();
+ const done=groupMergerPlans(S).find(p=>p.id===plan.id),w=S.worldExpansion,target=company(survivor.id,S);
+ if(done.status!=='completed')throw Error(done.issue);
+ const q=w.domesticRoutes[route.id],d=w.domesticWarehouses[depot.id];
+ const moved=q.ownerCompanyId===target.id&&d.ownerCompanyId===target.id&&done.succession.infrastructureMoves.length===2&&done.succession.infrastructureMoves.every(m=>m.saleId&&m.loanId===undefined);
+ const history=JSON.stringify(w.domesticAssetTransfers)===snapshot&&worldDomesticAssetOwnerAt(q,[dr],q.id,S)===original.id&&worldDomesticAssetOwnerAt(q,[dr],dr.id,S)===source.id;
+ const book=q.assetValue===dr.net&&d.assetValue===dw.net&&q.accumulatedDepreciation>0&&d.accumulatedDepreciation>0;
+ const bad=structuredClone(S);groupMergerPlans(bad).find(p=>p.id===plan.id).succession.infrastructureMoves[0].saleId='DT-1';
+ const tampered=reject(()=>parsePayload(savePayload(bad)));
+ S=parsePayload(savePayload(S));await close();
+ const restored=!check(S).length&&!consolidate(S).errors.length;
+ const later=sell('route',route.id,survivor.id,final.id,0);const laterDepot=sell('warehouse',depot.id,survivor.id,final.id,1);
+ const resold=later.fromCompanyId===survivor.id&&laterDepot.fromCompanyId===survivor.id&&S.worldExpansion.domesticRoutes[route.id].ownerCompanyId===final.id;
+ const saved=!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;
+ return {basis,candidates,moved,history,book,tampered,restored,resold,saved};
+}""")
+        assert len(purchased_succession)==9 and all(purchased_succession.values()),purchased_succession
+        print("PASS Phase 6/8 purchased logistics asset succession: 9/9")
         autonomous=page.evaluate("""async()=>{
           S=newWorldGame({country:'JP',name:'Domestic freight customer'});saveAuto=async()=>true;
           S.year=1980;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);
