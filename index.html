@@ -3161,7 +3161,7 @@ function siblingMergerEligibility(s,parent,from,to,actor='player'){
  if(from.partOperations?.inventoryLots?.length||from.partOperations?.productionPlans?.length||from.partOperations?.approvedModels?.length||from.models.some(m=>m.componentMode==='detailed'))throw Error('BOM・部品の取引や在庫を解消してください');
  if(from.factoryOps?.mode!==to.factoryOps?.mode)throw Error('製造方式をそろえてください');
  if(from.distribution?.outbound?.length||from.supply?.inbound?.length||from.interplant?.shipments?.length||from.factoryOps?.shipments?.length)throw Error('未到着の輸送・調達を検収してください');
- if(from.loans?.some(l=>l.parent)||to.loans?.some(l=>l.parent))throw Error('会社間貸付を先に清算してください');
+ if(to.loans?.some(l=>l.parent)||(from.loans?.some(l=>l.parent)&&(!s.worldExpansion||!phase8BankBorrowerSuccessionSafe(s,from,to))))throw Error('未対応の会社間貸付を先に清算してください');
  if(from.treasuryShares||from.treasuryCostLocal)throw Error('統合元の自己株式を消却してください');
  if(['auto','manufacturing'].includes(from.industry)&&
    (from.models.some(m=>!(m.id in from.goods))||Object.keys(from.goods).some(k=>!from.models.some(m=>m.id===k))))
@@ -3181,6 +3181,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const parent=company(parentId,s),from=company(fromId,s),to=company(toId,s);
  const transferredEquity=siblingMergerEligibility(s,parent,from,to,actor);
  const sharesToTransfer=mergerHeldShares(s,from,to); // Capture original cost before journal transfer.
+ const restricted=s.worldExpansion?phase7RestrictedCash(s,from):0,loanMoves=s.worldExpansion?from.loans.filter(l=>l.bankLoanId).map(l=>({id:l.id,principal:l.outstanding,interest:l.interestOutstanding??0})):[];
  ensureV09Firm(from,s);ensureV09Firm(to,s);ensureV11Firm(from);ensureV11Firm(to);ensureFactoryV21(from);ensureFactoryV21(to);
  const fDr={},fCr={},tDr={},tCr={};
  for(const k of ['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment']){
@@ -3188,8 +3189,12 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  }
  if(transferredEquity>0){fDr.capital=transferredEquity;tCr.capital=transferredEquity;}
  else if(transferredEquity<0){fCr.capital=-transferredEquity;tDr.capital=-transferredEquity;}
+ const sourceJournal=s.seq;
  post(from,fDr,fCr,'完全子会社間吸収統合・資産負債移管','investing',s);
+ const targetJournal=s.seq;
  post(to,tDr,tCr,'完全子会社間吸収統合・資産負債承継','investing',s);
+ const succession=s.worldExpansion&&s.seq>targetJournal?{sourceJournal,targetJournal,restricted,loanMoves}:null;
+ if(succession)to.journals.at(-1).mergerRestrictedCash=restricted;
  to.plants.push(...from.plants);from.plants=[];
  to.models.push(...from.models);from.models=[];
  for(const [key,g] of Object.entries(from.goods)){
@@ -3222,7 +3227,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  from.reorgStatus='integrated';from.integrationInto=to.id;
  from.lifecycle??={phase:'active'};from.lifecycle.lastAction='完全子会社間吸収統合済（履歴用法人・営業停止）';
  syncPlant(from);syncPlant(to);
- const entry={kind:to.id===parent.id?'parent-merger':'sibling-merger',source:from.id,target:to.id,parent:parent.id,sourceName:from.name,targetName:to.name,bookValue:transferredEquity,fee:0};
+ const entry={kind:to.id===parent.id?'parent-merger':'sibling-merger',source:from.id,target:to.id,parent:parent.id,sourceName:from.name,targetName:to.name,bookValue:transferredEquity,fee:0,...(succession?{succession}:{})};
  v11Record(s,entry);return entry;
 }
 
@@ -3332,7 +3337,7 @@ function startGroupMerger(s,parentId,fromId,toId,actor='player'){
  plans.push(plan);return plan;
 }
 function validateGroupMergerPlans(s){
- const arr=s.groupMergerPlans;if(arr===undefined)return [];if(!Array.isArray(arr))return ['合併手続き台帳の形式が不正です'];
+ const arr=s.groupMergerPlans===undefined?[]:s.groupMergerPlans;if(!Array.isArray(arr))return ['合併手続き台帳の形式が不正です'];
  const issues=[],ids=new Set(),locked=new Set(),exchangeJournals=new Set();
  for(const p of arr){
   if(!p||typeof p!=='object'||typeof p.id!=='string'||ids.has(p.id)){issues.push('合併計画ID重複・形式不正');continue}
@@ -3356,7 +3361,15 @@ function validateGroupMergerPlans(s){
     }
    }else if(p.exchangeReceipt!==undefined)issues.push(p.id+'：未完了の株式交換証憑が不正');
   }
+  if(p.succession!==undefined){try{phase8ValidateSuccession(s,p);}catch(e){issues.push(p.id+'：'+e.message)}}
   if(mergerPlanActive(p))for(const id of [p.fromId,p.toId]){if(locked.has(id))issues.push('同じ法人に複数の進行中合併があります');locked.add(id);}
+ }
+ if(s.worldExpansion){const cutoff=s.worldExpansion.mergerFundingFromSeq??s.seq;
+  if(!Number.isSafeInteger(cutoff)||cutoff<1||cutoff>s.seq)issues.push('合併承継の適用開始が不正');
+  const receipts=new Map();for(const p of arr){if(!p?.succession)continue;const id=p.succession.targetJournal;if(receipts.has(id))issues.push('合併承継仕訳が重複');receipts.set(id,p);}
+  for(const f of s.firms)for(const j of f.journals){if(j.mergerRestrictedCash!==undefined||(j.id>=cutoff&&j.text==='完全子会社間吸収統合・資産負債承継')){
+   const p=receipts.get(j.id);if(!p||p.toId!==f.id||j.text!=='完全子会社間吸収統合・資産負債承継'||j.mergerRestrictedCash!==p.succession.restricted)issues.push('合併承継の資金証憑が不正：'+f.id);
+  }}
  }
  return issues;
 }
@@ -3373,6 +3386,7 @@ function processGroupMergers(s,events){
    if(record.exchange)record.exchangeReceipt=phase8ApplyMinorityExchange(trial,company(p.parentId,trial),company(p.fromId,trial),record.exchange);
    const entry=mergeWhollyOwnedSubsidiaries(trial,p.parentId,p.fromId,p.toId,p.actor??'player');
    record.status='completed';record.issue='';record.finishedMonth=month;
+   if(entry.succession)record.succession=entry.succession;
    if(trial.worldExpansion)syncWorldIdentities(trial);
    const errors=check(trial),con=consolidate(trial,trial.playerId),parentCon=p.actor==='ai'?consolidate(trial,p.parentId):con;
    if(errors.length||con.errors.length||parentCon.errors.length)throw Error([...errors,...con.errors,...parentCon.errors].slice(0,2).join(' / '));
@@ -6969,6 +6983,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.corporateTaxJPFromSeq??=s.seq;
   s.worldExpansion.corporateTaxUKEarlyFromSeq??=s.seq;
   s.worldExpansion.corporateTaxUSPre1909FromSeq??=s.seq;
+  s.worldExpansion.mergerFundingFromSeq??=s.seq;
  s.worldExpansion.miningLandFromSeq??=s.seq;
   const errs=check(s);
   if(errs.length)throw Error(errs.slice(0,3).join(' / '));
@@ -8461,7 +8476,7 @@ function phase7FundingAfter(state,j,deposit){
   const issue=j.text.startsWith('外部向け新株発行：')?j.cr.reduce((n,[a,v])=>n+(a==='capital'?v:0),0):0;
   // A legacy receipt without an auditable principal source cannot fund a purchase.
   const principal=j.text===PHASE7_LOAN_PRINCIPAL_RECEIPT?(j.acquisitionLoanReturn?.cash??net):0;
-  state.restricted+=Math.min(net,debt+issue+principal);
+  state.restricted+=Math.min(net,j.mergerRestrictedCash??(debt+issue+principal));
  }else if(net<0&&!phase7IsSharePurchase(j.text)){
   const used=Math.min(state.restricted,-net);
   if(deposit&&j.id===deposit.journal)state.deposits.set(j.id,used);
@@ -8958,10 +8973,42 @@ function phase8ScheduledClaimsSafe(target){
  return sum(target.receivables,['amount','due','note'],null)===acc(target,'ar')
   &&sum(target.payables,['amount','due','note','account'],'payable')===-acc(target,'payable');
 }
+// SPEC-119/136: borrower-side succession of ordinary, same-currency bank loans.
+// Historic loan origin and payment journals stay with their original legal entities.
+function phase8LoanBorrowerAt(s,r,journal=Infinity){
+ let id=r.borrowerId;
+ const steps=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.targetJournal<journal&&p.succession.loanMoves?.some(l=>l.id===r.id)).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
+ for(const p of steps){if(p.fromId!==id)throw Error('銀行融資の承継経路が不正：'+r.id);id=p.toId;}
+ return id;
+}
+function phase8BankBorrowerSuccessionSafe(s,from,to){
+ let principal=0,interest=0;const ids=new Set();
+ for(const l of from.loans){
+  const r=(s.worldExpansion.bankLoans??[]).find(r=>r.id===l.bankLoanId);
+  if(!r||l.id!==r.id||ids.has(l.id)||l.infrastructureContractId!==undefined||r.infrastructureContractId!==undefined||r.bankId===to.id||r.bankId===from.id||l.parent!==r.bankId||r.country!==from.country||from.country!==to.country||phase8LoanBorrowerAt(s,r)!==from.id||r.remaining!==l.outstanding||to.loans.some(x=>x.id===l.id))return false;
+  const i=l.interestOutstanding??0;if(!Number.isSafeInteger(l.outstanding)||l.outstanding<0||!Number.isSafeInteger(i)||i<0||l.parentInterestRemaining!==i)return false;
+  ids.add(l.id);principal+=l.outstanding;interest+=i;
+ }
+ return Number.isSafeInteger(principal)&&Number.isSafeInteger(interest)&&principal===-acc(from,'debt')&&interest===-acc(from,'interestDue');
+}
+function phase8ValidateSuccession(s,p){
+ const a=p.succession,from=company(p.fromId,s),to=company(p.toId,s),fail=()=>Error('合併承継の仕訳・融資参照が不正');
+ if(!s.worldExpansion||p.status!=='completed'||!from||!to||from.country!==to.country||from.reorgStatus!=='integrated'||from.integrationInto!==to.id||!a||!Array.isArray(a.loanMoves)||!Number.isSafeInteger(a.sourceJournal)||a.targetJournal!==a.sourceJournal+1||a.targetJournal>=s.seq||!Number.isSafeInteger(a.restricted)||a.restricted<0)throw fail();
+ const fj=from.journals.find(j=>j.id===a.sourceJournal),tj=to.journals.find(j=>j.id===a.targetJournal);
+ const archived=(f,id)=>f.journals.length===10000&&id<f.journals[0].id;
+ if(!fj&&!archived(from,a.sourceJournal)||!tj&&!archived(to,a.targetJournal))throw fail();
+ if(fj&&(fj.when!==p.finishedMonth||fj.kind!=='investing'||fj.text!=='完全子会社間吸収統合・資産負債移管'))throw fail();
+ if(tj&&(tj.when!==p.finishedMonth||tj.kind!=='investing'||tj.text!=='完全子会社間吸収統合・資産負債承継'||(tj.mergerRestrictedCash??0)!==a.restricted))throw fail();
+ if(fj&&tj&&(cashOfJournal(fj)!==-cashOfJournal(tj)||journalAccountFlow(fj,'debt')!==-journalAccountFlow(tj,'debt')||journalAccountFlow(fj,'interestDue')!==-journalAccountFlow(tj,'interestDue')))throw fail();
+ if(fj){const state=phase7FundingState(from),deposits=phase7DepositJournalIndex(s,from);for(const j of from.journals){if(j.id>=fj.id)break;phase7FundingAfter(state,j,deposits.get(j.id));}if(a.restricted!==Math.min(Math.max(0,-cashOfJournal(fj)),state.restricted))throw fail();}
+ const ids=new Set();let principal=0,interest=0;
+ for(const l of a.loanMoves){const r=(s.worldExpansion.bankLoans??[]).find(r=>r.id===l?.id);if(!r||ids.has(l.id)||r.bankId===to.id||r.bankId===from.id||r.infrastructureContractId!==undefined||r.country!==from.country||phase8LoanBorrowerAt(s,r,a.sourceJournal)!==from.id||phase8LoanBorrowerAt(s,r,a.targetJournal+1)!==to.id||!Number.isSafeInteger(l.principal)||l.principal<0||!Number.isSafeInteger(l.interest)||l.interest<0||r.principal-r.payments.filter(x=>x.kind==='principal'&&x.borrowerJournal<a.sourceJournal).reduce((n,x)=>n+x.amount,0)!==l.principal)throw fail();ids.add(l.id);principal+=l.principal;interest+=l.interest;}
+ if(ids.size&&((fj&&(journalAccountFlow(fj,'debt')!==principal||journalAccountFlow(fj,'interestDue')!==interest))||(tj&&(journalAccountFlow(tj,'debt')!==-principal||journalAccountFlow(tj,'interestDue')!==-interest))))throw fail();
+}
 function phase8MergerSettlementSafe(s,buyer,target){
- // Do not implicitly reassign a referenced third-party claim, reservation, or world ledger.
- if(phase7ReservedCash(s,buyer.id)||phase7ReservedCash(s,target.id)||target.loans.length||!phase8ScheduledClaimsSafe(target)
-  ||['debt','interestDue'].some(k=>acc(target,k)!==0)||worldDomesticBlocksReorganization(s,target.id))return false;
+ // Do not implicitly reassign an unsupported third-party claim, reservation, or world ledger.
+ if(phase7ReservedCash(s,buyer.id)||phase7ReservedCash(s,target.id)||!phase8BankBorrowerSuccessionSafe(s,target,buyer)||!phase8ScheduledClaimsSafe(target)
+  ||worldDomesticBlocksReorganization(s,target.id))return false;
  return !Object.values(s.worldExpansion?.powerGenerators??{}).some(g=>g.ownerCompanyId===target.id)
   &&!Object.values(s.worldExpansion?.powerLines??{}).some(g=>g.ownerCompanyId===target.id);
 }
@@ -13760,6 +13807,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.corporateTaxJPFromSeq=1;
  state.worldExpansion.corporateTaxUKEarlyFromSeq=1;
  state.worldExpansion.corporateTaxUSPre1909FromSeq=1;
+ state.worldExpansion.mergerFundingFromSeq=1;
  state.worldExpansion.miningLandFromSeq=1;
  state.worldExpansion.freightRateFromSeq=1;
  // Existing saves keep their booked exchange-rate histories. New games share the EUR rate.
@@ -17359,7 +17407,7 @@ function phase7RegisterBankLoan(s,bank,borrower,{principal,month,months,rate,res
 function phase7RecordBankPayment(s,loan,borrower,bank,kind,amount){
  if(!loan.bankLoanId)return;
  const r=(s.worldExpansion?.bankLoans??[]).find(r=>r.id===loan.bankLoanId);
- if(!r||r.bankId!==bank.id||r.borrowerId!==borrower.id||!Number.isSafeInteger(amount)||amount<1)throw Error('銀行事業融資の返済参照が不正');
+ if(!r||r.bankId!==bank.id||phase8LoanBorrowerAt(s,r)!==borrower.id||!Number.isSafeInteger(amount)||amount<1)throw Error('銀行事業融資の返済参照が不正');
  if(kind==='principal')r.remaining-=amount;else r.interestPaid+=amount;
  r.payments.push({kind,amount,month:ym(s.year,s.month),borrowerJournal:borrower.journals.at(-1).id,bankJournal:bank.journals.at(-1).id});
 }
@@ -17368,7 +17416,7 @@ function phase7RecordBankPayment(s,loan,borrower,bank,kind,amount){
 function phase7UpdateBankCreditLosses(s){
  const month=ym(s.year,s.month);
  for(const r of s.worldExpansion?.bankLoans??[]){
-  const borrower=company(r.borrowerId,s),bank=company(r.bankId,s),loan=borrower.loans.find(l=>l.id===r.id);
+  const borrower=company(phase8LoanBorrowerAt(s,r),s),bank=company(r.bankId,s),loan=borrower.loans.find(l=>l.id===r.id);
   const previous=r.allowance??0;
   const overdue=loan&&(phase7ScheduledPrincipal(s,loan)>0||(loan.interestOutstanding??0)>0);
   const target=borrower.lifecycle?.phase==='withdrawn'?r.remaining:overdue?Math.ceil(r.remaining/4):0;
@@ -17382,12 +17430,13 @@ function phase7UpdateBankCreditLosses(s){
 function phase7BankLossAdjustments(s,ids,within,shares,convert,period=null){
  const out={asset:0,nciAsset:0,revenue:0,expense:0,nciProfit:0};
  for(const r of s.worldExpansion?.bankLoans??[]){
-  if(!ids.has(r.bankId)||!ids.has(r.borrowerId))continue;
+  if(!ids.has(r.bankId))continue;
   const bank=company(r.bankId,s),minority=1-(shares[bank.id]??0),asset=convert(r.allowance??0,bank,null);
-  out.asset+=asset;out.nciAsset+=asset*minority;
+  if(ids.has(phase8LoanBorrowerAt(s,r))){out.asset+=asset;out.nciAsset+=asset*minority;}
   for(const e of r.lossChanges??[]){
    if(period!==null&&e.month!==period)continue;
-   const tx={seller:r.bankId,buyer:r.borrowerId,yearMonth:e.month,fromJournal:e.journal,toJournal:e.journal};
+   const debtor=phase8LoanBorrowerAt(s,r,e.journal);if(!ids.has(debtor))continue;
+   const tx={seller:r.bankId,buyer:debtor,yearMonth:e.month,fromJournal:e.journal,toJournal:e.journal};
    if(!within(tx))continue;
    const v=convert(Math.abs(e.delta),bank,e);
    if(e.delta>0){out.expense+=v;out.nciProfit+=v*minority;}else{out.revenue+=v;out.nciProfit-=v*minority;}
@@ -17423,11 +17472,11 @@ function phase7ValidateBankLoans(s){
    if((!isPrincipal&&!isInterest)||!Number.isSafeInteger(p.amount)||p.amount<1||!Number.isSafeInteger(p.month)||p.month<r.month||p.month>ym(s.year,s.month)
     ||!Number.isSafeInteger(p.borrowerJournal)||!Number.isSafeInteger(p.bankJournal)||p.borrowerJournal<=prev||p.bankJournal!==p.borrowerJournal+1
     ||used.has(p.borrowerJournal)||used.has(p.bankJournal)
-    ||!match(borrower,p.borrowerJournal,p.month,p.amount,isPrincipal?'debt':'interestDue','cash',isPrincipal?'financing':'operating')
+    ||!match(company(phase8LoanBorrowerAt(s,r,p.borrowerJournal),s),p.borrowerJournal,p.month,p.amount,isPrincipal?'debt':'interestDue','cash',isPrincipal?'financing':'operating')
     ||!match(bank,p.bankJournal,p.month,p.amount,'cash',isPrincipal?'loanrec':'ar',isPrincipal?'investing':'operating'))throw Error('銀行事業融資の返済仕訳が不正：'+r.id);
    prev=p.bankJournal;used.add(p.borrowerJournal);used.add(p.bankJournal);if(isPrincipal)remaining-=p.amount;else interest+=p.amount;
   }
-  const active=borrower.loans.find(l=>l.id===r.id);
+  const active=company(phase8LoanBorrowerAt(s,r),s).loans.find(l=>l.id===r.id);
   if(remaining<0||remaining!==r.remaining||interest!==r.interestPaid||(!active&&remaining!==0)
    ||(active&&(active.bankLoanId!==r.id||active.infrastructureContractId!==r.infrastructureContractId||active.parent!==r.bankId||active.outstanding!==remaining||active.parentRemaining!==remaining||active.rate!==r.rate||active.due!==r.due||active.repayment?.principal!==r.principal||active.repayment?.origin!==r.month||active.repayment?.months!==r.months||active.interestOutstanding!==active.parentInterestRemaining)))
    throw Error('銀行事業融資の元利金残高が一致しません：'+r.id);
@@ -17451,7 +17500,7 @@ function phase7ValidateBankLoans(s){
  }
  for(const f of s.firms)if(-acc(f,'bankLoanAllowance')!==(allowanceByBank.get(f.id)??0))throw Error('銀行貸出損失の元帳残高が不正');
  for(const f of s.firms)for(const l of f.loans)if(l.bankLoanId){
-  if(activeLoanIds.has(l.bankLoanId)||l.id!==l.bankLoanId||!byId.has(l.bankLoanId)||byId.get(l.bankLoanId).borrowerId!==f.id)
+  if(activeLoanIds.has(l.bankLoanId)||l.id!==l.bankLoanId||!byId.has(l.bankLoanId)||phase8LoanBorrowerAt(s,byId.get(l.bankLoanId))!==f.id)
    throw Error('銀行事業融資の契約参照・重複が不正');
   activeLoanIds.add(l.bankLoanId);
  }
@@ -17539,7 +17588,7 @@ function worldBankDepositPanel(s,firm,edit){
   +rowstat('産業別上限（モデル）',fnum(firm,risk.sectorLimit))
   +Object.entries(risk.sector).map(([industry,n])=>rowstat('貸出集中：'+industryName(industry),fnum(firm,n))).join('')
   +'<p>預金は無利息で、元本を全額分別します。 '+(source?'<a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">預金取扱史</a>':'')
-  +'</p>'+open+close+loanForm+issued.map(r=>rowstat(esc(company(r.borrowerId,s)?.name||r.borrowerId)+' 貸出残高',fnum(firm,r.remaining))).join('')+'</section>';
+  +'</p>'+open+close+loanForm+issued.map(r=>rowstat(esc(company(phase8LoanBorrowerAt(s,r),s)?.name||r.borrowerId)+' 貸出残高',fnum(firm,r.remaining))).join('')+'</section>';
 }
 document.addEventListener('submit',event=>{
  const form=event.target.closest('form[data-world-bank]');
