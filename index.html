@@ -17246,6 +17246,7 @@ const WORLD_GENERATOR_PROFILES=Object.freeze({
  oil:Object.freeze({label:'重油火力',fuelProductId:'PRD-M17',kwhPerFuel:12,lossBps:1000,year:1944,source:'https://api.parliament.uk/historic-hansard/written-answers/1946/apr/02/steam-power-stations-fuel'}),
  gas:Object.freeze({label:'天然ガス火力',fuelProductId:'PRD-R06',kwhPerFuel:15,lossBps:1000,year:1949,source:'https://www.asme.org/about-asme/engineering-history/landmarks/100-belle-isle-gas-turbine'})
 });
+const WORLD_GENERATOR_FUEL_MEMO='世界発電燃料の実消費';
 function worldGeneratorProfile(kind='coal'){return Object.hasOwn(WORLD_GENERATOR_PROFILES,kind)?WORLD_GENERATOR_PROFILES[kind]:null;}
 function worldGeneratorFuelCapacity(p,g){return Math.floor(Math.floor(p.capacity*p.condition*(g.condition??100)/10000)*10/g.kwhPerFuel);}
 function worldGeneratorNetOutput(g,n){const gross=n*g.kwhPerFuel;return gross-Math.floor(gross*g.lossBps/10000);}
@@ -17287,7 +17288,8 @@ function validateWorldPowerAllocations(state){
   ||(world.powerGenerators!==undefined&&(!world.powerGenerators||typeof world.powerGenerators!=='object'||Array.isArray(world.powerGenerators)))
   ||(world.energyReceipts!==undefined&&!Array.isArray(world.energyReceipts)))
   throw Error('工場電力・発電機・燃料台帳の形式が不正');
- const generators=world.powerGenerators??{},history=world.energyReceipts??[],receiptMap=new Map(),seen=new Set();
+ const generators=world.powerGenerators??{},history=world.energyReceipts??[],receiptMap=new Map(),lastPlantMonth=new Map();
+ const now=ym(state.year,state.month);
  for(const [plantId,g] of Object.entries(generators)){
   const f=company(g.ownerCompanyId,state),p=f?.plants.find(p=>p.id===plantId),profile=worldGeneratorProfile(g.generationKind??'coal');
   if(!p||g.id!=='GEN-'+plantId||g.plantId!==plantId||g.productId!=='PRD-E04'
@@ -17297,18 +17299,26 @@ function validateWorldPowerAllocations(state){
    ||(g.acquisitionJournal!==undefined&&phase8DirectPowerAcquisition(state,g,'世界発電設備の設置')===null))
    throw Error('発電設備の所有・資産参照不正：'+plantId);
  }
+ let previousId=0;
  for(const r of history){
-  const g=generators[r.plantId];
-  if(!/^PWR-[A-Za-z0-9-]+$/.test(r.id)||seen.has(r.id)||!g||r.generatorId!==g.id
+  const g=generators[r.plantId],id=Number(r.id?.slice(4));
+  if(!/^PWR-\d+$/.test(r.id)||!Number.isSafeInteger(id)||id<=previousId||id>=state.seq||!g||r.generatorId!==g.id
    ||r.ownerCompanyId!==worldDomesticAssetOwnerAt(g,[],r.id,state)||r.fuelProductId!==g.fuelProductId
-   ||!Number.isSafeInteger(r.month)||r.month<g.installedAt
+   ||!Number.isSafeInteger(r.month)||r.month<g.installedAt||r.month>now||r.month<=(lastPlantMonth.get(r.plantId)??0)
    ||!Number.isSafeInteger(r.fuelQty)||r.fuelQty<1
    ||!Number.isSafeInteger(r.fuelBookCost)||r.fuelBookCost<0
    ||!Number.isSafeInteger(r.grossKwh)||r.grossKwh!==r.fuelQty*g.kwhPerFuel
    ||!Number.isSafeInteger(r.lossKwh)||r.lossKwh!==Math.floor(r.grossKwh*g.lossBps/10000)
    ||r.deliveredKwh!==r.grossKwh-r.lossKwh)
    throw Error('発電・燃料・損失の保存則が不正：'+r.id);
-  seen.add(r.id);receiptMap.set(r.id,r);
+  const owner=company(r.ownerCompanyId,state),fuel=phase8PowerJournalAt(owner,id-1);
+  const archived=!fuel&&owner?.journals.length===10000&&id-1<owner.journals[0].id;
+  const hasFuelJournal=fuel?.text===WORLD_GENERATOR_FUEL_MEMO;
+  if(r.fuelBookCost>0?!(archived||hasFuelJournal&&fuel.when===r.month&&fuel.kind==='operating'
+   &&fuel.dr.length===1&&fuel.cr.length===1&&journalAccountFlow(fuel,'otherExpense')===r.fuelBookCost
+   &&journalAccountFlow(fuel,'materials')===-r.fuelBookCost):hasFuelJournal)
+   throw Error('発電燃料の原価仕訳が不正：'+r.id);
+  previousId=id;lastPlantMonth.set(r.plantId,r.month);receiptMap.set(r.id,r);
  }
  const allocated=new Set();
  for(const [plantId,budget] of Object.entries(allocations)){
@@ -17356,7 +17366,7 @@ function worldGeneratePower(s,firmId,plantId,fuelQty){
  const provenance={};
  const fuelBookCost=consume(f,g.fuelProductId,fuelQty,provenance);
  if(fuelBookCost)post(f,{otherExpense:fuelBookCost},{materials:fuelBookCost},
-   '世界発電燃料の実消費','operating',s);
+   WORLD_GENERATOR_FUEL_MEMO,'operating',s);
  const receipt={id:'PWR-'+s.seq++,generatorId:g.id,ownerCompanyId:firmId,plantId,
   month,fuelProductId:g.fuelProductId,fuelQty,fuelBookCost,
   grossKwh:gross,lossKwh:loss,deliveredKwh:delivered};

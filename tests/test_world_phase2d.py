@@ -96,6 +96,17 @@ def main():
           const bad=structuredClone(S);
           bad.worldExpansion.energyReceipts[0].grossKwh+=10;
           let rejectTamper=false;try{validateWorldExpansion(bad)}catch{rejectTamper=true}
+          const rejectsFuelReceipt=(change,message)=>{
+            const forged=structuredClone(S);
+            change(forged.worldExpansion.energyReceipts[0],forged);
+            try{parsePayload(savePayload(forged));return false}catch(error){return error.message.includes(message)}
+          };
+          const costRejected=rejectsFuelReceipt(r=>r.fuelBookCost++,'原価仕訳');
+          const zeroCostRejected=rejectsFuelReceipt(r=>r.fuelBookCost=0,'原価仕訳');
+          const futureRejected=rejectsFuelReceipt(r=>r.month++,'保存則');
+          const duplicateRejected=rejectsFuelReceipt((r,state)=>{
+            state.worldExpansion.energyReceipts.push({...r,id:'PWR-'+state.seq++,fuelBookCost:0});
+          },'保存則');
           const clean=check(S).length===0&&consolidate(S).errors.length===0;
           const count=WORLD_SUPPLEMENTAL_RECIPES.length===104
             &&worldPhase2ExecutableCoverage().pending.length===0;
@@ -104,7 +115,7 @@ def main():
           return {monthlyMined,accepted,rejectsPhantom,rejectsService,rejectsWrongSite,
             noExtraReserves,coalPlanSaved,generatingBefore,rejectsNoGenerator,
             installed,rejectsEmptyFuel,fuelConserved,rejectsRepeat,powered,saved,
-            rejectTamper,clean,count,noServiceRevenue};
+            rejectTamper,costRejected,zeroCostRejected,futureRejected,duplicateRejected,clean,count,noServiceRevenue};
         }""")
         assert all(result.values()),result
         assert not errors,errors
