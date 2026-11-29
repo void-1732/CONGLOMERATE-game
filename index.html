@@ -17068,7 +17068,10 @@ function worldBankBorrowerLimit(s,bank,risk){
 function worldBankConnectedLimitApplies(s,bank){
  const month=ym(s.year,s.month);
  return (['DE','FR','UK','SE','NL','IT','ES','AT','PL','GR','BE','PT','LU','IE'].includes(bank.country)&&month>=ym(2014,1))
-  ||(bank.country==='AU'&&month>=ym(2020,1));
+  ||(bank.country==='AU'&&month>=ym(2020,1))
+  // Canada: OSFI B-2 Large Exposure Limits (1994-12); next game month, equity proxy only.
+  // https://www.osfi-bsif.gc.ca/en/guidance/guidance-library/large-exposure-limits-guideline-1994
+  ||(bank.country==='CA'&&month>=ym(1995,1));
 }
 function worldBankConnectedExposure(s,risk,buyer){
  // Model proxy: link majority-vote parents and subsidiaries, including

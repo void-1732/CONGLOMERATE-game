@@ -642,7 +642,7 @@ def main():
         assert len(eu_bank_limit)==14 and all(eu_bank_limit.values()),eu_bank_limit
         print("PASS Phase 7 EU DE/FR per-borrower proxy limit: 14/14")
 
-        connected_bank_limit=page.evaluate("""()=>{const result={};for(const country of ['DE','FR','UK','AU']){
+        connected_bank_limit=page.evaluate("""()=>{const result={};for(const country of ['DE','FR','UK','AU','CA']){
  const s=newWorldGame({country,name:'Connected borrowers '+country}),root=company(s.playerId,s);
  const bank=initFirm(s,{name:'Independent bank',country,industry:'service',seedBase:650000,publicOwnership:true});
  const child=initFirm(s,{name:'Controlled borrower',country,industry:'service',seedBase:650000,publicOwnership:true});
@@ -651,7 +651,7 @@ def main():
  syncWorldIdentities(s);ensureMAState(s);post(root,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
  executeMADeal(s,root.id,child.id,70,2.5);
  for(const f of [bank,child,outsider])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
- const start=country==='AU'?2020:2014, set=(year,month)=>{s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ const start=country==='CA'?1995:country==='AU'?2020:2014, set=(year,month)=>{s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);};
  set(start-1,12);
  const cap=worldBankBorrowerLimit(s,bank,worldBankCreditRisk(s,bank));
  result[country+'before']=cap===null;
@@ -669,11 +669,11 @@ def main():
  }
  const s=newWorldGame({country:'JP',name:'EU model markets'});s.year=2014;s.month=1;
  const risk={equity:1000000};result.members=['DE','FR','UK','SE','NL','IT','ES','AT','PL','GR','BE','PT','LU','IE'].every(country=>worldBankBorrowerLimit(s,{country},risk)===250000);
- result.nonmembers=['JP','CH','NO','CA','AU'].every(country=>worldBankBorrowerLimit(s,{country},risk)===null);
+ result.nonmembers=['JP','CH','NO','AU'].every(country=>worldBankBorrowerLimit(s,{country},risk)===null);
  s.year=2022;result.ukContinuity=worldBankBorrowerLimit(s,{country:'UK'},risk)===250000;
  return result;}""")
-        assert len(connected_bank_limit)==27 and all(connected_bank_limit.values()),connected_bank_limit
-        print("PASS Phase 7 connected bank borrower limits: 27/27")
+        assert len(connected_bank_limit)==33 and all(connected_bank_limit.values()),connected_bank_limit
+        print("PASS Phase 7 connected bank borrower limits: 33/33")
 
         us_pre1909_tax=page.evaluate("""()=>{const s=newWorldGame({country:'US',name:'US pre-1909 federal tax migration'});
  s.year=1908;s.month=10;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);syncWorldIdentities(s);
