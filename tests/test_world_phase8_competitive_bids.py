@@ -148,6 +148,29 @@ def main():
   clean:!check(saved).length&&!consolidate(saved,b2.id).errors.length};
 }""")
         assert len(merger)==12 and all(merger.values()),merger
+        strategic_retention=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Strategic subsidiary retention'}),buyer=initFirm(s,{name:'AI parent',country:'JP',industry:'service',seedBase:2000000}),target=initFirm(s,{name:'AI target',country:'JP',industry:'service',seedBase:450000});
+ syncWorldIdentities(s);ensureMAState(s);post(buyer,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ buyer.monthly.profit=20000;target.monthly.profit=100;executeMADeal(s,buyer.id,target.id,100,2.5,'ai');
+ const p=s.maPlans.find(x=>x.buyer===buyer.id&&x.target===target.id);p.done=true;p.mode='completed';p.months=p.duration;p.progress=100;
+ const base=parsePayload(savePayload(s)),out={};
+ const retain=mut=>{const x=structuredClone(base),b=company(buyer.id,x),t=company(target.id,x);mut(x,b,t);const snap=JSON.stringify(x),ev=[],result=phase8PlanWhollyOwnedMergers(x,ev);return !result.length&&!ev.length&&JSON.stringify(x)===snap&&t.reorgStatus!=='integrated';};
+ out.loss=retain((x,b)=>b.monthly.profit=0);
+ out.industry=retain((x,b,t)=>t.industry='manufacturing');
+ out.differentSite=retain((x,b,t)=>t.plants=[]);
+ out.crisis=retain(x=>x.world.JP.cycle=-1);
+ out.notReviewMonth=retain(x=>x.month=2);
+ out.noAuto=retain((x,b)=>b.auto=false);
+ out.unreconciled=retain((x,b,t)=>post(t,{ar:100},{otherRevenue:100},'未照合売掛金','operating',x));
+ out.incomplete=retain(x=>{const p=x.maPlans.find(z=>z.buyer===buyer.id);p.done=false;p.mode='active';});
+ const good=structuredClone(base),events=[],plans=phase8PlanWhollyOwnedMergers(good,events);
+ out.positive=plans.length===1&&plans[0].fromId===target.id&&plans[0].toId===buyer.id&&plans[0].actor==='ai'&&events.length===1;
+ out.once=phase8PlanWhollyOwnedMergers(good,[]).length===0;
+ out.saved=!check(parsePayload(savePayload(good))).length;
+ return out;
+}""")
+        assert len(strategic_retention)==11 and all(strategic_retention.values()),strategic_retention
+        print("PASS SPEC-114 strategic subsidiary retention and merger planning: 11/11")
         archive_fixture = page.evaluate("""()=>{
           const {restored,source,successor,month}=window.mergerArchiveFixture;
           window.beforeMergerArchive={state:S,firm:VIEW_FIRM,page:PAGE};
