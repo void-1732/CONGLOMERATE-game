@@ -1234,3 +1234,8 @@ Phase 6 earlier fixed evidence: 6a278f68 development #45399058949, IndexedDB #45
 
 - 仕様119・136。資産・負債移管の仕訳で勘定科目の重複や、同一科目を貸借に追記して相殺する入力を拒否。相手方の仕訳が1万件の保持枠から外れた場合も、残存する仕訳の勘定・借方貸方・金額を検証する。
 - 実Chromiumで現物の合併を実行し、1万件の追加仕訳による繰越、保存復元、繰越後の残存仕訳の改変拒否を確認した。既存10条件と追加4条件が成功。消去済みの相手方仕訳の内容の復元は残件。
+
+### ウィーン、リスボン、ダブリンの銀行拠点
+
+- 仕様021・044。既存3都市の拠点に、国内普通預金と普通融資を接続。ウィーンは1900年1月、リスボンとダブリンは既存のゲーム内市場開放に合わせて1911年6月と1923年1月から稼働する。銀行の史実上の創業年は出典を参照。帳簿は既存のEURモデルを使用し、2014年1月からEU CRRの既存大口与信モデルを適用する。 [Erste Group](https://www.erstegroup.com/en/about-us/corporate-archives/zeitreise/gruendung) [Banco de Portugal](https://www.bportugal.pt/sites/default/files/anexos/pdf-boletim/boletim_notas_e_moedas_2022.pdf) [Bank of Ireland](https://www.bankofireland.com/about-bank-of-ireland/about-the-group/bank-of-ireland-history/)
+- 実Chromiumで28条件を追加し、取扱開始月、開放前および休止拠点での拒否、預入・払戻、EUR会計、与信上限と超過拒否、保存復元を検証。地域銀行の回帰は96/96。正式受入の変更は伴わない。

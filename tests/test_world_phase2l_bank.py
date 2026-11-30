@@ -150,9 +150,15 @@ def main():
         assert all(london_result.values()), london_result
         regions=page.evaluate("""()=>{
  const result={},reject=fn=>{try{fn();return false}catch{return true}};
- const expandedCrrBanks={IT:'EUR',ES:'EUR',NL:'EUR',BE:'EUR',SE:'SEK'};
+ const expandedCrrBanks={IT:'EUR',ES:'EUR',NL:'EUR',BE:'EUR',SE:'SEK',AT:'EUR',PT:'EUR',IE:'EUR'};
+ const openings={PT:[1911,5,1911,6],IE:[1922,12,1923,1]};
  for(const country of ['US','DE','FR','CA','CH',...Object.keys(expandedCrrBanks)]){
   const s=newWorldGame({country,name:'Regional bank '+country});
+  const dates=openings[country];
+  if(dates){
+   const [, ,year,month]=dates;
+   s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);
+  }
   const parent=company(s.playerId,s),profile=worldBankServiceProfile(country);
   if(parent.country!==country||!s.world[country])throw Error('Invalid starting market '+country);
   const capital=localFromBase(600000,country,s),payer=s.seq;
@@ -164,6 +170,17 @@ def main():
     bookEquityBase:baseFromLocal(capital,country,s),cashAcquiredBase:baseFromLocal(acc(bank,'cash'),country,s)});
   const p=bank.plants[0];p.siteId=profile.siteId;p.siteCountry=country;
   syncWorldIdentities(s);
+  if(dates){
+   const [year,month]=dates,prior={...s,year,month};
+   const snapshot=JSON.stringify(prior);
+   result[country+'BeforeOpening']=!worldBankCanReceive(prior,bank)
+    &&!worldBankSiteOpen(country,p.siteId,ym(year,month))
+    &&reject(()=>worldOpenBankDeposit(prior,parent.id,bank.id,100))&&JSON.stringify(prior)===snapshot;
+   result[country+'Opening']=profile.opensAt===ym(s.year,s.month)&&worldBankCanReceive(s,bank);
+   // Separately fund the branch after construction and before making loans.
+   const cashCapital=localFromBase(300000,country,s);
+   post(bank,{cash:cashCapital},{capital:cashCapital},'銀行の検証用資本','financing',s);
+  }
   result[country+'Open']=worldBankCanReceive(s,bank)&&worldBankSiteOpen(country,p.siteId,ym(s.year,s.month));
   p.paused=true;result[country+'Paused']=reject(()=>worldOpenBankDeposit(s,parent.id,bank.id,100));p.paused=false;
   const cash=acc(parent,'cash'),bankCash=acc(bank,'cash');
@@ -197,8 +214,8 @@ def main():
  result.AUSave=!check(parsePayload(savePayload(au))).length;
  return result;
 }""")
-        assert len(regions)==68 and all(regions.values()), regions
-        print(f"PASS regional banking, including Genoa, Bilbao, Rotterdam, Brussels and Gothenburg: {len(regions)}/{len(regions)}")
+        assert len(regions)==96 and all(regions.values()), regions
+        print(f"PASS regional banking, including Vienna, Lisbon and Dublin: {len(regions)}/{len(regions)}")
         assert not errors, errors
         browser.close()
     print("PASS demand deposits and bank loans: Tokyo regression, London GBP accounting, branch commissioning, closure and save")
