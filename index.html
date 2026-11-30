@@ -10103,21 +10103,24 @@ function phase8MedicalClientMoves(s,from,to=null){
  return moves;
 }
 // SPEC-119/136: each booked transfer must have an equal and opposite entry
-// for every account, not just the cash and borrowing subset. Use exact integers.
+// for every account. A book transfer uses exactly one side of each account.
 function phase8MergerJournalMirror(source,target){
  const collect=j=>{
   if(!j||!Array.isArray(j.dr)||!Array.isArray(j.cr))return null;
   const flows=new Map();let debit=0n,credit=0n;
   for(const [rows,sign] of [[j.dr,1n],[j.cr,-1n]])for(const row of rows){
-   if(!Array.isArray(row)||row.length!==2||!Object.hasOwn(ACCTYPE,row[0])||!Number.isSafeInteger(row[1])||row[1]<=0)return null;
-   const value=BigInt(row[1]);flows.set(row[0],(flows.get(row[0])??0n)+sign*value);
+   if(!Array.isArray(row)||row.length!==2||!Object.hasOwn(ACCTYPE,row[0])||flows.has(row[0])
+    ||!Number.isSafeInteger(row[1])||row[1]<=0)return null;
+   const value=BigInt(row[1]);flows.set(row[0],sign*value);
    if(sign===1n)debit+=value;else credit+=value;
   }
   if(debit!==credit||debit===0n||!Number.isSafeInteger(j.amount)||BigInt(j.amount)!==debit)return null;
   return flows;
  };
- const left=collect(source),right=collect(target);
- return !!left&&!!right&&[...new Set([...left.keys(),...right.keys()])].every(k=>(left.get(k)??0n)+(right.get(k)??0n)===0n);
+ const left=source?collect(source):null,right=target?collect(target):null;
+ if((source&&!left)||(target&&!right))return false;
+ if(!left||!right)return !!(left||right);
+ return left.size===right.size&&[...left].every(([account,value])=>right.get(account)===-value);
 }
 function phase8ValidateSuccession(s,p){
  const a=p.succession,from=company(p.fromId,s),to=company(p.toId,s),fail=()=>Error('合併承継の仕訳・融資参照が不正');
@@ -10127,7 +10130,9 @@ function phase8ValidateSuccession(s,p){
  if(!fj&&!archived(from,a.sourceJournal)||!tj&&!archived(to,a.targetJournal))throw fail();
  if(fj&&(fj.when!==p.finishedMonth||fj.kind!=='investing'||fj.text!=='完全子会社間吸収統合・資産負債移管'))throw fail();
  if(tj&&(tj.when!==p.finishedMonth||tj.kind!=='investing'||tj.text!=='完全子会社間吸収統合・資産負債承継'||(tj.mergerRestrictedCash??0)!==a.restricted))throw fail();
- if(fj&&tj&&!phase8MergerJournalMirror(fj,tj))throw Error('合併承継の全勘定対称性が不正');
+ // A journal retained after the other side rolls out of the live window
+ // still has to satisfy the individual posting invariants.
+ if((fj||tj)&&!phase8MergerJournalMirror(fj,tj))throw Error('合併承継の全勘定対称性が不正');
  const shareMoves=a.shareMoves,shareCutoff=s.worldExpansion.mergerSharesFromSeq??s.seq,requiredShares=a.sourceJournal>=shareCutoff;
  if(requiredShares||shareMoves!==undefined||fj?.mergerShareMoves!==undefined||tj?.mergerShareMoves!==undefined){
   if(!Array.isArray(shareMoves)||new Set(shareMoves.map(m=>m?.id)).size!==shareMoves.length||(fj&&JSON.stringify(fj.mergerShareMoves)!==JSON.stringify(shareMoves))||(tj&&JSON.stringify(tj.mergerShareMoves)!==JSON.stringify(shareMoves)))throw Error('株式承継の仕訳証憑が不正');

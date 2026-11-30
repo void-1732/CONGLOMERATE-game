@@ -168,14 +168,27 @@ def main():
  const fractional=mutate((f,t)=>t.dr[0][1]+=.5);
  const unknown=mutate((f,t)=>t.dr[0][0]='unknownAccount');
  const unbalanced=mutate((f,t)=>t.dr[0][1]++);
+ const neutral=j=>{j.dr.push(['ppe',1]);j.cr.push(['ppe',1]);j.amount++;};
+ const twoSided=mutate((f,t)=>neutral(t));
+ const duplicate=mutate((f,t)=>{
+  const row=t.dr.find(r=>r[0]==='ppe');
+  row[1]--;t.dr.push(['ppe',1]);
+ });
  const forged=structuredClone(restored),plan=forged.groupMergerPlans.find(x=>x.id===p.id),targetJournal=company(successor,forged).journals.find(x=>x.id===a.targetJournal);
  rename(targetJournal.dr,'ppe','materials');
  let validator=false;try{phase8ValidateSuccession(forged,plan)}catch(e){validator=e.message.includes('全勘定対称性');}
  const clean=!check(parsePayload(savePayload(restored))).length;
- return {actual,reverse,fixedAsset,capital,amount,fractional,unknown,unbalanced,validator,clean};
+ const rolled=structuredClone(restored),to=company(successor,rolled);
+ for(let i=0;i<10000;i++)post(to,{cash:1},{otherRevenue:1},'試験用の仕訳繰越','operating',rolled);
+ const archived=parsePayload(savePayload(rolled)),archivedTarget=company(successor,archived);
+ const afterRollover=archivedTarget.journals.length===10000&&archivedTarget.journals[0].id>a.targetJournal&&!check(archived).length;
+ const archivedSource=company(source,archived).journals.find(j=>j.id===a.sourceJournal);
+ neutral(archivedSource);
+ let archiveForgery=false;try{parsePayload(savePayload(archived))}catch(e){archiveForgery=e.message.includes('全勘定対称性');}
+ return {actual,reverse,fixedAsset,capital,amount,fractional,unknown,unbalanced,twoSided,duplicate,validator,clean,afterRollover,archiveForgery};
 }""")
-        assert len(mirror_audit)==10 and all(mirror_audit.values()),mirror_audit
-        print("PASS SPEC-119/136 all-account merger journal mirror: 10/10")
+        assert len(mirror_audit)==14 and all(mirror_audit.values()),mirror_audit
+        print("PASS SPEC-119/136 all-account merger journal mirror and rollover: 14/14")
         strategic_retention=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Strategic subsidiary retention'}),buyer=initFirm(s,{name:'AI parent',country:'JP',industry:'service',seedBase:2000000}),target=initFirm(s,{name:'AI target',country:'JP',industry:'service',seedBase:450000});
  syncWorldIdentities(s);ensureMAState(s);post(buyer,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
