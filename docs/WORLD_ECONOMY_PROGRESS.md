@@ -1239,3 +1239,8 @@ Phase 6 earlier fixed evidence: 6a278f68 development #45399058949, IndexedDB #45
 
 - 仕様021・044。既存3都市の拠点に、国内普通預金と普通融資を接続。ウィーンは1900年1月、リスボンとダブリンは既存のゲーム内市場開放に合わせて1911年6月と1923年1月から稼働する。銀行の史実上の創業年は出典を参照。帳簿は既存のEURモデルを使用し、2014年1月からEU CRRの既存大口与信モデルを適用する。 [Erste Group](https://www.erstegroup.com/en/about-us/corporate-archives/zeitreise/gruendung) [Banco de Portugal](https://www.bportugal.pt/sites/default/files/anexos/pdf-boletim/boletim_notas_e_moedas_2022.pdf) [Bank of Ireland](https://www.bankofireland.com/about-bank-of-ireland/about-the-group/bank-of-ireland-history/)
 - 実Chromiumで28条件を追加し、取扱開始月、開放前および休止拠点での拒否、預入・払戻、EUR会計、与信上限と超過拒否、保存復元を検証。地域銀行の回帰は96/96。正式受入の変更は伴わない。
+
+### 合併仕訳の全勘定証憑を繰越後も照合
+
+- 仕様119・136。吸収側の仕訳が保持枠から外れた後、移管側の貸方を固定資産から資源権へ置換すると、借方・貸方の合計が同じため従来の復元で受理されることを実Chromiumで再現した。
+- 合併時の全勘定と金額を合併計画の証憑に記録し、片側の繰越後も残存仕訳と突合する。実Chromiumの追加5条件で、勘定の置換、証憑の削除・置換、照合印の削除を拒否し、旧セーブを復元できることを確認。消去済みの両仕訳と証憑をまとめて改変した場合の検出は残件。

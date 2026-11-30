@@ -182,13 +182,28 @@ def main():
  for(let i=0;i<10000;i++)post(to,{cash:1},{otherRevenue:1},'試験用の仕訳繰越','operating',rolled);
  const archived=parsePayload(savePayload(rolled)),archivedTarget=company(successor,archived);
  const afterRollover=archivedTarget.journals.length===10000&&archivedTarget.journals[0].id>a.targetJournal&&!check(archived).length;
- const archivedSource=company(source,archived).journals.find(j=>j.id===a.sourceJournal);
- neutral(archivedSource);
- let archiveForgery=false;try{parsePayload(savePayload(archived))}catch(e){archiveForgery=e.message.includes('全勘定対称性');}
- return {actual,reverse,fixedAsset,capital,amount,fractional,unknown,unbalanced,twoSided,duplicate,validator,clean,afterRollover,archiveForgery};
+ const archiveMutate=(fn,reason='会計証憑')=>{
+  const bad=structuredClone(archived),sourcePost=company(source,bad).journals.find(j=>j.id===a.sourceJournal);
+  const succession=bad.groupMergerPlans.find(x=>x.id===p.id).succession;
+  fn(sourcePost,succession);
+  try{parsePayload(savePayload(bad));return false;}catch(e){return e.message.includes(reason);}
+ };
+ const archiveForgery=archiveMutate(neutral,'全勘定対称性');
+ const archiveSubstitution=archiveMutate(j=>rename(j.cr,'ppe','resourceRights'));
+ const missingTransfer=archiveMutate((_,s)=>delete s.accountTransfer);
+ const transferForgery=archiveMutate((_,s)=>rename(s.accountTransfer.cr,'ppe','resourceRights'));
+ const missingMarker=archiveMutate(j=>delete j.mergerAccountReceipt);
+ const old=structuredClone(archived),oldPlan=old.groupMergerPlans.find(x=>x.id===p.id);
+ delete old.worldExpansion.mergerAccountsFromSeq;
+ delete oldPlan.succession.accountTransfer;
+ delete company(source,old).journals.find(j=>j.id===a.sourceJournal).mergerAccountReceipt;
+ const migrated=parsePayload(savePayload(old));
+ const oldCompatible=migrated.worldExpansion.mergerAccountsFromSeq===old.seq&&!check(migrated).length;
+ return {actual,reverse,fixedAsset,capital,amount,fractional,unknown,unbalanced,twoSided,duplicate,validator,clean,afterRollover,
+  archiveForgery,archiveSubstitution,missingTransfer,transferForgery,missingMarker,oldCompatible};
 }""")
-        assert len(mirror_audit)==14 and all(mirror_audit.values()),mirror_audit
-        print("PASS SPEC-119/136 all-account merger journal mirror and rollover: 14/14")
+        assert len(mirror_audit)==19 and all(mirror_audit.values()),mirror_audit
+        print("PASS SPEC-119/136 all-account merger journal mirror, rollover and receipts: 19/19")
         strategic_retention=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Strategic subsidiary retention'}),buyer=initFirm(s,{name:'AI parent',country:'JP',industry:'service',seedBase:2000000}),target=initFirm(s,{name:'AI target',country:'JP',industry:'service',seedBase:450000});
  syncWorldIdentities(s);ensureMAState(s);post(buyer,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);

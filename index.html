@@ -3246,6 +3246,9 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  post(to,tDr,tCr,'完全子会社間吸収統合・資産負債承継','investing',s);
  const succession=s.worldExpansion&&s.seq>targetJournal?{sourceJournal,targetJournal,restricted,loanMoves,...(lenderMoves.length?{lenderMoves}:{})}:null;
  if(succession){to.journals.at(-1).mergerRestrictedCash=restricted;
+  const sourcePost=from.journals.at(-1),targetPost=to.journals.at(-1);
+  succession.accountTransfer=structuredClone({amount:sourcePost.amount,dr:sourcePost.dr,cr:sourcePost.cr});
+  sourcePost.mergerAccountReceipt=true;targetPost.mergerAccountReceipt=true;
   succession.staffMove=staffMove;from.journals.at(-1).mergerStaff=structuredClone(staffMove);to.journals.at(-1).mergerStaff=structuredClone(staffMove);
   const shareMoves=sharesToTransfer.flatMap(({child,records})=>records.map(l=>({id:l.id,childId:child.id,buyerJournal:l.buyerJournal,cost:Number(l.considerationLocal||0)})));
   succession.shareMoves=shareMoves;from.journals.at(-1).mergerShareMoves=structuredClone(shareMoves);to.journals.at(-1).mergerShareMoves=structuredClone(shareMoves);
@@ -3458,6 +3461,8 @@ function validateGroupMergerPlans(s){
   if(!Number.isSafeInteger(shareCutoff)||shareCutoff<1||shareCutoff>s.seq)issues.push('株式承継の適用開始が不正');
   const staffCutoff=s.worldExpansion.mergerStaffFromSeq??s.seq;
   if(!Number.isSafeInteger(staffCutoff)||staffCutoff<1||staffCutoff>s.seq)issues.push('人員承継の適用開始が不正');
+  const accountCutoff=s.worldExpansion.mergerAccountsFromSeq??s.seq;
+  if(!Number.isSafeInteger(accountCutoff)||accountCutoff<1||accountCutoff>s.seq)issues.push('会計承継証憑の適用開始が不正');
   const receipts=new Map(),sources=new Map();for(const p of arr){if(!p?.succession)continue;const id=p.succession.targetJournal;if(receipts.has(id)||sources.has(p.succession.sourceJournal))issues.push('合併承継仕訳が重複');receipts.set(id,p);sources.set(p.succession.sourceJournal,p);}
   for(const l of s.equityLinks??[]){const steps=l.mergerTransfers;if(steps===undefined)continue;
    if(!Array.isArray(steps)){issues.push('株式承継の履歴形式が不正：'+l.id);continue;}
@@ -3472,9 +3477,17 @@ function validateGroupMergerPlans(s){
   for(const f of s.firms)for(const j of f.journals)if(j.mergerShareMoves!==undefined){const p=receipts.get(j.id)??sources.get(j.id);if(!p||(j.id===p.succession.targetJournal?p.toId:p.fromId)!==f.id||!p.succession.shareMoves)issues.push('株式承継の仕訳証憑が不正：'+f.id);}
   for(const f of s.firms)for(const j of f.journals)if(j.mergerStaff!==undefined){const p=receipts.get(j.id)??sources.get(j.id);if(!p||(j.id===p.succession.targetJournal?p.toId:p.fromId)!==f.id||!p.succession.staffMove)issues.push('人員承継の仕訳証憑が不正：'+f.id);}
   for(const f of s.firms)for(const j of f.journals)if(j.mergerDepositFunding!==undefined&&receipts.get(j.id)?.toId!==f.id&&sources.get(j.id)?.fromId!==f.id)issues.push('預金承継の資金証憑が不正：'+f.id);
-  for(const f of s.firms)for(const j of f.journals){if(j.mergerRestrictedCash!==undefined||(j.id>=cutoff&&j.text==='完全子会社間吸収統合・資産負債承継')){
-   const p=receipts.get(j.id);if(!p||p.toId!==f.id||j.text!=='完全子会社間吸収統合・資産負債承継'||j.mergerRestrictedCash!==p.succession.restricted)issues.push('合併承継の資金証憑が不正：'+f.id);
-  }}
+  for(const f of s.firms)for(const j of f.journals){
+   if(j.mergerRestrictedCash!==undefined||(j.id>=cutoff&&j.text==='完全子会社間吸収統合・資産負債承継')){
+    const p=receipts.get(j.id);if(!p||p.toId!==f.id||j.text!=='完全子会社間吸収統合・資産負債承継'||j.mergerRestrictedCash!==p.succession.restricted)issues.push('合併承継の資金証憑が不正：'+f.id);
+   }
+   if(j.mergerAccountReceipt!==undefined||(j.id>=accountCutoff&&
+    (j.text==='完全子会社間吸収統合・資産負債移管'||j.text==='完全子会社間吸収統合・資産負債承継'))){
+    const plan=receipts.get(j.id)??sources.get(j.id),succession=plan?.succession;
+    if(j.mergerAccountReceipt!==true||!succession?.accountTransfer||
+     (j.id===succession.targetJournal?plan.toId:plan.fromId)!==f.id)issues.push('合併承継の会計証憑が不正：'+f.id);
+   }
+  }
  }
  return issues;
 }
@@ -7150,6 +7163,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.mergerFundingFromSeq??=s.seq;
   s.worldExpansion.mergerStaffFromSeq??=s.seq;
   s.worldExpansion.mergerSharesFromSeq??=s.seq;
+  s.worldExpansion.mergerAccountsFromSeq??=s.seq;
  s.worldExpansion.miningLandFromSeq??=s.seq;
   const errs=check(s);
   if(errs.length)throw Error(errs.slice(0,3).join(' / '));
@@ -10133,6 +10147,13 @@ function phase8ValidateSuccession(s,p){
  // A journal retained after the other side rolls out of the live window
  // still has to satisfy the individual posting invariants.
  if((fj||tj)&&!phase8MergerJournalMirror(fj,tj))throw Error('合併承継の全勘定対称性が不正');
+ const transfer=a.accountTransfer,accountCutoff=s.worldExpansion.mergerAccountsFromSeq??s.seq;
+ if(transfer!==undefined||a.sourceJournal>=accountCutoff||fj?.mergerAccountReceipt!==undefined||tj?.mergerAccountReceipt!==undefined){
+  if(!transfer||Object.keys(transfer).length!==3||!phase8MergerJournalMirror(transfer,tj)
+   ||(tj&&tj.mergerAccountReceipt!==true)
+   ||(fj&&(fj.mergerAccountReceipt!==true||!phase8MergerJournalMirror({amount:transfer.amount,dr:transfer.cr,cr:transfer.dr},fj))))
+   throw Error('合併承継の会計証憑が不正');
+ }
  const shareMoves=a.shareMoves,shareCutoff=s.worldExpansion.mergerSharesFromSeq??s.seq,requiredShares=a.sourceJournal>=shareCutoff;
  if(requiredShares||shareMoves!==undefined||fj?.mergerShareMoves!==undefined||tj?.mergerShareMoves!==undefined){
   if(!Array.isArray(shareMoves)||new Set(shareMoves.map(m=>m?.id)).size!==shareMoves.length||(fj&&JSON.stringify(fj.mergerShareMoves)!==JSON.stringify(shareMoves))||(tj&&JSON.stringify(tj.mergerShareMoves)!==JSON.stringify(shareMoves)))throw Error('株式承継の仕訳証憑が不正');
@@ -15275,6 +15296,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.mergerFundingFromSeq=1;
  state.worldExpansion.mergerStaffFromSeq=1;
  state.worldExpansion.mergerSharesFromSeq=1;
+ state.worldExpansion.mergerAccountsFromSeq=1;
  state.worldExpansion.miningLandFromSeq=1;
  state.worldExpansion.freightRateFromSeq=1;
  // Existing saves keep their booked exchange-rate histories. New games share the EUR rate.
