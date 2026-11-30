@@ -18728,6 +18728,11 @@ function worldBankConnectedLimitApplies(s,bank){
   // Board approvals, economic dependency, prudential consolidation and special exposures remain outside the model.
   // https://www.bcb.gov.br/ingles/norms/brprudential/Resolution4677.pdf
   ||(bank.country==='BR'&&month>=ym(2020,1))
+  // South Africa: revised large exposure framework, effective 1 April 2022.
+  // Ordinary corporate counterparties only; equity and majority-control proxies.
+  // Earlier limits, prudential capital deductions, exemptions and board/PA approval are unmodelled.
+  // https://www.resbank.co.za/en/home/publications/publication-detail-pages/prudential-authority/pa-deposit-takers/banks-directives/2022/D3-2022-Directive-Large-exposure-requirements
+  ||(bank.country==='ZA'&&month>=ym(2022,4))
   // Switzerland: CAO Art. 95, 97 and 109 / FINMA 2019 risk diversification,
   // ordinary non-bank counterparty limit; book equity and majority control proxies.
   // https://www.fedlex.admin.ch/eli/cc/2012/629/en
@@ -19316,7 +19321,9 @@ const WORLD_BANK_SERVICE_PROFILES=Object.freeze({
  // Conservative model activation with the sourced LEF regime; not the historical first bank.
  IN:Object.freeze({siteId:'IN-BOM',opensAt:ym(2019,4),source:'https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=11573&Mode=0'}),
  // Conservative model activation at the catalogued Rio site; not the first historical Brazilian bank.
- BR:Object.freeze({siteId:'BR-RIO',opensAt:ym(2020,1),source:'https://www.bcb.gov.br/ingles/norms/brprudential/Resolution4677.pdf'})
+ BR:Object.freeze({siteId:'BR-RIO',opensAt:ym(2020,1),source:'https://www.bcb.gov.br/ingles/norms/brprudential/Resolution4677.pdf'}),
+ // Conservative service activation at the Cape Town site, not historical first bank.
+ ZA:Object.freeze({siteId:'ZA-CPT',opensAt:ym(2022,4),source:'https://www.resbank.co.za/en/home/publications/publication-detail-pages/prudential-authority/pa-deposit-takers/banks-directives/2022/D3-2022-Directive-Large-exposure-requirements'})
 });
 function worldBankServiceProfile(country){return Object.hasOwn(WORLD_BANK_SERVICE_PROFILES,country)?WORLD_BANK_SERVICE_PROFILES[country]:null;}
 function worldBankSiteOpen(country,siteId,month){
