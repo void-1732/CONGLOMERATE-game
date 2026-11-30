@@ -672,6 +672,33 @@ def main():
 }""")
         assert len(pt_modern_tax) == 11 and all(pt_modern_tax.values()), pt_modern_tax
         print("PASS Portugal 2025–28 corporate tax: 11/11")
+        at_ru_modern_tax=page.evaluate("""()=>{
+ const cases=[{country:'AT',year:2024,oldBps:2400,newBps:2300,source:'AT_KSTG_22'},{country:'RU',year:2025,oldBps:2000,newBps:2500,source:'RU_FNS_2025'}],out={};
+ const set=(s,y,m)=>{s.year=y;s.month=m;s.monthCommitted=ym(y,m)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ const assess=s=>{for(const f of s.firms){f._profitStart=financials(f).profit;f._salesNow=0;f._unitsNow=0;}const f=company(s.playerId,s);post(f,{cash:100000},{otherRevenue:100000},'検証用営業収益','operating',s);financeMonthly(s,[]);return f.journals.findLast(j=>j.taxAssessment);};
+ for(const k of cases){const s=newWorldGame({country:k.country,name:'Statutory corporate tax'});set(s,k.year,1);
+  out[k.country+'NewCutoff']=s.worldExpansion.corporateTaxATRUModernFromSeq===1;
+  delete s.worldExpansion.corporateTaxATRUModernFromSeq;
+  const prior=assess(s),cut=s.seq,loaded=parsePayload(savePayload(s));
+  set(loaded,k.year,2);const actual=assess(loaded);const saved=parsePayload(savePayload(loaded)),firm=company(saved.playerId,saved);
+  const reject=mut=>{const x=structuredClone(saved);mut(x);try{parsePayload(savePayload(x));return false;}catch(e){return e.message.includes('法人税率');}};
+  const future=phase7CorporateTaxProfile(k.country,2027);
+  out[k.country+'Legacy']=prior.amount===k.oldBps*10&&prior.taxAssessment.sourceId===undefined;
+  out[k.country+'Migration']=loaded.worldExpansion.corporateTaxATRUModernFromSeq===cut;
+  out[k.country+'Actual']=actual.amount===k.newBps*10&&actual.taxAssessment.bps===k.newBps&&actual.taxAssessment.sourceId===k.source&&actual.taxAssessment.dataYear===k.year;
+  out[k.country+'Saved']=!check(saved).length&&acc(firm,'taxExpense')===(k.oldBps+k.newBps)*10&&acc(firm,'taxDue')===-k.newBps*10;
+  out[k.country+'Carried']=future.bps===k.newBps&&future.status==='carried'&&future.dataYear===2026;
+  out[k.country+'RateForgery']=reject(x=>company(x.playerId,x).journals.find(j=>j.id===actual.id).taxAssessment.bps++);
+  out[k.country+'SourceForgery']=reject(x=>company(x.playerId,x).journals.find(j=>j.id===actual.id).taxAssessment.sourceId='fake');
+  out[k.country+'CutoffForgery']=reject(x=>x.worldExpansion.corporateTaxATRUModernFromSeq=1);
+  out[k.country+'ReverseCutoffForgery']=reject(x=>x.worldExpansion.corporateTaxATRUModernFromSeq=x.seq);
+ }
+ out.ATBoundary=phase7CorporateTaxProfile('AT',2022,12).bps===2500&&phase7CorporateTaxProfile('AT',2023,1).bps===2400&&phase7CorporateTaxProfile('AT',2024,1).bps===2300;
+ out.RUBoundary=phase7CorporateTaxProfile('RU',2024,12).bps===2000&&phase7CorporateTaxProfile('RU',2025,1).bps===2500;
+ return out;
+}""")
+        assert len(at_ru_modern_tax)==22 and all(at_ru_modern_tax.values()),at_ru_modern_tax
+        print("PASS Austria and Russia modern standard corporate tax: 22/22")
         us_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'US',name:'US unsecured lending limit'}),root=company(s.playerId,s);
  const bank=initFirm(s,{name:'US bank',country:'US',industry:'service',seedBase:650000,publicOwnership:true});
  bank.plants[0].siteId=worldBankServiceProfile('US').siteId;bank.plants[0].siteCountry='US';
