@@ -521,6 +521,49 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
 }""")
         assert len(br_regulatory)==19 and all(br_regulatory.values()),br_regulatory
         print("PASS Brazil historical structural merger review: 19/19")
+        mx_regulatory=page.evaluate("""()=>{
+ const rule=phase8MAConcentrationProfile('MX',ym(2015,6)),out={};
+ out.date=phase8MAConcentrationProfile('MX',ym(2015,5))===null&&rule?.region==='MX'&&rule.from===ym(2015,6);
+ out.continuity=phase8MAConcentrationProfile('MX',ym(2026,11))===rule;
+ const held=(post,delta,rivals)=>phase8ConcentrationHeld(rule,BigInt(post),BigInt(delta),0n,1n,0n,rivals);
+ out.lowDelta=!held(10000,99,0)&&held(2501,100,0);
+ out.lowHHI=!held(1999,400,0)&&held(2000,400,0);
+ out.exactRank=!held(2000,100,4)&&held(2000,100,3);
+ out.upperBounds=!held(2500,150,4)&&held(2501,150,4)&&held(2500,151,4);
+ const s=newWorldGame({country:'MX',name:'Mexico structural competition review'}),buyer=company(s.playerId,s);
+ const make=name=>initFirm(s,{name,country:'MX',industry:buyer.industry,seedBase:650000,publicOwnership:true});
+ const target=make('Target'),peers=Array.from({length:4},(_,i)=>make('Peer '+i));
+ syncWorldIdentities(s);post(buyer,{cash:5000000000},{capital:5000000000},'試験用資本','financing',s);
+ const set=(year,month)=>{s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ const sales=(b,t,rivals)=>{
+  for(const f of s.firms)f.monthly.sales=0;
+  buyer.monthly.sales=b;target.monthly.sales=t;peers.forEach((peer,i)=>peer.monthly.sales=rivals[i]??0);
+ };
+ const review=()=>phase8MARegulatoryReview(s,buyer,target,'PUBLIC',700000);
+ const fifth=[260,230,185,175],tiedFourth=[280,230,190,150];
+ set(2015,5);sales(70,80,tiedFourth);
+ out.before=maQuote(s,buyer,target,70,2.5).regulation.status==='unreviewed';
+ set(2015,6);sales(70,80,fifth);
+ const cleared=review();
+ out.fifth=cleared.status==='screened'&&cleared.source===rule.source&&cleared.largerRivals===4
+  &&cleared.postHHI===2078.5&&cleared.deltaHHI===112&&cleared.combinedShare===15;
+ const reserve=phase7ProposeMA(s,buyer.id,target.id,70,2.5),cash=acc(buyer,'cash');
+ sales(70,80,tiedFourth);
+ const blocked=review();out.tie=blocked.status==='held'&&blocked.largerRivals===3&&blocked.deltaHHI===112;
+ const reject=fn=>{try{fn();return false}catch(e){return e.message.includes('メキシコの競争審査')}};
+ out.stale=reject(()=>phase7SettleMA(s,buyer.id,reserve.id))&&!phase7ReservedCash(s,buyer.id)
+  &&acc(buyer,'cash')===cash&&target.owners.every(owner=>owner.id==='PUBLIC');
+ const snapshot=JSON.stringify(s);
+ out.atomic=reject(()=>phase7ProposeMA(s,buyer.id,target.id,70,2.5))&&JSON.stringify(s)===snapshot;
+ out.partial=maQuote(s,buyer,target,30,2.5).regulation.status==='screened';
+ const saved=parsePayload(savePayload(s)),rb=company(buyer.id,saved),rt=company(target.id,saved);
+ out.saved=!check(saved).length&&!consolidate(saved).errors.length
+  &&phase8MARegulatoryReview(saved,rb,rt,'PUBLIC',700000).status==='held';
+ sales(0,0,[]);out.noData=review().status==='unreviewed';
+ return out;
+}""")
+        assert len(mx_regulatory)==14 and all(mx_regulatory.values()), mx_regulatory
+        print("PASS Mexico structural merger review: 14/14")
         transfer_era=page.evaluate("""()=>{
  const profile='JP-US-YOKOHAMA-TRANSFER',p=WORLD_INTERNATIONAL_CORRIDORS[profile],e=WORLD_INTERNATIONAL_ROUTE_EVIDENCE[profile],result={};
  const allowed=(kind,month)=>worldConstructionTransferMonthAllowed(kind,profile,month);
