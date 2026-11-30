@@ -18806,7 +18806,8 @@ function worldBankConnectedLimitApplies(s,bank){
   // Korea Banking Act Art. 35(1), (3), (4), Act 10303 of May 17 2010; addenda: six months.
   // First complete model month December 2010. Ordinary borrower, majority-vote and book-equity proxies.
   // https://elaw.klri.re.kr/eng_service/lawViewContent.do?hseq=43323
-  ||(bank.country==='KR'&&month>=ym(2010,12));
+  ||(bank.country==='KR'&&month>=ym(2010,12))
+  ||(bank.country==='SG'&&month>=WORLD_BANK_SERVICE_PROFILES.SG.opensAt);
 }
 function worldBankConnectedMembers(s,buyer){
  // A parent's votes and those of entities it already controls count together.
@@ -19419,6 +19420,11 @@ const WORLD_BANK_SERVICE_PROFILES=Object.freeze({
  IN:Object.freeze({siteId:'IN-BOM',opensAt:ym(2019,4),source:'https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=11573&Mode=0'}),
  // Conservative activation of Busan branch with the sourced ordinary-bank regime; not a historical first bank.
  KR:Object.freeze({siteId:'KR-BUS',opensAt:ym(2010,12),source:'https://elaw.klri.re.kr/eng_service/lawViewContent.do?hseq=43323'}),
+ // MAS Notice 656 para. 7, effective July 2021: 25% of Tier 1 for ordinary
+ // exposures to a single counterparty group of a locally incorporated bank.
+ // Conservative service activation with that regime. Book equity and voting
+ // control are proxies; economic dependency and special exposures are open.
+ SG:Object.freeze({siteId:'SG-SIN',opensAt:ym(2021,7),source:'https://www.mas.gov.sg/regulation/notices/notice-656'}),
  // Conservative model activation at the catalogued Rio site; not the first historical Brazilian bank.
  BR:Object.freeze({siteId:'BR-RIO',opensAt:ym(2020,1),source:'https://www.bcb.gov.br/ingles/norms/brprudential/Resolution4677.pdf'}),
  // Conservative service activation at the Cape Town site, not historical first bank.

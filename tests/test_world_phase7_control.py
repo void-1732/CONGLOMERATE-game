@@ -775,7 +775,9 @@ def main():
         assert len(eu_bank_limit)==14 and all(eu_bank_limit.values()),eu_bank_limit
         print("PASS Phase 7 EU DE/FR per-borrower proxy limit: 14/14")
 
-        connected_bank_limit=page.evaluate("""()=>{const result={};for(const country of ['DE','FR','UK','AU','CA']){
+        connected_bank_limit=page.evaluate("""()=>{
+ const result={},starts={DE:[2014,1],FR:[2014,1],UK:[2014,1],AU:[2006,7],CA:[1995,1],SG:[2021,7]};
+ for(const [country,[startYear,startMonth]] of Object.entries(starts)){
  const s=newWorldGame({country,name:'Connected borrowers '+country}),root=company(s.playerId,s);
  const bank=initFirm(s,{name:'Independent bank',country,industry:'service',seedBase:650000,publicOwnership:true});
  const child=initFirm(s,{name:'Controlled borrower',country,industry:'service',seedBase:650000,publicOwnership:true});
@@ -784,11 +786,28 @@ def main():
  syncWorldIdentities(s);ensureMAState(s);post(root,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
  executeMADeal(s,root.id,child.id,70,2.5);
  for(const f of [bank,child,outsider])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
- const start=country==='CA'?1995:country==='AU'?2006:2014, set=(year,month)=>{s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);};
- if(country==='AU')set(2006,6);else set(start-1,12);
+ const set=(year,month)=>{s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ if(startMonth===1)set(startYear-1,12);else set(startYear,startMonth-1);
  const cap=worldBankBorrowerLimit(s,bank,worldBankCreditRisk(s,bank));
  result[country+'before']=cap===null;
- set(start,country==='AU'?7:1);
+ if(country==='SG')result.SGclosed=!worldBankCanReceive(s,bank)&&!worldBankSiteOpen(country,'SG-SIN',ym(s.year,s.month));
+ set(startYear,startMonth);
+ if(country==='SG'){
+  const site=findSite('SG-SIN');
+  result.SGopen=worldBankCanReceive(s,bank)&&factorySiteAvailable(bank,site,s)&&firmCurrency(bank,s)==='SGD';
+  const depositBank=initFirm(s,{name:'Deposit subsidiary',country,industry:'service',seedBase:650000,publicOwnership:true});
+  depositBank.plants[0].siteId=site.id;depositBank.plants[0].siteCountry=country;
+  syncWorldIdentities(s);executeMADeal(s,root.id,depositBank.id,70,2.5);
+  const branch=depositBank.plants[0],cash=acc(root,'cash');
+  branch.paused=true;
+  let denied=false;try{worldOpenBankDeposit(s,root.id,depositBank.id,100)}catch{denied=true;}
+  result.SGpaused=denied&&acc(root,'cash')===cash;
+  branch.paused=false;
+  const deposit=worldOpenBankDeposit(s,root.id,depositBank.id,100);
+  result.SGreserve=acc(root,'cash')===cash-100&&acc(depositBank,'worldBankReserve')===100;
+  worldWithdrawBankDeposit(s,root.id,deposit.id);
+  result.SGwithdraw=acc(root,'cash')===cash&&acc(depositBank,'worldBankReserve')===0;
+ }
  const limit=worldBankBorrowerLimit(s,bank,worldBankCreditRisk(s,bank)),first=Math.floor(limit/2),remaining=limit-first;
  result[country+'boundary']=limit===Number(BigInt(worldBankCreditRisk(s,bank).equity)*25n/100n)&&worldBankCreditReady(s,bank,root,limit)&&!worldBankCreditReady(s,bank,root,limit+1);
  const a=phase7IssueBankLoan(s,bank.id,root.id,first,12);
@@ -810,11 +829,11 @@ def main():
  }
  const s=newWorldGame({country:'JP',name:'EU model markets'});s.year=2014;s.month=1;
  const risk={equity:1000000};result.members=['DE','FR','UK','SE','NL','IT','ES','AT','PL','GR','BE','PT','LU','IE'].every(country=>worldBankBorrowerLimit(s,{country},risk)===250000);
- result.nonmembers=['CH','NO'].every(country=>worldBankBorrowerLimit(s,{country},risk)===null)
+ result.nonmembers=['CH','NO','SG'].every(country=>worldBankBorrowerLimit(s,{country},risk)===null)
   &&['JP','AU'].every(country=>worldBankBorrowerLimit(s,{country},risk)===250000);
  s.year=2022;result.ukContinuity=worldBankBorrowerLimit(s,{country:'UK'},risk)===250000;
  return result;}""")
-        assert len(connected_bank_limit)==36 and all(connected_bank_limit.values()),connected_bank_limit
+        assert len(connected_bank_limit)==47 and all(connected_bank_limit.values()),connected_bank_limit
         india_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'IN',name:'India LEF'}),root=company(s.playerId,s);
  const bank=initFirm(s,{name:'India bank',country:'IN',industry:'service',seedBase:650000,publicOwnership:true});
  const child=initFirm(s,{name:'India related borrower',country:'IN',industry:'service',seedBase:650000,publicOwnership:true});
@@ -842,7 +861,7 @@ def main():
 }""")
         assert len(india_bank_limit)==10 and all(india_bank_limit.values()),india_bank_limit
         print("PASS India LEF single/group and COVID relief: 10/10")
-        print("PASS Phase 7 connected bank borrower limits, including historical Australian APS 221: 36/36")
+        print("PASS Phase 7 connected bank borrower limits, including Australian APS 221 and Singapore MAS Notice 656: 47/47")
         swiss_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'CH',name:'Swiss connected borrower limit'}),root=company(s.playerId,s);
  const make=name=>initFirm(s,{name,country:'CH',industry:'service',seedBase:650000,publicOwnership:true});
  const bank=make('Independent bank'),child=make('Controlled borrower'),outsider=make('Independent borrower');
