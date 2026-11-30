@@ -843,7 +843,20 @@ def main():
  executeMADeal(s,root.id,child.id,70,2.5);
  for(const f of [bank,child,outsider])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
  const risk=worldBankCreditRisk(s,bank),limit=Number(BigInt(risk.equity)*25n/100n);
- const before=worldBankBorrowerLimit(s,bank,risk)===null&&!worldBankConnectedLimitApplies(s,bank)&&worldBankCreditReady(s,bank,root,limit+1);
+ const preCoverage={...s,year:2012,month:8},firstCoverage={...s,year:2012,month:9};
+ const before=worldBankBorrowerLimit(preCoverage,bank,risk)===null&&!worldBankConnectedLimitApplies(preCoverage,bank)&&worldBankCreditReady(preCoverage,bank,root,limit+1);
+ const firstDate=worldBankBorrowerLimit(firstCoverage,bank,risk)===limit&&worldBankConnectedLimitApplies(firstCoverage,bank);
+ const old=structuredClone(s),ob=company(bank.id,old),or=company(root.id,old),oc=company(child.id,old),oo=company(outsider.id,old);
+ const groupCap=Number(BigInt(risk.equity)*40n/100n),rest=groupCap-limit;
+ const oldSingle=worldBankCreditReady(old,ob,or,limit)&&!worldBankCreditReady(old,ob,or,limit+1);
+ phase7IssueBankLoan(old,ob.id,or.id,limit,36);
+ const oldGroup=worldBankCreditReady(old,ob,oc,rest)&&!worldBankCreditReady(old,ob,oc,rest+1)&&worldBankCreditReady(old,ob,oo,limit);
+ phase7IssueBankLoan(old,ob.id,oc.id,rest,36);
+ const oldRestored=parsePayload(savePayload(old));
+ const prior=worldBankCreditRisk(oldRestored,company(ob.id,oldRestored));
+ const oldSave=!check(oldRestored).length&&prior.total===groupCap&&!worldBankCreditReady(oldRestored,company(ob.id,oldRestored),company(oc.id,oldRestored),1);
+ oldRestored.year=2014;oldRestored.month=12;oldRestored.monthCommitted=ym(2014,12)-1;applyWorldHistory(oldRestored);syncWorldIdentities(oldRestored);
+ const transition=worldBankCreditRisk(oldRestored,company(ob.id,oldRestored)).total===groupCap&&!worldBankCreditReady(oldRestored,company(ob.id,oldRestored),company(oc.id,oldRestored),1);
  set(2014,12);
  const date=worldBankConnectedLimitApplies(s,bank)&&worldBankBorrowerLimit(s,bank,risk)===limit;
  const exact=worldBankCreditReady(s,bank,root,limit)&&!worldBankCreditReady(s,bank,root,limit+1);
@@ -858,10 +871,10 @@ def main():
  const saved=parsePayload(savePayload(s)),rb=company(bank.id,saved),rc=company(child.id,saved);
  const restored=!check(saved).length&&worldBankConnectedExposure(saved,worldBankCreditRisk(saved,rb),rc)===limit&&!worldBankCreditReady(saved,rb,rc,1);
  set(2026,11);const later=worldBankBorrowerLimit(s,bank,worldBankCreditRisk(s,bank))===limit&&!worldBankCreditReady(s,bank,child,1);
- return {before,date,exact,group,separate,refused,sum,unrelated,restored,later};
+ return {before,firstDate,oldSingle,oldGroup,oldSave,transition,date,exact,group,separate,refused,sum,unrelated,restored,later};
 }""")
-        assert len(jp_bank_limit)==10 and all(jp_bank_limit.values()),jp_bank_limit
-        print("PASS Japan connected bank borrower limits: 10/10")
+        assert len(jp_bank_limit)==15 and all(jp_bank_limit.values()),jp_bank_limit
+        print("PASS Japan connected bank borrower limits and legacy transition: 15/15")
         br_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'BR',name:'Brazil connected borrower limit'}),root=company(s.playerId,s);
  const make=name=>initFirm(s,{name,country:'BR',industry:'service',seedBase:650000,publicOwnership:true});
  const bank=make('Independent bank'),child=make('Controlled borrower'),outsider=make('Independent borrower');

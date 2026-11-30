@@ -18733,10 +18733,13 @@ function worldBankConnectedLimitApplies(s,bank){
  const month=ym(s.year,s.month);
  return (['DE','FR','UK','SE','NL','IT','ES','AT','PL','GR','BE','PT','LU','IE'].includes(bank.country)&&month>=ym(2014,1))
   ||(bank.country==='AU'&&month>=ym(2020,1))
-  // Japan: revised large exposure limit from 1 December 2014. Ordinary borrower-group proxy only;
-  // earlier 40% group limit, affiliates below majority control, regulatory capital adjustments and exceptions are not modelled.
+  // Japan: IMF August 2012 assessment documents 25% individual and 40% group caps.
+  // Conservative model coverage starts September 2012 (not the legal inception date);
+  // December 2014 revision lowers the group cap to 25%. Book equity / controlled-group proxies only.
+  // https://www.imf.org/external/pubs/ft/scr/2012/cr12231.pdf
+  // https://www.fsa.go.jp/en/refer/legislation/20130416/02.pdf
   // https://www.fsa.go.jp/access/26/137a.html
-  ||(bank.country==='JP'&&month>=ym(2014,12))
+  ||(bank.country==='JP'&&month>=ym(2012,9))
   // Brazil CMN 4677 Arts. 3, 7, 19, 21, 26: ordinary connected client, 25% capital proxy.
   // No bank segment classification: activate at the common 2020 date, not S1/S2's 2019 date.
   // Board approvals, economic dependency, prudential consolidation and special exposures remain outside the model.
@@ -18811,12 +18814,13 @@ function worldBankCreditReady(s,bank,buyer,principal){
  // https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=11901&Mode=0
  // Book equity proxy; no discretionary board exceptions or special counterparty classifications.
  const india=bank.country==='IN'&&borrowerLimit!==null,month=ym(s.year,s.month);
- const groupLimit=india?Number(BigInt(risk.equity)*(month>=ym(2020,6)&&month<=ym(2021,6)?30n:25n)/100n):borrowerLimit;
+ const japanLegacy=bank.country==='JP'&&month>=ym(2012,9)&&month<ym(2014,12);
+ const groupLimit=japanLegacy?Number(BigInt(risk.equity)*40n/100n):india?Number(BigInt(risk.equity)*(month>=ym(2020,6)&&month<=ym(2021,6)?30n:25n)/100n):borrowerLimit;
  const mxOld=bank.country==='MX'&&month>=ym(2006,1)&&month<ym(2024,1);
  const mxReview=mxOld?worldMexicoLegacyExposureReview(s,bank,risk,buyer,principal):null;
  return (groupLimit===null||exposure+principal<=groupLimit)
   &&(!mxReview||mxReview.compliant)
-  &&(!india||(risk.byBorrower[buyer.id]??0)+principal<=borrowerLimit)
+  &&(!(india||japanLegacy)||(risk.byBorrower[buyer.id]??0)+principal<=borrowerLimit)
   &&risk.liquid>=principal+localFromBase(50000,bank.country,s)
   &&risk.total+principal<=risk.totalLimit&&(risk.sector[buyer.industry]??0)+principal<=risk.sectorLimit
   &&financials(buyer).equity>=principal/2&&acc(buyer,'debt')-principal>=-2*financials(buyer).equity;
