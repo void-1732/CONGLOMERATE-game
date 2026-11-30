@@ -211,6 +211,33 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
         assert len(staff_succession)==12 and all(staff_succession.values()),staff_succession
         print("PASS Phase 8 SPEC-138 staff succession receipts: 12/12")
 
+        held_share_succession=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Held share succession'}),root=company(s.playerId,s),make=name=>initFirm(s,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const a=make('Origin'),b=make('First'),c=make('Last'),d=make('Investment');syncWorldIdentities(s);ensureMAState(s);post(root,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
+ for(const f of [a,b,c])executeMADeal(s,root.id,f.id,100,2.5);
+ for(const f of [a,b,c])post(f,{cash:10000000},{otherRevenue:10000000},'検証用営業収益','operating',s);
+ executeMADeal(s,a.id,d.id,20,2.5);executeMADeal(s,b.id,d.id,15,2.5);executeMADeal(s,c.id,d.id,10,2.5);
+ const investment=[a,b,c].map(f=>acc(f,'investment')),initial=s.equityLinks.filter(l=>l.childId===d.id).map(l=>({id:l.id,parentId:l.parentId,buyerJournal:l.buyerJournal,considerationLocal:l.considerationLocal}));
+ const merge=(st,from,to)=>{const p=startGroupMerger(st,root.id,from,to);for(let i=0;i<p.duration;i++){const m=ym(st.year,st.month)+1;st.year=Math.floor(m/12);st.month=m%12+1;st.monthCommitted=m-1;applyWorldHistory(st);processGroupMergers(st,[]);}const done=groupMergerPlans(st).find(x=>x.id===p.id);if(done.status!=='completed')throw Error(done.issue);return done;};
+ const count=(st,id)=>company(d.id,st).shareRegistry.owners.find(o=>o.id===id)?.count??0,eq=(x,y)=>JSON.stringify(x)===JSON.stringify(y);
+ const p1=merge(s,a.id,b.id),firstShares=count(s,a.id)===0&&count(s,b.id)===350000&&count(s,c.id)===100000&&count(s,'PUBLIC')===550000;
+ const firstCost=acc(company(a.id,s),'investment')===0&&acc(company(b.id,s),'investment')===investment[0]+investment[1],firstReceipt=p1.succession.shareMoves.length===1&&p1.succession.shareMoves[0].id===initial[0].id;
+ const st=parsePayload(savePayload(s)),p2=merge(st,b.id,c.id);
+ const secondShares=count(st,a.id)===0&&count(st,b.id)===0&&count(st,c.id)===450000&&count(st,'PUBLIC')===550000;
+ const secondCost=acc(company(b.id,st),'investment')===0&&acc(company(c.id,st),'investment')===investment.reduce((a,b)=>a+b,0),secondReceipt=p2.succession.shareMoves.length===2;
+ const links=st.equityLinks.filter(l=>l.childId===d.id);
+ const history=links.every((l,i)=>l.parentId===c.id&&l.buyerJournal===initial[i].buyerJournal&&l.considerationLocal===initial[i].considerationLocal)&&eq(links[0].mergerTransfers.map(x=>[x.fromId,x.toId,x.sourceJournal]),[[a.id,b.id,p1.succession.sourceJournal],[b.id,c.id,p2.succession.sourceJournal]])&&links[1].mergerTransfers.length===1&&!links[2].mergerTransfers;
+ const clean=!check(st).length&&!consolidate(st).errors.length,restored=!check(parsePayload(savePayload(st))).length;
+ const reject=mutate=>{const bad=structuredClone(st),l=bad.equityLinks.find(l=>l.id===initial[0].id),p=groupMergerPlans(bad).find(x=>x.id===p2.id),fj=company(b.id,bad).journals.find(j=>j.id===p.succession.sourceJournal),tj=company(c.id,bad).journals.find(j=>j.id===p.succession.targetJournal);mutate(l,p,fj,tj);try{parsePayload(savePayload(bad));return false}catch(e){return e.message.includes('株式承継')}};
+ const badChain=reject(l=>l.mergerTransfers[1].fromId=a.id),missingHistory=reject(l=>l.mergerTransfers.pop()),badJournal=reject(l=>l.mergerTransfers[1].sourceJournal++),badReceipt=reject((l,p,fj,tj)=>{delete p.succession.shareMoves;delete fj.mergerShareMoves;delete tj.mergerShareMoves;}),badMirror=reject((l,p,fj)=>fj.mergerShareMoves[0].buyerJournal++);
+ const legacy=structuredClone(st);for(const l of legacy.equityLinks)for(const x of l.mergerTransfers??[])delete x.sourceJournal;for(const p of groupMergerPlans(legacy)){if(!p.succession)continue;delete p.succession.shareMoves;delete company(p.fromId,legacy).journals.find(j=>j.id===p.succession.sourceJournal).mergerShareMoves;delete company(p.toId,legacy).journals.find(j=>j.id===p.succession.targetJournal).mergerShareMoves;}
+ const legacyOK=!check(parsePayload(savePayload(legacy))).length;
+ return {firstShares,firstCost,firstReceipt,secondShares,secondCost,secondReceipt,history,clean,restored,badChain,missingHistory,badJournal,badReceipt,badMirror,legacyOK};
+}""")
+        assert len(held_share_succession)==15 and all(held_share_succession.values()),held_share_succession
+        print("PASS Phase 8 SPEC-131 consecutive held-share succession and journal receipts: 15/15")
+
+
 
         registry_cases = page.evaluate("""()=>{
           const br={version:1,issued:100,treasury:0,owners:[{id:'PUBLIC',count:100,votes:100}],external:[{id:'x',count:100}]};
