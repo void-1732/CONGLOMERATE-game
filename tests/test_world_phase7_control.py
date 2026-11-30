@@ -768,8 +768,9 @@ def main():
  const total=worldBankCreditRisk(s,bank).byBorrower[root.id]===cap&&a.principal+b.principal===cap&&!worldBankCreditReady(s,bank,root,1);
  const restored=parsePayload(savePayload(s)),rb=company(bank.id,restored),rr=company(root.id,restored);
  const saved=!check(restored).length&&worldBankCreditRisk(restored,rb).byBorrower[rr.id]===cap&&!worldBankCreditReady(restored,rb,rr,1);
- const jp=worldBankBorrowerLimit(s,{country:'JP'},risk)===null;
- Object.entries({before,exact,exposure,denied,total,saved,jp}).forEach(([k,v])=>result[country+k]=v); }return result;
+ const otherRegimes=worldBankBorrowerLimit(s,{country:'JP'},risk)===cap
+  &&worldBankBorrowerLimit(s,{country:'NO'},risk)===null;
+ Object.entries({before,exact,exposure,denied,total,saved,otherRegimes}).forEach(([k,v])=>result[country+k]=v); }return result;
 }""")
         assert len(eu_bank_limit)==14 and all(eu_bank_limit.values()),eu_bank_limit
         print("PASS Phase 7 EU DE/FR per-borrower proxy limit: 14/14")
@@ -801,7 +802,8 @@ def main():
  }
  const s=newWorldGame({country:'JP',name:'EU model markets'});s.year=2014;s.month=1;
  const risk={equity:1000000};result.members=['DE','FR','UK','SE','NL','IT','ES','AT','PL','GR','BE','PT','LU','IE'].every(country=>worldBankBorrowerLimit(s,{country},risk)===250000);
- result.nonmembers=['JP','CH','NO','AU'].every(country=>worldBankBorrowerLimit(s,{country},risk)===null);
+ result.nonmembers=['CH','NO','AU'].every(country=>worldBankBorrowerLimit(s,{country},risk)===null)
+  &&worldBankBorrowerLimit(s,{country:'JP'},risk)===250000;
  s.year=2022;result.ukContinuity=worldBankBorrowerLimit(s,{country:'UK'},risk)===250000;
  return result;}""")
         assert len(connected_bank_limit)==33 and all(connected_bank_limit.values()),connected_bank_limit
