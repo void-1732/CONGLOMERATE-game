@@ -18679,17 +18679,19 @@ function worldValidateInfrastructureJvs(s){
 }
 // SPEC-044: use outstanding booked principal rather than original loan amounts.
 function worldBankCreditRisk(s,bank){
- const sector={},byBorrower={};let total=0;
+ const sector={},byBorrower={},mxCurrentByBorrower={},mxLegacyByBorrower={};let total=0;
+ const mxRecords=bank.country==='MX'?new Map((s.worldExpansion?.bankLoans??[]).map(r=>[r.id,r])):null;
  for(const borrower of s.firms)for(const loan of borrower.loans??[]){
   if(loan.parent!==bank.id||loan.closed||!(loan.outstanding>0))continue;
   const exposure=Number(loan.parentRemaining??0);
   if(!Number.isSafeInteger(exposure)||exposure<0)throw Error('銀行貸出元本残高が不正');
   total+=exposure;sector[borrower.industry]=(sector[borrower.industry]??0)+exposure;byBorrower[borrower.id]=(byBorrower[borrower.id]??0)+exposure;
+  if(mxRecords){const record=mxRecords.get(loan.bankLoanId);const bucket=record&&record.country==='MX'&&record.month<ym(2024,1)?mxLegacyByBorrower:mxCurrentByBorrower;bucket[borrower.id]=(bucket[borrower.id]??0)+exposure;}
  }
  const equity=Math.max(0,financials(bank).equity),liquid=Math.max(0,phase7AvailableCash(s,bank)),allowance=Math.max(0,-acc(bank,'bankLoanAllowance'));
  // Provisional model limits: preserve the previous 2x capital single-loan ceiling
  // as a total ceiling; a single sector may use at most 1.5x capital.
- return {total,sector,byBorrower,equity,liquid,allowance,netExposure:total-allowance,totalLimit:Math.floor(equity*2),sectorLimit:Math.floor(equity*1.5)};
+ return {total,sector,byBorrower,equity,liquid,allowance,netExposure:total-allowance,totalLimit:Math.floor(equity*2),sectorLimit:Math.floor(equity*1.5),...(mxRecords?{mxCurrentByBorrower,mxLegacyByBorrower}:{})};
 }
 // SPEC-044: 12 USC 84(a)(1), 1982 amendment effective after 180 days.
 // Apply from the next complete game month (May 1983) to US model banks.
@@ -18733,6 +18735,9 @@ function worldBankConnectedLimitApplies(s,bank){
   // Earlier limits, prudential capital deductions, exemptions and board/PA approval are unmodelled.
   // https://www.resbank.co.za/en/home/publications/publication-detail-pages/prudential-authority/pa-deposit-takers/banks-directives/2022/D3-2022-Directive-Large-exposure-requirements
   ||(bank.country==='ZA'&&month>=ym(2022,4))
+  // Mexico DOF 17 Apr 2023, Arts. 54 and transitory 2/3; non-systemic model banks only.
+  // https://sidof.segob.gob.mx/notas/docFuente/5685710
+  ||(bank.country==='MX'&&month>=ym(2024,1))
   // Switzerland: CAO Art. 95, 97 and 109 / FINMA 2019 risk diversification,
   // ordinary non-bank counterparty limit; book equity and majority control proxies.
   // https://www.fedlex.admin.ch/eli/cc/2012/629/en
@@ -18762,7 +18767,12 @@ function worldBankCreditReady(s,bank,buyer,principal){
  if(!bank||!buyer||bank===buyer||!Number.isSafeInteger(principal)||principal<1
   ||!isActiveCorporateFirm(bank)||bank.country!==buyer.country||bank.industry!=='service')return false;
  const risk=worldBankCreditRisk(s,bank),borrowerLimit=worldBankBorrowerLimit(s,bank,risk);
- const exposure=worldBankConnectedLimitApplies(s,bank)?worldBankConnectedExposure(s,risk,buyer):(risk.byBorrower[buyer.id]??0);
+ // Fully disbursed pre-2024 registered loans retain the old regime until extinguished.
+ // The historical capitalisation bands, renewal/restructuring products and systemic-bank rules are not modelled.
+ // Unclassified exposures are conservatively counted in the new regime, while all loans still count toward generic liquidity and portfolio caps.
+ const mx=bank.country==='MX'&&borrowerLimit!==null;
+ const connectedRisk=mx?{...risk,byBorrower:risk.mxCurrentByBorrower}:risk;
+ const exposure=worldBankConnectedLimitApplies(s,bank)?worldBankConnectedExposure(s,connectedRisk,buyer):(risk.byBorrower[buyer.id]??0);
  // RBI LEF 2019, paras 5.1–5.3: 20% single, 25% connected. COVID relief 30% group only,
  // May 23 2020 through June 30 2021; apply first full model month (June 2020).
  // https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=11573&Mode=0
@@ -19323,7 +19333,9 @@ const WORLD_BANK_SERVICE_PROFILES=Object.freeze({
  // Conservative model activation at the catalogued Rio site; not the first historical Brazilian bank.
  BR:Object.freeze({siteId:'BR-RIO',opensAt:ym(2020,1),source:'https://www.bcb.gov.br/ingles/norms/brprudential/Resolution4677.pdf'}),
  // Conservative service activation at the Cape Town site, not historical first bank.
- ZA:Object.freeze({siteId:'ZA-CPT',opensAt:ym(2022,4),source:'https://www.resbank.co.za/en/home/publications/publication-detail-pages/prudential-authority/pa-deposit-takers/banks-directives/2022/D3-2022-Directive-Large-exposure-requirements'})
+ ZA:Object.freeze({siteId:'ZA-CPT',opensAt:ym(2022,4),source:'https://www.resbank.co.za/en/home/publications/publication-detail-pages/prudential-authority/pa-deposit-takers/banks-directives/2022/D3-2022-Directive-Large-exposure-requirements'}),
+ // Veracruz branch documented from 1882; model availability from the 1900 start.
+ MX:Object.freeze({siteId:'MX-VER',opensAt:ym(1900,1),source:'https://www.scielo.org.mx/scielo.php?pid=S1405-22532022000300008&script=sci_arttext'})
 });
 function worldBankServiceProfile(country){return Object.hasOwn(WORLD_BANK_SERVICE_PROFILES,country)?WORLD_BANK_SERVICE_PROFILES[country]:null;}
 function worldBankSiteOpen(country,siteId,month){
