@@ -18753,7 +18753,6 @@ function worldBankBorrowerLimit(s,bank,risk){
  // https://european-union.europa.eu/principles-countries-history/eu-countries_en
  // UK retained CRR/PRA Article 395: https://www.legislation.gov.uk/eur/2013/575/part/FOUR/2020-12-31
  // https://www.bankofengland.co.uk/-/media/boe/files/prudential-regulation/policy-statement/2021/october/ps2221app1.pdf
- // AU APS 221 from 2020-01: https://www.legislation.gov.au/F2019L01599/asmade/2019-12-09/text/original/epub/OEBPS/document_1/document_1.html
  // Book equity proxies eligible/Tier 1 capital. No collateral exemptions,
  // regulated-bank exceptions, approvals, or economic dependency tests.
  if(bank.country==='MX'&&month>=ym(2006,1)&&month<ym(2024,1))return worldMexicoLegacyLimit(risk.equity,Math.max(0,financials(bank).assets));
@@ -18767,7 +18766,14 @@ function worldBankBorrowerLimit(s,bank,risk){
 function worldBankConnectedLimitApplies(s,bank){
  const month=ym(s.year,s.month);
  return (['DE','FR','UK','SE','NL','IT','ES','AT','PL','GR','BE','PT','LU','IE'].includes(bank.country)&&month>=ym(2014,1))
-  ||(bank.country==='AU'&&month>=ym(2020,1))
+  // Australia APS 221, ordinary external non-ADI counterparties. The 2006 text
+  // uses 25% of capital base. The 2019 revision uses Tier 1, with the old
+  // grouping definition through 2019. Book equity and control proxy both periods.
+  // https://www.legislation.gov.au/F2006L01714/latest
+  // https://www.apra.gov.au/system/files/141120-APS-221_0.pdf
+  // https://www.apra.gov.au/system/files/response_to_submissions_-_large_exposures.pdf
+  // https://www.legislation.gov.au/F2019L01599/latest
+  ||(bank.country==='AU'&&month>=ym(2006,7))
   // Japan: IMF August 2012 assessment documents 25% individual and 40% group caps.
   // Conservative model coverage starts September 2012 (not the legal inception date);
   // December 2014 revision lowers the group cap to 25%. Book equity / controlled-group proxies only.

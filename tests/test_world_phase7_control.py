@@ -784,11 +784,11 @@ def main():
  syncWorldIdentities(s);ensureMAState(s);post(root,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
  executeMADeal(s,root.id,child.id,70,2.5);
  for(const f of [bank,child,outsider])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
- const start=country==='CA'?1995:country==='AU'?2020:2014, set=(year,month)=>{s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);};
- set(start-1,12);
+ const start=country==='CA'?1995:country==='AU'?2006:2014, set=(year,month)=>{s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ if(country==='AU')set(2006,6);else set(start-1,12);
  const cap=worldBankBorrowerLimit(s,bank,worldBankCreditRisk(s,bank));
  result[country+'before']=cap===null;
- set(start,1);
+ set(start,country==='AU'?7:1);
  const limit=worldBankBorrowerLimit(s,bank,worldBankCreditRisk(s,bank)),first=Math.floor(limit/2),remaining=limit-first;
  result[country+'boundary']=limit===Number(BigInt(worldBankCreditRisk(s,bank).equity)*25n/100n)&&worldBankCreditReady(s,bank,root,limit)&&!worldBankCreditReady(s,bank,root,limit+1);
  const a=phase7IssueBankLoan(s,bank.id,root.id,first,12);
@@ -799,14 +799,22 @@ def main():
  result[country+'sum']=a.principal+b.principal===limit&&!worldBankCreditReady(s,bank,root,1)&&!worldBankCreditReady(s,bank,child,1)&&worldBankCreditReady(s,bank,outsider,1);
  const saved=parsePayload(savePayload(s)),rb=company(bank.id,saved),rc=company(child.id,saved);
  result[country+'saved']=!check(saved).length&&worldBankConnectedExposure(saved,worldBankCreditRisk(saved,rb),rc)===limit&&!worldBankCreditReady(saved,rb,rc,1);
+ if(country==='AU'){
+  const probe={...s,year:2018,month:12},borrowerRisk=worldBankCreditRisk(s,bank);
+  result.AUlegacyContinuity=worldBankBorrowerLimit(probe,bank,borrowerRisk)===limit;
+  probe.year=2019;probe.month=1;
+  result.AUtransition=worldBankBorrowerLimit(probe,bank,borrowerRisk)===limit&&!worldBankCreditReady(probe,bank,child,1);
+  probe.year=2020;
+  result.AUmodern=worldBankBorrowerLimit(probe,bank,borrowerRisk)===limit&&!worldBankCreditReady(probe,bank,child,1);
+ }
  }
  const s=newWorldGame({country:'JP',name:'EU model markets'});s.year=2014;s.month=1;
  const risk={equity:1000000};result.members=['DE','FR','UK','SE','NL','IT','ES','AT','PL','GR','BE','PT','LU','IE'].every(country=>worldBankBorrowerLimit(s,{country},risk)===250000);
- result.nonmembers=['CH','NO','AU'].every(country=>worldBankBorrowerLimit(s,{country},risk)===null)
-  &&worldBankBorrowerLimit(s,{country:'JP'},risk)===250000;
+ result.nonmembers=['CH','NO'].every(country=>worldBankBorrowerLimit(s,{country},risk)===null)
+  &&['JP','AU'].every(country=>worldBankBorrowerLimit(s,{country},risk)===250000);
  s.year=2022;result.ukContinuity=worldBankBorrowerLimit(s,{country:'UK'},risk)===250000;
  return result;}""")
-        assert len(connected_bank_limit)==33 and all(connected_bank_limit.values()),connected_bank_limit
+        assert len(connected_bank_limit)==36 and all(connected_bank_limit.values()),connected_bank_limit
         india_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'IN',name:'India LEF'}),root=company(s.playerId,s);
  const bank=initFirm(s,{name:'India bank',country:'IN',industry:'service',seedBase:650000,publicOwnership:true});
  const child=initFirm(s,{name:'India related borrower',country:'IN',industry:'service',seedBase:650000,publicOwnership:true});
@@ -834,7 +842,7 @@ def main():
 }""")
         assert len(india_bank_limit)==10 and all(india_bank_limit.values()),india_bank_limit
         print("PASS India LEF single/group and COVID relief: 10/10")
-        print("PASS Phase 7 connected bank borrower limits: 33/33")
+        print("PASS Phase 7 connected bank borrower limits, including historical Australian APS 221: 36/36")
         swiss_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'CH',name:'Swiss connected borrower limit'}),root=company(s.playerId,s);
  const make=name=>initFirm(s,{name,country:'CH',industry:'service',seedBase:650000,publicOwnership:true});
  const bank=make('Independent bank'),child=make('Controlled borrower'),outsider=make('Independent borrower');

@@ -1209,3 +1209,8 @@ Phase 6 earlier fixed evidence: 6a278f68 development #45399058949, IndexedDB #45
 - 仕様021・044の銀行業をロッテルダム、ブリュッセル、ヨーテボリの既存拠点に追加した。1900年から既存の帳簿通貨で普通預金・融資が利用でき、2014年1月から共通EU大口与信モデルが適用される。Playwright で対象3法域の拠点、休業時拒否、入出金、与信と保存復元を検証した。地域銀行回帰は従来44条件と追加24条件の計68条件。 [オランダ国立公文書館](https://www.nationaalarchief.nl/onderzoeken/archief/2.18.33/beschrijving/context) [旧ベルギー・ジェネラル銀行史](https://histoire.bnpparibas/en/generale-bank-a-major-player-in-the-development-of-belgian-industry/) [スウェーデン歴史博物館](https://samlingar.shm.se/person/F9409F88-37E1-4DF9-BC14-76191BDD69A7)
 
 - 仕様047の発電燃料について、発電記録を実消費仕訳と照合する。燃料原価の増額・ゼロ化、未来日、同一拠点・同月の重複を保存復元で拒否する4条件を Playwright で確認した。既存の入手原価・発電・送配電・公共および民間契約の試験も合格した。仕訳繰越後は既存の履歴保存方式に従い、失われた個別原価の照合は保留する。
+
+### 豪州の大口与信規制の年代補完
+
+- 仕様021・044。APS 221の2006年7月版で確認した通常の外部法人・関連先グループの25%上限を、既存シドニー拠点の新規融資へ適用。2019年の移行期間と2020年以降にも上限を適用する。規制資本とTier 1の代用に既存の帳簿純資産、グループ判定に議決権支配を用いる。監督当局への届出、例外認可、金融機関向けの別枠、経済的依存関係、より古い時期の制度は未実装。 [2006年版 APS 221](https://www.legislation.gov.au/F2006L01714/latest) [2015年版 APS 221](https://www.apra.gov.au/system/files/141120-APS-221_0.pdf) [APRAの移行説明](https://www.apra.gov.au/system/files/response_to_submissions_-_large_exposures.pdf)
+- 実ChromiumでPhase 7回帰が成功。豪州の発効月、関連先の元本合算、上限超過時の無変更、保存復元、2018年末・2019年初・2020年初の継続を確認した。正式受入の登録は既存の証拠審査に従う。
