@@ -726,6 +726,57 @@ def main():
 }""")
         assert len(lu_modern_tax)==12 and all(lu_modern_tax.values()),lu_modern_tax
         print("PASS Luxembourg City combined corporate tax proxy: 12/12")
+        ph_create_tax=page.evaluate("""()=>{
+ const s=newWorldGame({country:'PH',name:'CREATE corporate tax'}),out={};
+ const set=(state,year,month)=>{
+  state.year=year;state.month=month;state.monthCommitted=ym(year,month)-1;
+  applyWorldHistory(state);syncWorldIdentities(state);
+ };
+ const assess=state=>{
+  for(const f of state.firms){f._profitStart=financials(f).profit;f._salesNow=0;f._unitsNow=0;}
+  const firm=company(state.playerId,state);
+  post(firm,{cash:100000},{otherRevenue:100000},'試験用営業収益','operating',state);
+  financeMonthly(state,[]);
+  return firm.journals.findLast(j=>j.taxAssessment);
+ };
+ out.newCutoff=s.worldExpansion.corporateTaxPHCreateFromSeq===1;
+ const june=phase7CorporateTaxProfile('PH',2020,6),july=phase7CorporateTaxProfile('PH',2020,7);
+ out.boundary=june.bps===3000&&july.bps===2500&&july.dataYear===2020&&july.sourceId==='PH_BIR_CREATE';
+ out.observed=[2021,2024,2025,2026].every(year=>{
+  const p=phase7CorporateTaxProfile('PH',year);
+  return p.bps===2500&&p.status==='observed'&&p.dataYear===year;
+ });
+ const future=phase7CorporateTaxProfile('PH',2027);
+ out.carried=future.bps===2500&&future.status==='carried'&&future.dataYear===2026;
+ set(s,2020,7);delete s.worldExpansion.corporateTaxPHCreateFromSeq;
+ const prior=assess(s),cut=s.seq,loaded=parsePayload(savePayload(s));
+ out.legacy=prior.amount===30000&&prior.taxAssessment.bps===3000&&prior.taxAssessment.sourceId===undefined;
+ out.migrated=loaded.worldExpansion.corporateTaxPHCreateFromSeq===cut;
+ const opening=consolidate(loaded);
+ loaded.consoHistory.push({month:ym(2020,7),cash:opening.bs.cash,fxCash:opening.fxBalance.cash,firmCash:opening.cashByFirm});
+ set(loaded,2020,8);
+ const actual=assess(loaded);
+ set(loaded,2020,9);
+ const saved=parsePayload(savePayload(loaded)),firm=company(saved.playerId,saved);
+ out.provision=actual.amount===25000&&actual.taxAssessment.bps===2500&&actual.taxAssessment.sourceId==='PH_BIR_CREATE';
+ out.accounts=acc(firm,'taxExpense')===55000&&acc(firm,'taxDue')===-25000
+  &&firm.payables.some(p=>p.account==='taxDue'&&p.amount===25000&&p.due===ym(2020,9));
+ const report=consolidate(saved);
+ out.saved=!check(saved).length&&!report.errors.length&&report.cf.reconciled
+  &&firm.journals.find(j=>j.id===prior.id).amount===30000;
+ const reject=mutate=>{
+  const state=structuredClone(saved),journal=company(state.playerId,state).journals.find(j=>j.id===actual.id);
+  mutate(state,journal);
+  try{parsePayload(savePayload(state));return false;}catch(e){return e.message.includes('法人税率');}
+ };
+ out.rateForgery=reject((_,j)=>j.taxAssessment.bps++);
+ out.sourceForgery=reject((_,j)=>j.taxAssessment.sourceId='fake');
+ out.cutoffForgery=reject(state=>state.worldExpansion.corporateTaxPHCreateFromSeq=1)
+  &&reject(state=>state.worldExpansion.corporateTaxPHCreateFromSeq=state.seq);
+ return out;
+}""")
+        assert len(ph_create_tax)==12 and all(ph_create_tax.values()), ph_create_tax
+        print("PASS Philippines CREATE ordinary corporate tax: 12/12")
         us_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'US',name:'US unsecured lending limit'}),root=company(s.playerId,s);
  const bank=initFirm(s,{name:'US bank',country:'US',industry:'service',seedBase:650000,publicOwnership:true});
  bank.plants[0].siteId=worldBankServiceProfile('US').siteId;bank.plants[0].siteCountry='US';
