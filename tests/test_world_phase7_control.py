@@ -934,7 +934,7 @@ def main():
  executeMADeal(s,root.id,child.id,70,2.5);
  for(const f of [bank,child,outsider])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
  let risk=worldBankCreditRisk(s,bank);const limit=Number(BigInt(risk.equity)*25n/100n);
- const before=worldBankBorrowerLimit(s,bank,risk)===null&&!worldBankConnectedLimitApplies(s,bank);
+ const before=worldBankBorrowerLimit(s,bank,risk)===worldMexicoLegacyLimit(risk.equity,financials(bank).assets)&&worldBankConnectedLimitApplies(s,bank);
  const old=phase7IssueBankLoan(s,bank.id,root.id,limit+1,36);
  const site=worldBankSiteOpen('MX','MX-VER',ym(1900,1))&&worldBankCanReceive(s,bank);
  set(2024,1);risk=worldBankCreditRisk(s,bank);
@@ -956,6 +956,36 @@ def main():
 }""")
         assert len(mx_bank_transition)==12 and all(mx_bank_transition.values()),mx_bank_transition
         print("PASS Mexico transitional connected bank lending: 12/12")
+        mx_legacy_limit=page.evaluate("""()=>{
+ const band=(e,a=10000)=>worldMexicoLegacyLimit(e,a),out={};
+ out.bands=[800,801,900,901,1000,1001,1200,1201,1500,1501].every((e,i)=>band(e)===Math.floor(e*[0,12,12,15,15,25,25,30,30,40][i]/100));
+ out.zero=band(0,0)===0;out.integer=band(1501)===600;
+ const s=newWorldGame({country:'MX',name:'Mexico old CUB'}),root=company(s.playerId,s);
+ const make=name=>initFirm(s,{name,country:'MX',industry:'service',seedBase:650000,publicOwnership:true});
+ const bank=make('Independent bank'),child=make('Controlled borrower'),other=make('Other borrower'),third=make('Third borrower'),fourth=make('Fourth borrower');
+ bank.plants[0].siteId='MX-VER';bank.plants[0].siteCountry='MX';
+ const set=(y,m)=>{s.year=y;s.month=m;s.monthCommitted=ym(y,m)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ set(2005,12);ensureMAState(s);post(root,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
+ executeMADeal(s,root.id,child.id,70,2.5);
+ for(const f of [bank,child,other,third,fourth])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ let risk=worldBankCreditRisk(s,bank);out.before=worldBankBorrowerLimit(s,bank,risk)===null&&!worldBankConnectedLimitApplies(s,bank);
+ set(2006,1);risk=worldBankCreditRisk(s,bank);const limit=worldMexicoLegacyLimit(risk.equity,financials(bank).assets);
+ out.date=worldBankConnectedLimitApplies(s,bank)&&worldBankBorrowerLimit(s,bank,risk)===limit&&limit===Number(BigInt(risk.equity)*40n/100n);
+ out.exact=worldBankCreditReady(s,bank,root,limit)&&!worldBankCreditReady(s,bank,root,limit+1);
+ const p=Math.floor(limit/2),a=phase7IssueBankLoan(s,bank.id,root.id,p,36),b=phase7IssueBankLoan(s,bank.id,child.id,limit-p,36);
+ risk=worldBankCreditRisk(s,bank);out.connected=worldBankConnectedExposure(s,risk,root)===limit&&!worldBankCreditReady(s,bank,child,1);
+ out.oldAudit=worldMexicoLegacyExposureReview(s,bank,risk).compliant;
+ const fake={...risk,byBorrower:{[root.id]:limit,[child.id]:0,[other.id]:limit,[third.id]:limit,[fourth.id]:1}};
+ const review=worldMexicoLegacyExposureReview(s,bank,fake);out.top3=review.top3===3*limit&&!review.compliant;
+ const same={...risk,byBorrower:{[root.id]:p,[child.id]:limit-p,[other.id]:1}};const grouped=worldMexicoLegacyExposureReview(s,bank,same);
+ out.groupDedup=grouped.top3===limit+1&&grouped.largest===limit;
+ const snapshot=JSON.stringify(s);let refused=false;try{phase7IssueBankLoan(s,bank.id,child.id,1,36)}catch(e){refused=JSON.stringify(s)===snapshot};out.atomic=refused;
+ const loaded=parsePayload(savePayload(s));out.saved=!check(loaded).length&&worldMexicoLegacyExposureReview(loaded,company(bank.id,loaded),worldBankCreditRisk(loaded,company(bank.id,loaded))).compliant;
+ set(2024,1);risk=worldBankCreditRisk(s,bank);out.transition=worldBankBorrowerLimit(s,bank,risk)===Number(BigInt(risk.equity)*25n/100n)&&worldMexicoLegacyExposureReview(s,bank,risk).largest===limit&&a.principal+b.principal===limit;
+ return out;
+}""")
+        assert len(mx_legacy_limit)==13 and all(mx_legacy_limit.values()),mx_legacy_limit
+        print("PASS Mexico old CUB tiered bank limits: 13/13")
 
         split_bank_control = page.evaluate("""()=>{
  const s=newWorldGame({country:'BR',name:'Connected lending through split voting stakes'});

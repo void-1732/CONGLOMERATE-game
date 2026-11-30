@@ -18697,6 +18697,17 @@ function worldBankCreditRisk(s,bank){
 // Apply from the next complete game month (May 1983) to US model banks.
 // Book equity proxies unimpaired capital/surplus. No collateral exemptions or
 // related-borrower legal tests are simulated; existing loans are not rewritten.
+// Mexico CUB 2 Dec 2005 Art.54 and 17 Apr 2023 transitory 2.
+// First complete model month Jan 2006. Book equity / total book assets is
+// a deliberately conservative proxy, not regulatory capital / RWA.
+// No quarterly lag, guarantees, SIB or exceptional lending; <=8% no new credit.
+function worldMexicoLegacyLimit(equity,assets){
+ if(!Number.isSafeInteger(equity)||equity<0||!Number.isSafeInteger(assets)||assets<0)throw Error('メキシコ銀行資本の代理指標が不正');
+ if(!assets)return 0;
+ const e=BigInt(equity),a=BigInt(assets),scaled=e*100n;
+ const pct=scaled<=8n*a?0n:scaled<=9n*a?12n:scaled<=10n*a?15n:scaled<=12n*a?25n:scaled<=15n*a?30n:40n;
+ return Number(e*pct/100n);
+}
 function worldBankBorrowerLimit(s,bank,risk){
  const month=ym(s.year,s.month);
  // US: existing unsecured single-borrower limit. EU: CRR Art.395/521,
@@ -18710,6 +18721,7 @@ function worldBankBorrowerLimit(s,bank,risk){
  // AU APS 221 from 2020-01: https://www.legislation.gov.au/F2019L01599/asmade/2019-12-09/text/original/epub/OEBPS/document_1/document_1.html
  // Book equity proxies eligible/Tier 1 capital. No collateral exemptions,
  // regulated-bank exceptions, approvals, or economic dependency tests.
+ if(bank.country==='MX'&&month>=ym(2006,1)&&month<ym(2024,1))return worldMexicoLegacyLimit(risk.equity,Math.max(0,financials(bank).assets));
  const pct=bank.country==='US'&&month>=ym(1983,5)?15n:
   bank.country==='IN'&&month>=ym(2019,4)?20n:
   worldBankConnectedLimitApplies(s,bank)?25n:null;
@@ -18737,7 +18749,7 @@ function worldBankConnectedLimitApplies(s,bank){
   ||(bank.country==='ZA'&&month>=ym(2022,4))
   // Mexico DOF 17 Apr 2023, Arts. 54 and transitory 2/3; non-systemic model banks only.
   // https://sidof.segob.gob.mx/notas/docFuente/5685710
-  ||(bank.country==='MX'&&month>=ym(2024,1))
+  ||(bank.country==='MX'&&month>=ym(2006,1))
   // Switzerland: CAO Art. 95, 97 and 109 / FINMA 2019 risk diversification,
   // ordinary non-bank counterparty limit; book equity and majority control proxies.
   // https://www.fedlex.admin.ch/eli/cc/2012/629/en
@@ -18748,8 +18760,7 @@ function worldBankConnectedLimitApplies(s,bank){
   ||(bank.country==='CA'&&month>=ym(1995,1))
   ||(bank.country==='IN'&&month>=ym(2019,4));
 }
-function worldBankConnectedExposure(s,risk,buyer){
- if(!risk.total)return 0;
+function worldBankConnectedMembers(s,buyer){
  // A parent's votes and those of entities it already controls count together.
  // Compute each group from an actual owner before joining connected groups.
  const owners=new Set();
@@ -18761,16 +18772,37 @@ function worldBankConnectedExposure(s,risk,buyer){
   previousSize=related.size;
   for(const group of groups)if([...group].some(id=>related.has(id)))for(const id of group)related.add(id);
  }while(related.size!==previousSize);
- return [...related].reduce((n,id)=>n+(risk.byBorrower[id]??0),0);
+ return related;
+}
+function worldBankConnectedExposure(s,risk,buyer){
+ if(!risk.total)return 0;
+ return [...worldBankConnectedMembers(s,buyer)].reduce((n,id)=>n+(risk.byBorrower[id]??0),0);
+}
+// Group totals are disjoint; count each controlling component only once.
+// Old CUB Art.54: top 3 borrower groups <=100% of basic capital.
+// Current CUB: top 4 large exposures <=100%; all ordinary model groups
+// already satisfy individual 25%, so the latter is implicit.
+function worldMexicoLegacyExposureReview(s,bank,risk,buyer=null,principal=0){
+ const month=ym(s.year,s.month),active=month>=ym(2006,1);
+ if(bank.country!=='MX'||!active)return null;
+ const source=month<ym(2024,1)?risk.byBorrower:risk.mxLegacyByBorrower;
+ const balances={...source};if(buyer&&principal)balances[buyer.id]=(balances[buyer.id]??0)+principal;
+ const seen=new Set(),amounts=[];for(const f of s.firms){if(seen.has(f.id)||!balances[f.id])continue;
+  const members=worldBankConnectedMembers(s,f);for(const id of members)seen.add(id);
+  amounts.push([...members].reduce((n,id)=>n+(balances[id]??0),0));
+ }
+ amounts.sort((a,b)=>b-a);
+ const limit=worldMexicoLegacyLimit(risk.equity,Math.max(0,financials(bank).assets)),top3=amounts.slice(0,3).reduce((a,b)=>a+b,0);
+ return {limit,top3,largest:amounts[0]??0,compliant:(amounts[0]??0)<=limit&&top3<=risk.equity};
 }
 function worldBankCreditReady(s,bank,buyer,principal){
  if(!bank||!buyer||bank===buyer||!Number.isSafeInteger(principal)||principal<1
   ||!isActiveCorporateFirm(bank)||bank.country!==buyer.country||bank.industry!=='service')return false;
  const risk=worldBankCreditRisk(s,bank),borrowerLimit=worldBankBorrowerLimit(s,bank,risk);
  // Fully disbursed pre-2024 registered loans retain the old regime until extinguished.
- // The historical capitalisation bands, renewal/restructuring products and systemic-bank rules are not modelled.
+ // Renewal/restructuring products, quarterly regulatory capital and systemic-bank rules are not modelled.
  // Unclassified exposures are conservatively counted in the new regime, while all loans still count toward generic liquidity and portfolio caps.
- const mx=bank.country==='MX'&&borrowerLimit!==null;
+ const mx=bank.country==='MX'&&ym(s.year,s.month)>=ym(2024,1);
  const connectedRisk=mx?{...risk,byBorrower:risk.mxCurrentByBorrower}:risk;
  const exposure=worldBankConnectedLimitApplies(s,bank)?worldBankConnectedExposure(s,connectedRisk,buyer):(risk.byBorrower[buyer.id]??0);
  // RBI LEF 2019, paras 5.1–5.3: 20% single, 25% connected. COVID relief 30% group only,
@@ -18780,7 +18812,10 @@ function worldBankCreditReady(s,bank,buyer,principal){
  // Book equity proxy; no discretionary board exceptions or special counterparty classifications.
  const india=bank.country==='IN'&&borrowerLimit!==null,month=ym(s.year,s.month);
  const groupLimit=india?Number(BigInt(risk.equity)*(month>=ym(2020,6)&&month<=ym(2021,6)?30n:25n)/100n):borrowerLimit;
+ const mxOld=bank.country==='MX'&&month>=ym(2006,1)&&month<ym(2024,1);
+ const mxReview=mxOld?worldMexicoLegacyExposureReview(s,bank,risk,buyer,principal):null;
  return (groupLimit===null||exposure+principal<=groupLimit)
+  &&(!mxReview||mxReview.compliant)
   &&(!india||(risk.byBorrower[buyer.id]??0)+principal<=borrowerLimit)
   &&risk.liquid>=principal+localFromBase(50000,bank.country,s)
   &&risk.total+principal<=risk.totalLimit&&(risk.sector[buyer.industry]??0)+principal<=risk.sectorLimit
