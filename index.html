@@ -18723,7 +18723,7 @@ function worldBankBorrowerLimit(s,bank,risk){
  // regulated-bank exceptions, approvals, or economic dependency tests.
  if(bank.country==='MX'&&month>=ym(2006,1)&&month<ym(2024,1))return worldMexicoLegacyLimit(risk.equity,Math.max(0,financials(bank).assets));
  const pct=bank.country==='US'&&month>=ym(1983,5)?15n:
-  bank.country==='IN'&&month>=ym(2019,4)?20n:
+  (bank.country==='IN'&&month>=ym(2019,4)||bank.country==='KR'&&month>=ym(2010,12))?20n:
   worldBankConnectedLimitApplies(s,bank)?25n:null;
  if(pct===null)return null;
  if(!Number.isSafeInteger(risk.equity)||risk.equity<0)throw Error('銀行自己資本が不正');
@@ -18761,7 +18761,11 @@ function worldBankConnectedLimitApplies(s,bank){
   // Canada: OSFI B-2 Large Exposure Limits (1994-12); next game month, equity proxy only.
   // https://www.osfi-bsif.gc.ca/en/guidance/guidance-library/large-exposure-limits-1994
   ||(bank.country==='CA'&&month>=ym(1995,1))
-  ||(bank.country==='IN'&&month>=ym(2019,4));
+  ||(bank.country==='IN'&&month>=ym(2019,4))
+  // Korea Banking Act Art. 35(1), (3), (4), Act 10303 of May 17 2010; addenda: six months.
+  // First complete model month December 2010. Ordinary borrower, majority-vote and book-equity proxies.
+  // https://elaw.klri.re.kr/eng_service/lawViewContent.do?hseq=43323
+  ||(bank.country==='KR'&&month>=ym(2010,12));
 }
 function worldBankConnectedMembers(s,buyer){
  // A parent's votes and those of entities it already controls count together.
@@ -18815,12 +18819,15 @@ function worldBankCreditReady(s,bank,buyer,principal){
  // Book equity proxy; no discretionary board exceptions or special counterparty classifications.
  const india=bank.country==='IN'&&borrowerLimit!==null,month=ym(s.year,s.month);
  const japanLegacy=bank.country==='JP'&&month>=ym(2012,9)&&month<ym(2014,12);
- const groupLimit=japanLegacy?Number(BigInt(risk.equity)*40n/100n):india?Number(BigInt(risk.equity)*(month>=ym(2020,6)&&month<=ym(2021,6)?30n:25n)/100n):borrowerLimit;
+ const korea=bank.country==='KR'&&borrowerLimit!==null;
+ // Article 35(4) aggregate large credits <=5x capital; existing generic 2x total cap is stricter.
+ // Article 35-2 large shareholders, exceptions and earlier law are not modelled.
+ const groupLimit=japanLegacy?Number(BigInt(risk.equity)*40n/100n):korea?Number(BigInt(risk.equity)*25n/100n):india?Number(BigInt(risk.equity)*(month>=ym(2020,6)&&month<=ym(2021,6)?30n:25n)/100n):borrowerLimit;
  const mxOld=bank.country==='MX'&&month>=ym(2006,1)&&month<ym(2024,1);
  const mxReview=mxOld?worldMexicoLegacyExposureReview(s,bank,risk,buyer,principal):null;
  return (groupLimit===null||exposure+principal<=groupLimit)
   &&(!mxReview||mxReview.compliant)
-  &&(!(india||japanLegacy)||(risk.byBorrower[buyer.id]??0)+principal<=borrowerLimit)
+  &&(!(india||japanLegacy||korea)||(risk.byBorrower[buyer.id]??0)+principal<=borrowerLimit)
   &&risk.liquid>=principal+localFromBase(50000,bank.country,s)
   &&risk.total+principal<=risk.totalLimit&&(risk.sector[buyer.industry]??0)+principal<=risk.sectorLimit
   &&financials(buyer).equity>=principal/2&&acc(buyer,'debt')-principal>=-2*financials(buyer).equity;
@@ -19369,6 +19376,8 @@ const WORLD_BANK_SERVICE_PROFILES=Object.freeze({
  AU:Object.freeze({siteId:'AU-SYD',opensAt:ym(1913,1),source:'https://www.commbank.com.au/guidance/newsroom/our-first-sydney-branch-201708.html'}),
  // Conservative model activation with the sourced LEF regime; not the historical first bank.
  IN:Object.freeze({siteId:'IN-BOM',opensAt:ym(2019,4),source:'https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=11573&Mode=0'}),
+ // Conservative activation of Busan branch with the sourced ordinary-bank regime; not a historical first bank.
+ KR:Object.freeze({siteId:'KR-BUS',opensAt:ym(2010,12),source:'https://elaw.klri.re.kr/eng_service/lawViewContent.do?hseq=43323'}),
  // Conservative model activation at the catalogued Rio site; not the first historical Brazilian bank.
  BR:Object.freeze({siteId:'BR-RIO',opensAt:ym(2020,1),source:'https://www.bcb.gov.br/ingles/norms/brprudential/Resolution4677.pdf'}),
  // Conservative service activation at the Cape Town site, not historical first bank.

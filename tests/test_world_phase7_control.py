@@ -875,6 +875,37 @@ def main():
 }""")
         assert len(jp_bank_limit)==15 and all(jp_bank_limit.values()),jp_bank_limit
         print("PASS Japan connected bank borrower limits and legacy transition: 15/15")
+        kr_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'KR',name:'Korean connected borrower limits'}),root=company(s.playerId,s);
+ const make=name=>initFirm(s,{name,country:'KR',industry:'service',seedBase:650000,publicOwnership:true});
+ const bank=make('Independent bank'),child=make('Controlled borrower'),outsider=make('Independent borrower');
+ bank.plants[0].siteId='KR-BUS';bank.plants[0].siteCountry='KR';
+ const set=(year,month)=>{s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ set(2010,11);ensureMAState(s);post(root,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
+ executeMADeal(s,root.id,child.id,70,2.5);
+ for(const f of [bank,child,outsider])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ const risk=worldBankCreditRisk(s,bank),single=Number(BigInt(risk.equity)*20n/100n),group=Number(BigInt(risk.equity)*25n/100n);
+ const before=worldBankBorrowerLimit(s,bank,risk)===null&&!worldBankConnectedLimitApplies(s,bank)&&!worldBankCanReceive(s,bank);
+ const frozen=JSON.stringify(s);let early=false;try{phase7IssueBankLoan(s,bank.id,root.id,1,36)}catch(e){early=JSON.stringify(s)===frozen;}
+ set(2010,12);
+ const opens=worldBankCanReceive(s,bank)&&worldBankSiteOpen('KR','KR-BUS',ym(2010,12));
+ const date=worldBankConnectedLimitApplies(s,bank)&&worldBankBorrowerLimit(s,bank,risk)===single;
+ const boundary=worldBankCreditReady(s,bank,root,single)&&!worldBankCreditReady(s,bank,root,single+1);
+ const first=phase7IssueBankLoan(s,bank.id,root.id,single,36),rest=group-single;
+ const related=worldBankConnectedExposure(s,worldBankCreditRisk(s,bank),child)===single;
+ const individual=!worldBankCreditReady(s,bank,root,1);
+ const exact=worldBankCreditReady(s,bank,child,rest)&&!worldBankCreditReady(s,bank,child,rest+1);
+ const snapshot=JSON.stringify(s);let refused=false;try{phase7IssueBankLoan(s,bank.id,child.id,rest+1,36)}catch(e){refused=JSON.stringify(s)===snapshot;}
+ const second=phase7IssueBankLoan(s,bank.id,child.id,rest,36);
+ const accounting=first.principal+second.principal===group&&acc(bank,'loanrec')===group;
+ const cap=!worldBankCreditReady(s,bank,root,1)&&!worldBankCreditReady(s,bank,child,1);
+ const unrelated=worldBankCreditReady(s,bank,outsider,single);
+ const saved=parsePayload(savePayload(s)),rb=company(bank.id,saved),rc=company(child.id,saved);
+ const restored=!check(saved).length&&worldBankConnectedExposure(saved,worldBankCreditRisk(saved,rb),rc)===group&&!worldBankCreditReady(saved,rb,rc,1);
+ set(2026,11);const later=worldBankBorrowerLimit(s,bank,worldBankCreditRisk(s,bank))===single&&!worldBankCreditReady(s,bank,child,1);
+ return {before,early,opens,date,boundary,related,individual,exact,refused,accounting,cap,unrelated,restored,later};
+}""")
+        assert len(kr_bank_limit)==14 and all(kr_bank_limit.values()),kr_bank_limit
+        print("PASS Korea ordinary bank connected borrower limits: 14/14")
         br_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'BR',name:'Brazil connected borrower limit'}),root=company(s.playerId,s);
  const make=name=>initFirm(s,{name,country:'BR',industry:'service',seedBase:650000,publicOwnership:true});
  const bank=make('Independent bank'),child=make('Controlled borrower'),outsider=make('Independent borrower');
