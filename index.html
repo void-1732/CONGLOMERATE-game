@@ -3197,10 +3197,18 @@ function siblingMergerEligibility(s,parent,from,to,actor='player'){
  if(engineers(from)+engineers(to)>ENGINEERING_MAX_STAFF)throw Error('設計人員の上限を超えます');
  return financials(from).equity;
 }
+// SPEC-138: snapshot all staff classes before the legal merger, not after subsequent restructuring.
+function phase8MergerStaffReceipt(from,to){
+ const fields=['production','research','sales','designEngineers'],snapshot=f=>{worldLaborHeadcount(f);return Object.fromEntries(fields.map(k=>[k,f.staff[k]??0]));};
+ const source=snapshot(from),target=snapshot(to),combined=Object.fromEntries(fields.map(k=>[k,source[k]+target[k]]));
+ if(!Object.values(combined).every(Number.isSafeInteger))throw Error('合併承継の人員合計が不正');
+ return {source,target,combined};
+}
 function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const parent=company(parentId,s),from=company(fromId,s),to=company(toId,s);
  const transferredEquity=siblingMergerEligibility(s,parent,from,to,actor);
  const sharesToTransfer=mergerHeldShares(s,from,to); // Capture original cost before journal transfer.
+ const staffMove=s.worldExpansion?phase8MergerStaffReceipt(from,to):null;
  const restricted=s.worldExpansion?phase7RestrictedCash(s,from):0,loanMoves=s.worldExpansion?from.loans.filter(l=>l.bankLoanId).map(l=>({id:l.id,principal:l.outstanding,interest:l.interestOutstanding??0})):[];
  ensureV09Firm(from,s);ensureV09Firm(to,s);ensureV11Firm(from);ensureV11Firm(to);ensureFactoryV21(from);ensureFactoryV21(to);
  const lenderMoves=s.worldExpansion?phase8BankLenderMoves(s,from,to):[];
@@ -3230,6 +3238,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  post(to,tDr,tCr,'完全子会社間吸収統合・資産負債承継','investing',s);
  const succession=s.worldExpansion&&s.seq>targetJournal?{sourceJournal,targetJournal,restricted,loanMoves,...(lenderMoves.length?{lenderMoves}:{})}:null;
  if(succession){to.journals.at(-1).mergerRestrictedCash=restricted;
+  succession.staffMove=staffMove;from.journals.at(-1).mergerStaff=structuredClone(staffMove);to.journals.at(-1).mergerStaff=structuredClone(staffMove);
   if(depositMoves.length){succession.depositMoves=depositMoves;
    const funding=depositMoves.filter(m=>m.role==='client').map(m=>({journal:m.journal,amount:m.restricted}));
    if(funding.length){from.journals.at(-1).mergerDepositFunding=funding.map(m=>({...m,direction:'out'}));
@@ -3281,7 +3290,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  for(const move of lenderMoves){const r=s.worldExpansion.bankLoans.find(r=>r.id===move.id),debtor=company(phase8LoanBorrowerAt(s,r),s);debtor.loans.find(l=>l.id===move.id).parent=to.id;}
  mergerTransferHeldShares(s,from,to,sharesToTransfer);
  to.payables.push(...from.payables);from.payables=[];to.receivables.push(...from.receivables);from.receivables=[];
- for(const k of ['production','research','sales','designEngineers']){to.staff[k]=(to.staff[k]||0)+(from.staff[k]||0);from.staff[k]=0;}
+ for(const k of ['production','research','sales','designEngineers']){to.staff[k]=staffMove?staffMove.combined[k]:(to.staff[k]||0)+(from.staff[k]||0);from.staff[k]=0;}
  to.tech=Math.max(to.tech,from.tech);
  for(const [k,v] of Object.entries(from.research.levels||{}))to.research.levels[k]=Math.max(to.research.levels[k]||0,v);
  to.research.tree.done=[...new Set([...(to.research.tree.done||[]),...(from.research.tree.done||[])])];
@@ -3437,7 +3446,10 @@ function validateGroupMergerPlans(s){
  }
  if(s.worldExpansion){const cutoff=s.worldExpansion.mergerFundingFromSeq??s.seq;
   if(!Number.isSafeInteger(cutoff)||cutoff<1||cutoff>s.seq)issues.push('合併承継の適用開始が不正');
+  const staffCutoff=s.worldExpansion.mergerStaffFromSeq??s.seq;
+  if(!Number.isSafeInteger(staffCutoff)||staffCutoff<1||staffCutoff>s.seq)issues.push('人員承継の適用開始が不正');
   const receipts=new Map(),sources=new Map();for(const p of arr){if(!p?.succession)continue;const id=p.succession.targetJournal;if(receipts.has(id)||sources.has(p.succession.sourceJournal))issues.push('合併承継仕訳が重複');receipts.set(id,p);sources.set(p.succession.sourceJournal,p);}
+  for(const f of s.firms)for(const j of f.journals)if(j.mergerStaff!==undefined){const p=receipts.get(j.id)??sources.get(j.id);if(!p||(j.id===p.succession.targetJournal?p.toId:p.fromId)!==f.id||!p.succession.staffMove)issues.push('人員承継の仕訳証憑が不正：'+f.id);}
   for(const f of s.firms)for(const j of f.journals)if(j.mergerDepositFunding!==undefined&&receipts.get(j.id)?.toId!==f.id&&sources.get(j.id)?.fromId!==f.id)issues.push('預金承継の資金証憑が不正：'+f.id);
   for(const f of s.firms)for(const j of f.journals){if(j.mergerRestrictedCash!==undefined||(j.id>=cutoff&&j.text==='完全子会社間吸収統合・資産負債承継')){
    const p=receipts.get(j.id);if(!p||p.toId!==f.id||j.text!=='完全子会社間吸収統合・資産負債承継'||j.mergerRestrictedCash!==p.succession.restricted)issues.push('合併承継の資金証憑が不正：'+f.id);
@@ -7092,6 +7104,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.corporateTaxKRModernFromSeq??=s.seq;
   s.worldExpansion.corporateTaxPTModernFromSeq??=s.seq;
   s.worldExpansion.mergerFundingFromSeq??=s.seq;
+  s.worldExpansion.mergerStaffFromSeq??=s.seq;
  s.worldExpansion.miningLandFromSeq??=s.seq;
   const errs=check(s);
   if(errs.length)throw Error(errs.slice(0,3).join(' / '));
@@ -10027,6 +10040,14 @@ function phase8ValidateSuccession(s,p){
  if(fj&&(fj.when!==p.finishedMonth||fj.kind!=='investing'||fj.text!=='完全子会社間吸収統合・資産負債移管'))throw fail();
  if(tj&&(tj.when!==p.finishedMonth||tj.kind!=='investing'||tj.text!=='完全子会社間吸収統合・資産負債承継'||(tj.mergerRestrictedCash??0)!==a.restricted))throw fail();
  if(fj&&tj&&(cashOfJournal(fj)!==-cashOfJournal(tj)||journalAccountFlow(fj,'debt')!==-journalAccountFlow(tj,'debt')||journalAccountFlow(fj,'interestDue')!==-journalAccountFlow(tj,'interestDue')))throw fail();
+ const staff=a.staffMove,staffCutoff=s.worldExpansion.mergerStaffFromSeq??s.seq;
+ if(staff!==undefined||a.sourceJournal>=staffCutoff||fj?.mergerStaff!==undefined||tj?.mergerStaff!==undefined){
+  const keys=['production','research','sales','designEngineers'],valid=x=>x&&Object.keys(x).length===keys.length&&keys.every(k=>Number.isSafeInteger(x[k])&&x[k]>=0);
+  if(!staff||Object.keys(staff).length!==3||!valid(staff.source)||!valid(staff.target)||!valid(staff.combined)
+   ||keys.some(k=>staff.combined[k]!==staff.source[k]+staff.target[k])||worldLaborHeadcount(from)!==0
+   ||(fj&&JSON.stringify(fj.mergerStaff)!==JSON.stringify(staff))||(tj&&JSON.stringify(tj.mergerStaff)!==JSON.stringify(staff)))
+   throw Error('合併承継の人員証憑が不正');
+ }
  phase8ValidateLogisticsOrderSuccession(s,p,from,to,tj);
  const intlCargoTotals=phase8ValidateInternationalCargoSuccession(s,p,from,to,fj,tj,fail);
  let sourceFunding=null;
@@ -15145,6 +15166,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.corporateTaxKRModernFromSeq=1;
  state.worldExpansion.corporateTaxPTModernFromSeq=1;
  state.worldExpansion.mergerFundingFromSeq=1;
+ state.worldExpansion.mergerStaffFromSeq=1;
  state.worldExpansion.miningLandFromSeq=1;
  state.worldExpansion.freightRateFromSeq=1;
  // Existing saves keep their booked exchange-rate histories. New games share the EUR rate.

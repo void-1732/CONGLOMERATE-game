@@ -24,6 +24,21 @@ def test_catalog_and_history(page):
                         if len(market["territories"]) > 1)) == [
         "MKT-01", "MKT-05", "MKT-08", "MKT-13"
     ]
+    products = json.loads(page.locator("#world-product-catalog").text_content())
+    assert len(products) == len({p["id"] for p in products}) == 150
+    assert Counter(p["category"] for p in products) == {
+        "resource": 30, "material": 45, "equipment": 30, "consumer": 30, "service": 15
+    }
+    composite_territories = {
+        market["id"]: {t["name"] for t in market["territories"]}
+        for market in catalog if len(market["territories"]) > 1
+    }
+    assert composite_territories == {
+        "MKT-01": {"イギリス", "アイルランド"},
+        "MKT-05": {"スペイン", "ポルトガル"},
+        "MKT-08": {"オランダ", "ベルギー", "ルクセンブルク"},
+        "MKT-13": {"旧ユーゴスラヴィア地域", "アルバニア", "ギリシャ"},
+    }
     cities = [city["id"] for market in catalog for city in market["cities"]]
     assert len(cities) == len(set(cities)) == 155
     for market in catalog:
