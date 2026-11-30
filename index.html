@@ -8583,7 +8583,12 @@ const WORLD_MA_BR_2016=Object.freeze({region:'BR',from:ym(2016,8),source:'https:
 // NZ Commerce Commission May 2022 guidance, paras 3.50–3.54: CR3 and merged share,
 // first complete game month. Sales proxy only; no clearance or legal finding.
 const WORLD_MA_NZ_2022=Object.freeze({region:'NZ',from:ym(2022,6),source:'https://comcom.govt.nz/__data/assets/pdf_file/0020/91019/Mergers-and-acquisitions-Guidelines-May-2022.pdf#page=24'});
+// Singapore CCCS revised substantive merger guidelines effective 1 February 2022.
+// Conservative coverage date; earlier guidance and legal control tests remain unmodelled.
+// https://www.ccs.gov.sg/media-and-events/newsroom/announcements-and-media-releases/cccs-revises-competition-guidelines-for-greater-clarity-and-guidance/
+const WORLD_MA_SG_2022=Object.freeze({region:'SG',from:ym(2022,2),source:'https://www.ccs.gov.sg/anti-competitive-practices/mergers-and-acquisitions/'});
 function phase8MAConcentrationProfile(country,month){
+ if(country==='SG'&&month>=WORLD_MA_SG_2022.from)return WORLD_MA_SG_2022;
  if(country==='NZ'&&month>=WORLD_MA_NZ_2022.from)return WORLD_MA_NZ_2022;
  if(country==='BR'&&month>=WORLD_MA_BR_2016.from)return WORLD_MA_BR_2016;
  if(country==='AU'&&month>=WORLD_MA_AU_2008.from&&month<WORLD_MA_AU_2008.until)return WORLD_MA_AU_2008;
@@ -8598,7 +8603,7 @@ function phase8MAConcentrationProfile(country,month){
 }
 function phase8ConcentrationHeld(rule,post,change,merged,total,top3=0n){
  if(change<=0n)return false;
- if(rule.region==='NZ')return merged*100n>=(top3*100n<70n*total?40n:20n)*total;
+ if(['NZ','SG'].includes(rule.region))return merged*100n>=(top3*100n<70n*total?40n:20n)*total;
  const denom=total*total;
  // Treat the exact thresholds conservatively; this is a review hold, not legal prohibition.
  if(rule.region==='AU')return post>=2000n*denom&&change>=100n*denom;
@@ -8646,9 +8651,10 @@ function phase8MARegulatoryReview(s,buyer,target,fromId,qty){
  const before=phase8GroupSales(s,target.country,target.industry),after=phase8GroupSales({...s,firms:s.firms.map(f=>f.id===target.id?copy:f)},target.country,target.industry);
  if(!before||!after||before.total<=0n||before.total!==after.total)return {status:'unreviewed',reason:'売上実績不足',source:rule.source};
  const denom=before.total*before.total,post=after.squares*10000n,change=(after.squares-before.squares)*10000n,merged=after.sales.get(after.find(target.id))??0n;
- const top3=rule.region==='NZ'?[...after.sales.values()].sort((a,b)=>a>b?-1:a<b?1:0).slice(0,3).reduce((a,b)=>a+b,0n):0n;
+ const cr3=['NZ','SG'].includes(rule.region);
+ const top3=cr3?[...after.sales.values()].sort((a,b)=>a>b?-1:a<b?1:0).slice(0,3).reduce((a,b)=>a+b,0n):0n;
  const blocked=phase8ConcentrationHeld(rule,post,change,merged,after.total,top3);
- return {status:blocked?'held':'screened',source:rule.source,from:rule.from,postHHI:Number(post)/Number(denom),deltaHHI:Number(change)/Number(denom),combinedShare:100*Number(merged)/Number(after.total),...(rule.region==='NZ'?{top3Share:100*Number(top3)/Number(after.total)}:{}),reason:blocked?(rule.region==='EU'?'EU':rule.region==='JP'?'日本':rule.region==='CA'?'カナダ':rule.region==='KR'?'韓国':rule.region==='AU'?'豪州':rule.region==='BR'?'ブラジル':rule.region==='NZ'?'ニュージーランド':'米国')+'の競争審査モデル：市場集中度の追加審査が必要（国・業種別売上の代理指標）':'構造指標のみの審査（法的承認ではない）'};
+ return {status:blocked?'held':'screened',source:rule.source,from:rule.from,postHHI:Number(post)/Number(denom),deltaHHI:Number(change)/Number(denom),combinedShare:100*Number(merged)/Number(after.total),...(cr3?{top3Share:100*Number(top3)/Number(after.total)}:{}),reason:blocked?(rule.region==='EU'?'EU':rule.region==='JP'?'日本':rule.region==='CA'?'カナダ':rule.region==='KR'?'韓国':rule.region==='AU'?'豪州':rule.region==='BR'?'ブラジル':rule.region==='NZ'?'ニュージーランド':rule.region==='SG'?'シンガポール':'米国')+'の競争審査モデル：市場集中度の追加審査が必要（国・業種別売上の代理指標）':'構造指標のみの審査（法的承認ではない）'};
 }
 function maQuote(s,buyer,target,percent,multiplier){
  if(!buyer||!target||buyer.id===target.id)throw Error('買い手と対象企業を別々に指定してください');

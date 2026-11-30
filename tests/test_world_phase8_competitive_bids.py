@@ -2202,6 +2202,35 @@ const chainChecks={chainEvidence:true,chainBalances:true,chainMissing:true,chain
 }""")
         assert len(nz_regulatory)==14 and all(nz_regulatory.values()),nz_regulatory
         print("PASS NZ 2022 concentration review: 14/14")
+        sg_regulatory=page.evaluate("""()=>{
+ const rule=phase8MAConcentrationProfile('SG',ym(2022,2)),out={};
+ out.date=phase8MAConcentrationProfile('SG',ym(2022,1))===null&&rule?.region==='SG'&&rule.from===ym(2022,2);
+ const held=(m,c,d=1)=>phase8ConcentrationHeld(rule,0n,BigInt(d),BigInt(m),100n,BigInt(c));
+ out.lowCR3=!held(39,69)&&held(40,69);
+ out.highCR3=!held(19,70)&&held(20,70);
+ out.unchanged=!held(50,90,0);
+ const s=newWorldGame({country:'SG',name:'Singapore competition review'}),buyer=company(s.playerId,s);
+ const make=name=>initFirm(s,{name,country:'SG',industry:buyer.industry,seedBase:650000,publicOwnership:true});
+ const target=make('Target'),peers=Array.from({length:6},(_,i)=>make('Peer '+i));syncWorldIdentities(s);
+ const set=(year,month)=>{s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ const sales=(b,t,ps)=>{for(const f of s.firms)f.monthly.sales=0;buyer.monthly.sales=b;target.monthly.sales=t;peers.forEach((p,i)=>p.monthly.sales=ps[i]??0);};
+ const review=()=>phase8MARegulatoryReview(s,buyer,target,'PUBLIC',700000);
+ set(2022,1);sales(10,10,[40,20,20]);out.before=review().status==='unreviewed';
+ set(2022,2);const q=review();out.exactHigh=q.status==='held'&&q.combinedShare===20&&q.top3Share===80&&q.deltaHHI===200&&q.source===rule.source;
+ const snapshot=JSON.stringify(s);let refused=false;try{maQuote(s,buyer,target,70,2.5)}catch(e){refused=e.message.includes('シンガポールの競争審査')};
+ out.atomic=refused&&JSON.stringify(s)===snapshot;
+ out.partial=maQuote(s,buyer,target,30,2.5).regulation.status==='screened';
+ sales(9,10,[41,20,20]);out.below20=review().status==='screened'&&review().combinedShare===19;
+ sales(19,20,[15,15,11,10,10]);out.below40=review().status==='screened'&&review().top3Share===69&&review().combinedShare===39;
+ sales(20,20,[14,15,11,10,10]);out.exact40=review().status==='held'&&review().top3Share===69;
+ sales(19,20,[16,15,10,10,10]);out.exact70=review().status==='held'&&review().top3Share===70;
+ const restored=parsePayload(savePayload(s));const again=phase8MARegulatoryReview(restored,company(buyer.id,restored),company(target.id,restored),'PUBLIC',700000);
+ out.saved=!check(restored).length&&again.status==='held'&&again.top3Share===70;
+ sales(0,0,[]);out.noData=review().status==='unreviewed';
+ return out;
+}""")
+        assert len(sg_regulatory)==14 and all(sg_regulatory.values()),sg_regulatory
+        print("PASS Singapore 2022 concentration review: 14/14")
 
         browser.close()
     print(f"Phase 8 competitive quotes: {len(CASES)}/{len(CASES)} passed")
