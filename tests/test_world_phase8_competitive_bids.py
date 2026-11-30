@@ -148,6 +148,28 @@ def main():
   clean:!check(saved).length&&!consolidate(saved,b2.id).errors.length};
 }""")
         assert len(merger)==12 and all(merger.values()),merger
+        mirror_audit=page.evaluate("""()=>{
+ const {restored,source,successor}=window.mergerArchiveFixture;
+ const p=restored.groupMergerPlans.find(x=>x.fromId===source&&x.toId===successor&&x.status==='completed'),a=p.succession;
+ const fj=company(source,restored).journals.find(j=>j.id===a.sourceJournal),tj=company(successor,restored).journals.find(j=>j.id===a.targetJournal);
+ const checkMirror=(f,t)=>phase8MergerJournalMirror(f,t);
+ const mutate=fn=>{const f=structuredClone(fj),t=structuredClone(tj);fn(f,t);return !checkMirror(f,t);};
+ const rename=(rows,from,to)=>{const row=rows.find(x=>x[0]===from);if(!row)throw Error('Fixture missing '+from);row[0]=to;};
+ const actual=checkMirror(fj,tj),reverse=checkMirror(tj,fj);
+ const fixedAsset=mutate((f,t)=>rename(t.dr,'ppe','materials'));
+ const capital=mutate((f,t)=>rename(t.cr,'capital','payable'));
+ const amount=mutate((f,t)=>t.amount++);
+ const fractional=mutate((f,t)=>t.dr[0][1]+=.5);
+ const unknown=mutate((f,t)=>t.dr[0][0]='unknownAccount');
+ const unbalanced=mutate((f,t)=>t.dr[0][1]++);
+ const forged=structuredClone(restored),plan=forged.groupMergerPlans.find(x=>x.id===p.id),targetJournal=company(successor,forged).journals.find(x=>x.id===a.targetJournal);
+ rename(targetJournal.dr,'ppe','materials');
+ let validator=false;try{phase8ValidateSuccession(forged,plan)}catch(e){validator=e.message.includes('全勘定対称性');}
+ const clean=!check(parsePayload(savePayload(restored))).length;
+ return {actual,reverse,fixedAsset,capital,amount,fractional,unknown,unbalanced,validator,clean};
+}""")
+        assert len(mirror_audit)==10 and all(mirror_audit.values()),mirror_audit
+        print("PASS SPEC-119/136 all-account merger journal mirror: 10/10")
         strategic_retention=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Strategic subsidiary retention'}),buyer=initFirm(s,{name:'AI parent',country:'JP',industry:'service',seedBase:2000000}),target=initFirm(s,{name:'AI target',country:'JP',industry:'service',seedBase:450000});
  syncWorldIdentities(s);ensureMAState(s);post(buyer,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
