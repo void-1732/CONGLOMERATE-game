@@ -125,6 +125,7 @@ def main():
  p.done=true;p.mode='completed';p.months=p.duration;p.progress=100;
  const saved=parsePayload(savePayload(s));const b=company(buyer.id,saved),t=company(target.id,saved);
  const count=saved.firms.filter(isActiveCorporateFirm).length,assets=acc(b,'ppe')+acc(t,'ppe'),cash=acc(b,'cash')+acc(t,'cash'),staff=b.staff.production+t.staff.production;
+ b.brand.JP=30;t.brand.JP=75;b.dealers.JP=65;t.dealers.JP=20;b.integratedBrands=['Shared legacy'];t.integratedBrands=['Earlier brand','Shared legacy'];
  const ev=[];const plans=phase8PlanWhollyOwnedMergers(saved,ev);
  const planned=plans.length===1&&plans[0].actor==='ai'&&plans[0].parentId===b.id;
  if(!planned)throw Error('Merger not planned: '+JSON.stringify({safe:phase8MergerSettlementSafe(saved,b,t),active:isActiveCorporateFirm(t),business:phase8MergerBusinessCase(saved,b,t),equity:financials(t).equity,eligibility:(()=>{try{return siblingMergerEligibility(saved,b,t,b,'ai')}catch(e){return e.message}})()}));
@@ -144,10 +145,15 @@ def main():
   archive:t2.reorgStatus==='integrated'&&t2.integrationInto===b2.id,
   assetSuccession:acc(b2,'ppe')===assets&&acc(b2,'cash')===cash&&b2.staff.production===staff,
   preservedOwner:t2.owners[0].id===b2.id,
+  brandCarry:b2.brand.JP===75&&b2.dealers.JP===65,
+  brandLabels:JSON.stringify(b2.integratedBrands)===JSON.stringify(['Shared legacy',t2.name,'Earlier brand']),
+  brandSource:t2.brand.JP===75&&t2.dealers.JP===20,
+  brandRestore:company(b2.id,restored).brand.JP===75&&company(b2.id,restored).dealers.JP===65&&JSON.stringify(company(b2.id,restored).integratedBrands)===JSON.stringify(b2.integratedBrands),
   saved:!check(restored).length,
   clean:!check(saved).length&&!consolidate(saved,b2.id).errors.length};
 }""")
-        assert len(merger)==12 and all(merger.values()),merger
+        assert len(merger)==16 and all(merger.values()),merger
+        print("PASS SPEC-139 partial brand carryover: 4/4 within merger fixture")
         mirror_audit=page.evaluate("""()=>{
  const {restored,source,successor}=window.mergerArchiveFixture;
  const p=restored.groupMergerPlans.find(x=>x.fromId===source&&x.toId===successor&&x.status==='completed'),a=p.succession;

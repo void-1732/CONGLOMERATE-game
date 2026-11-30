@@ -3204,6 +3204,14 @@ function phase8MergerStaffReceipt(from,to){
  if(!Object.values(combined).every(Number.isSafeInteger))throw Error('合併承継の人員合計が不正');
  return {source,target,combined};
 }
+// SPEC-139 partial: carry legacy recognition and distribution into the survivor.
+// Strategic retain/integrate/retire decisions and carrying costs are not modelled.
+function phase8CarryMergedBrand(from,to){
+ const merge=(a,b)=>{const out={...a};for(const [k,v] of Object.entries(b??{}))out[k]=Math.max(out[k]||0,v);return out;};
+ to.brand=merge(to.brand,from.brand);
+ to.dealers=merge(to.dealers,from.dealers);
+ to.integratedBrands=[...new Set([...(to.integratedBrands||[]),from.name,...(from.integratedBrands||[])])];
+}
 function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const parent=company(parentId,s),from=company(fromId,s),to=company(toId,s);
  const transferredEquity=siblingMergerEligibility(s,parent,from,to,actor);
@@ -3302,9 +3310,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  to.research.completed.push(...from.research.completed);to.research.completed=to.research.completed.slice(-120);
  to.researchRights=[...new Set([...to.researchRights,...from.researchRights])];
  to.marketPresence=[...new Set([...to.marketPresence,...from.marketPresence])];
- for(const [k,v] of Object.entries(from.brand||{}))to.brand[k]=Math.max(to.brand[k]||0,v);
- for(const [k,v] of Object.entries(from.dealers||{}))to.dealers[k]=Math.max(to.dealers[k]||0,v);
- to.integratedBrands=[...new Set([...(to.integratedBrands||[]),from.name,...(from.integratedBrands||[])])];
+ phase8CarryMergedBrand(from,to);
  from.rnd.budgetBase=0;from.auto=false;from.delegate.mode='manual';
  from.reorgStatus='integrated';from.integrationInto=to.id;
  from.lifecycle??={phase:'active'};from.lifecycle.lastAction='完全子会社間吸収統合済（履歴用法人・営業停止）';
