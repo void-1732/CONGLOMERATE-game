@@ -3239,8 +3239,8 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const succession=s.worldExpansion&&s.seq>targetJournal?{sourceJournal,targetJournal,restricted,loanMoves,...(lenderMoves.length?{lenderMoves}:{})}:null;
  if(succession){to.journals.at(-1).mergerRestrictedCash=restricted;
   succession.staffMove=staffMove;from.journals.at(-1).mergerStaff=structuredClone(staffMove);to.journals.at(-1).mergerStaff=structuredClone(staffMove);
-  const shareMoves=sharesToTransfer.flatMap(({child,records})=>records.map(l=>({id:l.id,childId:child.id,buyerJournal:l.buyerJournal})));
-  if(shareMoves.length){succession.shareMoves=shareMoves;from.journals.at(-1).mergerShareMoves=structuredClone(shareMoves);to.journals.at(-1).mergerShareMoves=structuredClone(shareMoves);}
+  const shareMoves=sharesToTransfer.flatMap(({child,records})=>records.map(l=>({id:l.id,childId:child.id,buyerJournal:l.buyerJournal,cost:Number(l.considerationLocal||0)})));
+  succession.shareMoves=shareMoves;from.journals.at(-1).mergerShareMoves=structuredClone(shareMoves);to.journals.at(-1).mergerShareMoves=structuredClone(shareMoves);
   if(depositMoves.length){succession.depositMoves=depositMoves;
    const funding=depositMoves.filter(m=>m.role==='client').map(m=>({journal:m.journal,amount:m.restricted}));
    if(funding.length){from.journals.at(-1).mergerDepositFunding=funding.map(m=>({...m,direction:'out'}));
@@ -3448,6 +3448,8 @@ function validateGroupMergerPlans(s){
  }
  if(s.worldExpansion){const cutoff=s.worldExpansion.mergerFundingFromSeq??s.seq;
   if(!Number.isSafeInteger(cutoff)||cutoff<1||cutoff>s.seq)issues.push('合併承継の適用開始が不正');
+  const shareCutoff=s.worldExpansion.mergerSharesFromSeq??s.seq;
+  if(!Number.isSafeInteger(shareCutoff)||shareCutoff<1||shareCutoff>s.seq)issues.push('株式承継の適用開始が不正');
   const staffCutoff=s.worldExpansion.mergerStaffFromSeq??s.seq;
   if(!Number.isSafeInteger(staffCutoff)||staffCutoff<1||staffCutoff>s.seq)issues.push('人員承継の適用開始が不正');
   const receipts=new Map(),sources=new Map();for(const p of arr){if(!p?.succession)continue;const id=p.succession.targetJournal;if(receipts.has(id)||sources.has(p.succession.sourceJournal))issues.push('合併承継仕訳が重複');receipts.set(id,p);sources.set(p.succession.sourceJournal,p);}
@@ -7118,6 +7120,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.corporateTaxPTModernFromSeq??=s.seq;
   s.worldExpansion.mergerFundingFromSeq??=s.seq;
   s.worldExpansion.mergerStaffFromSeq??=s.seq;
+  s.worldExpansion.mergerSharesFromSeq??=s.seq;
  s.worldExpansion.miningLandFromSeq??=s.seq;
   const errs=check(s);
   if(errs.length)throw Error(errs.slice(0,3).join(' / '));
@@ -10053,12 +10056,16 @@ function phase8ValidateSuccession(s,p){
  if(fj&&(fj.when!==p.finishedMonth||fj.kind!=='investing'||fj.text!=='完全子会社間吸収統合・資産負債移管'))throw fail();
  if(tj&&(tj.when!==p.finishedMonth||tj.kind!=='investing'||tj.text!=='完全子会社間吸収統合・資産負債承継'||(tj.mergerRestrictedCash??0)!==a.restricted))throw fail();
  if(fj&&tj&&(cashOfJournal(fj)!==-cashOfJournal(tj)||journalAccountFlow(fj,'debt')!==-journalAccountFlow(tj,'debt')||journalAccountFlow(fj,'interestDue')!==-journalAccountFlow(tj,'interestDue')))throw fail();
- const shareMoves=a.shareMoves;
- if(shareMoves!==undefined||fj?.mergerShareMoves!==undefined||tj?.mergerShareMoves!==undefined){
-  if(!Array.isArray(shareMoves)||!shareMoves.length||new Set(shareMoves.map(m=>m?.id)).size!==shareMoves.length||(fj&&JSON.stringify(fj.mergerShareMoves)!==JSON.stringify(shareMoves))||(tj&&JSON.stringify(tj.mergerShareMoves)!==JSON.stringify(shareMoves)))throw Error('株式承継の仕訳証憑が不正');
-  for(const m of shareMoves){const l=(s.equityLinks??[]).find(x=>x.id===m?.id),steps=l?.mergerTransfers;
-   if(!l||Object.keys(m).length!==3||m.childId!==l.childId||m.buyerJournal!==l.buyerJournal||!Number.isSafeInteger(m.buyerJournal)||m.buyerJournal>=a.sourceJournal||!Array.isArray(steps)||steps.filter(x=>x?.sourceJournal===a.sourceJournal&&x.fromId===p.fromId&&x.toId===p.toId&&x.month===p.finishedMonth).length!==1)throw Error('株式承継の取得履歴が不正');
+ const shareMoves=a.shareMoves,shareCutoff=s.worldExpansion.mergerSharesFromSeq??s.seq,requiredShares=a.sourceJournal>=shareCutoff;
+ if(requiredShares||shareMoves!==undefined||fj?.mergerShareMoves!==undefined||tj?.mergerShareMoves!==undefined){
+  if(!Array.isArray(shareMoves)||new Set(shareMoves.map(m=>m?.id)).size!==shareMoves.length||(fj&&JSON.stringify(fj.mergerShareMoves)!==JSON.stringify(shareMoves))||(tj&&JSON.stringify(tj.mergerShareMoves)!==JSON.stringify(shareMoves)))throw Error('株式承継の仕訳証憑が不正');
+  let shareCost=0;
+  for(const m of shareMoves){const l=(s.equityLinks??[]).find(x=>x.id===m?.id),steps=l?.mergerTransfers,withCost=m?.cost!==undefined;
+   if(!l||Object.keys(m).length!==(withCost?4:3)||m.childId!==l.childId||m.buyerJournal!==l.buyerJournal||!Number.isSafeInteger(m.buyerJournal)||m.buyerJournal>=a.sourceJournal||!Array.isArray(steps)||steps.filter(x=>x?.sourceJournal===a.sourceJournal&&x.fromId===p.fromId&&x.toId===p.toId&&x.month===p.finishedMonth).length!==1)throw Error('株式承継の取得履歴が不正');
+   if((requiredShares||withCost)&&(!Number.isSafeInteger(m.cost)||m.cost<0||m.cost>Number(l.considerationLocal||0)))throw Error('株式承継の投資簿価が不正');
+   shareCost+=m.cost??0;
   }
+  if(requiredShares&&(!Number.isSafeInteger(shareCost)||(fj&&Math.abs(journalAccountFlow(fj,'investment')+shareCost)>2)||(tj&&Math.abs(journalAccountFlow(tj,'investment')-shareCost)>2)))throw Error('株式承継の投資勘定が不正');
  }
  const staff=a.staffMove,staffCutoff=s.worldExpansion.mergerStaffFromSeq??s.seq;
  if(staff!==undefined||a.sourceJournal>=staffCutoff||fj?.mergerStaff!==undefined||tj?.mergerStaff!==undefined){
@@ -15187,6 +15194,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.corporateTaxPTModernFromSeq=1;
  state.worldExpansion.mergerFundingFromSeq=1;
  state.worldExpansion.mergerStaffFromSeq=1;
+ state.worldExpansion.mergerSharesFromSeq=1;
  state.worldExpansion.miningLandFromSeq=1;
  state.worldExpansion.freightRateFromSeq=1;
  // Existing saves keep their booked exchange-rate histories. New games share the EUR rate.

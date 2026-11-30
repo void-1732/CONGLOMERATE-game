@@ -230,12 +230,16 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  const clean=!check(st).length&&!consolidate(st).errors.length,restored=!check(parsePayload(savePayload(st))).length;
  const reject=mutate=>{const bad=structuredClone(st),l=bad.equityLinks.find(l=>l.id===initial[0].id),p=groupMergerPlans(bad).find(x=>x.id===p2.id),fj=company(b.id,bad).journals.find(j=>j.id===p.succession.sourceJournal),tj=company(c.id,bad).journals.find(j=>j.id===p.succession.targetJournal);mutate(l,p,fj,tj);try{parsePayload(savePayload(bad));return false}catch(e){return e.message.includes('株式承継')}};
  const badChain=reject(l=>l.mergerTransfers[1].fromId=a.id),missingHistory=reject(l=>l.mergerTransfers.pop()),badJournal=reject(l=>l.mergerTransfers[1].sourceJournal++),badReceipt=reject((l,p,fj,tj)=>{delete p.succession.shareMoves;delete fj.mergerShareMoves;delete tj.mergerShareMoves;}),badMirror=reject((l,p,fj)=>fj.mergerShareMoves[0].buyerJournal++);
- const legacy=structuredClone(st);for(const l of legacy.equityLinks)for(const x of l.mergerTransfers??[])delete x.sourceJournal;for(const p of groupMergerPlans(legacy)){if(!p.succession)continue;delete p.succession.shareMoves;delete company(p.fromId,legacy).journals.find(j=>j.id===p.succession.sourceJournal).mergerShareMoves;delete company(p.toId,legacy).journals.find(j=>j.id===p.succession.targetJournal).mergerShareMoves;}
+ const stripAll=x=>{for(const l of x.equityLinks)for(const h of l.mergerTransfers??[])delete h.sourceJournal;for(const p of groupMergerPlans(x)){if(!p.succession)continue;delete p.succession.shareMoves;delete company(p.fromId,x).journals.find(j=>j.id===p.succession.sourceJournal).mergerShareMoves;delete company(p.toId,x).journals.find(j=>j.id===p.succession.targetJournal).mergerShareMoves;}};
+ const allMissing=structuredClone(st);stripAll(allMissing);let allMissingRejected=false;try{parsePayload(savePayload(allMissing));}catch(e){allMissingRejected=e.message.includes('株式承継');}
+ const emptyForgery=structuredClone(st);stripAll(emptyForgery);for(const p of groupMergerPlans(emptyForgery)){if(!p.succession)continue;p.succession.shareMoves=[];company(p.fromId,emptyForgery).journals.find(j=>j.id===p.succession.sourceJournal).mergerShareMoves=[];company(p.toId,emptyForgery).journals.find(j=>j.id===p.succession.targetJournal).mergerShareMoves=[];}let emptyForgeryRejected=false;try{parsePayload(savePayload(emptyForgery));}catch(e){emptyForgeryRejected=e.message.includes('株式承継');}
+ const costForgery=reject((l,p,fj,tj)=>{p.succession.shareMoves[0].cost=0;fj.mergerShareMoves=structuredClone(p.succession.shareMoves);tj.mergerShareMoves=structuredClone(p.succession.shareMoves);});
+ const legacy=structuredClone(st);delete legacy.worldExpansion.mergerSharesFromSeq;for(const l of legacy.equityLinks)for(const x of l.mergerTransfers??[])delete x.sourceJournal;for(const p of groupMergerPlans(legacy)){if(!p.succession)continue;delete p.succession.shareMoves;delete company(p.fromId,legacy).journals.find(j=>j.id===p.succession.sourceJournal).mergerShareMoves;delete company(p.toId,legacy).journals.find(j=>j.id===p.succession.targetJournal).mergerShareMoves;}
  const legacyOK=!check(parsePayload(savePayload(legacy))).length;
- return {firstShares,firstCost,firstReceipt,secondShares,secondCost,secondReceipt,history,clean,restored,badChain,missingHistory,badJournal,badReceipt,badMirror,legacyOK};
+ return {firstShares,firstCost,firstReceipt,secondShares,secondCost,secondReceipt,history,clean,restored,badChain,missingHistory,badJournal,badReceipt,badMirror,legacyOK,allMissingRejected,emptyForgeryRejected,costForgery};
 }""")
-        assert len(held_share_succession)==15 and all(held_share_succession.values()),held_share_succession
-        print("PASS Phase 8 SPEC-131 consecutive held-share succession and journal receipts: 15/15")
+        assert len(held_share_succession)==18 and all(held_share_succession.values()),held_share_succession
+        print("PASS Phase 8 SPEC-131 consecutive held-share succession and journal receipts: 18/18")
 
 
 
