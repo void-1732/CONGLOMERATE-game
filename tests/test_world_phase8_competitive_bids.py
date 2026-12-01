@@ -580,6 +580,41 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
 }""")
         assert len(ca_legacy_regulatory)==14 and all(ca_legacy_regulatory.values()),ca_legacy_regulatory
         print("PASS Canada 2011 unilateral and coordinated merger screening: 14/14")
+        invalid_regulatory=page.evaluate("""()=>{
+ const out={},s=newWorldGame({country:'CA',name:'Invalid merger sales review'}),buyer=company(s.playerId,s);
+ const make=name=>initFirm(s,{name,country:'CA',industry:buyer.industry,seedBase:650000,publicOwnership:true});
+ const target=make('Target'),peer=make('Peer'),seller=make('Corporate seller');
+ syncWorldIdentities(s);post(buyer,{cash:5000000000},{capital:5000000000},'競争審査検証用資本','financing',s);
+ const set=(y,m)=>{s.year=y;s.month=m;s.monthCommitted=ym(y,m)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ const reset=()=>{for(const f of s.firms)f.monthly.sales=0;};
+ const review=()=>phase8MARegulatoryReview(s,buyer,target,'PUBLIC',700000);
+ const reject=fn=>{try{fn();return false}catch(e){return e.message.includes('競争審査')&&e.message.includes('売上実績の不正')}};
+ set(2011,11);reset();out.empty=review().status==='unreviewed';
+ buyer.monthly.sales=100;target.monthly.sales=100;peer.monthly.sales=-1;
+ out.negative=review().status==='held';peer.monthly.sales=0.5;out.fractional=review().status==='held';
+ peer.monthly.sales=Number.MAX_SAFE_INTEGER+1;out.unsafe=review().status==='held';
+ peer.monthly.sales=null;out.null=review().status==='held';
+ peer.monthly.sales=Infinity;out.infinite=review().status==='held';
+ peer.monthly.sales=-1;const snapshot=JSON.stringify(s);
+ out.quote=reject(()=>maQuote(s,buyer,target,70,2.5));
+ out.atomic=reject(()=>phase7ProposeMA(s,buyer.id,target.id,70,2.5))&&JSON.stringify(s)===snapshot;
+ set(2011,10);out.uncovered=review().status==='unreviewed';set(2011,11);
+ reset();const reserve=phase7ProposeMA(s,buyer.id,target.id,70,2.5),cash=acc(buyer,'cash');
+ peer.monthly.sales=-1;out.release=reject(()=>phase7SettleMA(s,buyer.id,reserve.id))&&!phase7ReservedCash(s,buyer.id)&&acc(buyer,'cash')===cash;
+ reset();buyer.monthly.sales=Number.MAX_SAFE_INTEGER;target.monthly.sales=Number.MAX_SAFE_INTEGER;peer.monthly.sales=Number.MAX_SAFE_INTEGER;
+ const large=phase8GroupSales(s,'CA',buyer.industry);
+ out.bigint=large.total===3n*BigInt(Number.MAX_SAFE_INTEGER)&&review().status==='held';
+ reset();set(2011,10);executeMADeal(s,buyer.id,seller.id,100,2.5);
+ post(seller,{cash:5000000000},{otherRevenue:5000000000},'企業株式取得資金','operating',s);
+ executeMADeal(s,seller.id,target.id,100,2.5);
+ set(2011,11);peer.monthly.sales=-1;
+ const before=JSON.stringify(s);
+ out.corporate=reject(()=>corporateShareQuote(s,buyer.id,target.id,seller.id,100,'group',1))&&JSON.stringify(s)===before;
+ peer.monthly.sales=0;out.restore=!check(parsePayload(savePayload(s))).length;
+ return out;
+}""")
+        assert len(invalid_regulatory)==13 and all(invalid_regulatory.values()),invalid_regulatory
+        print("PASS competition screening malformed sales, atomic refusal and recheck: 13/13")
         kr_regulatory=page.evaluate("""()=>{const rule=phase8MAConcentrationProfile('KR',ym(2016,1)),result={};
  result.date=phase8MAConcentrationProfile('KR',ym(2015,12))===null&&rule?.region==='KR';
  const held=(h,d)=>phase8ConcentrationHeld(rule,BigInt(h),BigInt(d),0n,1n);

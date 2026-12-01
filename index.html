@@ -8758,7 +8758,7 @@ function phase8GroupSales(s,country,industry){
  const sales=new Map();let total=0n;
  for(const f of s.firms){
   if(f.country!==country||f.industry!==industry||!isActiveCorporateFirm(f))continue;
-  const n=f.monthly?.sales??0;if(!Number.isSafeInteger(n)||n<0)return null;if(!n)continue;
+  const n=f.monthly?.sales===undefined?0:f.monthly.sales;if(!Number.isSafeInteger(n)||n<0)return null;if(!n)continue;
   const root=find(f.id),v=BigInt(n);sales.set(root,(sales.get(root)??0n)+v);total+=v;
  }
  return {sales,total,find,squares:[...sales.values()].reduce((a,b)=>a+b*b,0n)};
@@ -8769,7 +8769,12 @@ function phase8MARegulatoryReview(s,buyer,target,fromId,qty){
  const next=phase7ReadShareRegistry(target);phase7RegistryTransfer(next,fromId,buyer.id,qty);
  const active=next.issued-next.treasury,copy={...target,shareRegistry:next,owners:next.owners.map(o=>({id:o.id,econ:o.count/active,vote:o.votes/active}))};
  const before=phase8GroupSales(s,target.country,target.industry),after=phase8GroupSales({...s,firms:s.firms.map(f=>f.id===target.id?copy:f)},target.country,target.industry);
- if(!before||!after||before.total<=0n||before.total!==after.total)return {status:'unreviewed',reason:'売上実績不足',source:rule.source};
+ const authority={EU:'EU',AU:'豪州',KR:'韓国',SG:'シンガポール'}[rule.region]??NAMES[rule.region]??'米国';
+ // Distinguish a valid empty market from malformed sales. Missing historical
+ // coverage remains unreviewed, but an invalid active-rule input cannot
+ // bypass the existing hold and settlement-time recheck.
+ if(!before||!after||before.total!==after.total)return {status:'held',reason:authority+'の競争審査モデル：売上実績の不正または集計不一致のため追加確認が必要',source:rule.source,from:rule.from};
+ if(before.total===0n)return {status:'unreviewed',reason:'売上実績不足',source:rule.source};
  const denom=before.total*before.total,post=after.squares*10000n,change=(after.squares-before.squares)*10000n,merged=after.sales.get(after.find(target.id))??0n;
  const cr3=['NZ','SG'].includes(rule.region);
  const leaders=rule.cr4?4:cr3?3:0;
@@ -8777,7 +8782,6 @@ function phase8MARegulatoryReview(s,buyer,target,fromId,qty){
  const mexico=rule.region==='MX';
  const largerRivals=mexico?[...after.sales.values()].filter(sales=>sales>merged).length:0;
  const blocked=phase8ConcentrationHeld(rule,post,change,merged,after.total,leadingSales,largerRivals);
- const authority={EU:'EU',AU:'豪州',KR:'韓国',SG:'シンガポール'}[rule.region]??NAMES[rule.region]??'米国';
  return {status:blocked?'held':'screened',source:rule.source,from:rule.from,postHHI:Number(post)/Number(denom),deltaHHI:Number(change)/Number(denom),combinedShare:100*Number(merged)/Number(after.total),...(leaders?{[rule.cr4?'top4Share':'top3Share']:100*Number(leadingSales)/Number(after.total)}:{}),...(mexico?{largerRivals}:{}),reason:blocked?authority+'の競争審査モデル：市場集中度の追加審査が必要（国・業種別売上の代理指標）':'構造指標のみの審査（法的承認ではない）'};
 }
 function maQuote(s,buyer,target,percent,multiplier){
