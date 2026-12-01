@@ -18915,6 +18915,19 @@ function worldValidateInfrastructureJvs(s){
  }
 }
 // SPEC-044: use outstanding booked principal rather than original loan amounts.
+// Preserve integer local minor units even at the edge of the safe range.
+// Limits above the representable loan portfolio are capped for display and
+// comparison; an unrepresentable existing exposure is rejected, not rounded.
+function worldBankExposureAdd(a,b){
+ if(!Number.isSafeInteger(a)||a<0||!Number.isSafeInteger(b)||b<0||a>Number.MAX_SAFE_INTEGER-b)
+  throw Error('銀行与信集計の整数範囲が不正');
+ return a+b;
+}
+function worldBankModelLimit(equity,numerator,denominator){
+ if(!Number.isSafeInteger(equity)||equity<0)throw Error('銀行自己資本が不正');
+ const cap=BigInt(equity)*BigInt(numerator)/BigInt(denominator);
+ return Number(cap>BigInt(Number.MAX_SAFE_INTEGER)?BigInt(Number.MAX_SAFE_INTEGER):cap);
+}
 function worldBankCreditRisk(s,bank){
  const sector={},byBorrower={},mxCurrentByBorrower={},mxLegacyByBorrower={};let total=0;
  const mxRecords=bank.country==='MX'?new Map((s.worldExpansion?.bankLoans??[]).map(r=>[r.id,r])):null;
@@ -18922,13 +18935,14 @@ function worldBankCreditRisk(s,bank){
   if(loan.parent!==bank.id||loan.closed||!(loan.outstanding>0))continue;
   const exposure=Number(loan.parentRemaining??0);
   if(!Number.isSafeInteger(exposure)||exposure<0)throw Error('銀行貸出元本残高が不正');
-  total+=exposure;sector[borrower.industry]=(sector[borrower.industry]??0)+exposure;byBorrower[borrower.id]=(byBorrower[borrower.id]??0)+exposure;
-  if(mxRecords){const record=mxRecords.get(loan.bankLoanId);const bucket=record&&record.country==='MX'&&record.month<ym(2024,1)?mxLegacyByBorrower:mxCurrentByBorrower;bucket[borrower.id]=(bucket[borrower.id]??0)+exposure;}
+  total=worldBankExposureAdd(total,exposure);sector[borrower.industry]=worldBankExposureAdd(sector[borrower.industry]??0,exposure);byBorrower[borrower.id]=worldBankExposureAdd(byBorrower[borrower.id]??0,exposure);
+  if(mxRecords){const record=mxRecords.get(loan.bankLoanId);const bucket=record&&record.country==='MX'&&record.month<ym(2024,1)?mxLegacyByBorrower:mxCurrentByBorrower;bucket[borrower.id]=worldBankExposureAdd(bucket[borrower.id]??0,exposure);}
  }
  const equity=Math.max(0,financials(bank).equity),liquid=Math.max(0,phase7AvailableCash(s,bank)),allowance=Math.max(0,-acc(bank,'bankLoanAllowance'));
+ if(![equity,liquid,allowance].every(Number.isSafeInteger))throw Error('銀行与信集計の整数範囲が不正');
  // Provisional model limits: preserve the previous 2x capital single-loan ceiling
  // as a total ceiling; a single sector may use at most 1.5x capital.
- return {total,sector,byBorrower,equity,liquid,allowance,netExposure:total-allowance,totalLimit:Math.floor(equity*2),sectorLimit:Math.floor(equity*1.5),...(mxRecords?{mxCurrentByBorrower,mxLegacyByBorrower}:{})};
+ return {total,sector,byBorrower,equity,liquid,allowance,netExposure:total-allowance,totalLimit:worldBankModelLimit(equity,2,1),sectorLimit:worldBankModelLimit(equity,3,2),...(mxRecords?{mxCurrentByBorrower,mxLegacyByBorrower}:{})};
 }
 // SPEC-044: 12 USC 84(a)(1), 1982 amendment effective after 180 days.
 // Apply from the next complete game month (May 1983) to US model banks.
@@ -19070,6 +19084,9 @@ function worldBankCreditReady(s,bank,buyer,principal){
  if(!bank||!buyer||bank===buyer||!Number.isSafeInteger(principal)||principal<1
   ||!isActiveCorporateFirm(bank)||bank.country!==buyer.country||bank.industry!=='service')return false;
  const risk=worldBankCreditRisk(s,bank),borrowerLimit=worldBankBorrowerLimit(s,bank,risk);
+ // Reject a proposed exposure outside the representable aggregate before
+ // computing sector and connected-group sums.
+ if(principal>Number.MAX_SAFE_INTEGER-risk.total)return false;
  // Fully disbursed pre-2024 registered loans retain the old regime until extinguished.
  // Renewal/restructuring products, quarterly regulatory capital and systemic-bank rules are not modelled.
  // Unclassified exposures are conservatively counted in the new regime, while all loans still count toward generic liquidity and portfolio caps.
@@ -19106,7 +19123,10 @@ function worldBankCreditReady(s,bank,buyer,principal){
   &&(!greeceLegacy||relatedLimit===null||borrowed+principal<=relatedLimit)
   &&risk.liquid>=principal+localFromBase(50000,bank.country,s)
   &&risk.total+principal<=risk.totalLimit&&(risk.sector[buyer.industry]??0)+principal<=risk.sectorLimit
-  &&financials(buyer).equity>=principal/2&&acc(buyer,'debt')-principal>=-2*financials(buyer).equity;
+  &&(()=>{const equity=financials(buyer).equity,debt=acc(buyer,'debt');
+   return Number.isSafeInteger(equity)&&equity>=0&&Number.isSafeInteger(debt)
+    &&2n*BigInt(equity)>=BigInt(principal)&&BigInt(debt)-BigInt(principal)>=-2n*BigInt(equity);
+  })();
 }
 function worldInfrastructureBankReady(s,bank,buyer,principal){
  return worldBankCreditReady(s,bank,buyer,principal)&&bank.plants.some(p=>worldDomesticSiteActive(p,homeSite(bank.country).id));

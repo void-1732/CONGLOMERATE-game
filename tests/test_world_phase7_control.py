@@ -919,6 +919,40 @@ def main():
 }""")
         assert len(cl_general_tax)==13 and all(cl_general_tax.values()),cl_general_tax
         print("PASS Chile general first-category tax and enacted reductions: 13/13")
+        exact_bank_limits=page.evaluate("""()=>{
+ const out={},s=newWorldGame({country:'JP',name:'Bank integer exposure limits'}),root=company(s.playerId,s);
+ const bank=initFirm(s,{name:'Exact Bank',country:'JP',industry:'service',seedBase:650000});
+ const borrower=initFirm(s,{name:'Exact Borrower',country:'JP',industry:'service',seedBase:650000});
+ syncWorldIdentities(s);
+ const e=3002399751580333,delta=e-financials(bank).equity;
+ post(bank,{cash:delta},{capital:delta},'銀行自己資本整数試験','financing',s);
+ const risk=worldBankCreditRisk(s,bank);
+ out.sector=risk.equity===e&&risk.sectorLimit===4503599627370499&&Math.floor(e*1.5)===risk.sectorLimit+1;
+ out.total=risk.totalLimit===6004799503160666;
+ out.capped=worldBankModelLimit(Number.MAX_SAFE_INTEGER,2,1)===Number.MAX_SAFE_INTEGER&&worldBankModelLimit(Number.MAX_SAFE_INTEGER,3,2)===Number.MAX_SAFE_INTEGER;
+ out.zero=worldBankModelLimit(0,3,2)===0;
+ out.grid=true;let count=0;for(let i=0;i<1000;i++){const n=Number.MAX_SAFE_INTEGER-i;
+  const exact=BigInt(n)*3n/2n;const cap=exact>BigInt(Number.MAX_SAFE_INTEGER)?Number.MAX_SAFE_INTEGER:Number(exact);
+  if(worldBankModelLimit(n,3,2)!==cap)out.grid=false;count++;
+ }
+ out.grid=out.grid&&count===1000;
+ out.add=worldBankExposureAdd(Number.MAX_SAFE_INTEGER-1,1)===Number.MAX_SAFE_INTEGER;
+ const reject=fn=>{try{fn();return false}catch(e){return e.message.includes('整数範囲')||e.message.includes('自己資本')}};
+ out.invalid=reject(()=>worldBankExposureAdd(1.5,2))&&reject(()=>worldBankExposureAdd(Number.MAX_SAFE_INTEGER,1))&&reject(()=>worldBankModelLimit(-1,3,2));
+ // Synthetic malformed portfolio: individual exposures are safe but sum is not.
+ const bad=structuredClone(s),lender=company(bank.id,bad),debtor=company(borrower.id,bad);
+ debtor.loans.push({parent:lender.id,outstanding:1,parentRemaining:Number.MAX_SAFE_INTEGER},{parent:lender.id,outstanding:1,parentRemaining:1});
+ out.overflow=reject(()=>worldBankCreditRisk(bad,lender));
+ const edge=structuredClone(s),l=company(bank.id,edge),d=company(borrower.id,edge);
+ d.loans.push({parent:l.id,outstanding:1,parentRemaining:Number.MAX_SAFE_INTEGER});
+ const edgeRisk=worldBankCreditRisk(edge,l);
+ out.portfolio=edgeRisk.total===Number.MAX_SAFE_INTEGER&&edgeRisk.byBorrower[d.id]===Number.MAX_SAFE_INTEGER;
+ const snap=JSON.stringify(edge);out.proposed=!worldBankCreditReady(edge,l,d,1)&&JSON.stringify(edge)===snap;
+ out.unchanged=!check(s).length;
+ return out;
+}""")
+        assert len(exact_bank_limits)==11 and all(exact_bank_limits.values()),exact_bank_limits
+        print("PASS exact bank model limits, safe exposure aggregation and 1,000-case grid: 11/11")
         us_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'US',name:'US unsecured lending limit'}),root=company(s.playerId,s);
  const bank=initFirm(s,{name:'US bank',country:'US',industry:'service',seedBase:650000,publicOwnership:true});
  bank.plants[0].siteId=worldBankServiceProfile('US').siteId;bank.plants[0].siteCountry='US';
