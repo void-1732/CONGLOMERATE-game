@@ -18874,7 +18874,7 @@ function worldBankBorrowerLimit(s,bank,risk){
 }
 function worldBankConnectedLimitApplies(s,bank){
  const month=ym(s.year,s.month);
- return (['DE','FR','UK','SE','NL','IT','ES','AT','GR','BE','PT','LU','IE'].includes(bank.country)&&month>=ym(2014,1))
+ return (['DE','FR','UK','SE','NL','IT','ES','AT','BE','PT','IE'].includes(bank.country)&&month>=ym(2014,1))
   // Polish Banking Act Art. 71 applied 25% to ordinary connected exposures
   // from 1998. The 2002 amendment lowered the bank-related group cap to 20%.
   // The July 12 2011 reform returned to 25% for ordinary borrowers; the model
@@ -18882,6 +18882,13 @@ function worldBankConnectedLimitApplies(s,bank){
   // https://eli.gov.pl/eli/DU/1997/939/ogl | https://eli.gov.pl/eli/DU/2001/1195/ogl
   // https://eli.gov.pl/eli/DU/2011/763/ogl
   ||(bank.country==='PL'&&month>=ym(1998,1))
+  // Greece Act 2596/2007 §C, starting after the transition expired.
+  // Act 2635/2010 implements Directive 2009/111/EC from the January 2011 model month.
+  // Luxembourg CSSF 10/475 Part XVI(7), effective December 31, 2010.
+  // These ordinary non-bank borrower-group caps continue under the CRR.
+  // https://eur-lex.europa.eu/eli/dir/2009/111/oj/eng
+  // https://www.cssf.lu/wp-content/uploads/cssf10_475.pdf#page=46
+  ||(bank.country==='GR'&&month>=ym(2008,1))||(bank.country==='LU'&&month>=ym(2011,1))
   // Australia APS 221, ordinary external non-ADI counterparties. The 2006 text
   // uses 25% of capital base. The 2019 revision uses Tier 1, with the old
   // grouping definition through 2019. Book equity and control proxy both periods.
@@ -18969,9 +18976,11 @@ function worldBankCreditReady(s,bank,buyer,principal){
  // Unclassified exposures are conservatively counted in the new regime, while all loans still count toward generic liquidity and portfolio caps.
  const month=ym(s.year,s.month),mx=bank.country==='MX'&&month>=ym(2024,1);
  const connectedRisk=mx?{...risk,byBorrower:risk.mxCurrentByBorrower}:risk;
- const polandTransition=bank.country==='PL'&&month>=ym(2002,1)&&month<ym(2011,8);
- const polishBorrowers=polandTransition?worldBankConnectedMembers(s,buyer):null;
- const exposure=worldBankConnectedLimitApplies(s,bank)?worldBankConnectedExposure(s,connectedRisk,buyer,polishBorrowers):(risk.byBorrower[buyer.id]??0);
+ const polandLegacy=bank.country==='PL'&&month>=ym(2002,1)&&month<ym(2011,8);
+ const greeceLegacy=bank.country==='GR'&&month>=ym(2008,1)&&month<ym(2011,1);
+ const members=polandLegacy||greeceLegacy?worldBankConnectedMembers(s,buyer):null;
+ const bankRelated=members?.has(bank.id),borrowed=risk.byBorrower[buyer.id]??0;
+ const exposure=worldBankConnectedLimitApplies(s,bank)?worldBankConnectedExposure(s,connectedRisk,buyer,members):borrowed;
  // RBI LEF 2019, paras 5.1–5.3: 20% single, 25% connected. COVID relief 30% group only,
  // May 23 2020 through June 30 2021; apply first full model month (June 2020).
  // https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=11573&Mode=0
@@ -18982,7 +18991,9 @@ function worldBankCreditReady(s,bank,buyer,principal){
  const korea=bank.country==='KR'&&borrowerLimit!==null;
  // Article 35(4) aggregate large credits <=5x capital; existing generic 2x total cap is stricter.
  // Article 35-2 large shareholders, exceptions and earlier law are not modelled.
- const groupLimit=polishBorrowers?.has(bank.id)?Number(BigInt(risk.equity)*20n/100n):
+ // Greece Act 2596 §C(2) additionally caps each ordinary bank affiliate's loan exposure.
+ const relatedLimit=bankRelated?Number(BigInt(risk.equity)*20n/100n):null;
+ const groupLimit=polandLegacy&&relatedLimit!==null?relatedLimit:
   japanLegacy?Number(BigInt(risk.equity)*40n/100n):
   korea?Number(BigInt(risk.equity)*25n/100n):
   india?Number(BigInt(risk.equity)*(month>=ym(2020,6)&&month<=ym(2021,6)?30n:25n)/100n):borrowerLimit;
@@ -18990,7 +19001,8 @@ function worldBankCreditReady(s,bank,buyer,principal){
  const mxReview=mxOld?worldMexicoLegacyExposureReview(s,bank,risk,buyer,principal):null;
  return (groupLimit===null||exposure+principal<=groupLimit)
   &&(!mxReview||mxReview.compliant)
-  &&(!(india||japanLegacy||korea)||(risk.byBorrower[buyer.id]??0)+principal<=borrowerLimit)
+  &&(!(india||japanLegacy||korea)||borrowed+principal<=borrowerLimit)
+  &&(!greeceLegacy||relatedLimit===null||borrowed+principal<=relatedLimit)
   &&risk.liquid>=principal+localFromBase(50000,bank.country,s)
   &&risk.total+principal<=risk.totalLimit&&(risk.sector[buyer.industry]??0)+principal<=risk.sectorLimit
   &&financials(buyer).equity>=principal/2&&acc(buyer,'debt')-principal>=-2*financials(buyer).equity;

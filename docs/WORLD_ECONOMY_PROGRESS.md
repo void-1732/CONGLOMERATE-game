@@ -1269,3 +1269,8 @@ Phase 6 earlier fixed evidence: 6a278f68 development #45399058949, IndexedDB #45
 
 - 仕様119・136。合併時に記録した移管側と承継側の元仕訳を、それぞれが1万件の保持枠から外れた時点で各法人の繰越台帳に保持する。保存復元時には繰越仕訳と合併計画で勘定・借方貸方・金額を照合する。旧版で繰り越された仕訳に新しい証憑の作成を求めない。
 - 実Chromiumの追加6条件で両仕訳の繰越、計画と片方の繰越仕訳を同時に改変した場合、繰越仕訳の削除・法人取り違え・形式改変、旧セーブの復元を検証した。計画と両法人の繰越台帳をすべて整合するように書き換えた保存データの認証は残件。
+
+### ギリシャとルクセンブルクのCRR以前の普通融資上限
+
+- 仕様021・044。ギリシャは監督規程2596の移行期限後の2008年1月から普通融資のグループ合計25%、銀行関連先ごとの20%を適用する。2011年1月のモデル月にCRD IIに合わせ、普通融資はグループ合計25%となる。ルクセンブルクでは2010年12月31日発効のCSSF 10/475第XVI部に基づき、2011年1月から25%を適用する。いずれも2014年のCRRへ連続する。帳簿純資産と議決権支配は代理指標。古い国内規則、協同組合銀行、銀行間与信、主要株主の別枠、監督上の除外は対象外。 [ギリシャ銀行の監督規程2596の説明](https://www.bankofgreece.gr/enimerosi/grafeio-typoy/anazhthsh-enhmerwsewn/enhmerwseis?announcement=2fc4d252-d3aa-4fcb-8afe-2289f38fda9a) [ギリシャ政府のCRD II国内導入記録](https://gslegal.gov.gr/wp-content/uploads/2022/12/%CE%9A%CE%95%CE%9D%CE%A4%CE%A1%CE%99%CE%9A%CE%9F%CE%A3-%CE%A0%CE%99%CE%9D%CE%91%CE%9A%CE%91%CE%A3-%CE%95%CE%9D%CE%A3%CE%A9%CE%9C%CE%91%CE%A4%CE%A9%CE%9C%CE%95%CE%9D%CE%A9%CE%9D-%CE%9F%CE%94%CE%97%CE%93%CE%99%CE%A9%CE%9D-1.pdf#page=40) [EU指令2009/111](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX%3A32009L0111) [CSSF 10/475第XVI部7項](https://www.cssf.lu/wp-content/uploads/cssf10_475.pdf#page=46)
+- 実Chromiumの追加18条件で開始月、関連先の個別上限とグループ合計、独立先の別枠、拒否時の状態保全、保存復元、連結CFとCRRへの継続を確認した。

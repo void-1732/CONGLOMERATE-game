@@ -997,6 +997,48 @@ def main():
 }""")
         assert len(poland_bank_limit)==12 and all(poland_bank_limit.values()),poland_bank_limit
         print("PASS Polish Banking Act Art. 71 ordinary borrower limits: 12/12")
+        gr_lu_bank_limits=page.evaluate("""()=>{
+ const out={};
+ for(const [country,preYear,startYear] of [['GR',2007,2008],['LU',2010,2011]]){
+  const s=newWorldGame({country,name:'Historical credit limits '+country}),root=company(s.playerId,s);
+  const make=name=>initFirm(s,{name,country,industry:'service',seedBase:650000,publicOwnership:true});
+  const bank=make('Bank'),child=make('Related borrower'),outsider=make('Independent borrower');
+  bank.plants[0].siteId=worldBankServiceProfile(country).siteId;bank.plants[0].siteCountry=country;
+  const set=(year,month)=>{s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+  set(preYear,12);ensureMAState(s);post(root,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
+  executeMADeal(s,root.id,bank.id,70,2.5);executeMADeal(s,root.id,child.id,70,2.5);
+  for(const f of [bank,child,outsider])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+  const risk=worldBankCreditRisk(s,bank),cap20=Number(BigInt(risk.equity)*20n/100n),cap25=Number(BigInt(risk.equity)*25n/100n);
+  const opening=consolidate(s);
+  s.consoHistory.push({month:ym(preYear,12),cash:opening.bs.cash,fxCash:opening.fxBalance.cash,firmCash:opening.cashByFirm});
+  const boundary=(firm,amount)=>worldBankCreditReady(s,bank,firm,amount)&&!worldBankCreditReady(s,bank,firm,amount+1);
+  out[country+'Earlier']=worldBankBorrowerLimit(s,bank,risk)===null&&worldBankCreditReady(s,bank,child,cap25+1);
+  set(startYear,1);
+  const relatedCap=country==='GR'?cap20:cap25;
+  out[country+'Related']=boundary(root,relatedCap)&&boundary(child,relatedCap);
+  out[country+'External']=boundary(outsider,cap25);
+  if(country==='GR'){
+   set(2010,12);out.GRLast=boundary(child,cap20);
+   set(2011,1);out.GRReform=boundary(child,cap25);
+   set(startYear,1);
+  }
+  const first=Math.floor(cap25/2),remaining=cap25-first;
+  phase7IssueBankLoan(s,bank.id,root.id,first,36);
+  const prior=JSON.stringify(s);let denied=false;
+  try{phase7IssueBankLoan(s,bank.id,child.id,remaining+1,36);}catch{denied=JSON.stringify(s)===prior;}
+  out[country+'Atomic']=denied&&boundary(child,remaining);
+  phase7IssueBankLoan(s,bank.id,child.id,remaining,36);
+  out[country+'Total']=acc(bank,'loanrec')===cap25&&!worldBankCreditReady(s,bank,root,1)&&boundary(outsider,cap25);
+  set(startYear,2);
+  const saved=parsePayload(savePayload(s)),lender=company(bank.id,saved),borrower=company(child.id,saved),report=consolidate(saved);
+  out[country+'Saved']=!check(saved).length&&!report.errors.length&&report.cf.reconciled&&!worldBankCreditReady(saved,lender,borrower,1);
+  set(2013,12);out[country+'LegacyEnd']=!worldBankCreditReady(s,bank,child,1);
+  set(2014,1);out[country+'CRR']=worldBankBorrowerLimit(s,bank,risk)===cap25&&!worldBankCreditReady(s,bank,child,1);
+ }
+ return out;
+}""")
+        assert len(gr_lu_bank_limits)==18 and all(gr_lu_bank_limits.values()),gr_lu_bank_limits
+        print("PASS Greece and Luxembourg ordinary borrower limits before CRR: 18/18")
         swiss_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'CH',name:'Swiss connected borrower limit'}),root=company(s.playerId,s);
  const make=name=>initFirm(s,{name,country:'CH',industry:'service',seedBase:650000,publicOwnership:true});
  const bank=make('Independent bank'),child=make('Controlled borrower'),outsider=make('Independent borrower');
