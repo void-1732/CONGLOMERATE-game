@@ -3465,6 +3465,8 @@ function validateGroupMergerPlans(s){
   if(!Number.isSafeInteger(accountCutoff)||accountCutoff<1||accountCutoff>s.seq)issues.push('会計承継証憑の適用開始が不正');
   const archiveCutoff=s.worldExpansion.mergerAccountArchiveFromSeq??s.seq;
   if(!Number.isSafeInteger(archiveCutoff)||archiveCutoff<1||archiveCutoff>s.seq)issues.push('会計承継の繰越証憑の適用開始が不正');
+  const ledgerCutoff=s.worldExpansion.mergerArchiveLedgerFromSeq??s.seq;
+  if(!Number.isSafeInteger(ledgerCutoff)||ledgerCutoff<1||ledgerCutoff>s.seq)issues.push('合併承継の繰越元帳の適用開始が不正');
   const receipts=new Map(),sources=new Map();for(const p of arr){if(!p?.succession)continue;const id=p.succession.targetJournal;if(receipts.has(id)||sources.has(p.succession.sourceJournal))issues.push('合併承継仕訳が重複');receipts.set(id,p);sources.set(p.succession.sourceJournal,p);}
   for(const l of s.equityLinks??[]){const steps=l.mergerTransfers;if(steps===undefined)continue;
    if(!Array.isArray(steps)){issues.push('株式承継の履歴形式が不正：'+l.id);continue;}
@@ -3478,6 +3480,11 @@ function validateGroupMergerPlans(s){
   }
   for(const f of s.firms){
    const archive=f.phase7FundingArchive,accounts=archive?.mergerAccounts;
+   if(archive?.mergerOtherFlows!==undefined){
+    try{phase7ValidateMergerArchiveLedger(f,archive);}catch(e){issues.push('合併承継の繰越元帳が不正：'+f.id+' '+e.message);}
+   }else if(accounts&&typeof accounts==='object'&&Object.keys(accounts).some(k=>Number(k)>=ledgerCutoff)){
+    issues.push('合併承継の繰越元帳がありません：'+f.id);
+   }
    if(accounts===undefined)continue;
    if(!accounts||typeof accounts!=='object'||Array.isArray(accounts)){
     issues.push('合併承継の繰越会計証憑が不正：'+f.id);continue;
@@ -7199,6 +7206,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.mergerSharesFromSeq??=s.seq;
   s.worldExpansion.mergerAccountsFromSeq??=s.seq;
   s.worldExpansion.mergerAccountArchiveFromSeq??=s.seq;
+  s.worldExpansion.mergerArchiveLedgerFromSeq??=s.seq;
  s.worldExpansion.miningLandFromSeq??=s.seq;
   const errs=check(s);
   if(errs.length)throw Error(errs.slice(0,3).join(' / '));
@@ -8841,10 +8849,57 @@ function phase7FundingAfter(state,j,deposit){
   state.restricted-=used;
  }
 }
+// SPEC-119/136: reconcile archived merger receipts against independent
+// non-merger cumulative flows and the current legal entity ledger.
+// This detects receipt-only coordinated edits, not arbitrary full-save forgery.
+function phase7MergeArchiveFlow(totals,j,sign=1n){
+ for(const [rows,direction] of [[j.dr,sign],[j.cr,-sign]])for(const [k,v] of rows){
+  if(!Object.hasOwn(ACCTYPE,k)||!Number.isSafeInteger(v))throw Error('合併承継の繰越元帳が不正');
+  totals[k]=(totals[k]??0n)+direction*BigInt(v);
+ }
+}
+function phase7MergeArchiveLedger(f){
+ const totals=Object.create(null);
+ for(const [k,v] of Object.entries(f.ledger)){
+  if(!Object.hasOwn(ACCTYPE,k)||!Number.isSafeInteger(v))throw Error('合併承継の繰越元帳が不正');
+  totals[k]=BigInt(v);
+ }
+ return totals;
+}
+function phase7MergeArchiveDecode(raw){
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('合併承継の繰越元帳が不正');
+ const totals=Object.create(null);
+ for(const [k,v] of Object.entries(raw)){
+  if(!Object.hasOwn(ACCTYPE,k)||typeof v!=='string'||!(/^(?:0|-?[1-9][0-9]{0,39})$/).test(v))throw Error('合併承継の繰越元帳が不正');
+  totals[k]=BigInt(v);
+ }
+ return totals;
+}
+function phase7MergeArchiveEncode(totals){
+ return Object.fromEntries(Object.entries(totals).filter(([,v])=>v!==0n).map(([k,v])=>[k,String(v)]));
+}
+function phase7ValidateMergerArchiveLedger(f,archive){
+ const totals=phase7MergeArchiveDecode(archive.mergerOtherFlows);
+ for(const j of Object.values(archive.mergerAccounts??{}))phase7MergeArchiveFlow(totals,j);
+ for(const j of f.journals)phase7MergeArchiveFlow(totals,j);
+ const ledger=phase7MergeArchiveLedger(f);
+ if(Object.keys(ACCTYPE).some(k=>(totals[k]??0n)!==(ledger[k]??0n)))throw Error('合併承継の繰越元帳が不一致');
+}
 function phase7ArchiveFunding(s,f,removed){
  const state=phase7FundingState(f),deposits=phase7DepositJournalIndex(s,f);
  let mergerAccounts=f.phase7FundingArchive?.mergerAccounts;
+ let other=f.phase7FundingArchive?.mergerOtherFlows===undefined?null:phase7MergeArchiveDecode(f.phase7FundingArchive.mergerOtherFlows);
+ const cutoff=s.worldExpansion.mergerArchiveLedgerFromSeq??s.seq;
+ if(!other&&removed.some(j=>j.mergerAccountReceipt===true&&j.id>=cutoff)){
+  // post() has already booked the current journal and removed the prefix.
+  // Reconstruct the pre-prefix balance, excluding earlier archived receipts.
+  other=phase7MergeArchiveLedger(f);
+  for(const j of f.journals)phase7MergeArchiveFlow(other,j,-1n);
+  for(const j of removed)phase7MergeArchiveFlow(other,j,-1n);
+  for(const j of Object.values(mergerAccounts??{}))phase7MergeArchiveFlow(other,j,-1n);
+ }
  for(const j of removed){
+  if(other&&j.mergerAccountReceipt!==true)phase7MergeArchiveFlow(other,j);
   phase7FundingAfter(state,j,deposits.get(j.id));
   // Preserve each firm's original posting independently of the merger plan.
   if(j.mergerAccountReceipt===true){
@@ -8855,6 +8910,7 @@ function phase7ArchiveFunding(s,f,removed){
  f.phase7FundingArchive={through:removed.at(-1).id,restricted:state.restricted};
  if(state.deposits.size)f.phase7FundingArchive.depositRestricted=Object.fromEntries(state.deposits);
  if(mergerAccounts)f.phase7FundingArchive.mergerAccounts=mergerAccounts;
+ if(other)f.phase7FundingArchive.mergerOtherFlows=phase7MergeArchiveEncode(other);
 }
 const phase7FundingMemo=new WeakMap();
 function phase7LendingRestrictedPrincipal(s,lender,amount){
@@ -15375,6 +15431,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.mergerSharesFromSeq=1;
  state.worldExpansion.mergerAccountsFromSeq=1;
  state.worldExpansion.mergerAccountArchiveFromSeq=1;
+ state.worldExpansion.mergerArchiveLedgerFromSeq=1;
  state.worldExpansion.miningLandFromSeq=1;
  state.worldExpansion.freightRateFromSeq=1;
  // Existing saves keep their booked exchange-rate histories. New games share the EUR rate.

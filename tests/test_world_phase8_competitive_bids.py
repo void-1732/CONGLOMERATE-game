@@ -196,7 +196,9 @@ def main():
  const old=structuredClone(archived),oldPlan=old.groupMergerPlans.find(x=>x.id===p.id);
  delete old.worldExpansion.mergerAccountsFromSeq;
  delete old.worldExpansion.mergerAccountArchiveFromSeq;
+ delete old.worldExpansion.mergerArchiveLedgerFromSeq;
  delete company(successor,old).phase7FundingArchive.mergerAccounts;
+ delete company(successor,old).phase7FundingArchive.mergerOtherFlows;
  delete oldPlan.succession.accountTransfer;
  delete company(source,old).journals.find(j=>j.id===a.sourceJournal).mergerAccountReceipt;
  const migrated=parsePayload(savePayload(old));
@@ -223,17 +225,31 @@ def main():
  const missingSide=bothMutate((_,f)=>delete f.mergerAccounts[a.sourceJournal]);
  const orphan=bothMutate((_,f,t)=>{f.mergerAccounts[a.targetJournal]=t.mergerAccounts[a.targetJournal];});
  const malformed=bothMutate((_,f)=>{f.mergerAccounts[a.sourceJournal]=null;});
+ const coherent=structuredClone(bothSaved),cp=coherent.groupMergerPlans.find(x=>x.id===p.id).succession;
+ rename(cp.accountTransfer.cr,'ppe','resourceRights');
+ rename(company(source,coherent).phase7FundingArchive.mergerAccounts[a.sourceJournal].cr,'ppe','resourceRights');
+ rename(company(successor,coherent).phase7FundingArchive.mergerAccounts[a.targetJournal].dr,'ppe','resourceRights');
+ const rejectLedger=bad=>{try{parsePayload(savePayload(bad));return false;}catch(e){return e.message.includes('繰越元帳');}};
+ const tripleForgery=rejectLedger(coherent);
+ const noLedger=structuredClone(bothSaved);delete company(source,noLedger).phase7FundingArchive.mergerOtherFlows;
+ const missingLedger=rejectLedger(noLedger);
+ const malformedLedger=structuredClone(bothSaved);company(source,malformedLedger).phase7FundingArchive.mergerOtherFlows.ppe='1.5';
+ const invalidLedger=rejectLedger(malformedLedger);
  const previouslyArchived=structuredClone(bothSaved);
  delete previouslyArchived.worldExpansion.mergerAccountArchiveFromSeq;
- for(const id of [source,successor])delete company(id,previouslyArchived).phase7FundingArchive.mergerAccounts;
+ delete previouslyArchived.worldExpansion.mergerArchiveLedgerFromSeq;
+ for(const id of [source,successor]){
+  delete company(id,previouslyArchived).phase7FundingArchive.mergerAccounts;
+  delete company(id,previouslyArchived).phase7FundingArchive.mergerOtherFlows;
+ }
  const restoredPrevious=parsePayload(savePayload(previouslyArchived));
  const previousCompatible=restoredPrevious.worldExpansion.mergerAccountArchiveFromSeq===previouslyArchived.seq&&!check(restoredPrevious).length;
  return {actual,reverse,fixedAsset,capital,amount,fractional,unknown,unbalanced,twoSided,duplicate,validator,clean,afterRollover,
   archiveForgery,archiveSubstitution,missingTransfer,transferForgery,missingMarker,oldCompatible,bothRolled,jointForgery,
-  missingSide,orphan,malformed,previousCompatible};
+  missingSide,orphan,malformed,previousCompatible,tripleForgery,missingLedger,invalidLedger};
 }""")
-        assert len(mirror_audit)==25 and all(mirror_audit.values()),mirror_audit
-        print("PASS SPEC-119/136 all-account merger journal mirror, rollover and receipts: 25/25")
+        assert len(mirror_audit)==28 and all(mirror_audit.values()),mirror_audit
+        print("PASS SPEC-119/136 all-account merger journal mirror, rollover and receipts: 28/28")
         strategic_retention=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Strategic subsidiary retention'}),buyer=initFirm(s,{name:'AI parent',country:'JP',industry:'service',seedBase:2000000}),target=initFirm(s,{name:'AI target',country:'JP',industry:'service',seedBase:450000});
  syncWorldIdentities(s);ensureMAState(s);post(buyer,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
