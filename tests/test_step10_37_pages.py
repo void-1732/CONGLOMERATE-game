@@ -27,21 +27,22 @@ CATEGORIES = {
 }
 
 
-def test_browser_era(browser, era):
-    page = browser.new_page(viewport={"width": 1440, "height": 900})
+def test_browser_era(browser, era, world=False):
+    page = browser.new_page(viewport={"width": 1440, "height": 900}, offline=world)
     page.set_default_timeout(12000)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.set_content(HTML, wait_until="domcontentloaded")
     page.evaluate(
-        """era => {
+        """([era, world]) => {
             saveAuto=async()=>true;
-            S=newGame({era,country:'JP',difficulty:'normal',
-                history:'historical',name:'STEP10テスト'});
+            const config={era,country:'JP',difficulty:'normal',
+                history:'historical',name:'STEP10テスト'};
+            S=world?newWorldGame(config):newGame(config);
             VIEW_FIRM=S.playerId; VIEW_COUNTRY='JP'; PAGE='dashboard';
             render();
         }""",
-        era,
+        [era, world],
     )
     assert page.evaluate("check(S)") == []
     sections = page.evaluate("SECTIONS")
@@ -76,11 +77,23 @@ def test_browser_era(browser, era):
         page.locator("#subCountry").select_option("JP")
         page.locator("#subIndustry").select_option("manufacturing")
         minimum = page.evaluate("Math.round(450000*eraCostFactor(S.year))")
-        page.locator("#subCapital").fill(str(int(minimum * 1.2)))
-        page.locator('[data-action="createSub"]').click()
+        create_sub = page.locator('[data-action="createSub"]')
+        if world:
+            balances = "()=>[S.seq,S.firms.length,acc(company(S.playerId,S),'cash')]"
+            before = page.evaluate(balances)
+            page.locator("#subCapital").fill(str(minimum - 1))
+            create_sub.click()
+            assert "必要資本金" in page.locator("#toast").inner_text()
+            assert page.evaluate(balances) == before
+        page.locator("#subCapital").fill(str(minimum if world else int(minimum * 1.2)))
+        create_sub.click()
         assert page.evaluate("S.firms.length") == firms_before + 1
         child = page.evaluate("current().id")
         assert page.evaluate("current().owners[0].id") == parent
+        if world:
+            expected = page.evaluate("minimum=>localFromBase(minimum,'JP',S)", minimum)
+            assert page.evaluate(balances)[2] == before[2] - expected
+            print("PASS SPEC-051 world subsidiary capital boundary and paid contribution")
         page.evaluate("id=>{VIEW_FIRM=id;PAGE='corporateHoldings';render()}", parent)
         assert page.locator("#content").get_by_text("STEP10製造子会社").count() >= 1
         assert page.evaluate("check(S)") == []
@@ -138,7 +151,7 @@ def test_browser_era(browser, era):
     )
     assert result["months"] == 12 and result["bytes"] > 1000, result
     assert not errors, errors
-    print(f"PASS real-browser {era}: 37 pages, subsidiary/export/logistics, "
+    print(f"PASS real-browser {era}{' world' if world else ''}: 37 pages, subsidiary/export/logistics, "
           f"12 months, consolidation, serialization: {result}")
     page.close()
 
@@ -165,10 +178,24 @@ def test_real_reload(browser):
             page.locator('[data-action="wizardNext"]').click()
         page.wait_for_function("S?.playerId && S.autosaveState==='保存成功'", timeout=20000)
         assert page.evaluate("SAVE_INDEX.backend") == "IndexedDB"
+        page.wait_for_function("!SAVE_BUSY")
+        page.evaluate("""() => {
+          const refresh=refreshSaveIndex;
+          refreshSaveIndex=async()=>{
+            await refresh();
+            await new Promise(resolve=>{window.releaseOldAutosave=resolve;});
+            refreshSaveIndex=refresh;
+          };
+          window.oldAutosave=saveAuto();
+        }""")
+        page.wait_for_function("typeof window.releaseOldAutosave==='function'")
         page.evaluate("()=>{PAGE='corporateSubsidiaries';render()}")
         page.locator("#renameCompanyName").fill("STEP10保存復元企業")
         page.locator('[data-action="renameCompany"]').click()
         assert page.evaluate("company(S.playerId).name") == "STEP10保存復元企業"
+        assert page.evaluate("readSafetySnapshotV037()?.s.config.name") == "STEP10保存復元企業"
+        assert page.evaluate("async()=>{window.releaseOldAutosave();return await window.oldAutosave}")
+        assert page.evaluate("readSafetySnapshotV037()?.s.config.name") == "STEP10保存復元企業"
         page.reload()
         page.wait_for_function("STORAGE_READY", timeout=20000)
         assert page.evaluate("S!==null")
@@ -191,6 +218,7 @@ if __name__ == "__main__":
         try:
             for start_year in (1900, 2020):
                 test_browser_era(browser, start_year)
+            test_browser_era(browser, 1900, world=True)
             test_real_reload(browser)
         finally:
             browser.close()
