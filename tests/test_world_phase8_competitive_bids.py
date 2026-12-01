@@ -777,8 +777,13 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
         multi_customs_cases = [case + [True] for case in customs_cases]
         triple_customs_cases = [case + [3] for case in customs_cases]
         quad_customs_cases = [case + [4] for case in customs_cases if case[4] == 'bonded' and not case[5]]
-        for customs_case in customs_cases + multi_customs_cases + triple_customs_cases + quad_customs_cases:
-            customs_succession = page.evaluate("""([profile,year,month,role,stage,legacy,multi=false])=>{
+        archive_customs_cases = [
+            ["PH-US-MANILA-SUGAR", 1911, 4, "buyer", "bonded", False, 4, True],
+            ["CO-US-CARTAGENA-COFFEE", 1906, 5, "seller", "claims", False, 3, True],
+            ["KE-UK-MOMBASA-COFFEE", 1923, 4, "both", "reassessed_claims", True, 3, True],
+        ]
+        for customs_case in customs_cases + multi_customs_cases + triple_customs_cases + quad_customs_cases + archive_customs_cases:
+            customs_succession = page.evaluate("""([profile,year,month,role,stage,legacy,multi=false,archive=false])=>{
  const p=WORLD_INTERNATIONAL_CORRIDORS[profile],rule=WORLD_INTERNATIONAL_CUSTOMS[profile],product=rule.productId;
  S=newWorldGame({country:'UK',name:'Customs succession'});saveAuto=async()=>true;requestOperationSaveV037=()=>true;
  const root=company(S.playerId,S);VIEW_FIRM=root.id;
@@ -882,6 +887,38 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
   chain[prefix+'Restore']=history()&&!check(S).length&&!consolidate(S).errors.length&&JSON.stringify(cargo().customs)===originalDeclaration;
   last=next;previous=done;
  }
+ if(archive){
+  const mergers=groupMergerPlans(S).filter(p=>p.status==='completed'&&p.succession?.internationalCargoMoves?.some(m=>m.id===cargo().id));
+  const ids=[...new Set(mergers.flatMap(p=>[p.fromId,p.toId]))];
+  // Keep all ledger totals unchanged while forcing every original transfer
+  // posting beyond the 10,000-entry live journal window.
+  for(const id of ids)for(let i=0;i<5000;i++){
+   const firm=company(id,S);
+   post(firm,{cash:1},{otherRevenue:1},'税関承継繰越検証','operating',S);
+   post(firm,{otherRevenue:1},{cash:1},'税関承継繰越取消','operating',S);
+  }
+  S=parsePayload(savePayload(S));
+  chain.archiveEvidence=mergers.every(p=>[ [p.fromId,p.succession.sourceJournal],[p.toId,p.succession.targetJournal] ].every(([id,jid])=>{
+   const f=company(id,S);return !f.journals.some(j=>j.id===jid)&&!!f.phase7FundingArchive?.mergerAccounts?.[jid]&&!!f.phase7FundingArchive?.mergerOtherFlows;
+  }))&&!check(S).length&&!consolidate(S).errors.length;
+  const bad=structuredClone(S),p=groupMergerPlans(bad).filter(p=>p.status==='completed'&&p.succession?.internationalCargoMoves?.some(m=>m.id===cargo().id)).findLast(p=>['dr','cr'].some(side=>p.succession.accountTransfer[side].some(r=>PHASE8_INTL_CARGO_ACCOUNTS.slice(3).includes(r[0]))));
+  if(!p)throw Error('Missing archived customs/credit flow');
+  const a=p.succession,side=['dr','cr'].find(side=>a.accountTransfer[side].some(r=>PHASE8_INTL_CARGO_ACCOUNTS.slice(3).includes(r[0]))),mirror=side==='dr'?'cr':'dr';
+  const row=a.accountTransfer[side].find(r=>PHASE8_INTL_CARGO_ACCOUNTS.slice(3).includes(r[0])),[key,value]=row;
+  const replacement=['resourceRights','wip','componentTransit'].find(k=>[...a.accountTransfer.dr,...a.accountTransfer.cr].every(r=>r[0]!==k));
+  if(!replacement)throw Error('Missing unused account');
+  const source=company(p.fromId,bad).phase7FundingArchive,target=company(p.toId,bad).phase7FundingArchive;
+  row[0]=replacement;source.mergerAccounts[a.sourceJournal][side].find(r=>r[0]===key)[0]=replacement;
+  target.mergerAccounts[a.targetJournal][mirror].find(r=>r[0]===key)[0]=replacement;
+  const sign=side==='dr'?1n:-1n,n=sign*BigInt(value);
+  const adjust=(f,k,d)=>{f.mergerOtherFlows[k]=String(BigInt(f.mergerOtherFlows[k]??'0')+d);};
+  adjust(source,key,n);adjust(source,replacement,-n);adjust(target,key,-n);adjust(target,replacement,n);
+  // All three copies and the aggregate ledger equation still agree;
+  // the historical cargo receipt must supply the independent rejection.
+  phase7ValidateMergerArchiveLedger(company(p.fromId,bad),source);
+  phase7ValidateMergerArchiveLedger(company(p.toId,bad),target);
+  chain.archiveForgery=deny(()=>phase8ValidateSuccession(bad,p))&&deny(()=>parsePayload(savePayload(bad)));
+ }
  const importer=cargo().customs.importerId===buyer.id;
  const restore=parsePayload(savePayload(S));S=restore;
  const clean=!check(S).length&&!consolidate(S).errors.length;
@@ -897,9 +934,12 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  const assessment=!['reassessed','reassessed_claims'].includes(stage)||(final.customs.assessmentId==='UK-COFFEE-DUTY-1924'&&final.customs.assessedDuty===19&&final.dutyBuyer===39);
  return {stageOK,preGuard,preserved,parties,accounts,importer,clean,tamper,terminal,cleared,finalClean,assessment,...chain};
 }""", customs_case)
-            expected_count = 12 + 7 * (int(customs_case[6]) - 1 if type(customs_case[6]) is int else 1) if len(customs_case) == 7 else 12
+            expected_count = 12 + 7 * (int(customs_case[6]) - 1 if type(customs_case[6]) is int else 1) if len(customs_case) >= 7 else 12
+            if len(customs_case) == 8:
+                expected_count += 2
             assert len(customs_succession)==expected_count and all(customs_succession.values()), (customs_case, customs_succession)
         print(f"PASS Phase 8 all sourced customs succession: {len(customs_cases)*12}/{len(customs_cases)*12}")
+        print("PASS Phase 8 archived 3/4-hop customs succession and independent flow forgery: 91/91")
         print(f"PASS Phase 8 two-hop customs succession: {len(multi_customs_cases)*19}/{len(multi_customs_cases)*19}")
         print(f"PASS Phase 8 three-hop customs succession: {len(triple_customs_cases)*26}/{len(triple_customs_cases)*26}")
         print(f"PASS Phase 8 four-hop customs succession: {len(quad_customs_cases)*33}/{len(quad_customs_cases)*33}")
