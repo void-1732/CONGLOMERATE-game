@@ -4404,11 +4404,19 @@ function phase7ValidateLoanSchedules(s){
   }
   return {bps:1500,dataYear:null,status:'provisional',country};
  }
+ // Monetary amounts are integer local minor units. Round positive tax
+ // exactly once, without a floating-point product exceeding 2^53.
+ function phase7TaxAmount(profit,bps){
+  if(!Number.isSafeInteger(profit)||!Number.isSafeInteger(bps)||bps<0||bps>10000)throw Error('法人税額の整数演算が不正');
+  if(profit<=0||bps===0)return 0;
+  return Number((BigInt(profit)*BigInt(bps)+5000n)/10000n);
+ }
  function phase7ValidateTaxAssessments(s){
   const cutoff=s.worldExpansion.corporateTaxFromSeq??s.seq,japanCutoff=s.worldExpansion.corporateTaxJPFromSeq??s.seq,ukCutoff=s.worldExpansion.corporateTaxUKEarlyFromSeq??s.seq,usEarlyCutoff=s.worldExpansion.corporateTaxUSPre1909FromSeq??s.seq,ukModernCutoff=s.worldExpansion.corporateTaxUKModernFromSeq??s.seq,ukFiscalCutoff=s.worldExpansion.corporateTaxUKFiscalFromSeq??s.seq,krCutoff=s.worldExpansion.corporateTaxKRModernFromSeq??s.seq;
   const ptCutoff=s.worldExpansion.corporateTaxPTModernFromSeq??s.seq,atRuCutoff=s.worldExpansion.corporateTaxATRUModernFromSeq??s.seq,luCutoff=s.worldExpansion.corporateTaxLUModernFromSeq??s.seq;
   const phCutoff=s.worldExpansion.corporateTaxPHCreateFromSeq??s.seq,keCutoff=s.worldExpansion.corporateTaxKEReliefFromSeq??s.seq,clCutoff=s.worldExpansion.corporateTaxCLGeneralFromSeq??s.seq;
-  if([cutoff,japanCutoff,ukCutoff,usEarlyCutoff,ukModernCutoff,ukFiscalCutoff,krCutoff,ptCutoff,atRuCutoff,luCutoff,phCutoff,keCutoff,clCutoff].some(seq=>!Number.isSafeInteger(seq)||seq<1||seq>s.seq))throw Error('法人税率の適用開始が不正');
+  const integerCutoff=s.worldExpansion.corporateTaxIntegerFromSeq??s.seq;
+  if([cutoff,japanCutoff,ukCutoff,usEarlyCutoff,ukModernCutoff,ukFiscalCutoff,krCutoff,ptCutoff,atRuCutoff,luCutoff,phCutoff,keCutoff,clCutoff,integerCutoff].some(seq=>!Number.isSafeInteger(seq)||seq<1||seq>s.seq))throw Error('法人税率の適用開始が不正');
   for(const f of s.firms)for(const j of f.journals){
    if(j.taxAssessment===undefined){
     if(j.id>=cutoff&&j.text==='当月法人税見込計上')throw Error('法人税率の監査証憑がありません：'+f.id);
@@ -4417,7 +4425,7 @@ function phase7ValidateLoanSchedules(s){
    const a=j.taxAssessment,p=phase7CorporateTaxProfile(f.country,Math.floor(j.when/12),j.when%12+1,j.id<cutoff,j.id<japanCutoff,j.id<ukCutoff,j.id<usEarlyCutoff,j.id<ukModernCutoff,j.id<ukFiscalCutoff,j.id<krCutoff,j.id<ptCutoff,j.id<atRuCutoff,j.id<luCutoff,j.id<phCutoff,j.id<keCutoff,j.id<clCutoff);
    if(!a||a.country!==f.country||!Object.hasOwn(WORLD_ENGINE_TERRITORY,f.country)||!Number.isSafeInteger(a.taxableProfit)||a.taxableProfit<1
     ||a.bps!==p.bps||a.status!==p.status||a.dataYear!==p.dataYear||a.sourceId!==p.sourceId||j.text!=='当月法人税見込計上'||j.kind!=='operating'
-    ||j.amount!==Math.round(a.taxableProfit*a.bps/10000)||j.dr.length!==1||j.cr.length!==1||j.dr[0][0]!=='taxExpense'||j.cr[0][0]!=='taxDue'||j.dr[0][1]!==j.amount||j.cr[0][1]!==j.amount)
+    ||j.amount!==(j.id>=integerCutoff?phase7TaxAmount(a.taxableProfit,a.bps):Math.round(a.taxableProfit*a.bps/10000))||j.dr.length!==1||j.cr.length!==1||j.dr[0][0]!=='taxExpense'||j.cr[0][0]!=='taxDue'||j.dr[0][1]!==j.amount||j.cr[0][1]!==j.amount)
     throw Error('法人税率・課税利益・仕訳の監査不一致：'+f.id);
   }
  }
@@ -4461,7 +4469,7 @@ function phase7ValidateLoanSchedules(s){
   const profile=s.worldExpansion?phase7CorporateTaxProfile(f.country,s.year,s.month,
    s.worldExpansion.corporateTaxFromSeq===undefined,s.worldExpansion.corporateTaxJPFromSeq===undefined,s.worldExpansion.corporateTaxUKEarlyFromSeq===undefined,s.worldExpansion.corporateTaxUSPre1909FromSeq===undefined,s.worldExpansion.corporateTaxUKModernFromSeq===undefined,s.worldExpansion.corporateTaxUKFiscalFromSeq===undefined,s.worldExpansion.corporateTaxKRModernFromSeq===undefined,s.worldExpansion.corporateTaxPTModernFromSeq===undefined,s.worldExpansion.corporateTaxATRUModernFromSeq===undefined,s.worldExpansion.corporateTaxLUModernFromSeq===undefined,
    s.worldExpansion.corporateTaxPHCreateFromSeq===undefined,s.worldExpansion.corporateTaxKEReliefFromSeq===undefined,s.worldExpansion.corporateTaxCLGeneralFromSeq===undefined):{bps:1500};
-  const tax=Math.max(0,Math.round(delta*profile.bps/10000));
+  const tax=s.worldExpansion?.corporateTaxIntegerFromSeq!==undefined?phase7TaxAmount(delta,profile.bps):Math.max(0,Math.round(delta*profile.bps/10000));
   if(tax){post(f,{taxExpense:tax},{taxDue:tax},'当月法人税見込計上','operating',s);
    if(s.worldExpansion)f.journals.at(-1).taxAssessment={...profile,taxableProfit:delta};
    f.payables.push({amount:tax,due:ym(s.year,s.month)+1,account:'taxDue',note:'法人税'});}
@@ -7189,6 +7197,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.uniformDutyFromSeq??=s.seq;
   s.worldExpansion.freightRateFromSeq??=s.seq;
   s.worldExpansion.corporateTaxFromSeq??=s.seq;
+  s.worldExpansion.corporateTaxIntegerFromSeq??=s.seq;
   s.worldExpansion.corporateTaxJPFromSeq??=s.seq;
   s.worldExpansion.corporateTaxUKEarlyFromSeq??=s.seq;
   s.worldExpansion.corporateTaxUSPre1909FromSeq??=s.seq;
@@ -15417,6 +15426,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion=makeWorldExpansion();
  state.worldExpansion.uniformDutyFromSeq=1;
  state.worldExpansion.corporateTaxFromSeq=1;
+ state.worldExpansion.corporateTaxIntegerFromSeq=1;
  state.worldExpansion.corporateTaxJPFromSeq=1;
  state.worldExpansion.corporateTaxUKEarlyFromSeq=1;
  state.worldExpansion.corporateTaxUSPre1909FromSeq=1;

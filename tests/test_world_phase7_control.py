@@ -519,6 +519,48 @@ def main():
 }""")
         assert len(taxation)==9 and all(taxation.values()),taxation
         print("PASS Phase 7 SPEC-082: nine country/year tax profile, accounting and restoration checks")
+        exact_tax=page.evaluate("""()=>{
+ const out={},target=8796093024077,expected=2615958065360;
+ out.high=phase7TaxAmount(target,2974)===expected&&Math.round(target*2974/10000)===expected+1;
+ out.half=phase7TaxAmount(2,2500)===1&&phase7TaxAmount(1,4999)===0;
+ out.loss=phase7TaxAmount(-1,10000)===0&&phase7TaxAmount(0,1500)===0&&phase7TaxAmount(target,0)===0;
+ out.max=phase7TaxAmount(Number.MAX_SAFE_INTEGER,10000)===Number.MAX_SAFE_INTEGER;
+ const reject=(p,b)=>{try{phase7TaxAmount(p,b);return false}catch(e){return e.message.includes('整数演算')}};
+ out.invalid=reject(1.5,2500)&&reject(Infinity,2500)&&reject(10,10001)&&reject(10,-1)&&reject(10,1.5);
+ // An independent quotient/remainder calculation avoids the large product.
+ out.matrix=true;let checks=0;
+ for(let bps=0;bps<=10000;bps+=17)for(const profit of [1,4999,5000,10001,4398046520487,target,Number.MAX_SAFE_INTEGER-4]){
+  const q=Math.floor(profit/10000),r=profit%10000;
+  const value=q*bps+Math.floor((r*bps+5000)/10000);
+  if(phase7TaxAmount(profit,bps)!==value)out.matrix=false;checks++;
+ }
+ out.matrix=out.matrix&&checks===4123;
+ const make=(legacy)=>{
+  const s=newWorldGame({country:'JP',name:'Exact corporate tax'});s.year=2023;s.month=1;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);syncWorldIdentities(s);
+  if(legacy)delete s.worldExpansion.corporateTaxIntegerFromSeq;
+  const f=company(s.playerId,s);
+  for(const x of s.firms){x._profitStart=financials(x).profit;x._salesNow=0;x._unitsNow=0;}
+  post(f,{cash:target},{otherRevenue:target},'課税利益整数試験','operating',s);financeMonthly(s,[]);
+  const j=f.journals.findLast(x=>x.taxAssessment);return {s,f,j};
+ };
+ const modern=make(false);
+ out.posted=modern.j.taxAssessment.taxableProfit===target&&modern.j.amount===expected&&acc(modern.f,'taxDue')===-expected;
+ out.payable=modern.f.payables.some(x=>x.account==='taxDue'&&x.amount===expected);
+ const restore=parsePayload(savePayload(modern.s));
+ out.restore=company(modern.f.id,restore).journals.find(x=>x.id===modern.j.id).amount===expected&&!check(restore).length;
+ const old=make(true),migrated=parsePayload(savePayload(old.s));
+ out.legacy=old.j.amount===expected+1&&migrated.worldExpansion.corporateTaxIntegerFromSeq===old.s.seq&&company(old.f.id,migrated).journals.find(x=>x.id===old.j.id).amount===expected+1;
+ const bad=structuredClone(modern.s),j=company(modern.f.id,bad).journals.find(x=>x.id===modern.j.id);
+ j.amount++;j.dr[0][1]++;j.cr[0][1]++;
+ let blocked=false;try{parsePayload(savePayload(bad));}catch(e){blocked=e.message.includes('法人税率');}
+ out.forged=blocked;
+ const cutoff=structuredClone(modern.s);cutoff.worldExpansion.corporateTaxIntegerFromSeq=0;
+ let invalidCutoff=false;try{parsePayload(savePayload(cutoff));}catch(e){invalidCutoff=e.message.includes('法人税率の適用開始');}
+ out.cutoff=invalidCutoff;
+ return out;
+}""")
+        assert len(exact_tax)==12 and all(exact_tax.values()),exact_tax
+        print("PASS corporate tax integer arithmetic, 4,123-case grid and migration: 12/12")
         early_tax=page.evaluate("""()=>{
  const old=newWorldGame({country:'US',name:'Historical corporate tax'});
  old.year=1968;old.month=3;old.monthCommitted=ym(old.year,old.month)-1;
