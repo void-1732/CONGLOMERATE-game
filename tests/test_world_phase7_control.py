@@ -826,6 +826,57 @@ def main():
 }""")
         assert len(ke_relief_tax)==12 and all(ke_relief_tax.values()),ke_relief_tax
         print("PASS Kenya resident corporation tax temporary relief: 12/12")
+        cl_general_tax=page.evaluate("""()=>{
+ const s=newWorldGame({country:'CL',name:'Chile general first category tax'}),out={};
+ const set=(state,year,month)=>{
+  state.year=year;state.month=month;state.monthCommitted=ym(year,month)-1;
+  applyWorldHistory(state);syncWorldIdentities(state);
+ };
+ const assess=state=>{
+  for(const f of state.firms){f._profitStart=financials(f).profit;f._salesNow=0;f._unitsNow=0;}
+  const firm=company(state.playerId,state);
+  post(firm,{cash:100000},{otherRevenue:100000},'試験用営業収益','operating',state);
+  financeMonthly(state,[]);
+  return firm.journals.findLast(j=>j.taxAssessment);
+ };
+ const profile=(year,month=1)=>phase7CorporateTaxProfile('CL',year,month);
+ out.transition=profile(2016,12).bps===2400&&profile(2017).bps===2550
+  &&profile(2017).sourceId==='CL_SII_SEMI_INTEGRATED'&&profile(2018).bps===2700;
+ out.modern=[2020,2021,2022,2023,2024,2025].every(y=>profile(y).bps===2700
+  &&profile(y).sourceId==='CL_SII_GENERAL'&&profile(y).dataYear===y);
+ out.enacted=[[2026,2700],[2027,2550],[2028,2400],[2029,2300]].every(([y,bps])=>[1,12].every(month=>{
+  const p=profile(y,month);return p.bps===bps&&p.dataYear===y&&p.status==='observed'&&p.sourceId==='CL_LAW_21850';
+ }));
+ out.future=profile(2030).bps===2300&&profile(2030).dataYear===2029&&profile(2030).status==='carried';
+ out.newCutoff=s.worldExpansion.corporateTaxCLGeneralFromSeq===1;
+ set(s,2021,1);delete s.worldExpansion.corporateTaxCLGeneralFromSeq;
+ const prior=assess(s),cutoff=s.seq,loaded=parsePayload(savePayload(s));
+ out.legacy=prior.amount===10000&&prior.taxAssessment.bps===1000&&prior.taxAssessment.sourceId===undefined;
+ out.migration=loaded.worldExpansion.corporateTaxCLGeneralFromSeq===cutoff;
+ const opening=consolidate(loaded);
+ loaded.consoHistory.push({month:ym(2021,1),cash:opening.bs.cash,fxCash:opening.fxBalance.cash,firmCash:opening.cashByFirm});
+ set(loaded,2021,2);const current=assess(loaded),live=company(loaded.playerId,loaded);
+ out.booking=current.amount===27000&&current.taxAssessment.sourceId==='CL_SII_GENERAL'
+  &&acc(live,'taxExpense')===37000&&acc(live,'taxDue')===-27000
+  &&live.payables.filter(p=>p.account==='taxDue').length===1&&live.payables.some(p=>p.due===ym(2021,3)&&p.amount===27000&&p.account==='taxDue');
+ set(loaded,2021,3);const saved=parsePayload(savePayload(loaded)),report=consolidate(saved),firm=company(saved.playerId,saved);
+ out.restored=!check(saved).length&&!report.errors.length&&report.cf.reconciled&&firm.journals.find(j=>j.id===prior.id).amount===10000;
+ const reject=mutate=>{
+  const trial=structuredClone(saved),j=company(trial.playerId,trial).journals.find(j=>j.id===current.id);
+  mutate(trial,j);
+  try{parsePayload(savePayload(trial));return false;}catch(e){return e.message.includes('法人税率');}
+ };
+ out.rate=reject((_,j)=>j.taxAssessment.bps=1000);
+ out.source=reject((_,j)=>j.taxAssessment.sourceId='CL_LAW_21850');
+ out.cutoff=reject(state=>state.worldExpansion.corporateTaxCLGeneralFromSeq=1)
+  &&reject(state=>delete state.worldExpansion.corporateTaxCLGeneralFromSeq);
+ set(loaded,2027,1);const statutory=assess(loaded),after=company(loaded.playerId,loaded);
+ out.statutory=statutory.amount===25500&&statutory.taxAssessment.sourceId==='CL_LAW_21850'&&acc(after,'taxDue')===-25500
+  &&!check(parsePayload(savePayload(loaded))).length;
+ return out;
+}""")
+        assert len(cl_general_tax)==13 and all(cl_general_tax.values()),cl_general_tax
+        print("PASS Chile general first-category tax and enacted reductions: 13/13")
         us_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'US',name:'US unsecured lending limit'}),root=company(s.playerId,s);
  const bank=initFirm(s,{name:'US bank',country:'US',industry:'service',seedBase:650000,publicOwnership:true});
  bank.plants[0].siteId=worldBankServiceProfile('US').siteId;bank.plants[0].siteCountry='US';

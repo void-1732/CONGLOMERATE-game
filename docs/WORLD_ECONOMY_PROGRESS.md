@@ -1274,3 +1274,8 @@ Phase 6 earlier fixed evidence: 6a278f68 development #45399058949, IndexedDB #45
 
 - 仕様021・044。ギリシャは監督規程2596の移行期限後の2008年1月から普通融資のグループ合計25%、銀行関連先ごとの20%を適用する。2011年1月のモデル月にCRD IIに合わせ、普通融資はグループ合計25%となる。ルクセンブルクでは2010年12月31日発効のCSSF 10/475第XVI部に基づき、2011年1月から25%を適用する。いずれも2014年のCRRへ連続する。帳簿純資産と議決権支配は代理指標。古い国内規則、協同組合銀行、銀行間与信、主要株主の別枠、監督上の除外は対象外。 [ギリシャ銀行の監督規程2596の説明](https://www.bankofgreece.gr/enimerosi/grafeio-typoy/anazhthsh-enhmerwsewn/enhmerwseis?announcement=2fc4d252-d3aa-4fcb-8afe-2289f38fda9a) [ギリシャ政府のCRD II国内導入記録](https://gslegal.gov.gr/wp-content/uploads/2022/12/%CE%9A%CE%95%CE%9D%CE%A4%CE%A1%CE%99%CE%9A%CE%9F%CE%A3-%CE%A0%CE%99%CE%9D%CE%91%CE%9A%CE%91%CE%A3-%CE%95%CE%9D%CE%A3%CE%A9%CE%9C%CE%91%CE%A4%CE%A9%CE%9C%CE%95%CE%9D%CE%A9%CE%9D-%CE%9F%CE%94%CE%97%CE%93%CE%99%CE%A9%CE%9D-1.pdf#page=40) [EU指令2009/111](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX%3A32009L0111) [CSSF 10/475第XVI部7項](https://www.cssf.lu/wp-content/uploads/cssf10_475.pdf#page=46)
 - 実Chromiumの追加18条件で開始月、関連先の個別上限とグループ合計、独立先の別枠、拒否時の状態保全、保存復元、連結CFとCRRへの継続を確認した。
+
+### チリの第一種法人所得税と法律21.850の段階引下げ
+
+- 仕様082。企業モデルには部分統合の第一種所得税率を用い、2017年25.5%、2018〜2026年27%とする。旧モデルで2021年に適用していた10%は既計上分に保持し、新規仕訳から27%を適用する。法律21.850の経過規定第6条で定めた商業年に従い、2027年25.5%、2028年24%、2029年23%とする。2030年以後は最新根拠年の据置と表示する。月次利益による推計で、中小企業向けPro Pyme、年次申告、税額控除、株主課税は対象外。 [2017〜2018年のSII資料](https://www.sii.cl/portales/renta/2016/cambio_tasas1categoria.htm) [SIIの一般制度](https://www.sii.cl/preguntas_frecuentes/declaracion_renta/001_140_8809.htm) [法律21.850](https://www.bcn.cl/leychile/Navegar?idNorma=1229250&idParte=10613934)
+- 実Chromiumの13条件で法定年の境界、旧版の2021年計上額の保存、税費用・未払税・納付、連結CF、変更後の税率と出典の改変拒否を確認した。
