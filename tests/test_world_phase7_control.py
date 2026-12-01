@@ -913,6 +913,41 @@ def main():
         assert len(india_bank_limit)==10 and all(india_bank_limit.values()),india_bank_limit
         print("PASS India LEF single/group and COVID relief: 10/10")
         print("PASS Phase 7 connected bank borrower limits, including Australian APS 221 and Singapore MAS Notice 656: 47/47")
+        poland_bank_limit=page.evaluate("""()=>{
+ const s=newWorldGame({country:'PL',name:'Polish Banking Act limits'}),root=company(s.playerId,s);
+ const make=name=>initFirm(s,{name,country:'PL',industry:'service',seedBase:650000,publicOwnership:true});
+ const bank=make('Polish bank'),child=make('Related borrower'),outsider=make('Independent borrower');
+ bank.plants[0].siteId='PL-GDY';bank.plants[0].siteCountry='PL';
+ const set=(year,month)=>{s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ set(1997,12);ensureMAState(s);post(root,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
+ executeMADeal(s,root.id,bank.id,70,2.5);executeMADeal(s,root.id,child.id,70,2.5);
+ for(const f of [bank,child,outsider])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ const risk=worldBankCreditRisk(s,bank),cap=pct=>Number(BigInt(risk.equity)*BigInt(pct)/100n),cap20=cap(20),cap25=cap(25);
+ const boundary=(borrower,amount)=>worldBankCreditReady(s,bank,borrower,amount)&&!worldBankCreditReady(s,bank,borrower,amount+1);
+ const before=worldBankBorrowerLimit(s,bank,risk)===null&&worldBankCreditReady(s,bank,child,cap25+1);
+ set(1998,1);const original=boundary(root,cap25)&&boundary(child,cap25);
+ set(2001,12);const unchanged=boundary(child,cap25);
+ const opening=consolidate(s);
+ s.consoHistory.push({month:ym(2001,12),cash:opening.bs.cash,fxCash:opening.fxBalance.cash,firmCash:opening.cashByFirm});
+ set(2002,1);const internal=boundary(root,cap20)&&boundary(child,cap20),external=boundary(outsider,cap25);
+ const first=Math.floor(cap20/2),remaining=cap20-first;
+ phase7IssueBankLoan(s,bank.id,root.id,first,36);
+ const snapshot=JSON.stringify(s);let refused=false;
+ try{phase7IssueBankLoan(s,bank.id,child.id,remaining+1,36)}catch{refused=JSON.stringify(s)===snapshot;}
+ const summed=boundary(child,remaining)&&boundary(outsider,cap25);
+ phase7IssueBankLoan(s,bank.id,child.id,remaining,36);
+ set(2002,2);
+ const saved=parsePayload(savePayload(s)),rb=company(bank.id,saved),rc=company(child.id,saved),report=consolidate(saved);
+ const restored=!check(saved).length&&!report.errors.length&&report.cf.reconciled
+  &&acc(rb,'loanrec')===cap20&&!worldBankCreditReady(saved,rb,rc,1);
+ set(2011,7);const lastMonth=!worldBankCreditReady(s,bank,child,1);
+ set(2011,8);const reform=boundary(child,cap25-cap20)&&boundary(outsider,cap25);
+ set(2013,12);const legacyEnd=boundary(child,cap25-cap20);
+ set(2014,1);const crr=boundary(child,cap25-cap20);
+ return {before,original,unchanged,internal,external,refused,summed,restored,lastMonth,reform,legacyEnd,crr};
+}""")
+        assert len(poland_bank_limit)==12 and all(poland_bank_limit.values()),poland_bank_limit
+        print("PASS Polish Banking Act Art. 71 ordinary borrower limits: 12/12")
         swiss_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'CH',name:'Swiss connected borrower limit'}),root=company(s.playerId,s);
  const make=name=>initFirm(s,{name,country:'CH',industry:'service',seedBase:650000,publicOwnership:true});
  const bank=make('Independent bank'),child=make('Controlled borrower'),outsider=make('Independent borrower');
