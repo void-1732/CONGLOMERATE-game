@@ -1279,3 +1279,8 @@ Phase 6 earlier fixed evidence: 6a278f68 development #45399058949, IndexedDB #45
 
 - 仕様082。企業モデルには部分統合の第一種所得税率を用い、2017年25.5%、2018〜2026年27%とする。旧モデルで2021年に適用していた10%は既計上分に保持し、新規仕訳から27%を適用する。法律21.850の経過規定第6条で定めた商業年に従い、2027年25.5%、2028年24%、2029年23%とする。2030年以後は最新根拠年の据置と表示する。月次利益による推計で、中小企業向けPro Pyme、年次申告、税額控除、株主課税は対象外。 [2017〜2018年のSII資料](https://www.sii.cl/portales/renta/2016/cambio_tasas1categoria.htm) [SIIの一般制度](https://www.sii.cl/preguntas_frecuentes/declaracion_renta/001_140_8809.htm) [法律21.850](https://www.bcn.cl/leychile/Navegar?idNorma=1229250&idParte=10613934)
 - 実Chromiumの13条件で法定年の境界、旧版の2021年計上額の保存、税費用・未払税・納付、連結CF、変更後の税率と出典の改変拒否を確認した。
+
+### ルクセンブルクのIML・CSSF旧与信上限
+
+- 仕様021・044。IML 96/127の発効後の最初の完全月である1996年6月から、普通貸出の外部グループ40%、銀行関連グループ30%を適用する。1999年1月からそれぞれ25%、20%とし、CSSF 00/10と06/273を経て、2011年1月からの既存モデルの25%に接続する。既存融資の元本を変更せず、日付切替後の上限を新規貸出時に判定する。帳簿純資産と議決権支配は代理指標。1996年より前の規則、個別の猶予・除外、銀行間与信は対象外。 [IML 96/127経過規定](https://www.cssf.lu/wp-content/uploads/iml96_127.pdf#page=97) [CSSF 00/10第IV部13項](https://www.cssf.lu/wp-content/uploads/cssf00_10.pdf#page=24) [CSSF 06/273への移行説明](https://www.cssf.lu/wp-content/uploads/AR2006_fullversion.pdf#page=182) [EU指令2006/48第111条](https://eur-lex.europa.eu/legal-content/EN/TXT/PDF/?uri=CELEX%3A32006L0048#page=42)
+- 実Chromiumの追加7条件で適用開始、上限変更、関連先元本の合算、拒否時の状態保全、旧融資の保存・復元、後続規制への継続を確認した。

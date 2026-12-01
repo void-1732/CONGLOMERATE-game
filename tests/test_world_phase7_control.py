@@ -1063,7 +1063,8 @@ def main():
   const opening=consolidate(s);
   s.consoHistory.push({month:ym(preYear,12),cash:opening.bs.cash,fxCash:opening.fxBalance.cash,firmCash:opening.cashByFirm});
   const boundary=(firm,amount)=>worldBankCreditReady(s,bank,firm,amount)&&!worldBankCreditReady(s,bank,firm,amount+1);
-  out[country+'Earlier']=worldBankBorrowerLimit(s,bank,risk)===null&&worldBankCreditReady(s,bank,child,cap25+1);
+  out[country+'Earlier']=country==='GR'?worldBankBorrowerLimit(s,bank,risk)===null&&worldBankCreditReady(s,bank,child,cap25+1)
+    :boundary(child,cap20)&&boundary(outsider,cap25);
   set(startYear,1);
   const relatedCap=country==='GR'?cap20:cap25;
   out[country+'Related']=boundary(root,relatedCap)&&boundary(child,relatedCap);
@@ -1090,6 +1091,37 @@ def main():
 }""")
         assert len(gr_lu_bank_limits)==18 and all(gr_lu_bank_limits.values()),gr_lu_bank_limits
         print("PASS Greece and Luxembourg ordinary borrower limits before CRR: 18/18")
+        lu_legacy_bank_limit=page.evaluate("""()=>{
+ const s=newWorldGame({country:'LU',name:'Luxembourg IML and CSSF lending limits'}),root=company(s.playerId,s);
+ const make=name=>initFirm(s,{name,country:'LU',industry:'service',seedBase:650000,publicOwnership:true});
+ const bank=make('Bank'),child=make('Related borrower'),outsider=make('Independent borrower');
+ bank.plants[0].siteId='LU-LUX';bank.plants[0].siteCountry='LU';
+ const set=(year,month)=>{s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ set(1996,5);ensureMAState(s);post(root,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
+ executeMADeal(s,root.id,bank.id,70,2.5);executeMADeal(s,root.id,child.id,70,2.5);
+ for(const f of [bank,child,outsider])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ const risk=worldBankCreditRisk(s,bank),pct=n=>Number(BigInt(risk.equity)*BigInt(n)/100n),out={};
+ const atCap=(firm,n)=>worldBankCreditReady(s,bank,firm,n)&&!worldBankCreditReady(s,bank,firm,n+1);
+ out.before=worldBankBorrowerLimit(s,bank,risk)===null&&worldBankCreditReady(s,bank,child,pct(40)+1);
+ set(1996,6);out.first=atCap(root,pct(30))&&atCap(outsider,pct(40));
+ set(1998,12);out.last=atCap(child,pct(30))&&atCap(outsider,pct(40));
+ const first=pct(15),remaining=pct(30)-first;
+ phase7IssueBankLoan(s,bank.id,root.id,first,36);
+ const snapshot=JSON.stringify(s);let refused=false;
+ try{phase7IssueBankLoan(s,bank.id,child.id,remaining+1,36);}catch{refused=JSON.stringify(s)===snapshot;}
+ out.group=atCap(child,remaining)&&refused;
+ phase7IssueBankLoan(s,bank.id,child.id,remaining,36);
+ set(1999,1);out.lower=atCap(outsider,pct(25))&&acc(bank,'loanrec')===pct(30)&&!worldBankCreditReady(s,bank,child,1);
+ const saved=parsePayload(savePayload(s)),lender=company(bank.id,saved),borrower=company(child.id,saved);
+ out.carryLoan=!check(saved).length&&!consolidate(saved).errors.length&&acc(lender,'loanrec')===pct(30)
+  &&saved.worldExpansion.bankLoans.filter(l=>l.bankId===bank.id).length===2&&!worldBankCreditReady(saved,lender,borrower,1);
+ out.continuity=[[2000,4],[2007,1],[2010,12],[2011,1],[2014,1]].every(([y,m])=>{
+  set(y,m);return worldBankBorrowerLimit(s,bank,risk)===pct(25)&&atCap(outsider,pct(25));
+ });
+ return out;
+}""")
+        assert len(lu_legacy_bank_limit)==7 and all(lu_legacy_bank_limit.values()),lu_legacy_bank_limit
+        print("PASS Luxembourg IML 96/127 and CSSF lending limits: 7/7")
         swiss_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'CH',name:'Swiss connected borrower limit'}),root=company(s.playerId,s);
  const make=name=>initFirm(s,{name,country:'CH',industry:'service',seedBase:650000,publicOwnership:true});
  const bank=make('Independent bank'),child=make('Controlled borrower'),outsider=make('Independent borrower');
