@@ -1284,3 +1284,8 @@ Phase 6 earlier fixed evidence: 6a278f68 development #45399058949, IndexedDB #45
 
 - 仕様021・044。IML 96/127の発効後の最初の完全月である1996年6月から、普通貸出の外部グループ40%、銀行関連グループ30%を適用する。1999年1月からそれぞれ25%、20%とし、CSSF 00/10と06/273を経て、2011年1月からの既存モデルの25%に接続する。既存融資の元本を変更せず、日付切替後の上限を新規貸出時に判定する。帳簿純資産と議決権支配は代理指標。1996年より前の規則、個別の猶予・除外、銀行間与信は対象外。 [IML 96/127経過規定](https://www.cssf.lu/wp-content/uploads/iml96_127.pdf#page=97) [CSSF 00/10第IV部13項](https://www.cssf.lu/wp-content/uploads/cssf00_10.pdf#page=24) [CSSF 06/273への移行説明](https://www.cssf.lu/wp-content/uploads/AR2006_fullversion.pdf#page=182) [EU指令2006/48第111条](https://eur-lex.europa.eu/legal-content/EN/TXT/PDF/?uri=CELEX%3A32006L0048#page=42)
 - 実Chromiumの追加7条件で適用開始、上限変更、関連先元本の合算、拒否時の状態保全、旧融資の保存・復元、後続規制への継続を確認した。
+
+### カナダの2024年法定推定導入前の企業結合審査
+
+- 仕様115・125。競争局2011年指針5.9項に従い、2011年11月から2024年6月まで、結合後シェア35%以上で単独効果の追加審査とする。上位4グループの合計65%以上かつ結合後シェア10%以上では協調効果の追加審査とする。2024年7月以降は既存の競争法モデルへ切り替える。市場シェアは国・業種別売上で代用する。2004年版指針、届出要件、実体審査は対象外。 [競争局2011年指針](https://competition-bureau.canada.ca/sites/default/files/attachments/2022/cb-meg-2011-e.pdf#page=23) [競争法第92条](https://laws-lois.justice.gc.ca/eng/acts/C-34/section-92.html)
+- 実Chromiumの14条件で適用月と法定モデルへの切替、各閾値、非支配取得、拒否時の状態保全、決済再審査と予約資金の解放、保存復元を確認した。

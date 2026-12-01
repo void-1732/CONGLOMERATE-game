@@ -479,7 +479,7 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
         assert len(jp_regulatory)==12 and all(jp_regulatory.values()),jp_regulatory
         print("PASS Phase 8 JP and additional EU competition screening: 12/12")
         ca_regulatory=page.evaluate("""()=>{const rule=phase8MAConcentrationProfile('CA',ym(2024,7)),result={};
- result.date=phase8MAConcentrationProfile('CA',ym(2024,6))===null&&rule?.region==='CA';
+ result.date=phase8MAConcentrationProfile('CA',ym(2024,6))?.cr4===true&&rule?.region==='CA'&&!rule.cr4;
  const held=(h,d,m)=>phase8ConcentrationHeld(rule,BigInt(h)*10000n,BigInt(d)*10000n,BigInt(m),100n);
  result.delta=!held(1900,100,40)&&held(1900,101,20);
  result.hhi=!held(1800,101,30)&&held(1801,101,30);
@@ -490,7 +490,8 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  post(buyer,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
  const set=(y,m)=>{s.year=y;s.month=m;s.monthCommitted=ym(y,m)-1;applyWorldHistory(s);syncWorldIdentities(s)};
  buyer.monthly.sales=15000;target.monthly.sales=5000;peer.monthly.sales=80000;set(2024,6);
- result.before=maQuote(s,buyer,target,70,2.5).regulation.status==='unreviewed';set(2024,7);
+ const earlier=phase8MARegulatoryReview(s,buyer,target,'PUBLIC',700000);
+ result.before=earlier.status==='held'&&earlier.top4Share===100;set(2024,7);
  const snap=JSON.stringify(s),q=phase8MARegulatoryReview(s,buyer,target,'PUBLIC',700000);let denied=false;try{phase7ProposeMA(s,buyer.id,target.id,70,2.5)}catch(e){denied=e.message.includes('カナダの競争審査')}
  result.block=q.status==='held'&&q.deltaHHI===150&&denied&&JSON.stringify(s)===snap;
  result.partial=maQuote(s,buyer,target,30,2.5).regulation.status==='screened';
@@ -502,6 +503,43 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
 }""")
         assert len(ca_regulatory)==10 and all(ca_regulatory.values()),ca_regulatory
         print("PASS Phase 8 Canadian statutory structural presumption: 10/10")
+        ca_legacy_regulatory=page.evaluate("""()=>{
+ const rule=phase8MAConcentrationProfile('CA',ym(2011,11)),out={};
+ out.first=phase8MAConcentrationProfile('CA',ym(2011,10))===null&&rule?.region==='CA'&&rule.cr4===true;
+ out.last=phase8MAConcentrationProfile('CA',ym(2024,6))===rule&&!phase8MAConcentrationProfile('CA',ym(2024,7)).cr4;
+ const held=(share,leaders,change=1)=>phase8ConcentrationHeld(rule,0n,BigInt(change),BigInt(share),100n,BigInt(leaders));
+ out.unilateral=!held(34,64)&&held(35,64);
+ out.coordinatedShare=!held(9,100)&&held(10,100);
+ out.coordinatedConcentration=!held(10,64)&&held(10,65);
+ out.noChange=!held(50,100,0);
+ const s=newWorldGame({country:'CA',name:'Canadian pre-statutory merger screen'}),buyer=company(s.playerId,s);
+ const make=name=>initFirm(s,{name,country:'CA',industry:buyer.industry,seedBase:650000,publicOwnership:true});
+ const target=make('Target'),peers=Array.from({length:6},(_,i)=>make('Peer '+i));
+ syncWorldIdentities(s);post(buyer,{cash:5000000000},{capital:5000000000},'試験用資本','financing',s);
+ const set=(year,month)=>{s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ const sales=(b,t,rest)=>{
+  for(const f of s.firms)f.monthly.sales=0;
+  buyer.monthly.sales=b;target.monthly.sales=t;peers.forEach((peer,i)=>peer.monthly.sales=rest[i]??0);
+ };
+ const review=()=>phase8MARegulatoryReview(s,buyer,target,'PUBLIC',700000);
+ set(2011,10);sales(6000,4000,[25000,22000,18000,15000,10000]);out.old=review().status==='unreviewed';
+ set(2011,11);const concentrated=review();out.hold=concentrated.status==='held'&&concentrated.source===rule.source
+  &&concentrated.top4Share===80&&concentrated.combinedShare===10;
+ const reject=fn=>{try{fn();return false}catch(e){return e.message.includes('カナダの競争審査')}};
+ const before=JSON.stringify(s);out.atomic=reject(()=>phase7ProposeMA(s,buyer.id,target.id,70,2.5))&&JSON.stringify(s)===before;
+ out.partial=maQuote(s,buyer,target,30,2.5).regulation.status==='screened';
+ sales(5000,4000,[26000,22000,18000,15000,10000]);
+ const cleared=review();out.small=cleared.status==='screened'&&cleared.combinedShare===9&&cleared.top4Share===81;
+ const reserve=phase7ProposeMA(s,buyer.id,target.id,70,2.5),cash=acc(buyer,'cash');
+ sales(6000,4000,[25000,22000,18000,15000,10000]);
+ out.release=reject(()=>phase7SettleMA(s,buyer.id,reserve.id))&&!phase7ReservedCash(s,buyer.id)&&acc(buyer,'cash')===cash;
+ const saved=parsePayload(savePayload(s));out.restore=!check(saved).length&&!consolidate(saved).errors.length
+  &&phase8MARegulatoryReview(saved,company(buyer.id,saved),company(target.id,saved),'PUBLIC',700000).top4Share===80;
+ set(2024,7);const modern=review();out.modern=modern.status==='screened'&&modern.top4Share===undefined&&modern.deltaHHI===48;
+ return out;
+}""")
+        assert len(ca_legacy_regulatory)==14 and all(ca_legacy_regulatory.values()),ca_legacy_regulatory
+        print("PASS Canada 2011 unilateral and coordinated merger screening: 14/14")
         kr_regulatory=page.evaluate("""()=>{const rule=phase8MAConcentrationProfile('KR',ym(2016,1)),result={};
  result.date=phase8MAConcentrationProfile('KR',ym(2015,12))===null&&rule?.region==='KR';
  const held=(h,d)=>phase8ConcentrationHeld(rule,BigInt(h),BigInt(d),0n,1n);
