@@ -592,6 +592,45 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
 }""")
         assert len(mx_regulatory)==14 and all(mx_regulatory.values()), mx_regulatory
         print("PASS Mexico structural merger review: 14/14")
+        cl_regulatory=page.evaluate("""()=>{
+ const previous=phase8MAConcentrationProfile('CL',ym(2012,11)),current=phase8MAConcentrationProfile('CL',ym(2022,6)),out={};
+ out.entry=phase8MAConcentrationProfile('CL',ym(2012,10))===null&&previous?.region==='CL'&&previous.from===ym(2012,11);
+ out.revision=phase8MAConcentrationProfile('CL',ym(2022,5))===previous&&current?.region==='CL'
+  &&current.from===ym(2022,6)&&previous.source.includes('2012')&&current.source.includes('20220531');
+ const held=(rule,post,delta)=>phase8ConcentrationHeld(rule,BigInt(post)*100n,BigInt(delta)*100n,0n,10n);
+ out.low=[previous,current].every(rule=>!held(rule,1499,400));
+ out.moderate=[previous,current].every(rule=>!held(rule,1501,199)&&!held(rule,2499,199)&&held(rule,1501,200));
+ out.high=[previous,current].every(rule=>!held(rule,2501,99)&&held(rule,2501,100));
+ out.equal=[previous,current].every(rule=>held(rule,1500,1)&&held(rule,2500,1)&&!held(rule,2500,0));
+ const s=newWorldGame({country:'CL',name:'Chile structural competition review'}),buyer=company(s.playerId,s);
+ const make=name=>initFirm(s,{name,country:'CL',industry:buyer.industry,seedBase:650000,publicOwnership:true});
+ const target=make('Target'),peer=make('Peer');
+ syncWorldIdentities(s);post(buyer,{cash:5000000000},{capital:5000000000},'試験用資本','financing',s);
+ const set=(year,month)=>{s.year=year;s.month=month;s.monthCommitted=ym(year,month)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ for(const firm of s.firms)firm.monthly.sales=0;
+ buyer.monthly.sales=15000;target.monthly.sales=5000;peer.monthly.sales=80000;
+ const review=()=>phase8MARegulatoryReview(s,buyer,target,'PUBLIC',700000);
+ set(2012,10);out.before=maQuote(s,buyer,target,70,2.5).regulation.status==='unreviewed';
+ set(2012,11);const old=review();
+ out.historical=old.status==='held'&&old.source===previous.source&&old.postHHI===6800&&old.deltaHHI===150;
+ set(2022,6);const result=review();out.current=result.status==='held'&&result.source===current.source&&result.deltaHHI===150;
+ out.partial=maQuote(s,buyer,target,30,2.5).regulation.status==='screened';
+ const reject=fn=>{try{fn();return false}catch(e){return e.message.includes('チリの競争審査')}};
+ const snapshot=JSON.stringify(s);
+ out.atomic=reject(()=>phase7ProposeMA(s,buyer.id,target.id,70,2.5))&&JSON.stringify(s)===snapshot;
+ buyer.monthly.sales=0;
+ const reserve=phase7ProposeMA(s,buyer.id,target.id,70,2.5),cash=acc(buyer,'cash');
+ buyer.monthly.sales=15000;
+ out.stale=reject(()=>phase7SettleMA(s,buyer.id,reserve.id))&&!phase7ReservedCash(s,buyer.id)
+  &&acc(buyer,'cash')===cash&&target.owners.every(owner=>owner.id==='PUBLIC');
+ const saved=parsePayload(savePayload(s));
+ out.saved=!check(saved).length&&!consolidate(saved).errors.length
+  &&phase8MARegulatoryReview(saved,company(buyer.id,saved),company(target.id,saved),'PUBLIC',700000).status==='held';
+ buyer.monthly.sales=0;target.monthly.sales=0;peer.monthly.sales=0;out.noData=review().status==='unreviewed';
+ return out;
+}""")
+        assert len(cl_regulatory)==14 and all(cl_regulatory.values()),cl_regulatory
+        print("PASS Chile historical and revised FNE merger review: 14/14")
         transfer_era=page.evaluate("""()=>{
  const profile='JP-US-YOKOHAMA-TRANSFER',p=WORLD_INTERNATIONAL_CORRIDORS[profile],e=WORLD_INTERNATIONAL_ROUTE_EVIDENCE[profile],result={};
  const allowed=(kind,month)=>worldConstructionTransferMonthAllowed(kind,profile,month);

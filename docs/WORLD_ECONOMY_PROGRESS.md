@@ -1254,3 +1254,8 @@ Phase 6 earlier fixed evidence: 6a278f68 development #45399058949, IndexedDB #45
 
 - 仕様021・044。1998年1月から、普通融資の同一借り手と関連先グループの残存元本に帳簿純資産の25%を適用する。2002年1月からは銀行と同じ支配グループに属する借り手の上限を20%とする。2011年7月12日の改正は最初の完全月である8月から適用し、普通融資の上限を25%に戻す。2014年1月からの既存CRRモデルへ連続する。法定自己資本と関連先判定には帳簿純資産と議決権支配を用いる。規制上の銀行同士の与信、与信除外、経済的依存、簿外債権は対象外。 [1997年銀行法](https://eli.gov.pl/api/acts/DU/1997/939/text.html) [2001年改正第1条28号・第8条](https://eli.gov.pl/api/acts/DU/2001/1195/text.html) [2011年改正](https://eli.gov.pl/api/acts/DU/2011/763/text.html)
 - 実Chromiumの12条件で適用前と各境界、親会社・兄弟会社と独立先の別枠、残存元本の合算、拒否時の無変更、貸借と連結CF、保存復元を検証した。
+
+### チリの企業結合における集中度審査
+
+- 仕様115・125。FNEの2012年指針を2012年11月から、2022年改訂版を2022年6月から適用する。結合後HHIが1,500未満、中間帯で増分200未満、高集中帯で増分100未満を低リスクとする。指針の範囲指定に従い、結合後HHIが1,500または2,500と等しく増分が正の場合は追加審査に回す。市場シェアは国・業種別売上で代用し、届出判定、例外の実体審査、法的承認は対象外。 [FNEの2012年指針 I.2.4](https://www.fne.gob.cl/wp-content/uploads/2025/08/FNE_Guia_Analisis_Operaciones_2012.pdf#page=13) [2022年指針35〜36項](https://www.fne.gob.cl/wp-content/uploads/2022/05/20220531.-Guia-para-el-Analisis-de-Operaciones-de-Concentracion-Horizontales-version-final-en-castellano.pdf#page=16)
+- 実Chromiumの追加14条件で、適用月・改訂月、HHI・増分の境界、非支配取得、拒否時の状態保全、決済再審査時の予約解放、保存復元、売上実績なしを検証した。
