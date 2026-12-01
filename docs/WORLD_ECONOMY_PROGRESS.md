@@ -1244,3 +1244,8 @@ Phase 6 earlier fixed evidence: 6a278f68 development #45399058949, IndexedDB #45
 
 - 仕様119・136。吸収側の仕訳が保持枠から外れた後、移管側の貸方を固定資産から資源権へ置換すると、借方・貸方の合計が同じため従来の復元で受理されることを実Chromiumで再現した。
 - 合併時の全勘定と金額を合併計画の証憑に記録し、片側の繰越後も残存仕訳と突合する。実Chromiumの追加5条件で、勘定の置換、証憑の削除・置換、照合印の削除を拒否し、旧セーブを復元できることを確認。消去済みの両仕訳と証憑をまとめて改変した場合の検出は残件。
+
+### グディニャ、ピレウス、ルクセンブルク市の銀行拠点
+
+- 仕様021・044。国内普通預金と普通融資を3都市に接続した。グディニャは1929年9月のポーランド銀行支店開業、ピレウスは1916年7月のピレウス銀行設立を参照し、それぞれ翌月から利用できる。ルクセンブルク市の銀行は1856年に開業が確認でき、ゲーム開始の1900年1月から利用できる。帳簿は既存のPLN・EURを使用する。2014年1月以降は既存の大口与信モデルを適用する。 [グディニャ支店開業の同時代資料](https://bibliotekacyfrowa.eu/Content/53611/59803.pdf#page=94) [ピレウス銀行の発行目論見書](https://www.piraeusholdings.gr/-/jssmedia/Project/Piraeus/PiraeusBank/shared/Files/Holdings/enhmerwsh-ependytwn/financial-information/pistwtikoi-titloi/kalymmenes-omologies/CB-Programme-update-2018---Base-Prospectus.PDF#page=161) [BILの銀行史](https://www.bil.com/static/history/index-en.html)
+- 実Chromiumの追加28条件で開放前・休業中の拒否、預入・払戻、通貨別会計、与信上限、超過時の状態保全、保存復元を確認した。地域銀行回帰は124/124。
