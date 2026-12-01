@@ -777,6 +777,55 @@ def main():
 }""")
         assert len(ph_create_tax)==12 and all(ph_create_tax.values()), ph_create_tax
         print("PASS Philippines CREATE ordinary corporate tax: 12/12")
+        ke_relief_tax=page.evaluate("""()=>{
+ const s=newWorldGame({country:'KE',name:'Kenya resident corporation tax'}),out={};
+ const set=(state,year,month)=>{
+  state.year=year;state.month=month;state.monthCommitted=ym(year,month)-1;
+  applyWorldHistory(state);syncWorldIdentities(state);
+ };
+ const assess=state=>{
+  for(const f of state.firms){f._profitStart=financials(f).profit;f._salesNow=0;f._unitsNow=0;}
+  const firm=company(state.playerId,state);
+  post(firm,{cash:100000},{otherRevenue:100000},'試験用営業収益','operating',state);
+  financeMonthly(state,[]);
+  return firm.journals.findLast(j=>j.taxAssessment);
+ };
+ const profile=(year,month)=>phase7CorporateTaxProfile('KE',year,month);
+ out.pre=profile(2020,3).bps===3000&&profile(2019,12).bps===3000;
+ out.relief=Array.from({length:9},(_,i)=>profile(2020,i+4)).every(p=>p.bps===2500&&p.dataYear===2020
+  &&p.status==='observed'&&p.sourceId==='KE_KRA_2020_RELIEF');
+ out.after=profile(2021,1).bps===3000&&profile(2026,1).bps===3000;
+ out.newCutoff=s.worldExpansion.corporateTaxKEReliefFromSeq===1&&company(s.playerId,s).country==='KE';
+ set(s,2020,4);delete s.worldExpansion.corporateTaxKEReliefFromSeq;
+ const prior=assess(s),cut=s.seq,loaded=parsePayload(savePayload(s));
+ out.legacy=prior.amount===30000&&prior.taxAssessment.bps===3000&&prior.taxAssessment.sourceId===undefined;
+ out.migration=loaded.worldExpansion.corporateTaxKEReliefFromSeq===cut;
+ const opening=consolidate(loaded);
+ loaded.consoHistory.push({month:ym(2020,4),cash:opening.bs.cash,fxCash:opening.fxBalance.cash,firmCash:opening.cashByFirm});
+ set(loaded,2020,5);
+ const actual=assess(loaded),live=company(loaded.playerId,loaded);
+ out.booking=actual.amount===25000&&actual.taxAssessment.sourceId==='KE_KRA_2020_RELIEF'
+  &&acc(live,'taxExpense')===55000&&acc(live,'taxDue')===-25000
+  &&live.payables.length===1&&live.payables[0].due===ym(2020,6)&&live.payables[0].amount===25000;
+ set(loaded,2020,6);
+ const saved=parsePayload(savePayload(loaded)),firm=company(saved.playerId,saved),report=consolidate(saved);
+ out.restore=!check(saved).length&&!report.errors.length&&report.cf.reconciled&&firm.journals.find(j=>j.id===prior.id).amount===30000;
+ const reject=mutate=>{
+  const trial=structuredClone(saved),j=company(trial.playerId,trial).journals.find(j=>j.id===actual.id);
+  mutate(trial,j);
+  try{parsePayload(savePayload(trial));return false;}catch(e){return e.message.includes('法人税率');}
+ };
+ out.rate=reject((_,j)=>j.taxAssessment.bps=3000);
+ out.source=reject((_,j)=>delete j.taxAssessment.sourceId);
+ out.cutoff=reject(state=>state.worldExpansion.corporateTaxKEReliefFromSeq=1)
+  &&reject(state=>delete state.worldExpansion.corporateTaxKEReliefFromSeq);
+ set(loaded,2021,1);
+ const resumed=assess(loaded),after=company(loaded.playerId,loaded);
+ out.january=resumed.amount===30000&&resumed.taxAssessment.sourceId===undefined&&acc(after,'taxDue')===-30000;
+ return out;
+}""")
+        assert len(ke_relief_tax)==12 and all(ke_relief_tax.values()),ke_relief_tax
+        print("PASS Kenya resident corporation tax temporary relief: 12/12")
         us_bank_limit=page.evaluate("""()=>{const s=newWorldGame({country:'US',name:'US unsecured lending limit'}),root=company(s.playerId,s);
  const bank=initFirm(s,{name:'US bank',country:'US',industry:'service',seedBase:650000,publicOwnership:true});
  bank.plants[0].siteId=worldBankServiceProfile('US').siteId;bank.plants[0].siteCountry='US';

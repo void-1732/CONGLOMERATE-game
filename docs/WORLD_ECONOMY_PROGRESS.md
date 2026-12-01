@@ -1259,3 +1259,8 @@ Phase 6 earlier fixed evidence: 6a278f68 development #45399058949, IndexedDB #45
 
 - 仕様115・125。FNEの2012年指針を2012年11月から、2022年改訂版を2022年6月から適用する。結合後HHIが1,500未満、中間帯で増分200未満、高集中帯で増分100未満を低リスクとする。指針の範囲指定に従い、結合後HHIが1,500または2,500と等しく増分が正の場合は追加審査に回す。市場シェアは国・業種別売上で代用し、届出判定、例外の実体審査、法的承認は対象外。 [FNEの2012年指針 I.2.4](https://www.fne.gob.cl/wp-content/uploads/2025/08/FNE_Guia_Analisis_Operaciones_2012.pdf#page=13) [2022年指針35〜36項](https://www.fne.gob.cl/wp-content/uploads/2022/05/20220531.-Guia-para-el-Analisis-de-Operaciones-de-Concentracion-Horizontales-version-final-en-castellano.pdf#page=16)
 - 実Chromiumの追加14条件で、適用月・改訂月、HHI・増分の境界、非支配取得、拒否時の状態保全、決済再審査時の予約解放、保存復元、売上実績なしを検証した。
+
+### ケニアの2020年法人税率の一時引下げ
+
+- 仕様082。国内法人の標準法人税率を2020年4月から12月に限り30%から25%に変更する。2021年1月から既存の30%に復帰する。月次利益の推計に適用し、旧セーブに計上済みの額は仕訳番号で保持する。年次申告時の期間按分や個別企業向けの軽減税制は対象外。 [KRAの適用期間ガイダンス](https://www.kra.go.ke/news-center/public-notices/1054-accounting-for-corporation-tax-residents-in-years-of-income-2020-and-2021)
+- 実Chromiumの12条件で引下げの全9か月、復帰後、保存移行、税費用と未払税・納付、連結CF、税率・出典・仕訳境界の改変拒否を確認した。
