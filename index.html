@@ -3463,6 +3463,8 @@ function validateGroupMergerPlans(s){
   if(!Number.isSafeInteger(staffCutoff)||staffCutoff<1||staffCutoff>s.seq)issues.push('人員承継の適用開始が不正');
   const accountCutoff=s.worldExpansion.mergerAccountsFromSeq??s.seq;
   if(!Number.isSafeInteger(accountCutoff)||accountCutoff<1||accountCutoff>s.seq)issues.push('会計承継証憑の適用開始が不正');
+  const archiveCutoff=s.worldExpansion.mergerAccountArchiveFromSeq??s.seq;
+  if(!Number.isSafeInteger(archiveCutoff)||archiveCutoff<1||archiveCutoff>s.seq)issues.push('会計承継の繰越証憑の適用開始が不正');
   const receipts=new Map(),sources=new Map();for(const p of arr){if(!p?.succession)continue;const id=p.succession.targetJournal;if(receipts.has(id)||sources.has(p.succession.sourceJournal))issues.push('合併承継仕訳が重複');receipts.set(id,p);sources.set(p.succession.sourceJournal,p);}
   for(const l of s.equityLinks??[]){const steps=l.mergerTransfers;if(steps===undefined)continue;
    if(!Array.isArray(steps)){issues.push('株式承継の履歴形式が不正：'+l.id);continue;}
@@ -3473,6 +3475,19 @@ function validateGroupMergerPlans(s){
     id=x.toId;prior=x.month;seq=x.sourceJournal??seq;seen.add(id);
    }
    if(id!==l.parentId)issues.push('株式承継の最終株主が不正：'+l.id);
+  }
+  for(const f of s.firms){
+   const archive=f.phase7FundingArchive,accounts=archive?.mergerAccounts;
+   if(accounts===undefined)continue;
+   if(!accounts||typeof accounts!=='object'||Array.isArray(accounts)){
+    issues.push('合併承継の繰越会計証憑が不正：'+f.id);continue;
+   }
+   for(const key of Object.keys(accounts)){
+    const id=Number(key),plan=receipts.get(id)??sources.get(id);
+    const firmId=plan&&(receipts.has(id)?plan.toId:plan.fromId);
+    if(!Number.isSafeInteger(id)||id<1||String(id)!==key||id>archive.through||firmId!==f.id)
+     issues.push('合併承継の繰越会計証憑が不正：'+f.id);
+   }
   }
   for(const f of s.firms)for(const j of f.journals)if(j.mergerShareMoves!==undefined){const p=receipts.get(j.id)??sources.get(j.id);if(!p||(j.id===p.succession.targetJournal?p.toId:p.fromId)!==f.id||!p.succession.shareMoves)issues.push('株式承継の仕訳証憑が不正：'+f.id);}
   for(const f of s.firms)for(const j of f.journals)if(j.mergerStaff!==undefined){const p=receipts.get(j.id)??sources.get(j.id);if(!p||(j.id===p.succession.targetJournal?p.toId:p.fromId)!==f.id||!p.succession.staffMove)issues.push('人員承継の仕訳証憑が不正：'+f.id);}
@@ -7170,6 +7185,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.mergerStaffFromSeq??=s.seq;
   s.worldExpansion.mergerSharesFromSeq??=s.seq;
   s.worldExpansion.mergerAccountsFromSeq??=s.seq;
+  s.worldExpansion.mergerAccountArchiveFromSeq??=s.seq;
  s.worldExpansion.miningLandFromSeq??=s.seq;
   const errs=check(s);
   if(errs.length)throw Error(errs.slice(0,3).join(' / '));
@@ -8805,9 +8821,18 @@ function phase7FundingAfter(state,j,deposit){
 }
 function phase7ArchiveFunding(s,f,removed){
  const state=phase7FundingState(f),deposits=phase7DepositJournalIndex(s,f);
- for(const j of removed)phase7FundingAfter(state,j,deposits.get(j.id));
+ let mergerAccounts=f.phase7FundingArchive?.mergerAccounts;
+ for(const j of removed){
+  phase7FundingAfter(state,j,deposits.get(j.id));
+  // Preserve each firm's original posting independently of the merger plan.
+  if(j.mergerAccountReceipt===true){
+   mergerAccounts??={};
+   mergerAccounts[j.id]=structuredClone({amount:j.amount,dr:j.dr,cr:j.cr});
+  }
+ }
  f.phase7FundingArchive={through:removed.at(-1).id,restricted:state.restricted};
  if(state.deposits.size)f.phase7FundingArchive.depositRestricted=Object.fromEntries(state.deposits);
+ if(mergerAccounts)f.phase7FundingArchive.mergerAccounts=mergerAccounts;
 }
 const phase7FundingMemo=new WeakMap();
 function phase7LendingRestrictedPrincipal(s,lender,amount){
@@ -10156,7 +10181,7 @@ function phase8MergerJournalMirror(source,target){
 }
 function phase8ValidateSuccession(s,p){
  const a=p.succession,from=company(p.fromId,s),to=company(p.toId,s),fail=()=>Error('合併承継の仕訳・融資参照が不正');
- if(!s.worldExpansion||p.status!=='completed'||!from||!to||from.country!==to.country||from.reorgStatus!=='integrated'||from.integrationInto!==to.id||!a||!Array.isArray(a.loanMoves)||!Number.isSafeInteger(a.sourceJournal)||a.targetJournal!==a.sourceJournal+1||a.targetJournal>=s.seq||!Number.isSafeInteger(a.restricted)||a.restricted<0)throw fail();
+ if(!s.worldExpansion||p.status!=='completed'||!from||!to||from.country!==to.country||from.reorgStatus!=='integrated'||from.integrationInto!==to.id||!a||!Array.isArray(a.loanMoves)||!Number.isSafeInteger(a.sourceJournal)||a.sourceJournal<1||a.targetJournal!==a.sourceJournal+1||a.targetJournal>=s.seq||!Number.isSafeInteger(a.restricted)||a.restricted<0)throw fail();
  const fj=from.journals.find(j=>j.id===a.sourceJournal),tj=to.journals.find(j=>j.id===a.targetJournal);
  const archived=(f,id)=>f.journals.length===10000&&id<f.journals[0].id;
  if(!fj&&!archived(from,a.sourceJournal)||!tj&&!archived(to,a.targetJournal))throw fail();
@@ -10166,11 +10191,21 @@ function phase8ValidateSuccession(s,p){
  // still has to satisfy the individual posting invariants.
  if((fj||tj)&&!phase8MergerJournalMirror(fj,tj))throw Error('合併承継の全勘定対称性が不正');
  const transfer=a.accountTransfer,accountCutoff=s.worldExpansion.mergerAccountsFromSeq??s.seq;
- if(transfer!==undefined||a.sourceJournal>=accountCutoff||fj?.mergerAccountReceipt!==undefined||tj?.mergerAccountReceipt!==undefined){
+ const archiveCutoff=s.worldExpansion.mergerAccountArchiveFromSeq??s.seq;
+ const fa=from.phase7FundingArchive?.mergerAccounts?.[a.sourceJournal];
+ const ta=to.phase7FundingArchive?.mergerAccounts?.[a.targetJournal];
+ const archivedRequired=a.sourceJournal>=archiveCutoff;
+ if(archivedRequired&&((!fj&&fa===undefined)||(!tj&&ta===undefined)))throw Error('合併承継の繰越会計証憑がありません');
+ if(transfer!==undefined||a.sourceJournal>=accountCutoff||fa!==undefined||ta!==undefined
+  ||fj?.mergerAccountReceipt!==undefined||tj?.mergerAccountReceipt!==undefined){
   if(!transfer||Object.keys(transfer).length!==3||!phase8MergerJournalMirror(transfer,tj)
-   ||(tj&&tj.mergerAccountReceipt!==true)
-   ||(fj&&(fj.mergerAccountReceipt!==true||!phase8MergerJournalMirror({amount:transfer.amount,dr:transfer.cr,cr:transfer.dr},fj))))
+   ||(tj&&tj.mergerAccountReceipt!==true)||(fj&&fj.mergerAccountReceipt!==true))
    throw Error('合併承継の会計証憑が不正');
+  const mirror={amount:transfer.amount,dr:transfer.cr,cr:transfer.dr};
+  if(fj&&!phase8MergerJournalMirror(mirror,fj))throw Error('合併承継の会計証憑が不正');
+  if((fa!==undefined&&(!fa||Object.keys(fa).length!==3||!phase8MergerJournalMirror(mirror,fa)))
+   ||(ta!==undefined&&(!ta||Object.keys(ta).length!==3||!phase8MergerJournalMirror(transfer,ta))))
+   throw Error('合併承継の繰越会計証憑が不正');
  }
  const shareMoves=a.shareMoves,shareCutoff=s.worldExpansion.mergerSharesFromSeq??s.seq,requiredShares=a.sourceJournal>=shareCutoff;
  if(requiredShares||shareMoves!==undefined||fj?.mergerShareMoves!==undefined||tj?.mergerShareMoves!==undefined){
@@ -15316,6 +15351,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.mergerStaffFromSeq=1;
  state.worldExpansion.mergerSharesFromSeq=1;
  state.worldExpansion.mergerAccountsFromSeq=1;
+ state.worldExpansion.mergerAccountArchiveFromSeq=1;
  state.worldExpansion.miningLandFromSeq=1;
  state.worldExpansion.freightRateFromSeq=1;
  // Existing saves keep their booked exchange-rate histories. New games share the EUR rate.

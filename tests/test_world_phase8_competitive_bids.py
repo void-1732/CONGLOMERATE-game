@@ -195,15 +195,45 @@ def main():
  const missingMarker=archiveMutate(j=>delete j.mergerAccountReceipt);
  const old=structuredClone(archived),oldPlan=old.groupMergerPlans.find(x=>x.id===p.id);
  delete old.worldExpansion.mergerAccountsFromSeq;
+ delete old.worldExpansion.mergerAccountArchiveFromSeq;
+ delete company(successor,old).phase7FundingArchive.mergerAccounts;
  delete oldPlan.succession.accountTransfer;
  delete company(source,old).journals.find(j=>j.id===a.sourceJournal).mergerAccountReceipt;
  const migrated=parsePayload(savePayload(old));
- const oldCompatible=migrated.worldExpansion.mergerAccountsFromSeq===old.seq&&!check(migrated).length;
+ const oldCompatible=migrated.worldExpansion.mergerAccountsFromSeq===old.seq
+  &&migrated.worldExpansion.mergerAccountArchiveFromSeq===old.seq&&!check(migrated).length;
+ const both=structuredClone(archived),from=company(source,both);
+ for(let i=0;i<5000;i++){
+  post(from,{cash:1},{otherRevenue:1},'試験用の仕訳繰越','operating',both);
+  post(from,{otherRevenue:1},{cash:1},'試験用の仕訳繰越取消','operating',both);
+ }
+ const bothSaved=parsePayload(savePayload(both));
+ const fromArchive=company(source,bothSaved).phase7FundingArchive,toArchive=company(successor,bothSaved).phase7FundingArchive;
+ const bothRolled=fromArchive.through>=a.sourceJournal&&toArchive.through>=a.targetJournal
+  &&phase8MergerJournalMirror(fromArchive.mergerAccounts[a.sourceJournal],toArchive.mergerAccounts[a.targetJournal])&&!check(bothSaved).length;
+ const bothMutate=fn=>{
+  const bad=structuredClone(bothSaved),receipts=bad.groupMergerPlans.find(x=>x.id===p.id).succession;
+  const fArchive=company(source,bad).phase7FundingArchive,tArchive=company(successor,bad).phase7FundingArchive;
+  fn(receipts,fArchive,tArchive);
+  try{parsePayload(savePayload(bad));return false;}catch(e){return e.message.includes('繰越会計証憑');}
+ };
+ const jointForgery=bothMutate((s,f)=>{
+  rename(s.accountTransfer.cr,'ppe','resourceRights');rename(f.mergerAccounts[a.sourceJournal].cr,'ppe','resourceRights');
+ });
+ const missingSide=bothMutate((_,f)=>delete f.mergerAccounts[a.sourceJournal]);
+ const orphan=bothMutate((_,f,t)=>{f.mergerAccounts[a.targetJournal]=t.mergerAccounts[a.targetJournal];});
+ const malformed=bothMutate((_,f)=>{f.mergerAccounts[a.sourceJournal]=null;});
+ const previouslyArchived=structuredClone(bothSaved);
+ delete previouslyArchived.worldExpansion.mergerAccountArchiveFromSeq;
+ for(const id of [source,successor])delete company(id,previouslyArchived).phase7FundingArchive.mergerAccounts;
+ const restoredPrevious=parsePayload(savePayload(previouslyArchived));
+ const previousCompatible=restoredPrevious.worldExpansion.mergerAccountArchiveFromSeq===previouslyArchived.seq&&!check(restoredPrevious).length;
  return {actual,reverse,fixedAsset,capital,amount,fractional,unknown,unbalanced,twoSided,duplicate,validator,clean,afterRollover,
-  archiveForgery,archiveSubstitution,missingTransfer,transferForgery,missingMarker,oldCompatible};
+  archiveForgery,archiveSubstitution,missingTransfer,transferForgery,missingMarker,oldCompatible,bothRolled,jointForgery,
+  missingSide,orphan,malformed,previousCompatible};
 }""")
-        assert len(mirror_audit)==19 and all(mirror_audit.values()),mirror_audit
-        print("PASS SPEC-119/136 all-account merger journal mirror, rollover and receipts: 19/19")
+        assert len(mirror_audit)==25 and all(mirror_audit.values()),mirror_audit
+        print("PASS SPEC-119/136 all-account merger journal mirror, rollover and receipts: 25/25")
         strategic_retention=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Strategic subsidiary retention'}),buyer=initFirm(s,{name:'AI parent',country:'JP',industry:'service',seedBase:2000000}),target=initFirm(s,{name:'AI target',country:'JP',industry:'service',seedBase:450000});
  syncWorldIdentities(s);ensureMAState(s);post(buyer,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
