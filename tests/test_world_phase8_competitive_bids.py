@@ -361,10 +361,34 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  const costForgery=reject((l,p,fj,tj)=>{p.succession.shareMoves[0].cost=0;fj.mergerShareMoves=structuredClone(p.succession.shareMoves);tj.mergerShareMoves=structuredClone(p.succession.shareMoves);});
  const legacy=structuredClone(st);delete legacy.worldExpansion.mergerSharesFromSeq;for(const l of legacy.equityLinks)for(const x of l.mergerTransfers??[])delete x.sourceJournal;for(const p of groupMergerPlans(legacy)){if(!p.succession)continue;delete p.succession.shareMoves;delete company(p.fromId,legacy).journals.find(j=>j.id===p.succession.sourceJournal).mergerShareMoves;delete company(p.toId,legacy).journals.find(j=>j.id===p.succession.targetJournal).mergerShareMoves;}
  const legacyOK=!check(parsePayload(savePayload(legacy))).length;
- return {firstShares,firstCost,firstReceipt,secondShares,secondCost,secondReceipt,history,clean,restored,badChain,missingHistory,badJournal,badReceipt,badMirror,legacyOK,allMissingRejected,emptyForgeryRejected,costForgery};
+ const rolled=structuredClone(st);
+ // Both entries for each merger and both entries at the intermediate
+ // entity must survive independent archive accounting.
+ for(const id of [a.id,b.id,c.id])for(let i=0;i<5000;i++){
+  const firm=company(id,rolled);
+  post(firm,{cash:1},{otherRevenue:1},'繰越検証','operating',rolled);
+  post(firm,{otherRevenue:1},{cash:1},'繰越検証取消','operating',rolled);
+ }
+ const archived=parsePayload(savePayload(rolled));
+ const archivedChain=[a,b,c].every(f=>!!company(f.id,archived).phase7FundingArchive.mergerOtherFlows)
+  &&Object.keys(company(b.id,archived).phase7FundingArchive.mergerAccounts).length===2
+  &&!check(archived).length&&!consolidate(archived).errors.length;
+ const archivedReject=(mutate,reason)=>{const bad=structuredClone(archived),p=groupMergerPlans(bad).find(x=>x.id===p2.id);mutate(bad,p);try{parsePayload(savePayload(bad));return false}catch(e){return e.message.includes(reason)}};
+ const archivedShareCost=archivedReject((bad,p)=>{p.succession.shareMoves[0].cost=0;},'株式承継の投資勘定');
+ // Change the receipt trio AND its aggregate compensation to preserve the
+ // current ledger equation. Independent investment histories must still reject.
+ const independentCost=archivedReject((bad,p)=>{
+  const a=p.succession,source=company(p.fromId,bad).phase7FundingArchive,target=company(p.toId,bad).phase7FundingArchive;
+  const shift=(rows)=>{const row=rows.find(r=>r[0]==='investment');if(!row)throw Error('missing investment');const n=row[1];row[0]='resourceRights';return n;};
+  const n=shift(a.accountTransfer.cr);shift(source.mergerAccounts[a.sourceJournal].cr);shift(target.mergerAccounts[a.targetJournal].dr);
+  const adjust=(f,k,d)=>{f.mergerOtherFlows[k]=String(BigInt(f.mergerOtherFlows[k]??'0')+d);};
+  adjust(source,'investment',-BigInt(n));adjust(source,'resourceRights',BigInt(n));
+  adjust(target,'investment',BigInt(n));adjust(target,'resourceRights',-BigInt(n));
+ },'株式承継の投資勘定');
+ return {firstShares,firstCost,firstReceipt,secondShares,secondCost,secondReceipt,history,clean,restored,badChain,missingHistory,badJournal,badReceipt,badMirror,legacyOK,allMissingRejected,emptyForgeryRejected,costForgery,archivedChain,archivedShareCost,independentCost};
 }""")
-        assert len(held_share_succession)==18 and all(held_share_succession.values()),held_share_succession
-        print("PASS Phase 8 SPEC-131 consecutive held-share succession and journal receipts: 18/18")
+        assert len(held_share_succession)==21 and all(held_share_succession.values()),held_share_succession
+        print("PASS Phase 8 SPEC-131 consecutive held-share succession and journal receipts: 21/21")
 
 
 
