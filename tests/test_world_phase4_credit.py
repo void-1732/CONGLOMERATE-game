@@ -222,6 +222,41 @@ def main(observe_receipts=None):
             prepaidRepaid,refundsRestored};
         }""")
         assert all(result.values()), result
+        reserved_remittance=page.evaluate("""() => {
+const out=[];
+for(const stage of ['send','release'])for(const boundary of [-1,0,1,2]){
+ S=newWorldGame({country:'UK',name:'Bank remittance reserved cash'});VIEW_FIRM=S.playerId;
+ S.year=1913;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ const buyer=company(S.playerId,S),destination=buyer.plants[0],capital=300000,payer=S.seq;
+ destination.siteId='UK-LON';post(buyer,{investment:capital},{cash:capital},'検証用設立','investing',S);
+ const seller=initFirm(S,{name:'Wellington wool exporter',country:'NZ',industry:'manufacturing',seedBase:650000,publicOwnership:false});
+ seller.owners=[{id:buyer.id,econ:1,vote:1}];
+ registerEquityLink(S,{parentId:buyer.id,childId:seller.id,ratio:1,kind:'foundation',considerationLocal:capital,buyerJournal:payer,childJournal:seller.journals.find(j=>j.text==='創業資本').id,bookEquityBase:baseFromLocal(financials(seller).equity,'NZ'),cashAcquiredBase:baseFromLocal(acc(seller,'cash'),'NZ')});
+ const port=seller.plants[0];port.siteId='NZ-WLG';
+ for(const f of [buyer,seller]){f.auto=false;f.research.tree.done=[...new Set([...f.research.tree.done,'production-1'])];}
+ for(const [firm,id,value] of [[seller,'PRD-E18',2400],[buyer,'PRD-E20',700],[buyer,'PRD-E21',900]]){post(firm,{materials:value},{cash:value},'検証用有償設備','operating',S);firm.stock[id]={q:1,v:value};}
+ syncWorldIdentities(S);
+ worldBuyRegionalSupply(S,seller.id,port.id,'NZ-WLG-WOOL',10);worldBuyRegionalSupply(S,seller.id,port.id,'NZ-WLG-BUNKER-COAL',35);
+ const profile='NZ-UK-WELLINGTON-WOOL',route=worldInternationalRegisterRoute(S,seller.id,profile),warehouse=worldInternationalInstallWarehouse(S,buyer.id,destination.id,profile);
+ const order=worldInternationalPlaceOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R21',quantity:10,cargoLitres:24,unitPriceSeller:12,maxPaymentBuyer:100000,paymentDays:30});
+ worldInternationalActOrder(S,seller.id,order.id,'approve');
+ function advance(m){S.month=m;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);}
+ advance(2);worldInternationalResolveOrders(S);const cargo=S.worldExpansion.internationalShipments[0],bank=cargo.credit.remittance;
+ advance(3);if(stage==='release'){worldInternationalSettleCredit(S);if(bank.sentAt===null)throw Error('fixture did not fund');advance(4);}
+ const fee=stage==='send'?cargo.totalBuyer:cargo.dutyBuyer;
+ if(!(fee>0))throw Error('zero duty fixture');
+ const target=S.firms.find(f=>f.id!==buyer.id&&f.id!==seller.id&&f.country===buyer.country),q=maQuote(S,buyer,target,1,1),reserved=localFromBase(q.total,buyer.country,S),available=boundary===-1?0:boundary===0?fee-1:fee*boundary;
+ const spend=acc(buyer,'cash')-reserved-available;if(spend<0)throw Error('fixture cash');post(buyer,{otherExpense:spend},{cash:spend},'検証用資金制限','operating',S);phase7ProposeMA(S,buyer.id,target.id,1,1);
+ const before=JSON.stringify(S),bCash=acc(buyer,'cash'),sCash=acc(seller,'cash'),reserve=JSON.stringify(S.worldExpansion.maReservations),expected=available>=fee;
+ let error=null;try{worldInternationalSettleCredit(S)}catch(e){error=e.message}
+ const checks={noError:!error,unchanged:expected||before===JSON.stringify(S),reserve:reserve===JSON.stringify(S.worldExpansion.maReservations),ledger:!check(S).length&&!consolidate(S).errors.length};
+ if(stage==='send'){Object.assign(checks,{sent:(bank.sentAt!==null)===expected,unpaid:cargo.credit.paidAt===null,cash:bCash-acc(buyer,'cash')===(expected?bank.principal:0)&&acc(seller,'cash')===sCash,escrow:acc(buyer,'worldBankRemittance')===(expected?bank.principal:0)})}
+ else{Object.assign(checks,{paid:(cargo.credit.paidAt!==null)===expected,cash:bCash-acc(buyer,'cash')===(expected?fee:0)&&acc(seller,'cash')-sCash===(expected?cargo.prepaidSeller:0),escrow:acc(buyer,'worldBankRemittance')===(expected?0:bank.principal),advance:acc(buyer,'worldSupplierAdvances')===(expected?cargo.prepaidBuyer:0)})}
+ try{const saved=parsePayload(savePayload(S));checks.restored=!check(saved).length&&!consolidate(saved).errors.length&&JSON.stringify(saved.worldExpansion.maReservations)===reserve}catch{checks.restored=false}
+ out.push({stage,boundary,fee,error,checks});
+}return out;}""")
+        assert len(reserved_remittance)==8 and all(all(row["checks"].values()) for row in reserved_remittance),reserved_remittance
+        print("PASS international bank remittance: 8 principal/tariff reserved cash boundaries and JSON restore")
         assert not errors, errors
         browser.close()
     print("PASS Phase 4: calendar and leap years, international credit, advances, inventory, foreign cash, restore")
