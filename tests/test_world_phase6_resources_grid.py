@@ -123,6 +123,17 @@ def main():
             clean:!check(saved).length&&!consolidate(saved).errors.length};
         }""")
         assert len(grid)==13 and all(grid.values()), grid
+        # Preserve the first forty routine events and every actual shortage class, even after the preview cap.
+        report=page.evaluate("""()=>{
+          const events=Array.from({length:60},(_,i)=>'routine '+i);
+          events[53]='電力供給不足・停電：A 1/3 kWh';
+          events[57]='公共電力不足・停電：B 0/3 kWh';
+          events[59]='発電燃料・設備不足：C 0/5';
+          const actual=monthlyReportEvents(events);
+          return actual.length===43&&JSON.stringify(actual.slice(0,40))===JSON.stringify(events.slice(0,40))
+            &&JSON.stringify(actual.slice(40))===JSON.stringify([events[53],events[57],events[59]])&&events.length===60;
+        }""")
+        assert report, "outage notices truncated or reordered"
         fuels=page.evaluate("""()=>{
  const checks={},reject=fn=>{try{fn();return false}catch{return true}};
  for(const [kind,year,product,output] of [['oil',1944,'PRD-M17',22],['gas',1949,'PRD-R06',27]]){

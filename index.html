@@ -1504,13 +1504,13 @@ function designAnalysis(d,tech=1,levels={},benefits={}){
  desirability=clamp(desirability+mod.appeal+(cosmetic[d.exterior]||0),.6,2.1);
  return {performance:perf,quality,steel,rubber,complexity,desirability,segment:designLabel('body',d.body),costIndicator:Math.round((steel+rubber*0.5)*100*complexity)};
 }
-function ensureFirmGameplay(f){
+function ensureFirmGameplay(f,s=S){
  ensureV11Firm(f);
  if(!Array.isArray(f.plants)){f.plants=[{id:'P-'+f.id+'-legacy',name:'創業工場',kind:'integrated',scale:'legacy',capacity:f.plant.capacity,condition:f.plant.condition,focus:'all',construction:null,lastProduced:0,lastUtilization:0}];if(f.plant.construction){f.plants.push({id:'P-'+f.id+'-oldexpand',name:'旧版からの増設工事',kind:'integrated',scale:'legacy',capacity:f.plant.construction.add,condition:100,focus:'all',construction:{monthsLeft:f.plant.construction.monthsLeft},lastProduced:0,lastUtilization:0});f.plant.construction=null;}}
  if(!f.research){f.research={topic:f.rnd?.target==='engine'?'powertrain':f.rnd?.target||'powertrain',levels:{},completed:[]};}
  if(!RND_DOMAINS[f.research.topic])f.research.topic='powertrain';
  f.research.levels??={};f.research.completed??=[];f.marketHistory??=[];f.marketThisMonth??={};
- for(const m of f.models||[])if(!m.design)m.design={...DESIGN_DEFAULT};ensureNetwork(f);
+ for(const m of f.models||[])if(!m.design)m.design={...DESIGN_DEFAULT};ensureNetwork(f,s);
  for(const p of f.plants)ensurePlantLocation(f,p);syncPlant(f);ensureGameplayV07(f);ensureResearchTree(f);ensureQualityV017(f);ensureFactoryV21(f);
 }
 function syncPlant(f){if(!Array.isArray(f.plants))return;const available=f.plants.filter(p=>!p.construction&&!p.paused&&!p.renovation&&['integrated','assembly'].includes(p.kind));const cap=available.reduce((a,p)=>a+p.capacity,0);f.plant.capacity=cap;f.plant.condition=cap?available.reduce((a,p)=>a+p.capacity*p.condition,0)/cap:100;f.plant.construction=null;}
@@ -2067,7 +2067,7 @@ function initFirm(s,{name,country,industry='auto',player=false,strategy='growth'
  if(industry==='auto'||industry==='manufacturing'){
  const modelId='M'+s.seq++;f.models.push({id:modelId,name:industry==='auto'?'ツーリング 01':'標準製品',priceBase:Math.round(7500*eraCostFactor(s.year)),performance:58,quality:61,segment:'標準',status:'active',months:0});f.goods[modelId]={q:0,v:0};f.plans[modelId]=Math.round(f.plant.capacity*0.86);const steel= Math.round(95*size),rubber=Math.round(95*size),initialMat=eraCostFactor(s.year),val=localFromBase((steel*COUNTRIES[country].steel+rubber*COUNTRIES[country].rubber)*initialMat,country,s);post(f,{materials:val},{cash:val},'創業時の実材料仕入','operating',s);f.stock.steel={q:steel,v:localFromBase(steel*COUNTRIES[country].steel*initialMat,country,s)};f.stock.rubber={q:rubber,v:val-f.stock.steel.v};
  }else if(industry==='trade'){f.goods.TRADE={q:60,v:localFromBase(60*900*eraCostFactor(s.year),country,s)};post(f,{goods:f.goods.TRADE.v},{cash:f.goods.TRADE.v},'開業時の仕入商品','operating',s)}else if(industry==='resource'){const rights=localFromBase(80000*eraCostFactor(s.year),country,s);post(f,{resourceRights:rights},{cash:rights},'採取権取得','investing',s)}
- ensureFirmGameplay(f);if(s.partEconomy)ensureV27Firm(f);return f;
+ ensureFirmGameplay(f,s);if(s.partEconomy)ensureV27Firm(f);return f;
 }
 function seedEngineMarket(code,year){
  const p=COUNTRIES[code];
@@ -2269,7 +2269,7 @@ function ensureNetwork(f,s=S){
  f.distribution.contracts??={};f.distribution.outbound??=[];f.distribution.salesCorporations??={};f.distribution.history??=[];
  for(const code of Object.keys(s?.world||COUNTRIES)){
   f.distribution.contracts[code]??={channel:code===f.country?'direct':'dealer',capacity:code===f.country?500:45,freightPct:code===f.country?0:.05,contractMonths:0};
-  const agencyId=f.distribution.salesCorporations[code],agency=agencyId?company(agencyId,s):null;
+  const agencyId=f.distribution.salesCorporations[code],agency=agencyId&&s?company(agencyId,s):null;
   // Existing saves founded the local agent without selecting it as dealer.
   if(agency&&agency.country===code&&f.distribution.contracts[code].channel==='subsidiary')
    f.distribution.contracts[code].dealerId=agencyId;
@@ -3005,7 +3005,7 @@ function localAssetTransfer(s,from,to,assetType,quantity,bookValue,caption){if(b
  post(to,{[assetType]:bookValue},{cash:bookValue},caption+'・譲受先','investing',s);
 }
 function transferPlantBusiness(s,source,target,plantId,{modelId='',moveAllStaff=false}={}){
- reorganizeEligibility(s,source,target);ensureFirmGameplay(source);ensureFirmGameplay(target);
+ reorganizeEligibility(s,source,target);ensureFirmGameplay(source,s);ensureFirmGameplay(target,s);
  const p=source.plants.find(x=>x.id===plantId);
  if(!p||p.construction||lineSiteJobs(s,p).some(lineUnderConstruction))throw Error('存在しない工場、または工事中です');
  if(worldDomesticBlocksReorganization(s,source.id,p))
@@ -3834,7 +3834,7 @@ function consume(f,key,q,provenance=null){
  st.q-=q;st.v-=amount;
  return amount;
 }
-function laborAndPlant(s,events,industry=null){for(const f of s.firms){if(industry&&f.industry!==industry)continue;ensureFirmGameplay(f);ensureV09Firm(f,s);if(f.lifecycle.phase==='withdrawn'||f.reorgStatus==='integrated'){f._produced=0;f._salesNow=0;f._unitsNow=0;f._shipmentsThisMonth={};f.modelEconomics={};continue;}const w=s.world[f.country],salary=localFromBase(w.wage*eraCostFactor(s.year)*(1+(f.hr?.payPremium||0)),f.country,s);
+function laborAndPlant(s,events,industry=null){for(const f of s.firms){if(industry&&f.industry!==industry)continue;ensureFirmGameplay(f,s);ensureV09Firm(f,s);if(f.lifecycle.phase==='withdrawn'||f.reorgStatus==='integrated'){f._produced=0;f._salesNow=0;f._unitsNow=0;f._shipmentsThisMonth={};f.modelEconomics={};continue;}const w=s.world[f.country],salary=localFromBase(w.wage*eraCostFactor(s.year)*(1+(f.hr?.payPremium||0)),f.country,s);
  const capInfo=factoryCapacity(f,s);let prodPossible=0;
  if(['auto','manufacturing','resource'].includes(f.industry)){prodPossible=f.industry==='resource'?Math.max(0,Math.floor(f.plant.capacity*f.plant.condition/100*Math.min(1,f.staff.production/40))):capInfo.possible;if(f.distress.stage>=3)prodPossible=Math.floor(prodPossible*.5);prodPossible=Math.floor(prodPossible*clamp(1+((f.hr?.skill??50)-50)*.004,.78,1.18)*(f.hr?.strikeActive?.4:1));}
  const intended=['auto','manufacturing'].includes(f.industry)?Object.values(f.plans).reduce((a,b)=>a+b,0):f.industry==='resource'?prodPossible:0;
@@ -4658,7 +4658,7 @@ async function runMonth(){
   step('WORLD',()=>{if(trial.worldExpansion&&trial.worldExpansion.appliedEvents.length<worldHistoryThrough(ym(trial.year,trial.month),trial.worldExpansion.marketRegistryVersion??0).length){applyWorldHistory(trial);syncWorldIdentities(trial);}phase7ExpireMAReservations(trial);maybeWar(trial);ensureV11(trial);ensureV20(trial);if(!trial.worldExpansion)recoverLegacyFormalMergerShares(trial);refreshPartContracts(trial)});
   step('SUPPLY_RISK',()=>advanceSupplierRisks(trial,events));
   step('FACTORY_JOBS',()=>{advanceFactoryJobsV21(trial,events);advanceComponentLines(trial,events)});
-  step('AI_PREPARE',()=>{for(const f of trial.firms){ensureFirmGameplay(f);f.marketThisMonth={};f._profitStart=financials(f).profit;rivalMonthlyStrategy(trial,f,events);planAI(f,trial);autoOperations(trial,f)}});
+  step('AI_PREPARE',()=>{for(const f of trial.firms){ensureFirmGameplay(f,trial);f.marketThisMonth={};f._profitStart=financials(f).profit;rivalMonthlyStrategy(trial,f,events);planAI(f,trial);autoOperations(trial,f)}});
   step('PEOPLE',()=>processHumanResources(trial,events));
   step('WORLD_INFRA_DEPRECIATION',()=>worldDepreciateInfrastructure(trial));
   step('RESOURCE_PRODUCTION',()=>{laborAndPlant(trial,events,'resource');produceWorldDeposits(trial,events);worldFulfillLocalSupplyPlans(trial,events)});
@@ -4709,7 +4709,7 @@ async function runMonth(){
   });
   step('CLOSE',()=>{
    trial.monthCommitted=ym(trial.year,trial.month);const originalDate=dateKey(trial);const ff=company(trial.playerId,trial);const ffin=financials(ff);
-   const snap={date:originalDate,cash:ffin.cash,assets:ffin.assets,equity:ffin.equity,netProfit:ff.monthly.profit,sales:ff.monthly.sales,units:ff.monthly.units,produced:ff._produced||0,events:events.slice(0,40),firms:controlled(trial).length};
+   const snap={date:originalDate,cash:ffin.cash,assets:ffin.assets,equity:ffin.equity,netProfit:ff.monthly.profit,sales:ff.monthly.sales,units:ff.monthly.units,produced:ff._produced||0,events:monthlyReportEvents(events),firms:controlled(trial).length};
    trial.lastReport=snap;trial.reports.unshift(snap);if(trial.reports.length>24)trial.reports.pop();
    trial.history.push({date:`${trial.year}/${trial.month}`,baseCash:baseFromLocal(ffin.cash,ff.country,trial),baseEquity:baseFromLocal(ffin.equity,ff.country,trial),profit:baseFromLocal(ff.monthly.profit,ff.country,trial)});
    if(trial.history.length>1200)trial.history.shift();nextMonthDate(trial);applyWorldHistory(trial);syncWorldIdentities(trial);validateWorldExpansion(trial);refreshPartContracts(trial);
@@ -7320,7 +7320,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   if(errs.length)throw Error(errs.slice(0,3).join(' / '));
   return s;
  }
- ensureV11(s);ensureMAState(s);ensureV20(s);ensureSupplyNetwork(s);for(const f of s.firms||[]){ensureFirmGameplay(f);ensureNetwork(f,s);}ensureV27(s);recoverIdleSupportSaveV0262(s);recoverSpecialistFactoriesV036(s);recoverLegacyFormalMergerShares(s);const errs=check(s);if(errs.length)throw Error(errs.slice(0,3).join(' / '));return s}
+ ensureV11(s);ensureMAState(s);ensureV20(s);ensureSupplyNetwork(s);for(const f of s.firms||[]){ensureFirmGameplay(f,s);}ensureV27(s);recoverIdleSupportSaveV0262(s);recoverSpecialistFactoriesV036(s);recoverLegacyFormalMergerShares(s);const errs=check(s);if(errs.length)throw Error(errs.slice(0,3).join(' / '));return s}
 function openDatabase(){return new Promise((resolve,reject)=>{if(!('indexedDB' in window))return reject(Error('IndexedDBに非対応の環境です'));const req=indexedDB.open(DB_NAME,DB_VERSION);req.onupgradeneeded=()=>{const db=req.result;if(!db.objectStoreNames.contains('snapshots'))db.createObjectStore('snapshots',{keyPath:'key'});if(!db.objectStoreNames.contains('meta'))db.createObjectStore('meta',{keyPath:'key'})};req.onsuccess=()=>{req.result.onversionchange=()=>req.result.close();resolve(req.result)};req.onerror=()=>reject(req.error||Error('保存領域の初期化失敗'));req.onblocked=()=>reject(Error('他のタブがデータベースを使用中です'))})}
 function idbRead(store,key){return new Promise((resolve,reject)=>{const tx=IDB.transaction(store,'readonly');const r=tx.objectStore(store).get(key);r.onsuccess=()=>resolve(r.result??null);r.onerror=()=>reject(r.error||Error('保存領域の読み出し失敗'))})}
 function idbWrite(store,record){return new Promise((resolve,reject)=>{const tx=IDB.transaction(store,'readwrite');tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error||Error('保存領域の書込み中断'));tx.onerror=()=>reject(tx.error||Error('保存領域の書込み失敗'));tx.objectStore(store).put(record)})}
@@ -11498,7 +11498,7 @@ function validateFactoryV21(f,errs,s){
  for(const sh of z.shipments){if(!Number.isSafeInteger(sh.qty)||sh.qty<=0||sh.bookCost<0||!f.plants.some(p=>p.id===sh.to)||!V21_MODULE_TYPES.includes(sh.typ))errs.push(f.name+'：専門部品の輸送データ不正');}
  for(const p of f.plants){if(!Number.isSafeInteger(p.equipmentTier)||p.equipmentTier<1||p.equipmentTier>4)errs.push(f.name+'：設備世代不正 '+p.name);if(!Number.isInteger(p.capacity)||p.capacity<1)errs.push(f.name+'：工場能力不正 '+p.name);}
 }
-function advanceFactoryJobsV21(s,events){for(const f of s.firms){ensureFirmGameplay(f);for(const p of f.plants){if(!p.renovation)continue;p.renovation.monthsLeft--;if(p.renovation.monthsLeft<=0){const job=p.renovation;
+function advanceFactoryJobsV21(s,events){for(const f of s.firms){ensureFirmGameplay(f,s);for(const p of f.plants){if(!p.renovation)continue;p.renovation.monthsLeft--;if(p.renovation.monthsLeft<=0){const job=p.renovation;
   if(job.kind==='extend')p.capacity+=job.delta;if(job.kind==='upgrade')p.equipmentTier=Math.min(4,p.equipmentTier+1);
   p.condition=100;if(job.resumeAfter===true)p.paused=false;p.renovation=null;events.push(f.name+'：'+p.name+'の'+(job.kind==='extend'?'拡張':'設備更新')+'が完了');}}
  syncPlant(f);}}
@@ -15655,6 +15655,7 @@ function validateWorldExpansion(s){
  let count=0;
  for(const firm of s.firms){
   const row=world.companies[firm.id],site=WORLD_LOCATIONS.get(row?.locationId);
+   if(!Object.hasOwn(s.world,firm.country))throw Error('法人の所属市場が存在しません：'+firm.id);
   if(!row||row.companyId!==firm.id||row.headquartersId!=='HQ-'+firm.id||!site
       ||row.territoryId!==WORLD_ENGINE_TERRITORY[firm.country]||site.territoryId!==row.territoryId
       ||row.jurisdictionId!==world.territoryJurisdictions[row.territoryId]
@@ -18125,6 +18126,8 @@ function worldPlanAiPublicPower(s,events=[]){
  }
  return created;
 }
+// Preserve every actual power shortage notice even when routine events fill the report preview.
+function monthlyReportEvents(events){return events.filter((event,i)=>i<40||/^(発電燃料・設備不足|公共電力不足・停電|電力供給不足・停電)：/.test(event));}
 function worldDispatchGrid(s,events=[]){
  const w=s.worldExpansion;if(!w)return;
  const month=ym(s.year,s.month);

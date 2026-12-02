@@ -38,16 +38,22 @@ def test_all_market_coverage(page):
 
 
 def test_australia(page):
-    result = page.evaluate("""async () => {
+    # Actual synthetic registry-1 fixture emitted by parent 06e844e1, before opening-firm expansion.
+    # Keep the original strict company-registry equality assertion.
+    raw = (ROOT / "tests/fixtures/step1_registry1_06e844e1.json").read_text(encoding="utf-8")
+    result = page.evaluate("""async oldRaw => {
       const buyerConfig={country:'JP',name:'Yokohama wool importer'};
-      const old=newWorldGame(buyerConfig,true);
-      old.worldExpansion=makeWorldExpansion(1);syncWorldIdentities(old);
-      for(const code of Object.keys(old.world)){
-        if(!worldInitialEngineCountries(1).includes(code))delete old.world[code];
+      const old=JSON.parse(JSON.parse(oldRaw).payload);
+      const malformed=newWorldGame(buyerConfig,true);
+      malformed.worldExpansion=makeWorldExpansion(1);syncWorldIdentities(malformed);
+      for(const code of Object.keys(malformed.world)){
+        if(!worldInitialEngineCountries(1).includes(code))delete malformed.world[code];
       }
-      old.year=1906;old.month=1;old.monthCommitted=ym(1906,1)-1;
-      applyWorldHistory(old);syncWorldIdentities(old);
-      const restored=parsePayload(savePayload(old));
+      malformed.year=1906;malformed.month=1;malformed.monthCommitted=ym(1906,1)-1;
+      applyWorldHistory(malformed);syncWorldIdentities(malformed);
+      let malformedRejected=false;
+      try{parsePayload(savePayload(malformed));}catch(e){malformedRejected=e.message.includes('法人の所属市場が存在しません');}
+      const restored=parsePayload(oldRaw);
       const migration=restored.world.AU?.code==='AU'&&restored.world.NO?.code==='NO'
         &&restored.worldExpansion.appliedEvents.some(e=>e.id==='HIST-AU-1901')
         &&restored.worldExpansion.appliedEvents.some(e=>e.id==='HIST-NO-1905')
@@ -133,8 +139,8 @@ def test_australia(page):
         &&reopened.worldExpansion.internationalShipments[0].receivedAt===ym(1913,10)
         &&reopened.worldExpansion.internationalShipments[0].customs.releasedAt===ym(1913,10)
         &&!check(reopened).length&&!consolidate(reopened).errors.length;
-      return {migration,initiallyClosed,opened,identities,dispatch,prepaid,held,bondedMap,prematureRejected,settle};
-    }""")
+      return {migration,malformedRejected,initiallyClosed,opened,identities,dispatch,prepaid,held,bondedMap,prematureRejected,settle};
+    }""", raw)
     assert all(result.values()), result
 
 
@@ -1254,12 +1260,53 @@ def test_saudi_rice_import(page):
     }""")
     assert all(result.values()),result
 
+def test_legacy_cold_restore(browser):
+    """Real same-origin IndexedDB, genuine legacy operation, and cold reload."""
+    context = browser.new_context()
+    page = context.new_page()
+    source = (ROOT / "index.html").read_text(encoding="utf-8")
+    page.route("http://step1-regression.test/**", lambda route: route.fulfill(status=200, content_type="text/html; charset=utf-8", body=source))
+    page.goto("http://step1-regression.test/")
+    page.wait_for_function("STORAGE_READY")
+    expected = page.evaluate("""async () => {
+      if(!IDB||S)throw Error('isolated IndexedDB required');
+      S=newGame({era:1900,country:'JP',difficulty:'normal',history:'historical',name:'Legacy cold restore'});
+      VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';
+      const field=document.createElement('select');field.id='salesCorpCountry';
+      field.innerHTML='<option value="US">US</option>';document.body.appendChild(field);
+      establishSalesCorporation();field.remove();
+      const f=company(S.playerId,S),id=f.distribution.salesCorporations.US;
+      if(!id||!company(id,S))throw Error('sales subsidiary not founded');
+      delete f.distribution.contracts.US.dealerId;
+      const raw=savePayload(S),ledgers=JSON.stringify(S.firms.map(f=>f.ledger));
+      const snapshot=S;S=null;const cold=parsePayload(raw);S=snapshot;
+      if(company(cold.playerId,cold).distribution.contracts.US.dealerId!==id
+         ||JSON.stringify(cold.firms.map(f=>f.ledger))!==ledgers||check(cold).length||consolidate(cold).errors.length)throw Error('cold parse mismatch');
+      // Write the actual raw legacy fixture to a committed generation; no emergency fallback.
+      await idbWrite('snapshots',{key:'auto:0',serialized:raw,savedAt:JSON.parse(raw).savedAt,year:S.year,month:S.month,name:f.name});
+      await idbWrite('meta',{key:'active',slot:0,checksum:hash(raw),previousSlot:null,previousChecksum:null});
+      localStorage.clear();
+      S=null;
+      return {id,ledgers};
+    }""")
+    page.reload()
+    page.wait_for_function("STORAGE_READY")
+    actual = page.evaluate("""() => ({loaded:!!S,backend:!!IDB,
+      id:S&&company(S.playerId,S).distribution.contracts.US.dealerId,
+      ledgers:S&&JSON.stringify(S.firms.map(f=>f.ledger)),
+      clean:!!S&&!check(S).length&&!consolidate(S).errors.length})""")
+    assert actual["loaded"] and actual["backend"] and actual["clean"], actual
+    assert actual["id"] == expected["id"] and actual["ledgers"] == expected["ledgers"]
+    context.close()
+
+
 def main(observe_receipts=None):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
             executable_path=os.getenv("CHROMIUM_EXECUTABLE") or shutil.which("chromium"),
             args=["--no-sandbox"],
         )
+        test_legacy_cold_restore(browser)
         page = browser.new_context(offline=True).new_page()
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
