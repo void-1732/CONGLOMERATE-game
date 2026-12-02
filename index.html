@@ -20454,7 +20454,7 @@ function worldFinishStorageServices(s,events=[]){
   const buyerPlant=client.plants.find(p=>p.id===t.plantId),warehousePlant=provider.plants.find(p=>p.id===warehouse.plantId);
   const fee=t.quantity*t.months*t.unitFee;
   if(!worldDomesticSiteActive(buyerPlant,site)||!worldDomesticSiteActive(warehousePlant,site)
-   ||acc(client,'cash')<fee)continue;
+   ||phase7AvailableCash(s,client)<fee)continue;
   t.closeJournal=s.seq;
   post(client,{materials:t.cost},{worldStoredStock:t.cost},'世界倉庫から所有在庫を受領','operating',s);
   post(client,{otherExpense:fee},{cash:fee},'世界倉庫の利用料を精算','operating',s);

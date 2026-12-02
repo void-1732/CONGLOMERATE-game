@@ -20,6 +20,75 @@ def main():
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.set_content((ROOT / "index.html").read_text(encoding="utf-8"))
         page.wait_for_function("STORAGE_READY")
+        reservation_cases = page.evaluate("""() => {
+          const results=[];
+          for(const available of [0,119,120,121]){
+          S=newWorldGame({country:'JP',name:'Phase 2-L services'});
+          const parent=company(S.playerId);
+          function subsidiary(name,industry='auto'){
+            const capital=60000000,payer=S.seq;
+            post(parent,{investment:capital},{cash:capital},'検証用の設立','investing',S);
+            const f=initFirm(S,{name,country:'JP',industry,seedBase:600000,publicOwnership:false});
+            f.owners=[{id:parent.id,econ:1,vote:1}];
+            registerEquityLink(S,{parentId:parent.id,childId:f.id,ratio:1,kind:'foundation',
+              considerationLocal:capital,buyerJournal:payer,
+              childJournal:f.journals.find(j=>j.text==='創業資本').id,bookEquityBase:baseFromLocal(capital,'JP'),
+              cashAcquiredBase:baseFromLocal(acc(f,'cash'),'JP')});
+            return f;
+          }
+          const warehouseFirm=subsidiary('Warehouse'),agent=subsidiary('Agent','sales'),insurer=subsidiary('Insurer','service');
+          const origin=parent.plants[0],destination=warehouseFirm.plants[0];
+          destination.siteId='JP-YOK';
+          const coLocated={...structuredClone(origin),id:'P-WORLD-SVC',siteId:'JP-YOK',name:'同拠点の荷主工場'};
+          parent.plants.push(coLocated);syncPlant(parent);
+          function date(month){
+            S.year=1970;S.month=month;S.monthCommitted=ym(1970,month)-1;
+            applyWorldHistory(S);syncWorldIdentities(S);
+          }
+          date(1);
+          const put=(f,id,q,v)=>{
+            post(f,{materials:v},{cash:v},'検証用現物仕入','operating',S);
+            f.stock[id]={q,v};
+          };
+          for(const f of [parent,warehouseFirm]){
+            if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');
+          }
+          put(parent,'PRD-E16',1,1200);put(parent,'PRD-E17',1,300);
+          put(parent,'PRD-R04',8,40);put(parent,'PRD-R19',10,100);
+          put(warehouseFirm,'PRD-E20',1,120);
+          const route=worldRegisterDomesticRoute(S,parent.id,'JP-TOK','JP-YOK',29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
+          const depot=worldInstallDomesticWarehouse(S,warehouseFirm.id,destination.id,'JP-YOKOHAMA-SHINKO');
+          depot.condition=50;
+          let blocksDamagedStorage=false;
+          try{worldStartStorageService(S,parent.id,coLocated.id,depot.id,'PRD-R19',5,2,12);}
+          catch(e){blocksDamagedStorage=e.message.includes('余力');}
+          depot.condition=100;
+          const storage=worldStartStorageService(S,parent.id,coLocated.id,depot.id,'PRD-R19',5,2,12);
+
+            date(3);
+            const target=S.firms.find(f=>f.id!==parent.id&&f.country===parent.country&&!f.owners.some(o=>o.id===parent.id));
+            const q=maQuote(S,parent,target,1,1),reserved=localFromBase(q.total,parent.country,S);
+            const spend=acc(parent,'cash')-reserved-available;
+            if(spend<0)throw Error('fixture cash');
+            if(spend)post(parent,{otherExpense:spend},{cash:spend},'検証用資金制限','operating',S);
+            const reservation=phase7ProposeMA(S,parent.id,target.id,1,1);
+            const before=JSON.stringify(S),cash=acc(parent,'cash'),providerCash=acc(warehouseFirm,'cash'),qty=parent.stock['PRD-R19'].q;
+            let err=null;try{worldFinishStorageServices(S);}catch(e){err=e.message;}
+            const checks=available<120?[!err,JSON.stringify(S)===before,storage.closedAt===null]:
+              [!err,storage.closedAt===ym(1970,3),acc(parent,'cash')===cash-120,acc(warehouseFirm,'cash')===providerCash+120,
+               parent.stock['PRD-R19'].q===qty+5,acc(parent,'worldStoredStock')===0,phase7ReservedCash(S,parent.id)===reservation.amountLocal];
+            const after=JSON.stringify(S);
+            worldFinishStorageServices(S);
+            checks.push(JSON.stringify(S)===after,!check(S).length,!consolidate(S).errors.length);
+            const restored=parsePayload(savePayload(S));
+            checks.push(!check(restored).length,!consolidate(restored).errors.length,
+              phase7ReservedCash(restored,parent.id)===reservation.amountLocal);
+            results.push({available,checks});
+          }
+          return results;
+        }""")
+        assert len(reservation_cases) == 4 and all(all(c["checks"]) for c in reservation_cases), reservation_cases
+        print("PASS storage service acquisition cash reservation: 4 boundaries, atomic refusal, settlement, idempotence and restore")
         result = page.evaluate("""() => {
           S=newWorldGame({country:'JP',name:'Phase 2-L services'});
           const parent=company(S.playerId);
