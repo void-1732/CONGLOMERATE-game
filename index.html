@@ -16605,12 +16605,16 @@ function canPlanWireProduction(plant){
  return plant.kind==='integrated'||plant.kind==='assembly';
 }
 
-function setWireProductionPlan(firm,plant,quantity){
+function setWireProductionPlan(firm,plant,quantity,inputKey=plant?.wireInputStockKey??WIRE_RECIPE.inputStockKey){
  if(!firm.plants.includes(plant)||!canPlanWireProduction(plant)
-     ||!Number.isSafeInteger(quantity)||quantity<0||quantity>100000){
-  throw Error('試作生産計画の工場または数量が不正です');
+     ||!Number.isSafeInteger(quantity)||quantity<0||quantity>100000
+     ||![WIRE_RECIPE.inputStockKey,WIRE_RECIPE.inputProductId].includes(inputKey)){
+  throw Error('銅線生産計画の工場・数量または原料台帳が不正です');
  }
  plant.wirePlan=quantity;
+ // Existing saves without a selection retain the original copper ledger.
+ if(inputKey===WIRE_RECIPE.inputStockKey)delete plant.wireInputStockKey;
+ else plant.wireInputStockKey=inputKey;
 }
 
 function validateWorldProduction(s){
@@ -16621,6 +16625,9 @@ function validateWorldProduction(s){
    throw Error('銅線の数量・原価が不正です：'+firm.id);
   }
   for(const plant of firm.plants){
+   if(plant.wireInputStockKey!==undefined&&(!canPlanWireProduction(plant)
+    ||plant.wirePlan===undefined||plant.wireInputStockKey!==WIRE_RECIPE.inputProductId))
+     throw Error('銅線の原料台帳が不正です：'+plant.id);
    if(plant.wirePlan!==undefined){
     if(!canPlanWireProduction(plant)||!Number.isSafeInteger(plant.wirePlan)
         ||plant.wirePlan<0||plant.wirePlan>100000)throw Error('銅線の生産計画が不正です：'+plant.id);
@@ -16643,15 +16650,20 @@ function produceWorldWire(s,events){
    if(!plant.wirePlan||plant.wireProductionMonth===month||plant.worldProductionMonth===month||plant.lastProduced>0||plant.componentLines?.length)continue;
    const capacity=Math.floor(plant.capacity*plant.condition/100);
    const people=labor[plant.id]?.assigned??0;
-   const copper=firm.stock[recipe.inputStockKey]?.q??0;
+   const inputKey=plant.wireInputStockKey??recipe.inputStockKey;
+   if(![recipe.inputStockKey,recipe.inputProductId].includes(inputKey))throw Error('銅線の原料台帳が不正です');
+   const copper=firm.stock[inputKey]?.q??0;
    const quantity=Math.min(plant.wirePlan,capacity,people,Math.floor(copper/recipe.inputPerUnit),
     Math.floor(acc(firm,'cash')/unitCost));
    if(quantity<=0)continue;
    const processingCost=quantity*unitCost;
-   const inputCost=consume(firm,recipe.inputStockKey,quantity*recipe.inputPerUnit);
+   const provenance={};
+   const inputCost=consume(firm,inputKey,quantity*recipe.inputPerUnit,provenance);
    post(firm,{materials:processingCost},{cash:processingCost},'銅線の加工費・'+plant.name,'operating',s);
    const output=firm.stock[recipe.productId]??={q:0,v:0};
    output.q+=quantity;output.v+=inputCost+processingCost;
+   worldMergeCostLayers(output,provenance.domesticCostLayers);
+   worldMergeInternationalLayers(output,provenance.internationalCostLayers);
    plant.wireProductionMonth=month;
    events.push(plant.name+'：銅線を'+quantity+' kg生産');
   }
@@ -16672,11 +16684,16 @@ function worldProductionPanel(firm,editable){
  const controls=plants.map((plant,index)=>`<div class="row between">
   <label for="wire-plan-${index}">${esc(plant.name)}の月間目標（kg）</label>
   <input type="number" id="wire-plan-${index}" min="0" max="100000" value="${plant.wirePlan??0}" ${editable?'':'disabled'}>
-  <button type="button" class="btn sm" data-wire-plan="${esc(plant.id)}" data-wire-input="wire-plan-${index}"
+  <label for="wire-source-${index}">原料台帳</label>
+  <select id="wire-source-${index}" ${editable?'':'disabled'}>
+   <option value="copper" ${!plant.wireInputStockKey?'selected':''}>旧銅在庫（互換）</option>
+   <option value="PRD-M05" ${plant.wireInputStockKey===WIRE_RECIPE.inputProductId?'selected':''}>現物銅 PRD-M05（kg）</option>
+  </select>
+  <button type="button" class="btn sm" data-wire-plan="${esc(plant.id)}" data-wire-input="wire-plan-${index}" data-wire-source="wire-source-${index}"
    ${editable?'':'disabled'}>目標を保存</button>
  </div>`).join('');
  return `<section class="panel" style="margin-top:16px"><h2>${esc(WORLD_PRODUCT_BY_ID.get(WIRE_RECIPE.productId).name)}の試作生産</h2>
-  <p>車両を生産していない工場で、原料の銅、配属人員、加工資金の範囲で生産します。</p>
+  <p>車両を生産していない工場で、選択した銅在庫、配属人員、加工資金の範囲で生産します。現物銅と旧銅在庫は自動で混用・代替しません。</p>
   ${rowstat('銅線在庫',nfmt(wire.q)+' kg')}${rowstat('在庫原価',fnum(firm,wire.v))}
   ${controls||'<p>総合完成車工場または組立工場が必要です。</p>'}
   <h3>商品候補</h3><p>銅線の試作レシピを接続済み。その他の個別レシピ・解禁・販売条件は監査待ちです。</p>
@@ -16692,7 +16709,9 @@ document.addEventListener('click',event=>{
   const plant=firm.plants.find(item=>item.id===button.dataset.wirePlan);
   const input=document.getElementById(button.dataset.wireInput);
   if(!plant||!input||!input.value.trim())throw Error('工場と生産量を指定してください');
-  setWireProductionPlan(firm,plant,Number(input.value));
+  const source=document.getElementById(button.dataset.wireSource);
+  if(!source)throw Error('原料台帳を指定してください');
+  setWireProductionPlan(firm,plant,Number(input.value),source.value);
   requestOperationSaveV037();
   render();
   toast('銅線の生産目標を保存しました');
