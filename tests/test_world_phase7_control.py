@@ -13,6 +13,45 @@ def main():
         page.on("pageerror",lambda e:errors.append(str(e)))
         page.set_content((ROOT/"index.html").read_text(encoding="utf-8"))
         page.wait_for_function("STORAGE_READY")
+        founding=page.evaluate("""()=>{
+const old={state:S,view:VIEW_FIRM,country:VIEW_COUNTRY,page:PAGE,render,inputValue,toast};
+let message='',values={};
+try{
+ S=newWorldGame({country:'JP',name:'Foreign founding test'});VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';
+ render=()=>{};inputValue=id=>values[id];toast=x=>message=x;
+ const parent=()=>company(S.playerId,S);
+ const fund=650000,amount=localFromBase(fund,'JP',S);
+ const expected=Math.round(amount*S.world.JP.fx/S.world.IT.fx),cash=acc(parent(),'cash');
+ values={subName:'Italian subsidiary',subCountry:'IT',subIndustry:'service',subCapital:String(fund)};
+ createSub();
+ const it=S.firms.find(f=>f.name===values.subName);
+ const exact=!!it&&-acc(it,'capital')===expected&&cash-acc(parent(),'cash')===amount&&it.owners[0].id===parent().id;
+ const identity=!!it&&S.worldExpansion.companies[it.id]?.currencyId==='CUR-EUR';
+ VIEW_FIRM=S.playerId;values={salesCorpCountry:'US'};
+ S.world.US.fx*=1.25;worldMatchLedgerCurrencyRates(S);
+ const salesAmount=localFromBase(450000,'JP',S),salesExpected=Math.round(salesAmount*S.world.JP.fx/S.world.US.fx),beforeSales=acc(parent(),'cash');
+ establishSalesCorporation();
+ const agent=company(parent().distribution.salesCorporations.US,S);
+ const salesExact=!!agent&&-acc(agent,'capital')===salesExpected&&beforeSales-acc(parent(),'cash')===salesAmount;
+ const agentIdentity=!!agent&&S.worldExpansion.companies[agent.id]?.currencyId==='CUR-USD';
+ const clean=!check(S).length&&!consolidate(S).errors.length;
+ const saved=parsePayload(savePayload(S));
+ const restored=!!it&&!!agent&&-acc(company(it.id,saved),'capital')===expected&&-acc(company(agent.id,saved),'capital')===salesExpected&&!check(saved).length;
+ // Force a late exception after the actual parent debit and child creation.
+ VIEW_FIRM=S.playerId;values={subName:'Rollback subsidiary',subCountry:'FR',subIndustry:'service',subCapital:String(fund)};
+ const before=JSON.stringify(S),original=registerEquityLink;let injected=false;
+ registerEquityLink=(...args)=>{original(...args);injected=true;throw Error('検証用設立中断')};
+ try{createSub()}finally{registerEquityLink=original}
+ const rollback=injected&&JSON.stringify(S)===before&&VIEW_FIRM===S.playerId&&message==='検証用設立中断';
+ values={subName:'Bad capital',subCountry:'FR',subIndustry:'service',subCapital:'1'};
+ createSub();const undercapital=JSON.stringify(S)===before&&!S.firms.some(f=>f.name==='Bad capital');
+ values={subName:'Bad industry',subCountry:'FR',subIndustry:'invalid',subCapital:String(fund)};
+ createSub();const invalidIndustry=JSON.stringify(S)===before;
+ return {exact,identity,salesExact,agentIdentity,clean,restored,rollback,undercapital,invalidIndustry};
+}finally{S=old.state;VIEW_FIRM=old.view;VIEW_COUNTRY=old.country;PAGE=old.page;render=old.render;inputValue=old.inputValue;toast=old.toast;}
+}""")
+        assert len(founding)==9 and all(founding.values()),founding
+        print("PASS Phase 7 SPEC-034/040/051: exact foreign capital conversion, account/save integrity and founding rollback")
         liquidation=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Cash liquidation and quarter review'}),root=company(s.playerId,s);
  ensureBankruptcyLiquidationState(s);
