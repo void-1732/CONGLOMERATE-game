@@ -1495,10 +1495,33 @@ def main(observe_receipts=None):
           const preserved=JSON.stringify(rebuiltBuyer.stock['PRD-M41'])===JSON.stringify(out)
             &&!check(rebuilt).length&&!consolidate(rebuilt).errors.length;
           const flourAccounting=physical&&layers&&beforeRetained!==0&&afterRetained===beforeRetained&&once&&preserved;
+          // Onward local delivery of the processed imported lot must retain
+          // its international source chain as well as the new local margin.
+          const capital2=localFromBase(750000,buyer.country,S),payer2=S.seq;
+          post(buyer,{investment:capital2},{cash:capital2},'加工品販売会社の払込','investing',S);
+          const receiver=initFirm(S,{name:'Flour onward buyer',country:buyer.country,industry:'manufacturing',
+            seedBase:750000,publicOwnership:false});
+          receiver.owners=[{id:buyer.id,econ:1,vote:1}];
+          registerEquityLink(S,{parentId:buyer.id,childId:receiver.id,ratio:1,kind:'foundation',
+            considerationLocal:capital2,buyerJournal:payer2,childJournal:receiver.journals.find(j=>j.text==='創業資本').id,
+            bookEquityBase:baseFromLocal(financials(receiver).equity,receiver.country,S),
+            cashAcquiredBase:baseFromLocal(acc(receiver,'cash'),receiver.country,S)});
+          receiver.plants[0].siteId=p.siteId;syncWorldIdentities(S);
+          const fullGroup=ownedGroup(S,buyer.id),fullIds=new Set(fullGroup.members.map(f=>f.id));
+          const retained=state=>worldInternationalConsolidationAdjustments(state,fullIds,()=>true,fullGroup.shares).retained;
+          const pre=retained(S),flourLayers=structuredClone(out.internationalCostLayers);
+          const next=worldLocalPhysicalDelivery(S,buyer.id,p.id,receiver.id,receiver.plants[0].id,'PRD-M41',1,Math.ceil(out.v/2)+20);
+          const final=receiver.stock['PRD-M41'];
+          const localLayers=Object.entries(flourLayers).every(([id,v])=>final.internationalCostLayers?.[id+'|'+next.id]===Math.sign(v)*Math.round(Math.abs(v)/2)
+            &&(out.internationalCostLayers?.[id]??0)+(final.internationalCostLayers?.[id+'|'+next.id]??0)===v);
+          const nextRetained=retained(S),localSave=parsePayload(savePayload(S));
+          const localRestored=JSON.stringify(company(receiver.id,localSave).stock['PRD-M41'])===JSON.stringify(final)
+            &&!check(localSave).length&&!consolidate(localSave).errors.length;
+          const onwardAccounting=localLayers&&pre!==0&&nextRetained===pre&&retained(localSave)===pre&&localRestored;
           advanceFreightFixtureMonth(11);
           const seasonal=closedAtStart&&!worldInternationalRouteAvailable(S,profile)
             &&rejects(()=>worldInternationalPlaceOrder(S,buyer.id,base));
-          return {registryUpgrade,downgradeRejected,selected,invalid,loading,ownership,audit,prepaid,settlement,seasonal,cityDispatch,flourAccounting};
+          return {registryUpgrade,downgradeRejected,selected,invalid,loading,ownership,audit,prepaid,settlement,seasonal,cityDispatch,flourAccounting,onwardAccounting};
         }""")
         assert all(result.values()), result
         test_all_market_coverage(page)
