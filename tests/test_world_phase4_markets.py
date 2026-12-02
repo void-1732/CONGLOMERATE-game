@@ -289,6 +289,8 @@ def test_steamship_export(page, market_data):
       worldInternationalActOrder(S,seller.id,order.id,'approve');
       advanceFreightFixtureMonth(departure);worldInternationalResolveOrders(S);worldInternationalSettleCredit(S);
       const [cargo]=S.worldExpansion.internationalShipments;
+      const dispatchOrigin=WORLD_SITE_CITIES[site],dispatchDestination=WORLD_SITE_CITIES[destination];
+      const departureActivity=dispatchOrigin?worldCityEconomicActivity(S,dispatchOrigin):null;
       const shipped=purchase.quantity===14&&cargo?.status==='IN_TRANSIT'
         &&cargo.loadKg===worldInternationalLoad(worldInternationalProfile(profile),14,30).loadKg
         &&cargo.prepaidBuyer===Math.round(cargo.prepaidSeller*cargo.sellerRate/cargo.buyerRate)&&acc(seller,'worldShipmentStock')===cargo.bookCost;
@@ -310,7 +312,13 @@ def test_steamship_export(page, market_data):
         &&buyer.stock[product].v===cargo.totalBuyer&&!acc(seller,'worldShipmentStock')
         &&reopened.worldExpansion.internationalShipments[0].receivedAt===ym(year,arrival+(authority!==null?1:0))
         &&!check(reopened).length&&!consolidate(reopened).errors.length;
-      return {market,shipped,prepaid,held,done};
+      const allCities=[...WORLD_CITIES.keys()].map(id=>worldCityEconomicActivity(S,id));
+      const cityDispatch=allCities.reduce((n,a)=>n+a.internationalDispatches,0)===(dispatchOrigin?1:0)
+        &&allCities.reduce((n,a)=>n+a.internationalReceipts,0)===(dispatchDestination?1:0)
+        &&(!dispatchOrigin||departureActivity.internationalDispatches===1
+          &&worldCityEconomicActivity(reopened,dispatchOrigin).internationalDispatches===1)
+        &&(!dispatchDestination||worldCityEconomicActivity(reopened,dispatchDestination).internationalReceipts===1);
+      return {market,shipped,prepaid,held,done,cityDispatch};
     }""", market_data)
     assert all(result.values()), (market_data["profile"], result)
 
@@ -1456,7 +1464,7 @@ def main(observe_receipts=None):
           const destFinal=destinationCity?worldCityEconomicActivity(S,destinationCity):null;
           const cityDispatch=dispatchView.internationalDispatches===2&&dispatchView.internationalReceipts===0
             &&committedView.lastClosedMonthDispatches===2&&dispatchFinal.internationalDispatches===2
-            &&(!destFinal||destFinal.internationalReceipts===2&&destFinal.internationalDispatches===0)
+            &&!destFinal&&[...WORLD_CITIES.keys()].every(id=>worldCityEconomicActivity(S,id).internationalReceipts===0)
             &&JSON.stringify(worldCityEconomicActivity(restored,sourceCity))===JSON.stringify(dispatchFinal);
           const settlement=a?.status==='DELIVERED'&&b?.status==='DELIVERED'
             &&shipment.cargoLitres===51&&shipment.credit.paidAt===ym(1909,7)
