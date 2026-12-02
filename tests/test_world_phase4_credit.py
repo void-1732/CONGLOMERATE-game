@@ -22,6 +22,60 @@ def main(observe_receipts=None):
         page.wait_for_function("STORAGE_READY")
         if observe_receipts is not None:
             observe_receipts(page)
+        reserved_credit=page.evaluate("""() => {const results=[];for(const kind of ['dispatch','credit','refund'])for(const boundary of [-1,0,1,2]){
+          S=newWorldGame({country:'UK',name:'International credit'});
+          const buyer=company(S.playerId),plant=buyer.plants[0],capital=300000,payer=S.seq;
+          plant.siteId='UK-LIV';
+          post(buyer,{investment:capital},{cash:capital},'国際掛取引検証の設立','investing',S);
+          const seller=initFirm(S,{name:'French freight supplier',country:'FR',seedBase:570000,publicOwnership:false});
+          seller.owners=[{id:buyer.id,econ:1,vote:1}];
+          registerEquityLink(S,{parentId:buyer.id,childId:seller.id,ratio:1,kind:'foundation',
+            considerationLocal:capital,buyerJournal:payer,
+            childJournal:seller.journals.find(j=>j.text==='創業資本').id,
+            bookEquityBase:baseFromLocal(financials(seller).equity,'FR'),cashAcquiredBase:baseFromLocal(acc(seller,'cash'),'FR')});
+          seller.plants[0].siteId='FR-MAR';
+          S.year=2000;S.month=12;S.monthCommitted=ym(2000,12)-1;
+          applyWorldHistory(S);syncWorldIdentities(S);
+          for(const f of [buyer,seller]){
+            f.research.tree.done=[...new Set([...f.research.tree.done,'production-1'])];
+            f.auto=false;
+          }
+          for(const [f,id,q,value] of [[seller,'PRD-E18',1,4500],[seller,'PRD-R04',24,240],
+            [seller,'PRD-R19',20,1000],[buyer,'PRD-E20',1,200],[buyer,'PRD-E21',1,300]]){
+            post(f,{materials:value},{cash:value},'国際掛取引検証の現物調達','operating',S);
+            f.stock[id]={q,v:value};
+          }
+          const profileId='FR-UK-SEA-1900';
+          const route=worldInternationalRegisterRoute(S,seller.id,profileId);
+          const wh=worldInternationalInstallWarehouse(S,buyer.id,plant.id,profileId);
+          const inputs={routeId:route.id,warehouseId:wh.id,productId:'PRD-R19',
+            quantity:2,unitPriceSeller:500,maxPaymentBuyer:100000};
+
+ const o=worldInternationalPlaceOrder(S,buyer.id,{...inputs,quantity:1,paymentDays:kind==='credit'?30:0});
+ worldInternationalActOrder(S,seller.id,o.id,'approve');S.year=2001;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;
+ let t=null;
+ if(kind!=='dispatch'){worldInternationalResolveOrders(S);t=S.worldExpansion.internationalShipments[0];if(!t)throw Error('fixture dispatch');}
+ if(kind==='refund'){plant.paused=true;syncPlant(buyer);S.month=5;S.monthCommitted=ym(S.year,S.month)-1;}
+ const actor=kind==='refund'?seller:buyer;
+ const fee=kind==='dispatch'?worldInternationalQuote(S,route,'PRD-R19',1,500,buyer.id,0).totalBuyer:kind==='credit'?t.totalBuyer:t.prepaidSeller;
+ const target=S.firms.find(f=>f.id!==actor.id&&f.id!==seller.id&&f.id!==buyer.id&&f.country===actor.country),q=maQuote(S,actor,target,1,1),reserved=localFromBase(q.total,actor.country,S),available=boundary===-1?0:boundary===0?fee-1:fee*boundary;
+ const spend=acc(actor,'cash')-reserved-available;if(spend<0||!Number.isSafeInteger(spend))throw Error('fixture cash '+spend);post(actor,{otherExpense:spend},{cash:spend},'検証用資金制限','operating',S);phase7ProposeMA(S,actor.id,target.id,1,1);
+ const before=JSON.stringify(S),bCash=acc(buyer,'cash'),sCash=acc(seller,'cash'),qty=seller.stock['PRD-R19'].q,fuel=seller.stock['PRD-R04'].q,reserve=JSON.stringify(S.worldExpansion.maReservations);
+ let error=null;try{if(kind==='dispatch'){worldInternationalResolveOrders(S);t=S.worldExpansion.internationalShipments[0]}else if(kind==='credit')worldInternationalSettleCredit(S);else worldInternationalRefundShipment(S,t.id)}catch(e){error=e.message}
+ const expected=available>=fee;
+ const checks={noError:!error,reserve:reserve===JSON.stringify(S.worldExpansion.maReservations)};
+ if(kind==='dispatch'){Object.assign(checks,{order:o.status===(expected?'FILLED':'REJECTED'),cash:bCash-acc(buyer,'cash')===(expected?fee:0)&&acc(seller,'cash')-sCash===(expected?t?.prepaidSeller:0),stock:seller.stock['PRD-R19'].q===qty-(expected?1:0)&&seller.stock['PRD-R04'].q===fuel-(expected?t?.fuelRequired:0),receipt:!!t===expected})}
+ else if(kind==='credit'){Object.assign(checks,{paid:(t.credit.paidAt!==null)===expected,unchanged:expected||before===JSON.stringify(S),cash:bCash-acc(buyer,'cash')===(expected?fee:0)&&acc(seller,'cash')-sCash===(expected?t.prepaidSeller:0)})}
+ else {Object.assign(checks,{status:t.status===(expected?'REFUNDED':'REFUND_PENDING'),cash:sCash-acc(seller,'cash')===(expected?fee:0)&&acc(buyer,'cash')-bCash===(expected?t.prepaidBuyer:0),liability:acc(seller,'worldInternationalPayable')===(expected?0:-fee),receivable:acc(buyer,'worldInternationalReceivable')===(expected?0:t.prepaidBuyer)});
+  if(!expected&&!error){const pending=JSON.stringify(S);worldInternationalSettleCredit(S);checks.noPrematureRefund=pending===JSON.stringify(S);
+   phase7CancelMA(S,actor.id,S.worldExpansion.maReservations[0].id);worldInternationalSettleCredit(S);checks.retry=t.status==='REFUNDED'&&acc(seller,'worldInternationalPayable')===0&&acc(buyer,'worldInternationalReceivable')===0;}
+ }
+ checks.accounting=!check(S).length&&!consolidate(S).errors.length;
+ try{const saved=parsePayload(savePayload(S));checks.restored=!check(saved).length&&!consolidate(saved).errors.length}catch{checks.restored=false}
+ results.push({kind,boundary,fee,error,checks});
+ }return results;}""")
+        assert len(reserved_credit)==12 and all(all(row["checks"].values()) for row in reserved_credit),reserved_credit
+        print("PASS international trade reserved cash: 12 dispatch/credit/refund boundaries, deferred claims, repayment and JSON restore")
         result = page.evaluate("""() => {
           S=newWorldGame({country:'UK',name:'International credit'});
           const buyer=company(S.playerId),plant=buyer.plants[0],capital=300000,payer=S.seq;
