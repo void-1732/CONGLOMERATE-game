@@ -400,6 +400,7 @@ def test_ireland_textiles_import(page):
  VIEW_FIRM=S.playerId;VIEW_COUNTRY='UK';PAGE='reports';
  let seller=company(S.playerId,S);
  const before=!S.world.IE&&!worldCityLocation(S,city).marketOpen&&!worldInternationalRouteAvailable(S,profile);
+ const initialActivity=worldCityEconomicActivity(S,city);
  const date=(y,m)=>{S.year=y;S.month=m;S.monthCommitted=ym(y,m)-1;applyWorldHistory(S);syncWorldIdentities(S)};
  date(1922,12);
  const preIndependence=!S.world.IE&&worldCityLocation(S,city).jurisdictionId==='JUR-UK';
@@ -470,13 +471,17 @@ def test_ireland_textiles_import(page):
   &&acc(buyer,'worldSupplierAdvances')===cargo.prepaidBuyer&&S.consoHistory.at(-1).cf.reconciled;
  cargo=await close(8);
  const restored=parsePayload(savePayload(S)),consolidated=consolidate(restored);
+ const snapshot=JSON.stringify(S),activity=worldCityEconomicActivity(S,city),otherActivity=worldCityEconomicActivity(S,'CITY-14-01');
+ const cityActivity=initialActivity.internationalReceipts===0&&activity.internationalReceipts===1
+  &&activity.lastClosedMonthReceipts===1&&otherActivity.internationalReceipts===0
+  &&JSON.stringify(worldCityEconomicActivity(restored,city))===JSON.stringify(activity)&&JSON.stringify(S)===snapshot;
  const delivered=cargo.status==='DELIVERED'&&cargo.receivedAt===ym(1932,8)&&buyer.stock[product]?.q===14
   &&buyer.stock[product].v===cargo.totalBuyer&&acc(buyer,'worldSupplierAdvances')===0&&acc(seller,'worldShipmentStock')===0
   &&!check(restored).length&&!consolidated.errors.length&&consolidated.cf.reconciled;
  if(!delivered)throw Error('receipt '+JSON.stringify({cargo,stock:buyer.stock[product],advance:acc(buyer,'worldSupplierAdvances'),sellerStock:acc(seller,'worldShipmentStock'),check:check(restored),consoErrors:consolidated.errors,cf:consolidated.cf.reconciled}));
  const forged=structuredClone(restored);forged.worldExpansion.companies[buyer.id].currencyId='CUR-IEP';
  let tamper=false;try{parsePayload(step7NativeSavePayload(forged))}catch{tamper=true}
- return {before,preIndependence,opened,demand,migration,identity,mapMatch,shipped,paid,delivered,tamper};
+ return {before,preIndependence,opened,demand,migration,identity,mapMatch,shipped,paid,delivered,tamper,cityActivity};
 }""")
     assert all(result.values()), result
 

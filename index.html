@@ -12952,6 +12952,62 @@ function worldMapRouteDetail(s,r,shipments){
 }
 // Legal territory and monetary references are intentionally distinct
 // from the historical denomination of a firm's actual accounting ledger.
+// SPEC-039 partial: observed local activity, not inferred city GDP or land prices.
+function worldCityEconomicActivity(s,cityId){
+ const loc=worldCityLocation(s,cityId),w=s.worldExpansion;
+ const result={cityId,connected:loc.marketOpen,operatingFacilities:0,buildingFacilities:0,
+  inactiveFacilities:0,fixedProductionWorkers:0,completedInfrastructure:0,
+  domesticReceipts:0,internationalReceipts:0,lastClosedMonthReceipts:0};
+ const isLocal=site=>WORLD_SITE_CITIES[site]===cityId;
+ for(const f of s.firms){
+  if(!isActiveCorporateFirm(f))continue;
+  let remaining=step5ParentCount(f,'production');
+  for(const p of f.plants??[]){
+   const active=!p.construction&&!p.renovation&&!p.paused;
+   const fixed=f.factoryOps?.staffAssignments?.[p.id];
+   const assigned=active&&Number.isSafeInteger(fixed)&&fixed>=0?Math.min(remaining,fixed):0;
+   remaining-=assigned;
+   if(!isLocal(p.siteId))continue;
+   if(p.construction)result.buildingFacilities++;
+   else if(active)result.operatingFacilities++;
+   else result.inactiveFacilities++;
+   result.fixedProductionWorkers+=assigned;
+  }
+ }
+ const contracts=new Map((w.constructionContracts??[]).map(c=>[c.id,c]));
+ for(const receipt of w.constructionReceipts??[]){
+  const c=contracts.get(receipt.contractId);
+  if(!c||c.status!=='COMPLETE'||c.receiptId!==receipt.id)continue;
+  const terms=worldConstructionTerms(s,c.kind,c.profileId);
+  if(terms&&isLocal(terms.site))result.completedInfrastructure++;
+ }
+ for(const [shipments,registry,corridors,key] of [
+  [w.domesticShipments,w.domesticRoutes,WORLD_DOMESTIC_CORRIDORS,'domesticReceipts'],
+  [w.internationalShipments,w.internationalRoutes,WORLD_INTERNATIONAL_CORRIDORS,'internationalReceipts']]){
+  for(const t of shipments??[]){
+   if(t.status!=='DELIVERED'||!Number.isSafeInteger(t.receivedAt))continue;
+   const route=registry?.[t.routeId],profile=route&&corridors[route.profileId];
+   if(!profile||!isLocal(profile.to))continue;
+   result[key]++;
+   if(t.receivedAt===s.monthCommitted)result.lastClosedMonthReceipts++;
+  }
+ }
+ return result;
+}
+function worldCityEconomicActivityPanel(s,cityId){
+ const a=worldCityEconomicActivity(s,cityId);
+ return '<div data-city-economic-activity="'+esc(cityId)+'" class="vlist">'
+  +'<h4>都市別の記録済み経済活動</h4>'
+  +rowstat('稼働施設',nfmt(a.operatingFacilities)+'件')
+  +rowstat('建設中施設',nfmt(a.buildingFacilities)+'件')
+  +rowstat('休止・改修施設',nfmt(a.inactiveFacilities)+'件')
+  +rowstat('固定配属の製造人員',nfmt(a.fixedProductionWorkers)+'人')
+  +rowstat('竣工済みインフラ工事（累計）',nfmt(a.completedInfrastructure)+'件')
+  +rowstat('国内貨物受領（累計）',nfmt(a.domesticReceipts)+'件')
+  +rowstat('国際貨物受領（累計）',nfmt(a.internationalReceipts)+'件')
+  +rowstat('最終確定月の貨物受領',nfmt(a.lastClosedMonthReceipts)+'件')
+  +'<p class="hint">登録立地に対応するゲーム内の実施設・固定配属・竣工台帳・受領記録のみ。都市全体のGDP・人口・総雇用・地価の推計ではありません。立地未登録の貨物等は推定配賦しません。</p></div>';
+}
 function worldMapCityDetail(s,city){
  if(!city)return '';
  const state=worldCityLocation(s,city.id),market=WORLD_MARKET_BY_ID.get(state.marketId),
@@ -12984,6 +13040,7 @@ function worldMapCityDetail(s,city){
   +'。参照通貨は企業の帳簿や既存契約の会計通貨を変更しません。'
   +(typeof money?.source==='string'?' <a href="'+esc(money.source)
    +'" target="_blank" rel="noopener noreferrer">通貨史料</a>':'')+'</p>'
+  +worldCityEconomicActivityPanel(s,city.id)
   +'<div class="scroll"><table><thead><tr><th>会社</th><th>法人ID</th><th>現存施設</th>'
   +'<th>拠点ID</th><th>施設状態</th><th>設備状態</th><th>管理</th></tr></thead><tbody>'
   +(rows||'<tr><td colspan="7">この都市に登録済みの施設はありません。</td></tr>')

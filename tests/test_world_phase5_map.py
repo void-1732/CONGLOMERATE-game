@@ -16,6 +16,8 @@ def test_city_facility_management(page):
       rival.plants[0].siteCountry='JP';
       syncWorldIdentities(S);
       window.phase5RivalPlant=rival.plants[0].id;
+      window.phase5CityActivity=worldCityEconomicActivity(S,'CITY-14-03');
+      window.phase5TokyoActivity=worldCityEconomicActivity(S,'CITY-14-01');
       window.phase5BeforeBuild={cash:acc(current(),'cash'),ppe:acc(current(),'ppe'),
         capacity:current().plant.capacity};
       render();
@@ -39,10 +41,16 @@ def test_city_facility_management(page):
        ||acc(firm,'cash')!==before.cash-amount||acc(firm,'ppe')!==before.ppe+amount
        ||restored.worldExpansion.facilities['FAC-'+plant.id]?.locationId!=='LOC-JP-NGO'
        ||check(restored).length||consolidate(restored).errors.length)throw Error('建設・復元が不一致');
+      const snapshot=JSON.stringify(S),activity=worldCityEconomicActivity(S,'CITY-14-03');
+      if(activity.buildingFacilities!==window.phase5CityActivity.buildingFacilities+1
+        ||JSON.stringify(worldCityEconomicActivity(S,'CITY-14-01'))!==JSON.stringify(window.phase5TokyoActivity)
+        ||JSON.stringify(worldCityEconomicActivity(restored,'CITY-14-03'))!==JSON.stringify(activity)
+        ||JSON.stringify(S)!==snapshot)throw Error('都市別施設投資の記録が不一致');
       return plant.id;
     }""")
     page.evaluate("PAGE='worldMap';render();")
     assert '建設中（残2か月）' in detail.inner_text()
+    assert detail.locator('[data-city-economic-activity="CITY-14-03"]').is_visible()
     manage = detail.locator(f'[data-world-map-maintain="{plant_id}"]')
     manage.click()
     action = page.locator(f'[data-action="factoryManageSelected"][data-plant-id="{plant_id}"]')
@@ -55,6 +63,17 @@ def test_city_facility_management(page):
       await runMonth();await runMonth();
       const plant=current().plants.find(p=>p.id===id);
       return S.monthCommitted===ym(1900,2)&&plant.construction===null&&activeFactories(current()).includes(plant);
+    }""", plant_id)
+    assert page.evaluate("""id => {
+      const city='CITY-14-03',f=current(),before=worldCityEconomicActivity(S,city);
+      const copy=structuredClone(S),g=company(f.id,copy);
+      const other=worldCityEconomicActivity(copy,'CITY-14-01');
+      g.factoryOps.staffAssignments[id]=Math.min(2,g.staff.production);
+      const after=worldCityEconomicActivity(copy,city),saved=parsePayload(savePayload(copy));
+      return after.fixedProductionWorkers>before.fixedProductionWorkers
+        && after.fixedProductionWorkers-before.fixedProductionWorkers<=2
+        && JSON.stringify(worldCityEconomicActivity(saved,city))===JSON.stringify(after)
+        && JSON.stringify(worldCityEconomicActivity(copy,'CITY-14-01'))===JSON.stringify(other);
     }""", plant_id)
     page.evaluate("PAGE='worldMap';render();")
     manage.click()
