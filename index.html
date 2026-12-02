@@ -2665,6 +2665,41 @@ function hrManagementPanel(f,edit){ensureV09Firm(f,S);const h=f.hr;return `<sect
 function groupSynergyPanel(f){const g=enterpriseSynergy(S,f);const members=controlled();return `<section class="panel span12"><h2>グループ共同経営・相乗効果（v0.9）</h2><div class="grid">${card('共同購買の仕入値引',nfmt(g.resourceDiscount*100)+'%','資源系の支配下会社による外部仕入交渉','span3')}${card('工程支援',nfmt(g.productionBoost*100)+'%','製造子会社の工程ノウハウ共有','span3')}${card('販路協力・輸送値引',nfmt(g.distributionBoost*100)+'%','商社子会社が販路を補完・物流費'+nfmt(g.logisticsDiscount*100)+'%減','span3')}${card('研究協力',nfmt(g.researchBoost*100)+'%','技術志向サービス子会社による研究支援','span3')}</div><p class="hint">適用中：${g.source.map(esc).join('、')||'対象子会社なし'}。統治・調整の外部費用は親会社が月次に負担します（傘下1社あたり800円相当・仮）。共同購買値引きは実際の外部請求単価を下げます。グループ内の商品・資金移転を無記録で発生させるものではありません。</p><div class="scroll"><table><thead><tr><th>支配下会社</th><th>事業分野</th><th>共同経営での役割</th><th>状態</th></tr></thead><tbody>${members.filter(x=>x.id!==S.playerId).map(x=>`<tr><td>${esc(x.name)}</td><td>${industryName(x.industry)}</td><td>${esc({resource:'共同仕入価格',manufacturing:'工程・設備ノウハウ',trade:'販路・物流支援',service:'研究・技術協力',auto:'製品事業' }[x.industry]||'グループ事業')}</td><td>${x.reorgStatus==='integrated'?'事業統合済':x.lifecycle?.phase==='withdrawn'?'撤退':'稼働'}</td></tr>`).join('')||'<tr><td colspan="4">支配下会社なし</td></tr>'}</tbody></table></div></section>`}
 function competitorEcosystemPanel(){ensureV10(S);const last=S.competition.history.slice(-8).reverse();const firms=S.firms;const active=firms.filter(f=>f.lifecycle?.phase!=='withdrawn');return `<section class="panel span12"><h2>競合企業の創業・成長・市場退出（v0.9）</h2><div class="grid">${card('全法人',nfmt(firms.length)+'社','買収済み・撤退法人を含む','span3')}${card('市場参加中',nfmt(active.length)+'社','現役の独立企業・子会社','span3')}${card('市場撤退',nfmt(firms.length-active.length)+'社','会計台帳と株主情報は保持','span3')}${card('新規参入',nfmt(S.competition.entryCount||0)+'社','開始後の参入実績','span3')}</div><div class="scroll"><table><thead><tr><th>企業</th><th>国</th><th>業種</th><th>戦略</th><th>経営状態</th><th class="num">月次損益</th></tr></thead><tbody>${firms.map(f=>`<tr><td>${esc(f.name)}</td><td>${NAMES[f.country]}</td><td>${industryName(f.industry)}</td><td>${strategyName(f.strategy)}</td><td>${f.lifecycle?.phase==='withdrawn'?tag('市場退出','warn'):f.distress.stage>=2?tag('資金難','warn'):tag('稼働','good')}</td><td class="num">${fnum(f,f.monthly.profit)}</td></tr>`).join('')}</tbody></table></div>${last.length?`<h3>直近の企業動向</h3>${last.map(x=>`<div class="notice">${esc(x.text)}</div>`).join('')}`:''}<p class="hint">独立企業は業績・資金状態に応じ設備へ再投資し、毎年の参入候補が市場に参加します。深刻な資金難が続く企業は市場退出しますが、法人や債務は削除しません。競合の倒産法制・精緻な資本再建は未実装です。</p></section>${rivalStrategyPanel()}`;}
 
+// SPEC-150/151: preserve rival identities; fill opening markets with paid firms.
+// GDP uses existing PPP observations, with a calibrated proxy for missing data.
+function worldOpeningFirmPlan(s){
+ const codes=Object.keys(s.world).sort(),known=codes.map(code=>{
+  const w=s.world[code],gdp=worldReferenceGdp(code,s.year);
+  return Number.isFinite(gdp)&&gdp>0?gdp/Math.max(.001,w.pop*w.wealth):null;
+ }).filter(x=>x!==null).sort((a,b)=>a-b);
+ const calibration=known[Math.floor(known.length/2)]??1;
+ const weights=new Map(codes.map(code=>{
+  const w=s.world[code],gdp=worldReferenceGdp(code,s.year);
+  return [code,Math.max(1,gdp??(w.pop*w.wealth*calibration))];
+ }));
+ const sorted=[...weights.values()].sort((a,b)=>a-b),median=sorted[Math.floor(sorted.length/2)]??1;
+ const counts=new Map(codes.map(code=>[code,s.firms.filter(f=>!f.player&&f.country===code).length]));
+ const plan=[],limit=58;
+ const append=code=>{
+  const w=s.world[code],n=counts.get(code),weight=weights.get(code);
+  const industrial=clamp(w.wealth,.4,2)*Math.sqrt(Math.max(.1,w.demand)/Math.max(1,w.pop));
+  const industry=n===0?(weight>=median&&industrial>=.85?'manufacturing':'trade'):
+   ['manufacturing','resource','service','trade'][n%4];
+  const size=Math.round(clamp(.30+.22*Math.sqrt(weight/median)+.12*industrial,.35,1.25)*100)/100;
+  const sectorCapital=industry==='manufacturing'?2350000:850000;
+  plan.push({country:code,name:NAMES[code]+' 初期'+({manufacturing:'製造',resource:'資源',service:'サービス',trade:'商業'}[industry])+'法人 '+(n+1),
+   industry,size,seedBase:Math.round(sectorCapital*size*eraCostFactor(s.year)),strategy:['balanced','growth','profit','tech'][n%4]});
+  counts.set(code,n+1);
+ };
+ for(const code of codes.filter(c=>!counts.get(c)).sort((a,b)=>weights.get(b)-weights.get(a)||a.localeCompare(b))){
+  if(s.firms.length+plan.length>=limit)break;append(code);
+ }
+ while(s.firms.length+plan.length<limit){
+  const code=[...codes].sort((a,b)=>weights.get(b)/(counts.get(b)+1)-weights.get(a)/(counts.get(a)+1)||a.localeCompare(b))[0];
+  if(!code)break;append(code);
+ }
+ return plan;
+}
 function newGame(cfg,modernWorld=false){const era=Number(cfg.era),capitalBase=Math.round((era<1930?2400000:era<1960?4200000:era<1990?7000000:12000000)*Math.pow(eraCostFactor(era),.70)*(cfg.difficulty==='easy'?1.6:cfg.difficulty==='hard'?.7:1));
  const s={schema:VERSION,year:era,month:1,startYear:era,seq:1,rng:390182+(era*101),config:{...cfg},world:blankWorld(era,cfg.scenario==='world'),firms:[],playerId:'',history:[],notices:[],reports:[],lastReport:null,monthCommitted:ym(era,1)-1,autosaveState:'未保存',started:true,worldEffects:{},monthEvents:[]};
  if(modernWorld){s._modernCurrencyInitialization=true;worldMatchLedgerCurrencyRates(s);}
@@ -2673,6 +2708,7 @@ function newGame(cfg,modernWorld=false){const era=Number(cfg.era),capitalBase=Ma
  for(const o of others)initFirm(s,{name:o.name,country:o.c,industry:o.industry||'auto',size:o.size,seedBase:Math.round((o.industry?350000:2400000*o.size)*eraCostFactor(s.year)),strategy:o.strategy});
   for(const o of V09_COMPETITOR_SEEDS)if(!s.firms.some(f=>f.name===o.name))initFirm(s,{name:o.name,country:o.c,industry:o.industry,size:o.size,seedBase:Math.round((['auto','manufacturing'].includes(o.industry)?2100000*o.size:510000)*eraCostFactor(s.year)),strategy:o.strategy});
   for(const o of V10_COMPETITOR_SEEDS)if(!s.firms.some(f=>f.name===o.name))initFirm(s,{name:o.name,country:o.c,industry:o.industry,size:o.size,seedBase:Math.round((['auto','manufacturing'].includes(o.industry)?2350000*o.size:550000)*eraCostFactor(s.year)),strategy:o.strategy});
+  if(cfg.scenario==='world')for(const seed of worldOpeningFirmPlan(s))initFirm(s,seed);
   ensureV10(s);
  logNotice('創業しました。まず製品価格・生産計画・研究予算を確認し、月末処理を実行してください。','good',s);
  logNotice('人口は史実推計の概数を開始時の基準値に採用しました。通貨・為替・価格・需要は試作係数で、国境・通貨制度の年代別再現は未完成です。','warn',s);

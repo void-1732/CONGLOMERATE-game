@@ -42,6 +42,17 @@ def test_replay():
         page.on("request",lambda r:external.append(r.url) if r.url.startswith(("http://","https://","ws://","wss://")) else None)
         page.set_content((ROOT / "index.html").read_text(encoding="utf-8"))
         page.wait_for_function("STORAGE_READY")
+        opening = page.evaluate("""()=>{
+const s=newWorldGame({country:'JP',name:'Opening firms'}),r=parsePayload(savePayload(s));
+const counts=Object.fromEntries(Object.keys(s.world).map(c=>[c,s.firms.filter(f=>!f.player&&f.country===c).length]));
+const extra=s.firms.filter(f=>f.name.includes(' 初期'));
+return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
+  allocation:counts.CN>=2&&counts.RU>=2,paid:extra.length===28&&extra.every(f=>f.journals.some(j=>j.text==='事業設備・施設の取得'&&j.amount>0)&&f.plants.every(p=>p.capacity>0)),
+  unique:new Set(s.firms.map(f=>f.id)).size===s.firms.length,
+  restore:r.firms.length===s.firms.length&&!check(r).length&&!consolidate(r).errors.length};
+}""")
+        assert all(opening.values()), opening
+        print("PASS initial world firm and facility allocation:", len(opening), flush=True)
         macro_inputs = page.evaluate("""()=>{
 const s=newWorldGame({country:'JP',name:'Macro integration'}),f=company(s.playerId,s);
 const before=worldMacroInputs(s),initial=structuredClone(s),q=worldPhase3ConsumerQuote(s,'MKT-14','PRD-C01');
