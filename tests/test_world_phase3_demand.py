@@ -55,6 +55,24 @@ def main():
           const panel=worldMarketPanel(S);
           const preview=panel.includes('data-phase3-market="MKT-14"')
             &&panel.includes('国別消費需要')&&!panel.includes('data-phase3-market="MKT-11"');
+          const compositePreview=WORLD_MARKETS.every(m=>{
+            const codes=S.worldExpansion.openMarkets[m.id]!==null?worldMarketEngineCodes(S,m):[];
+            return codes.every(code=>panel.includes('data-phase3-market="'+m.id+'" data-phase3-country="'+code+'"'));
+          })&&panel.includes('data-phase3-market="MKT-08" data-phase3-country="BE"')
+            &&panel.includes('data-phase3-market="MKT-08" data-phase3-country="NL"');
+          // Isolated read-only aggregation fixture: distinguish currencies/jurisdictions.
+          const fixture=structuredClone(S);
+          const month=ym(fixture.year,fixture.month);
+          fixture.firms.push({id:'fixture-be-a',country:'BE'},{id:'fixture-be-b',country:'BE'},
+            {id:'fixture-nl-a',country:'NL'},{id:'fixture-nl-b',country:'NL'});
+          fixture.worldExpansion.domesticOrders=[
+            {sellerId:'fixture-be-a',buyerId:'fixture-be-b',productId:'PRD-R23',placedAt:month,requestedQty:7,status:'OPEN'},
+            {sellerId:'fixture-nl-a',buyerId:'fixture-nl-b',productId:'PRD-R23',placedAt:month,requestedQty:11,status:'OPEN'}];
+          const be=worldPhase3B2BMarketSnapshot(fixture,'MKT-08',month,'BE');
+          const nl=worldPhase3B2BMarketSnapshot(fixture,'MKT-08',month,'NL');
+          const separateB2B=be.length===1&&be[0].requestedQty===7&&nl.length===1&&nl[0].requestedQty===11
+            &&JSON.stringify(nl)===JSON.stringify(worldPhase3B2BMarketSnapshot(fixture,'MKT-08',month));
+          const wrongCountry=(()=>{try{worldPhase3B2BMarketSnapshot(fixture,'MKT-08',month,'JP');return false}catch{return true}})();
           const untouched=JSON.stringify(S)===before;
           const saved=parsePayload(savePayload(S));
           const restored=JSON.stringify(worldPhase3ConsumerQuote(saved,'MKT-14','PRD-C01'))
@@ -76,7 +94,7 @@ def main():
             available:japan.nationalQuantity>0&&japan.referencePrice>0,
             era:!years.available&&years.nationalQuantity===0&&years.referencePrice===0,
             tiny:tiny.map(c=>c.quantity).join(',')==='3,2,1,1',
-            closed,service,preview,untouched,restored,wealth,prices};
+            closed,service,preview,compositePreview,separateB2B,wrongCountry,untouched,restored,wealth,prices};
         }""")
         assert all(result.values()),result
         assert not errors,errors
