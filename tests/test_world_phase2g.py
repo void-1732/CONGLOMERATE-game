@@ -127,6 +127,7 @@ def main():
           // Existing reservations survive later deterioration and a save/load.
           railDepot.condition=50;
           const roadLoad=dispatch(road,roadReceiver,'PRD-R22',5);
+          const cityDispatchAtOpen=worldCityEconomicActivity(S,'CITY-14-01');
           const capacity=refuses(()=>dispatch(rail,railReceiver,'PRD-R19',2),'引当済み容量')
             &&refuses(()=>dispatch(road,roadReceiver,'PRD-R22',2),'引当済み容量');
           const freight=railLoad.fuelId==='PRD-R04'&&railLoad.fuelQuantity===1&&railLoad.fuelBookCost===5&&railLoad.freightCost===worldFreightCharge(WORLD_DOMESTIC_CORRIDORS[railId],7,'JP')
@@ -148,6 +149,7 @@ def main():
           date(1970,2);
           worldDepreciateInfrastructure(S);
           worldReceiveDomesticShipments(S);
+          const cityDispatchAtClose=worldCityEconomicActivity(S,'CITY-14-01');
           const receipt=railLoad.status==='DELIVERED'&&roadLoad.status==='IN_TRANSIT'
             &&-acc(seller,'sales')===worldDomesticSale(railLoad)&&buyer.stock['PRD-R19'].v===railLoad.prepaid
             &&worldDomesticWarehouseReservations(S.worldExpansion,railDepot.id)===0;
@@ -194,6 +196,11 @@ def main():
             &&[...WORLD_CITIES.keys()].every(id=>worldCityEconomicActivity(S,id).domesticReceipts===0)
             &&JSON.stringify(worldCityEconomicActivity(restored,'CITY-14-03'))===JSON.stringify(ngo)
             &&JSON.stringify(S)===cityRead&&cityMappedDelivery;
+          const cityDispatchFinal=worldCityEconomicActivity(S,'CITY-14-01');
+          const cityDispatch=cityDispatchAtOpen.domesticDispatches===2&&cityDispatchAtOpen.lastClosedMonthDispatches===0
+            &&cityDispatchAtClose.domesticDispatches===2&&cityDispatchAtClose.lastClosedMonthDispatches===2
+            &&cityDispatchFinal.domesticDispatches===2&&cityDispatchFinal.lastClosedMonthDispatches===0
+            &&ngo.domesticDispatches===0&&JSON.stringify(worldCityEconomicActivity(restored,'CITY-14-01'))===JSON.stringify(cityDispatchFinal);
           const closure=check(S).length===0&&check(restored).length===0
             &&restored.worldExpansion.domesticAssetTransfers.length===2
             &&restored.worldExpansion.domesticShipments.map(t=>t.status).join()==='DELIVERED,REFUNDED'
@@ -212,7 +219,7 @@ def main():
             &&element.textContent.includes('REFUNDED')
             &&element.querySelector('form[data-world-domestic="retire"]')!==null;
           return {opens,rejectsFiction,needsWagon,refineries,refining,refusesCargo,damagedCapacity,capacity,freight,escrow,
-            stays,savedTransit,receipt,title,groupTitle,once,refund,closure,tamper,showPanel,cityReceipts};
+            stays,savedTransit,receipt,title,groupTitle,once,refund,closure,tamper,showPanel,cityReceipts,cityDispatch};
         }""")
         assert result and all(result.values()), result
         panel = page.locator("#world-domestic")
