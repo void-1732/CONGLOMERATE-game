@@ -12,7 +12,7 @@ Recorded 2026-12-02 JST. Documentation-only checkpoint branch; NOT an integratio
 
 ## Source reconciliation
 - Original confirmed specification register retrieved: 174 rows, 174 unique IDs; design v1.0 final proposal retrieved under alternate Markdown name: 174 rows, 174 unique IDs. v0.1 design retrieved. The legacy design function references below describe the baseline, not verified current function mappings.
-- Exact city-candidate JSON and Figma file key/URL not established. Performance thresholds for month close, map, save/reload, memory and save bytes were AUDIT_PENDING in design v1.0; no later approved numeric limits established.
+- City-candidate JSON retrieved and parsed: 40 markets, 155 city candidates, unique market IDs 40. Candidate values are not approved historical data. Figma file key/URL not established. Performance thresholds for month close, map, save/reload, memory and save bytes were AUDIT_PENDING in design v1.0; no later approved numeric limits established.
 - Spec 168: new world game does not require old-save automatic migration. Preserve old assets and separately verify the existing game save/factory corrections required by PR #27 and the current release instruction. Real-save file located in user library; not uploaded or executed. The approved real-save comparison conditions and version must be reconciled.
 - Acceptance JSON contains 174 IDs, 6 ACCEPTED at previous SHAs, 117 CANDIDATE_EVIDENCE, 51 OPEN_SCOPE; zero ACCEPTED at the audit SHA. None reclassified.
 
@@ -34,7 +34,7 @@ Recorded 2026-12-02 JST. Documentation-only checkpoint branch; NOT an integratio
 - Latest long-run jobs observed: 143425361544 (world + international cargo), 143425361670 (2020 specialists), 143425361849 (1900 specialists), 143425361961 (2020 baseline), 143425362036 (1900 baseline). Recheck actual statuses on resume.
 
 ## Resume at STEP 1 (not STEP 2)
-- Re-fetch remote refs and PR #26–30; re-fetch all required workflow runs and logs; verify deployed main SHA and HTML via Pages and real browser. Resolve access to the precise city candidate JSON and Figma design if applicable. Obtain approved quantitative performance thresholds. Complete all current-code mappings below and check explicit save/version scope before accepting STEP 1.
+- Re-fetch remote refs and PR #26–30; re-fetch all required workflow runs and logs; verify deployed main SHA and HTML via Pages and real browser. Resolve access to the Figma design if applicable; validate the city candidate dataset against current code and evidence. Obtain approved quantitative performance thresholds. Complete all current-code mappings below and check explicit save/version scope before accepting STEP 1.
 - In a network-enabled checkout: `git fetch origin main codex/world-economy-full`; `git rev-parse origin/main origin/codex/world-economy-full`; `gh run view 46871152581 --log-failed`; `gh run view 46871152321`; `python -B tests/audit_world_freight_coverage.py` after establishing the target checkout. No main or draft PR modifications are authorized before the release gates.
 
 ## 174-ID evidence crosswalk (preliminary, not acceptance)
