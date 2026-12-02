@@ -17662,6 +17662,7 @@ function worldLocalPhysicalDelivery(s,sellerId,sellerPlantId,buyerId,buyerPlantI
   receipt.costReceipt={sellerJournal,buyerJournal};
   worldMergeCostLayers(dest,provenance.domesticCostLayers,receipt.id);
   worldMergeCostLayers(dest,{[receipt.id]:total-cost});
+  worldMergeInternationalLayers(dest,provenance.internationalCostLayers,receipt.id);
  }
  (s.worldExpansion.physicalDeliveries??=[]).push(receipt);
  return receipt;
@@ -21718,7 +21719,7 @@ function worldValidateInternationalCostLayers(s){
  const w=s.worldExpansion;
  if(!(w?.internationalShipments??[]).some(t=>t.status==='DELIVERED'))return;
  const shipped=new Map((w.internationalShipments??[]).map(t=>[t.id,t]));
- const domestic=new Set([...(w.domesticShipments??[]),...(w.constructionReceipts??[]),...(w.domesticAssetTransfers??[]),...(w.powerTransfers??[]).filter(t=>t.contractId)].map(t=>t.id)),totals=new Map();
+ const domestic=new Set([...(w.domesticShipments??[]),...(w.physicalDeliveries??[]).filter(t=>t.costReceipt),...(w.constructionReceipts??[]),...(w.domesticAssetTransfers??[]),...(w.powerTransfers??[]).filter(t=>t.contractId)].map(t=>t.id)),totals=new Map();
  for(const h of worldInternationalCostHoldings(s)){
   if(!Number.isSafeInteger(h.quantity)||h.quantity<1||!h.layers
    ||typeof h.layers!=='object'||Array.isArray(h.layers))
@@ -21751,7 +21752,7 @@ function worldInternationalConsolidationAdjustments(s,ids,insidePeriod,shares){
  let sales=0,retained=0,spotRetained=0,nci=0,spotNci=0;
  for(const t of eligible.values())sales+=baseFromLocal(worldInternationalSale(t),company(t.sellerId,s).country,s);
  if(!eligible.size)return {sales,retained,spotRetained,nci,spotNci,eligible};
- const domestic=new Map([...(w?.domesticShipments??[]).map(t=>({...t,sellerId:phase8CargoSellerAt(s,t,t.costReceipt?.sellerJournal??Infinity),buyerId:phase8CargoBuyerAt(s,t,t.costReceipt?.buyerJournal??Infinity)})),...(w?.constructionReceipts??[]),...(w?.powerTransfers??[]).filter(t=>t.contractId),...(w?.domesticAssetTransfers??[]).map(t=>({...t,sellerId:t.fromCompanyId,buyerId:t.toCompanyId}))].map(t=>[t.id,t]));
+ const domestic=new Map([...(w?.domesticShipments??[]).map(t=>({...t,sellerId:phase8CargoSellerAt(s,t,t.costReceipt?.sellerJournal??Infinity),buyerId:phase8CargoBuyerAt(s,t,t.costReceipt?.buyerJournal??Infinity)})),...(w?.physicalDeliveries??[]).filter(t=>t.costReceipt),...(w?.constructionReceipts??[]),...(w?.powerTransfers??[]).filter(t=>t.contractId),...(w?.domesticAssetTransfers??[]).map(t=>({...t,sellerId:t.fromCompanyId,buyerId:t.toCompanyId}))].map(t=>[t.id,t]));
  for(const h of worldInternationalCostHoldings(s)){
   if(!ids.has(h.owner))continue;
   for(const [path,value] of Object.entries(h.layers)){
