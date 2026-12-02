@@ -12957,7 +12957,8 @@ function worldCityEconomicActivity(s,cityId){
  const loc=worldCityLocation(s,cityId),w=s.worldExpansion;
  const result={cityId,connected:loc.marketOpen,operatingFacilities:0,buildingFacilities:0,
   inactiveFacilities:0,fixedProductionWorkers:0,automaticProductionWorkers:0,completedInfrastructure:0,
-  domesticReceipts:0,internationalReceipts:0,lastClosedMonthReceipts:0};
+  domesticReceipts:0,internationalReceipts:0,lastClosedMonthReceipts:0,
+  domesticDispatches:0,internationalDispatches:0,lastClosedMonthDispatches:0};
  const isLocal=site=>WORLD_SITE_CITIES[site]===cityId;
  for(const f of s.firms){
   if(!isActiveCorporateFirm(f))continue;
@@ -12985,15 +12986,22 @@ function worldCityEconomicActivity(s,cityId){
   const terms=worldConstructionTerms(s,c.kind,c.profileId);
   if(terms&&isLocal(terms.site))result.completedInfrastructure++;
  }
- for(const [shipments,registry,corridors,key] of [
-  [w.domesticShipments,w.domesticRoutes,WORLD_DOMESTIC_CORRIDORS,'domesticReceipts'],
-  [w.internationalShipments,w.internationalRoutes,WORLD_INTERNATIONAL_CORRIDORS,'internationalReceipts']]){
+ for(const [shipments,registry,corridors,receiptKey,dispatchKey] of [
+  [w.domesticShipments,w.domesticRoutes,WORLD_DOMESTIC_CORRIDORS,'domesticReceipts','domesticDispatches'],
+  [w.internationalShipments,w.internationalRoutes,WORLD_INTERNATIONAL_CORRIDORS,'internationalReceipts','internationalDispatches']]){
   for(const t of shipments??[]){
-   if(t.status!=='DELIVERED'||!Number.isSafeInteger(t.receivedAt))continue;
    const route=registry?.[t.routeId],profile=route&&corridors[route.profileId];
-   if(!profile||!isLocal(profile.to))continue;
-   result[key]++;
-   if(t.receivedAt===s.monthCommitted)result.lastClosedMonthReceipts++;
+   if(!profile)continue;
+   // Each actual shipment is one end-to-end departure, not a count of its
+   // transfer legs. A later refund does not erase a real prior dispatch.
+   if(Number.isSafeInteger(t.dispatchedAt)&&isLocal(profile.from)){
+    result[dispatchKey]++;
+    if(t.dispatchedAt===s.monthCommitted)result.lastClosedMonthDispatches++;
+   }
+   if(t.status==='DELIVERED'&&Number.isSafeInteger(t.receivedAt)&&isLocal(profile.to)){
+    result[receiptKey]++;
+    if(t.receivedAt===s.monthCommitted)result.lastClosedMonthReceipts++;
+   }
   }
  }
  return result;
@@ -13008,10 +13016,13 @@ function worldCityEconomicActivityPanel(s,cityId){
   +rowstat('固定配属の製造人員（現時点の配分）',nfmt(a.fixedProductionWorkers)+'人')
   +rowstat('自動配属の製造人員（現時点の配分）',nfmt(a.automaticProductionWorkers)+'人')
   +rowstat('竣工済みインフラ工事（累計）',nfmt(a.completedInfrastructure)+'件')
+  +rowstat('国内貨物出荷（累計）',nfmt(a.domesticDispatches)+'件')
+  +rowstat('国際貨物出荷（累計）',nfmt(a.internationalDispatches)+'件')
+  +rowstat('最終確定月の貨物出荷',nfmt(a.lastClosedMonthDispatches)+'件')
   +rowstat('国内貨物受領（累計）',nfmt(a.domesticReceipts)+'件')
   +rowstat('国際貨物受領（累計）',nfmt(a.internationalReceipts)+'件')
   +rowstat('最終確定月の貨物受領',nfmt(a.lastClosedMonthReceipts)+'件')
-  +'<p class="hint">登録立地に対応するゲーム内の実施設・製造人員配分・竣工台帳・受領記録のみ。都市全体のGDP・人口・総雇用・地価の推計ではありません。立地未登録の貨物等は推定配賦しません。</p></div>';
+  +'<p class="hint">登録立地に対応するゲーム内の実施設・製造人員配分・竣工台帳・出荷／受領記録のみ。出荷は輸送途中の積替えを重複計上せず、後日返金された出荷も実績に含みます。都市全体のGDP・人口・総雇用・地価の推計ではありません。立地未登録の貨物等は推定配賦しません。</p></div>';
 }
 function worldMapCityDetail(s,city){
  if(!city)return '';
