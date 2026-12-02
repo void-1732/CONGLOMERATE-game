@@ -1491,12 +1491,14 @@ def main(observe_receipts=None):
           // Preserve both imported wheat shipments' unrealized intercompany
           // margin when part of their stock is transformed into flour.
           const localAfter=originRetained(S),receivedDomestic=buyer.stock['PRD-R22'].domesticCostLayers??{};
-          const receivedChain=[a,b].every(t=>receivedDomestic[localOrigin.id+'|'+t.id]===t.domesticCostLayers?.[localOrigin.id]);
+          const receivedChain=[a,b].every(t=>Number.isSafeInteger(t.domesticCostLayers?.[localOrigin.id])&&t.domesticCostLayers[localOrigin.id]>0
+            &&receivedDomestic[localOrigin.id+'|'+t.id]===t.domesticCostLayers[localOrigin.id]);
           const originAccounting=originMargin>0&&localBefore!==0&&localBefore===localTransit&&localBefore===localAfter&&localTransitRestored&&receivedChain;
           const group=ownedGroup(S,buyer.id),ids=new Set(group.members.map(f=>f.id));
           const report=()=>worldInternationalConsolidationAdjustments(S,ids,()=>true,group.shares);
           const sourceStock=buyer.stock['PRD-R22'],sourceLayers=structuredClone(sourceStock.internationalCostLayers);
           const beforeRetained=report().retained,initialQ=sourceStock.q,initialV=sourceStock.v;
+          const beforeConsolidated=consolidate(S).pl.unrealizedProfit;
           const p=home; p.kind='integrated';p.lastProduced=0;p.componentLines=[];p.wirePlan=0;
           buyer.staff.production=Math.max(100,buyer.staff.production);
           if(!buyer.research.tree.done.includes('materials-1'))buyer.research.tree.done.push('materials-1');
@@ -1508,13 +1510,14 @@ def main(observe_receipts=None):
           const layers=Object.entries(expected).every(([id,v])=>(out?.internationalCostLayers?.[id]??0)===v
             &&(sourceStock.internationalCostLayers?.[id]??0)+(out?.internationalCostLayers?.[id]??0)===sourceLayers[id]);
           const afterRetained=report().retained;
+          const afterConsolidated=consolidate(S).pl.unrealizedProfit;
           const physical=out?.q===2&&sourceStock.q===initialQ-4&&out.v===initialV-sourceStock.v+cash-acc(buyer,'cash');
           const beforeDup=JSON.stringify(S);produceWorldSupplemental(S,[]);
           const once=JSON.stringify(S)===beforeDup;
           const rebuilt=parsePayload(savePayload(S)),rebuiltBuyer=company(buyer.id,rebuilt);
           const preserved=JSON.stringify(rebuiltBuyer.stock['PRD-M41'])===JSON.stringify(out)
             &&!check(rebuilt).length&&!consolidate(rebuilt).errors.length;
-          const flourAccounting=physical&&layers&&beforeRetained!==0&&afterRetained===beforeRetained&&once&&preserved;
+          const flourAccounting=physical&&layers&&beforeRetained!==0&&afterRetained===beforeRetained&&beforeConsolidated===afterConsolidated&&once&&preserved;
           // Onward local delivery of the processed imported lot must retain
           // its international source chain as well as the new local margin.
           const capital2=localFromBase(750000,buyer.country,S),payer2=S.seq;
@@ -1537,7 +1540,17 @@ def main(observe_receipts=None):
           const nextRetained=retained(S),localSave=parsePayload(savePayload(S));
           const localRestored=JSON.stringify(company(receiver.id,localSave).stock['PRD-M41'])===JSON.stringify(final)
             &&!check(localSave).length&&!consolidate(localSave).errors.length;
-          const onwardAccounting=localLayers&&pre!==0&&nextRetained===pre&&retained(localSave)===pre&&localRestored;
+          const forgedLocal=structuredClone(localSave),forgedStock=company(receiver.id,forgedLocal).stock['PRD-M41'];
+          const key=Object.keys(forgedStock.internationalCostLayers)[0];
+          forgedStock.internationalCostLayers[key]+=sourceLayers[key.split('|')[0]];
+          const duplicateMarginRejected=rejects(()=>parsePayload(savePayload(forgedLocal)));
+          const forgedPath=structuredClone(localSave),forgedPathStock=company(receiver.id,forgedPath).stock['PRD-M41'];
+          forgedPathStock.internationalCostLayers[key+'|WD-999999']=forgedPathStock.internationalCostLayers[key];
+          delete forgedPathStock.internationalCostLayers[key];
+          const invalidPathRejected=rejects(()=>parsePayload(savePayload(forgedPath)));
+          const externalScope=worldInternationalConsolidationAdjustments(S,new Set([buyer.id,seller.id]),()=>true,fullGroup.shares).retained;
+          const onwardAccounting=localLayers&&pre!==0&&nextRetained===pre&&retained(localSave)===pre&&localRestored
+            &&duplicateMarginRejected&&invalidPathRejected&&externalScope<pre;
           advanceFreightFixtureMonth(11);
           const seasonal=closedAtStart&&!worldInternationalRouteAvailable(S,profile)
             &&rejects(()=>worldInternationalPlaceOrder(S,buyer.id,base));
