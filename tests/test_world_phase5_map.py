@@ -7,6 +7,49 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_city_workforce_allocation(page):
+    result = page.evaluate("""() => {
+      const audit=state=>{
+        const before=JSON.stringify(state),expected=new Map(),rows=[];
+        for(const f of state.firms){
+          if(!isActiveCorporateFirm(f))continue;
+          const plan=factoryLaborPlanV026(structuredClone(f));
+          for(const r of plan.records){
+            const id=WORLD_SITE_CITIES[r.plant.siteId];
+            if(!id)continue;
+            const a=expected.get(id)||{fixed:0,auto:0};
+            a[r.manual===null?'auto':'fixed']+=r.assigned;
+            expected.set(id,a);
+          }
+        }
+        for(const id of WORLD_CITIES.keys())rows.push(worldCityEconomicActivity(state,id));
+        return {matches:rows.length===155&&rows.every(a=>
+          a.fixedProductionWorkers===(expected.get(a.cityId)?.fixed??0)&&
+          a.automaticProductionWorkers===(expected.get(a.cityId)?.auto??0)),
+          immutable:JSON.stringify(state)===before,rows};
+      };
+      window.cityWorkforceAudit=audit;
+      const state=newWorldGame({country:'JP',name:'都市人員配分検証'});
+      const f=company(state.playerId,state),p=f.plants[0],city=WORLD_SITE_CITIES[p.siteId];
+      const org=step5EnsureOrg(f),d=Object.values(STEP4_CATALOG_BY_ID).find(x=>x.base==='production');
+      org.departments.push({id:d.id,level:1,desiredHeadcount:1,actualHeadcount:1,
+        assignment:'manual',skill:50,state:'active',foundedMonth:ym(state.year,state.month),
+        trainingBudgetBase:0,lastChargeMonth:null});
+      const first=audit(state),a=worldCityEconomicActivity(state,city);
+      const plan=factoryLaborPlanV026(structuredClone(f));
+      f.factoryOps.staffAssignments[p.id]=Math.min(2,f.staff.production);
+      const second=audit(state),b=worldCityEconomicActivity(state,city);
+      const restored=parsePayload(savePayload(state)),third=audit(restored);
+      return {first:first.matches&&first.immutable,second:second.matches&&second.immutable,
+        restored:third.matches&&third.immutable&&JSON.stringify(third.rows)===JSON.stringify(second.rows),
+        reserved:plan.total<f.staff.production,
+        assigned:b.fixedProductionWorkers-a.fixedProductionWorkers===Math.min(2,f.staff.production)
+          &&b.automaticProductionWorkers<a.automaticProductionWorkers,
+        panel:worldCityEconomicActivityPanel(state,city).includes('自動配属の製造人員')};
+    }""")
+    assert all(result.values()), result
+
+
 def test_city_facility_management(page):
     page.evaluate("""() => {
       S=newWorldGame({country:'JP',name:'Phase5 施設検証'});VIEW_FIRM=S.playerId;
@@ -70,10 +113,14 @@ def test_city_facility_management(page):
       const other=worldCityEconomicActivity(copy,'CITY-14-01');
       g.factoryOps.staffAssignments[id]=Math.min(2,g.staff.production);
       const after=worldCityEconomicActivity(copy,city),saved=parsePayload(savePayload(copy));
+      const otherAfter=worldCityEconomicActivity(copy,'CITY-14-01');
+      // Fixed staff are local; automatic assignments may redistribute across
+      // this company's plants. All other city metrics must stay unchanged.
       return after.fixedProductionWorkers>before.fixedProductionWorkers
         && after.fixedProductionWorkers-before.fixedProductionWorkers<=2
         && JSON.stringify(worldCityEconomicActivity(saved,city))===JSON.stringify(after)
-        && JSON.stringify(worldCityEconomicActivity(copy,'CITY-14-01'))===JSON.stringify(other);
+        && Object.keys(other).every(k=>k==='automaticProductionWorkers'||other[k]===otherAfter[k])
+        && cityWorkforceAudit(copy).matches && cityWorkforceAudit(saved).matches;
     }""", plant_id)
     page.evaluate("PAGE='worldMap';render();")
     manage.click()
@@ -389,6 +436,7 @@ def main():
         assert page.locator("text=国内・国際物流の登録・発注操作").count() >= 1
         assert page.locator('[data-page="worldMap"]').count() >= 1
         assert page.evaluate("JSON.stringify(S)===window.__phase5PreUiState")
+        test_city_workforce_allocation(page)
         test_city_facility_management(page)
         test_historical_air_route(page)
         test_antwerp_and_brussels(page)
