@@ -1,0 +1,31 @@
+name: STEP 1 explicit legacy import regression (candidate evidence)
+on:
+  push:
+    branches: [codex/release-step1-checkpoint-ee85e2a]
+    paths: [.github/workflows/release-step1-legacy-import.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  legacy-import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 775aceaa19a9d2edc34610f57646d6d9467088c1
+          persist-credentials: false
+      - name: Verify exact staged repair
+        run: |
+          test "$(git rev-parse HEAD)" = "775aceaa19a9d2edc34610f57646d6d9467088c1"
+          git rev-parse HEAD^{tree}
+          git status --porcelain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Chromium
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Existing foundation and explicit legacy import browser regression
+        run: python -B tests/test_world_foundation.py
