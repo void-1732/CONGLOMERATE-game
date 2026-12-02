@@ -172,6 +172,13 @@ def main():
           date(1970,3);
           worldDepreciateInfrastructure(S);
           worldReceiveDomesticShipments(S);
+          const resumed=structuredClone(S),resumedBuyer=company(buyer.id,resumed);
+          resumedBuyer.plants.find(p=>p.id===roadReceiver.id).paused=false;syncPlant(resumedBuyer);
+          worldReceiveDomesticShipments(resumed);
+          const received=worldCityEconomicActivity(resumed,'CITY-14-03');
+          const cityMappedDelivery=resumed.worldExpansion.domesticShipments.find(t=>t.id===roadLoad.id).status==='DELIVERED'
+            &&received.domesticReceipts===1&&worldCityEconomicActivity(resumed,'CITY-14-01').domesticReceipts===0
+            &&JSON.stringify(worldCityEconomicActivity(parsePayload(savePayload(resumed)),'CITY-14-03'))===JSON.stringify(received);
           const beforeRefund=acc(buyer,'cash');
           worldRefundDomesticShipment(S,roadLoad.id);
           const refund=roadLoad.status==='REFUNDED'&&acc(buyer,'cash')===beforeRefund+roadLoad.prepaid
@@ -179,10 +186,14 @@ def main():
             &&acc(seller,'worldShipmentStock')===0&&rail.accumulatedDepreciation===routeDep
             &&!buyer.stock['PRD-R22']&&worldDomesticWarehouseReservations(S.worldExpansion,roadDepot.id)===0;
           const restored=parsePayload(savePayload(S));
-          const cityRead=JSON.stringify(S),yok=worldCityEconomicActivity(S,WORLD_SITE_CITIES['JP-YOK']),ngo=worldCityEconomicActivity(S,'CITY-14-03');
-          const cityReceipts=yok.domesticReceipts===1&&ngo.domesticReceipts===0
-            &&JSON.stringify(worldCityEconomicActivity(restored,WORLD_SITE_CITIES['JP-YOK']))===JSON.stringify(yok)
-            &&JSON.stringify(S)===cityRead;
+          const cityRead=JSON.stringify(S),ngo=worldCityEconomicActivity(S,'CITY-14-03');
+          // Yokohama is a registered route endpoint but not an independently
+          // mapped catalog city. Do not attribute the delivered rail freight
+          // to Tokyo or another city. Refunded road freight is not a receipt.
+          const cityReceipts=ngo.domesticReceipts===0
+            &&[...WORLD_CITIES.keys()].every(id=>worldCityEconomicActivity(S,id).domesticReceipts===0)
+            &&JSON.stringify(worldCityEconomicActivity(restored,'CITY-14-03'))===JSON.stringify(ngo)
+            &&JSON.stringify(S)===cityRead&&cityMappedDelivery;
           const closure=check(S).length===0&&check(restored).length===0
             &&restored.worldExpansion.domesticAssetTransfers.length===2
             &&restored.worldExpansion.domesticShipments.map(t=>t.status).join()==='DELIVERED,REFUNDED'
