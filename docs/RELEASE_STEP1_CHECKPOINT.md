@@ -216,3 +216,38 @@ Old design references and candidate test paths are pointers only. Source specifi
 | 172 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_products.py`, `tests/test_world_phase2_property_services.py`, `tests/test_world_phase9_replay.py`, `tests/test_world_foundation.py` | NOT REVIEWED |
 | 173 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
 | 174 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_foundation.py`, `tests/test_world_phase9_replay.py` | NOT REVIEWED |
+
+
+## STEP 1 continuation — source inventory and current evidence (2026-12-02 JST)
+
+- Re-read prior checkpoint, PRs #26–30 and remote main/dev comparison. Main `61ac0f640d9e99a6d6f93aa49f95048070b76fc5`; PR #29 remains draft at `ee85e2a835804fff4d8f3ae017eb4fba889ce32a`. No game source change or merge.
+- Retrieved full current `index.html` (23,817 lines, blob `1a5afca6d20224baba36c74952d433fe862f1e62`), 174-row v1.0 design and confirmed spec IDs. Found exact historical design symbol for 172 rows; manually mapped cross-cutting rows 168/170. All 174 rows now have *candidate* code and test pointers, not semantic acceptance. All 22 distinct ledger test files retrieved at this SHA, recorded with blob hashes in `docs/RELEASE_STEP1_SOURCE_CROSSWALK.md` (commit `3772cfbbd77d351cb4a122fb71ff32934a29a117`). No ledger status promoted. All 174 individual operation/result/coverage reviews still require completion.
+- Current main index.html blob `7482a4c7746abd772b21949b61c35621d975c91a`; source title v0.34-dev.3. Deployment SHA and published HTML not established. Public URL, Pages API and deployments page access failed; direct curl DNS failure. This is an environment access limitation, not evidence of site outage.
+- Existing tests record runtime, sampled JS heap, save bytes; long-run CI timeout 180 min and IndexedDB minimum fixture size 10 MB are NOT approved product performance limits. v1.0 explicitly leaves target scale/performance thresholds AUDIT_PENDING. Prior context search did not establish approved limits or Figma design URL. No threshold invented.
+- Actual latest IndexedDB job 143425361964 logged PASS: 300 months, 62,662,983 save bytes, real IndexedDB, reload, previous-generation recovery, no state/CF issues. Applies to that tested scenario only.
+- Latest commit adds 28 opening firms to world newGame, including the legacy-currency fixture. `test_australia` constructs a synthetic old registry by downgrading only market registry and world entries after newWorldGame; migration compares exact companies registry after upgrade. Hypothesis: new regional company identities and old registry fixture now differ on migration. Not reproduced/isolated at this session; do not weaken assertion; compare actual old-state fixtures and separately log each Boolean.
+- Legacy save recovery source still has `parsePayload` L7289–7323 -> `ensureFirmGameplay(f)` L1507 -> `ensureNetwork(f)` L1513/L2264 -> `company(id,s=S)` L931 direct `s.firms`. This matches previously reported failure mechanism; current exact real-save reproduction not performed. Prior real-save report used headless JS with substituted rendering and IndexedDB, NOT real Chromium. Keep existing-game save restoration separate from SPEC-168 new-world fresh-start scope. Private save remains in library only.
+- Live log request for in-progress long-run world job 143425361544 returned 404 BlobNotFound; job status re-read below. Do not interpret as failed or passed. The current execution environment cannot run the full repo checkout from direct network and cannot retrieve live logs of that job. No test was disabled or changed.
+
+### Actions refresh
+- Main BOM Factory Production Hotfix: completed/success — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152698
+- STEP 9 Vehicle Research HR Integration: completed/success — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152388
+- v0.32 Supply Foundation Verification: completed/success — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152564
+- v0.31 Demand Allocation Regression: completed/success — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152560
+- Review four operational fixes (not merged): completed/success — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152389
+- v0.34 Inventory Forecast Regression: completed/success — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152634
+- STEP 9 1200-month Long Run: in_progress/not concluded — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152321
+- World Economy Expansion / Development CI: completed/failure — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152581
+- Specialist factory real-world scenario regression: completed/success — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152338
+- STEP 9 Real IndexedDB Long Save: completed/success — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152337
+- v0.34-dev.3 reload and factory production regressions: completed/success — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152372
+
+### Long-run matrix
+- 1200 closes (1900 / world and international cargo): in_progress/not concluded — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152321/job/143425361544
+- 1200 closes (2020 / specialists): in_progress/not concluded — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152321/job/143425361670
+- 1200 closes (1900 / specialists): in_progress/not concluded — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152321/job/143425361849
+- 1200 closes (2020 / baseline): in_progress/not concluded — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152321/job/143425361961
+- 1200 closes (1900 / baseline): in_progress/not concluded — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152321/job/143425362036
+
+### Resume conditions
+STEP 1 INCOMPLETE. Recheck remote refs and Actions, verify Pages deployment and public HTML in network-enabled environment, resolve approved numerical performance limits (monthly close, initial map render, save/load, peak memory, save size under specified scenarios and hardware), identify Figma source if applicable, confirm existing-save regression/version scope, complete 174 requirement-level expected action/result/criteria and current implementation mapping. Use `python -B tests/audit_world_freight_coverage.py` in actual checkout to isolate migration failure; do not claim acceptance before exact test proof. Do not advance STEP 2 or change main/PR #29 status while STEP 1 gates remain incomplete.
