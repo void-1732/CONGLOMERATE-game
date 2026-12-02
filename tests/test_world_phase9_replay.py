@@ -42,6 +42,34 @@ def test_replay():
         page.on("request",lambda r:external.append(r.url) if r.url.startswith(("http://","https://","ws://","wss://")) else None)
         page.set_content((ROOT / "index.html").read_text(encoding="utf-8"))
         page.wait_for_function("STORAGE_READY")
+        macro_inputs = page.evaluate("""()=>{
+const s=newWorldGame({country:'JP',name:'Macro integration'}),f=company(s.playerId,s);
+const before=worldMacroInputs(s),initial=structuredClone(s),q=worldPhase3ConsumerQuote(s,'MKT-14','PRD-C01');
+post(f,{rndExpense:1000},{cash:1000},'検証用研究費','operating',s);
+post(f,{ppe:2000},{cash:2000},'検証用設備投資','investing',s);
+post(f,{taxExpense:300},{taxDue:300},'検証用税費用','operating',s);
+const inputs=worldMacroInputs(s),baseInputs=worldMacroInputs(initial);
+const a=structuredClone(initial),b=structuredClone(initial);
+worldMacroApply(a,baseInputs);worldMacroApply(b,inputs);
+const noShock=structuredClone(initial),surplus=structuredClone(initial),deficit=structuredClone(initial),inflow=structuredClone(initial),highRate=structuredClone(initial),highInflation=structuredClone(initial);
+const positive=structuredClone(baseInputs),negative=structuredClone(baseInputs),capital=structuredClone(baseInputs);
+positive.US.trade+=10000000;negative.US.trade-=10000000;capital.US.capital+=10000000;
+highRate.world.US.rate+=.05;highInflation.world.US.inflation+=.05;
+worldMacroApply(noShock,baseInputs);worldMacroApply(surplus,positive);worldMacroApply(deficit,negative);worldMacroApply(inflow,capital);worldMacroApply(highRate,baseInputs);worldMacroApply(highInflation,baseInputs);
+worldMatchLedgerCurrencyRates(b);
+const c=structuredClone(initial);c.world.JP.consumerPriceIndex=2;
+const expensive=worldPhase3ConsumerQuote(c,'MKT-14','PRD-C01');
+const g=structuredClone(initial);g.world.JP.industrial=1.5;
+const bad=structuredClone(b);bad.world.JP.consumerPriceIndex=0;
+let rejected=false;try{parsePayload(savePayload(bad))}catch(e){rejected=e.message.includes('消費物価指数')}
+const restored=parsePayload(savePayload(b));
+return {research:inputs.JP.research-before.JP.research===1000,investment:inputs.JP.investment-before.JP.investment===2000,tax:inputs.JP.tax-before.JP.tax===300,
+industry:b.world.JP.industrial>a.world.JP.industrial,priceIndex:b.world.JP.consumerPriceIndex>1,priceDemand:expensive.nationalQuantity<q.nationalQuantity&&expensive.referencePrice>q.referencePrice,
+industryDemand:worldPhase3ConsumerQuote(g,'MKT-14','PRD-C01').nationalQuantity>q.nationalQuantity,surplus:surplus.world.US.fx>noShock.world.US.fx,deficit:deficit.world.US.fx<noShock.world.US.fx,capital:inflow.world.US.fx>noShock.world.US.fx,rate:highRate.world.US.fx>noShock.world.US.fx,inflation:highInflation.world.US.fx<noShock.world.US.fx,
+currency:WORLD_EURO_MEMBERS.every(code=>!b.world[code]||b.world[code].fx===b.world.FR.fx)&&(!b.world.SA||b.world.SA.fx===b.world.US.fx/3.75),restore:restored.world.JP.consumerPriceIndex===b.world.JP.consumerPriceIndex&&restored.world.JP.industrial===b.world.JP.industrial,rejected,legacy:!check(initial).length};
+}""")
+        assert all(macro_inputs.values()), macro_inputs
+        print("PASS macro flow and price response:", len(macro_inputs), flush=True)
         result = page.evaluate("""async()=>{
           S=newWorldGame({era:1900,country:'JP',difficulty:'normal',history:'historical',name:'Phase9 replay'});
           VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';

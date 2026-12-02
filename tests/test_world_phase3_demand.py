@@ -80,6 +80,11 @@ def main():
           const copy=structuredClone(S);
           copy.world.JP.wealth*=1.2;
           const wealth=worldPhase3ConsumerQuote(copy,'MKT-14','PRD-C01').nationalQuantity>japan.nationalQuantity;
+          const industrialCopy=structuredClone(S);industrialCopy.world.JP.industrial=1.5;
+          const industryDemand=worldPhase3ConsumerQuote(industrialCopy,'MKT-14','PRD-C01').nationalQuantity>japan.nationalQuantity;
+          const priceCopy=structuredClone(S);priceCopy.world.JP.consumerPriceIndex=2;
+          const priceQuote=worldPhase3ConsumerQuote(priceCopy,'MKT-14','PRD-C01');
+          const priceLevel=priceQuote.referencePrice>japan.referencePrice&&priceQuote.nationalQuantity<japan.nationalQuantity;
           copy.world.JP.inflation=.15;
           const prices=worldPhase3ConsumerQuote(copy,'MKT-14','PRD-C01').referencePrice>japan.referencePrice;
           return {markets:WORLD_MARKETS.length===40&&opened.some(m=>m.id==='MKT-27')
@@ -94,7 +99,7 @@ def main():
             available:japan.nationalQuantity>0&&japan.referencePrice>0,
             era:!years.available&&years.nationalQuantity===0&&years.referencePrice===0,
             tiny:tiny.map(c=>c.quantity).join(',')==='3,2,1,1',
-            closed,service,preview,compositePreview,separateB2B,wrongCountry,untouched,restored,wealth,prices};
+            closed,service,preview,compositePreview,separateB2B,wrongCountry,untouched,restored,wealth,prices,industryDemand,priceLevel};
         }""")
         assert all(result.values()),result
         assert not errors,errors

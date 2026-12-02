@@ -257,7 +257,7 @@ def main():
                 page.evaluate("() => { PAGE='worldMap'; render(); }")
                 assert page.locator("[data-market-id]").count() == 40
                 page.locator('[data-market-id="MKT-01"] summary').click()
-                assert page.locator('[data-market-id="MKT-01"]').get_by_text("ダブリン").is_visible()
+                assert page.locator('[data-market-id="MKT-01"]').get_by_text("ダブリン", exact=True).is_visible()
                 test_saves(page)
                 context.set_offline(True)
                 page.evaluate("runMonth()")
