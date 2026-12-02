@@ -21558,6 +21558,7 @@ function worldInternationalResolveOrders(s,events=[]){
    const rule=worldInternationalCustomsRule(s,route.profileId,t.productId,t.dueAt,start);
    if(rule)t.customs=worldInternationalDeclaration(rule,t);
    if(provenance.internationalCostLayers)t.internationalCostLayers=provenance.internationalCostLayers;
+   if(provenance.domesticCostLayers)t.domesticCostLayers=provenance.domesticCostLayers;
    (w.internationalShipments??=[]).push(t);
    o.acceptedQty=q;o.shipmentId=t.id;o.status=q===o.quantity?'FILLED':'PARTIAL';
    o.result=q===o.quantity?'FILLED':'REMAINDER_UNFILLED';
@@ -21624,6 +21625,7 @@ function worldInternationalReceiveShipments(s,events=[]){
   stock.q+=t.quantity;stock.v+=receipt.materials;
   t.status='DELIVERED';t.receivedAt=month;t.journals.terminal=start;
   worldMergeInternationalLayers(stock,t.internationalCostLayers,t.id);
+  worldMergeCostLayers(stock,t.domesticCostLayers,t.id);
   worldMergeInternationalLayers(stock,{[t.id]:worldInternationalMargin(t)});
   events.push('国際現物貨物検収 '+t.id+' '+t.quantity+' kg');
  }
@@ -22513,6 +22515,10 @@ function* worldDomesticCostHoldings(s){
   if(t.status==='IN_TRANSIT'&&t.domesticCostLayers)
    yield {owner:phase8CargoSellerAt(s,t),layers:t.domesticCostLayers,remaining:t.quantity};
  }
+ for(const t of w.internationalShipments??[]){
+  if(t.status==='IN_TRANSIT'&&t.domesticCostLayers)
+   yield {owner:phase8InternationalCargoPartyAt(s,t,'seller'),layers:t.domesticCostLayers,remaining:t.quantity};
+ }
  for(const t of w.storageServices??[]){
   if(t.closedAt===null&&t.domesticCostLayers)
    yield {owner:phase8StorageClientAt(s,t),layers:t.domesticCostLayers,remaining:t.quantity};
@@ -22530,6 +22536,7 @@ function worldValidateDomesticCosts(s){
  const w=s.worldExpansion;
  if(!w)return;
  const edges=worldDomesticCostEdges(s),totals=new Map();
+ const internationalDelivered=new Set((w.internationalShipments??[]).filter(t=>t.status==='DELIVERED').map(t=>t.id));
  for(const [id,t] of edges){
   if(!t.costReceipt)continue;
   const {sellerJournal,buyerJournal}=t.costReceipt,seq=Number(id.split('-')[1]),isShipment=id.startsWith('DS-');
@@ -22550,7 +22557,7 @@ function worldValidateDomesticCosts(s){
    let sequence=0;
    for(const id of chain){
     const next=Number(id.split('-')[1]);
-    if(!edges.has(id)||!Number.isSafeInteger(next)||next<=sequence)
+    if(!(edges.has(id)||internationalDelivered.has(id))||!Number.isSafeInteger(next)||next<=sequence)
      throw Error('国内在庫の売買経路に不正な参照があります：'+path);
     sequence=next;
    }
@@ -22584,6 +22591,13 @@ function worldDomesticCostAdjustments(s,ids,insidePeriod,shares){
   if(sale)totals.sales+=baseFromLocal(worldDomesticSale(t),company(seller,s).country,s);
  }
  if(!included.size)return totals;
+ // International onward legs qualify only inside the same consolidation scope.
+ // Their revenue is eliminated by the international pass, not a second time here.
+ for(const t of s.worldExpansion?.internationalShipments??[]){
+  if(t.status!=='DELIVERED')continue;
+  const seller=phase8InternationalCargoPartyAt(s,t,'seller',t.journals.terminal),buyer=phase8InternationalCargoPartyAt(s,t,'buyer',t.journals.terminal+2);
+  if(ids.has(seller)&&ids.has(buyer)&&insidePeriod({seller,buyer,kind:'domesticTradeCash',yearMonth:t.receivedAt,fromJournal:t.journals.terminal,toJournal:t.journals.terminal+2}))included.add(t.id);
+ }
  for(const h of worldDomesticCostHoldings(s)){
   if(!ids.has(h.owner))continue;
   for(const [path,value] of Object.entries(h.layers)){
