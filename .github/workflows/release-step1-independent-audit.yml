@@ -1,0 +1,77 @@
+name: STEP 1 independent evidence audit (not acceptance)
+on:
+  push:
+    branches: [codex/release-step1-checkpoint-ee85e2a]
+    paths: [.github/workflows/release-step1-independent-audit.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unchanged-tests:
+    name: Evidence / ${{ matrix.case.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        case:
+          - {name: freight-markets, command: "python -B tests/test_world_phase4_markets.py"}
+          - {name: freight-audit, command: "python -B tests/audit_world_freight_coverage.py"}
+          - {name: map, command: "python -B tests/test_world_phase5_map.py"}
+          - {name: exploration, command: "python -B tests/test_world_phase6_exploration.py"}
+          - {name: resources-grid, command: "python -B tests/test_world_phase6_resources_grid.py"}
+          - {name: construction, command: "python -B tests/test_world_phase6_construction.py"}
+          - {name: known-deposits, command: "python -B tests/test_world_phase6_known_deposits.py"}
+          - {name: power, command: "python -B tests/test_world_phase6_power_contracts.py"}
+          - {name: labor, command: "python -B tests/test_world_phase6_labor.py"}
+          - {name: control, command: "python -B tests/test_world_phase7_control.py"}
+          - {name: competitive-bids, command: "python -B tests/test_world_phase8_competitive_bids.py"}
+          - {name: replay, command: "python -B tests/test_world_phase9_replay.py"}
+          - {name: 37-pages, command: "python -B tests/test_step10_37_pages.py"}
+          - {name: fx, command: "python -B tests/test_fx_book_and_period_pl.py"}
+          - {name: autosave-retention, command: "python -B tests/test_autosave_retention.py"}
+          - {name: 120-month-world, command: "python -B tests/test_step13_120_months.py --era 1900 --world"}
+          - {name: 120-month-1900, command: "python -B tests/test_step13_120_months.py --era 1900"}
+          - {name: 120-month-2020, command: "python -B tests/test_step13_120_months.py --era 2020"}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ee85e2a835804fff4d8f3ae017eb4fba889ce32a
+          persist-credentials: false
+      - name: Verify pinned candidate (do not patch game or tests)
+        run: |
+          test "$(git rev-parse HEAD)" = "ee85e2a835804fff4d8f3ae017eb4fba889ce32a"
+          git status --porcelain
+          git rev-parse HEAD^{tree}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Playwright Chromium
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          python --version
+          python -m playwright --version
+      - name: Run original test without suppressing failures
+        env:
+          PYTHONUNBUFFERED: "1"
+          AUDIT_COMMAND: ${{ matrix.case.command }}
+        run: bash -e -c "$AUDIT_COMMAND"
+  public-readonly:
+    name: Evidence / published HTML comparison
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 61ac0f640d9e99a6d6f93aa49f95048070b76fc5
+          persist-credentials: false
+      - name: Read published HTML and compare against pinned main
+        run: |
+          test "$(git rev-parse HEAD)" = "61ac0f640d9e99a6d6f93aa49f95048070b76fc5"
+          curl --fail --silent --show-error --location --max-time 60 https://void-1732.github.io/CONGLOMERATE-game/ -o /tmp/published-index.html
+          sha256sum index.html /tmp/published-index.html
+          git hash-object index.html /tmp/published-index.html
+          cmp index.html /tmp/published-index.html
+          echo 'Published HTML bytes match pinned main; deployment SHA still requires Pages evidence.'
