@@ -179,6 +179,10 @@ def main():
             &&acc(seller,'worldShipmentStock')===0&&rail.accumulatedDepreciation===routeDep
             &&!buyer.stock['PRD-R22']&&worldDomesticWarehouseReservations(S.worldExpansion,roadDepot.id)===0;
           const restored=parsePayload(savePayload(S));
+          const cityRead=JSON.stringify(S),yok=worldCityEconomicActivity(S,WORLD_SITE_CITIES['JP-YOK']),ngo=worldCityEconomicActivity(S,'CITY-14-03');
+          const cityReceipts=yok.domesticReceipts===1&&ngo.domesticReceipts===0
+            &&JSON.stringify(worldCityEconomicActivity(restored,WORLD_SITE_CITIES['JP-YOK']))===JSON.stringify(yok)
+            &&JSON.stringify(S)===cityRead;
           const closure=check(S).length===0&&check(restored).length===0
             &&restored.worldExpansion.domesticAssetTransfers.length===2
             &&restored.worldExpansion.domesticShipments.map(t=>t.status).join()==='DELIVERED,REFUNDED'
@@ -197,7 +201,7 @@ def main():
             &&element.textContent.includes('REFUNDED')
             &&element.querySelector('form[data-world-domestic="retire"]')!==null;
           return {opens,rejectsFiction,needsWagon,refineries,refining,refusesCargo,damagedCapacity,capacity,freight,escrow,
-            stays,savedTransit,receipt,title,groupTitle,once,refund,closure,tamper,showPanel};
+            stays,savedTransit,receipt,title,groupTitle,once,refund,closure,tamper,showPanel,cityReceipts};
         }""")
         assert result and all(result.values()), result
         panel = page.locator("#world-domestic")

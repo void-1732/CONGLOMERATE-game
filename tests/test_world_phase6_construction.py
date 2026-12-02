@@ -135,6 +135,7 @@ def main():
           const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC))};
           const add=(f,key,q,unit)=>{const amount=q*unit;post(f,{materials:amount},{cash:amount},'試験用有償調達','operating',S);const st=f.stock[key]??={q:0,v:0};st.q+=q;st.v+=amount};
           const place=()=>worldPlaceConstructionContract(S,bid,{kind:'DR',profileId:'JP-SHIMBASHI-YOKOHAMA',buyerPlantId:bp,sellerId:sid,sellerPlantId:sp,feeBase:40000});
+          const city='CITY-14-01',initialCity=worldCityEconomicActivity(S,city);
           const accepted=c.status==='ACTIVE'&&c.dueAt===c.acceptedAt+1;
           const rev0=acc(company(sid,S),'serviceRevenue');
           await close();let x=S.worldExpansion.constructionContracts.find(x=>x.id===id);
@@ -152,9 +153,13 @@ def main():
           const failed=work&&fail.status==='FAILED'&&fail.lossJournal!=null&&acc(ff,'worldConstructionWip')===0&&acc(ff,'serviceRevenue')===rev1&&Object.keys(S.worldExpansion.domesticRoutes).length===1;
           const upkeep=bb.journals.some(j=>j.text.includes('請負建設インフラの固定維持費 '+asset.id)&&j.dr.some(y=>y[0]==='maintenance'&&y[1]===maintenance));
           const clean=check(S).length===0&&consolidate(S).errors.length===0&&parsePayload(savePayload(S)).worldExpansion.constructionContracts.length===2;
-          return {accepted,wip,savedPartial,complete,account,service,tamper,failed,upkeep,clean,months:S.monthCommitted===first+4};
+          const snapshot=JSON.stringify(S),cityActivity=worldCityEconomicActivity(S,city);
+          const cityConstruction=cityActivity.completedInfrastructure===initialCity.completedInfrastructure+1
+            &&JSON.stringify(worldCityEconomicActivity(parsePayload(savePayload(S)),city))===JSON.stringify(cityActivity)
+            &&JSON.stringify(S)===snapshot;
+          return {accepted,wip,savedPartial,complete,account,service,tamper,failed,upkeep,clean,months:S.monthCommitted===first+4,cityConstruction};
         }""",ids)
-        assert len(result)==11 and all(result.values()),result
+        assert len(result)==12 and all(result.values()),result
         investment=page.evaluate("""()=>{
           // Isolated ranking fixture; not a live save or fabricated economic event.
           const trial=structuredClone(S),w=trial.worldExpansion,month=ym(trial.year,trial.month);
