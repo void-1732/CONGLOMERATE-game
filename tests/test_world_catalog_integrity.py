@@ -3,6 +3,7 @@ from pathlib import Path
 import os
 import shutil
 from playwright.sync_api import sync_playwright
+from test_world_phase4_markets import install_pre_expansion_fixture_factory
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -18,6 +19,7 @@ def main():
         page.on("pageerror", lambda err: errors.append(str(err)))
         page.set_content((ROOT / "index.html").read_text(encoding="utf-8"), wait_until="domcontentloaded")
         page.wait_for_function("STORAGE_READY")
+        install_pre_expansion_fixture_factory(page)
         result = page.evaluate("""() => {
           const out={catalog:validateWorldCatalog(),
             legacyHomeSites:Object.entries({"UK":"UK-MID","FR":"FR-PAR","DE":"DE-RUH","NO":"NO-OSL","JP":"JP-TOK","US":"US-DET","CA":"CA-MTL","AU":"AU-SYD","NZ":"NZ-WLG","MX":"MX-VER","BR":"BR-RIO","AR":"AR-BUE","CL":"CL-VAP","CO":"CO-CTG","SE":"SE-GOT","NL":"NL-ROT","IT":"IT-GEN","EG":"EG-ALX","IN":"IN-BOM","ZA":"ZA-CPT","SG":"SG-SIN","TH":"TH-BKK","CN":"CN-HAN","ID":"ID-BAT","NG":"NG-LAG","ES":"ES-BIL","PH":"PH-MNL","RU":"RU-SPB","KR":"KR-BUS","TR":"TR-IZM","MY":"MY-PEN","KE":"KE-MBA","MA":"MA-CAS","CH":"CH-BAS","AT":"AT-VIE","PL":"PL-GDY","GR":"GR-PIR","VN":"VN-SGN","IR":"IR-BND","BE":"BE-ANR","PT":"PT-LIS","IE":"IE-DUB","SA":"SA-JED"}).every(([code,id])=>homeSite(code).id===id)};
@@ -206,7 +208,7 @@ def main():
           const restored=parsePayload(savePayload(state));
           // Version 16 saves remain legal inputs. Upgrading must not
           // rewrite firms, cash, ownership or historical pre-1910 events.
-          const legacy=structuredClone(state);
+          const legacy=step1PreExpansionWorld(state.config,state.year,state.month);
           const oldWorld=makeWorldExpansion(16);
           for(const event of worldHistoryThrough(ym(legacy.year,legacy.month),16))
             recordWorldEvent(oldWorld,event);

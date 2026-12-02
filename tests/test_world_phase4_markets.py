@@ -9,6 +9,25 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 
+# Historical registry fixtures must not contain companies seeded only by the later
+# opening-firm expansion (ee85e2a). The actual prior source seeded 30 companies.
+# Disable only that new opening plan during test fixture construction; restore it
+# immediately, so production operations and validation run unmodified.
+def install_pre_expansion_fixture_factory(page):
+    page.evaluate("""() => {
+      window.step1PreExpansionWorld=(setup,year=1900,month=1)=>{
+        const plan=worldOpeningFirmPlan;
+        let state;
+        try{worldOpeningFirmPlan=()=>[];state=newWorldGame(setup);}
+        finally{worldOpeningFirmPlan=plan;}
+        if(state.firms.length!==30)throw Error('pre-expansion fixture company count');
+        state.year=year;state.month=month;state.monthCommitted=ym(year,month)-1;
+        applyWorldHistory(state);syncWorldIdentities(state);
+        return state;
+      };
+    }""")
+
+
 def test_all_market_coverage(page):
     """Every connected engine country must have a sourced freight corridor."""
     result = page.evaluate("""() => {
@@ -393,7 +412,7 @@ def test_ireland_textiles_import(page):
   british=worldPhase3ConsumerQuoteForEngine(S,market,'PRD-C01','UK');
  const demand=irish.cities.length===1&&irish.cities[0].cityId===city
   &&irish.cities[0].quantity===irish.nationalQuantity&&british.cities.every(c=>c.cityId!==city);
- const legacy=structuredClone(S),old=makeWorldExpansion(20);
+ const legacy=step1PreExpansionWorld(S.config,S.year,S.month),old=makeWorldExpansion(20);
  for(const event of worldHistoryThrough(ym(legacy.year,legacy.month),20))recordWorldEvent(old,event);
  Object.assign(legacy.worldExpansion,{marketRegistryVersion:20,territoryJurisdictions:old.territoryJurisdictions,
   openMarkets:old.openMarkets,appliedEvents:old.appliedEvents});
@@ -483,7 +502,7 @@ def test_remaining_jurisdictions(page, d):
       const primary=identity.marketId===d.market&&identity.jurisdictionId===d.jur
         &&identity.marketOpen&&WORLD_ENGINE_BY_MARKET[d.market]===d.rep
         &&Object.keys(S.worldExpansion.openMarkets).length===40;
-      const legacy=structuredClone(S),old=makeWorldExpansion(21);
+      const legacy=step1PreExpansionWorld(S.config,S.year,S.month),old=makeWorldExpansion(21);
       for(const e of worldHistoryThrough(ym(legacy.year,legacy.month),21))recordWorldEvent(old,e);
       Object.assign(legacy.worldExpansion,{marketRegistryVersion:21,territoryJurisdictions:old.territoryJurisdictions,
         openMarkets:old.openMarkets,appliedEvents:old.appliedEvents});
@@ -990,7 +1009,9 @@ def test_dated_colonial_export(page, data):
     """Sourced jurisdiction/currency opening, shipping, inspection, ledger, save."""
     result=page.evaluate("""({profile,country,city,site,currency,year,opensYear,opensMonth,
                                 offer,buyerCountry,destination,product,departure,payMonth}) => {
-      S=newWorldGame({country:buyerCountry,name:destination+' colonial importer'});
+      // Kenya exercises pre-SPEC-079 dispatch and registry-17 migration with an old opening roster.
+      const config={country:buyerCountry,name:destination+' colonial importer'};
+      S=profile==='KE-UK-MOMBASA-COFFEE'?step1PreExpansionWorld(config):newWorldGame(config);
       VIEW_FIRM=S.playerId;VIEW_COUNTRY=buyerCountry;
       const buyer=company(S.playerId);
       const initiallyClosed=!S.world[country]&&!worldCityLocation(S,city).marketOpen;
@@ -1312,6 +1333,7 @@ def main(observe_receipts=None):
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.set_content((ROOT / "index.html").read_text(encoding="utf-8"))
         page.wait_for_function("STORAGE_READY")
+        install_pre_expansion_fixture_factory(page)
         if observe_receipts is not None:
             observe_receipts(page)
         # SPEC-079: every registered jurisdiction has a single provisional rate.
