@@ -1,0 +1,218 @@
+# STEP 1 release checkpoint — INCOMPLETE
+
+Recorded 2026-12-02 JST. Documentation-only checkpoint branch; NOT an integration candidate and NOT for merge. The authoritative development branch and PR #29 are unchanged by this record.
+
+- main baseline: `61ac0f640d9e99a6d6f93aa49f95048070b76fc5`.
+- Development audit target: `ee85e2a835804fff4d8f3ae017eb4fba889ce32a` (PR #29 draft / DO NOT MERGE; 351 ahead, 0 behind main at initial read).
+- PR #26: `3c5f5ce974b24650cb84a46be906c3030dcc487b` open, unmerged, not mergeable; #27: `aa61af30d0a50697e24be85f035ae2ac47f65126` draft, unmerged, not mergeable.
+- PR #28: merged, head `c0ab448b065bead1dd6d14d15ed7055e07584eb3`, merge `255b75c433efd6be752f90df3b8807fab47f7262`.
+- PR #30: `5dde767f3903a818043b664fd033f34ab3dda5c3` draft, validation only; all 11 retrieved workflows passed but not applicable to the current candidate.
+- Repo API reports pull/push/admin permissions. Main protection/reviews and deployed SHA not yet verified.
+- Public site https://void-1732.github.io/CONGLOMERATE-game/ could not be retrieved from the current web/runtime; direct git and HTTP fail DNS in execution environment. Not evidence of a site outage.
+
+## Source reconciliation
+- Original confirmed specification register retrieved: 174 rows, 174 unique IDs; design v1.0 final proposal retrieved under alternate Markdown name: 174 rows, 174 unique IDs. v0.1 design retrieved. The legacy design function references below describe the baseline, not verified current function mappings.
+- Exact city-candidate JSON and Figma file key/URL not established. Performance thresholds for month close, map, save/reload, memory and save bytes were AUDIT_PENDING in design v1.0; no later approved numeric limits established.
+- Spec 168: new world game does not require old-save automatic migration. Preserve old assets and separately verify the existing game save/factory corrections required by PR #27 and the current release instruction. Real-save file located in user library; not uploaded or executed. The approved real-save comparison conditions and version must be reconciled.
+- Acceptance JSON contains 174 IDs, 6 ACCEPTED at previous SHAs, 117 CANDIDATE_EVIDENCE, 51 OPEN_SCOPE; zero ACCEPTED at the audit SHA. None reclassified.
+
+## Retrieved Actions results
+- Main BOM Factory Production Hotfix: completed / success — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152698
+- STEP 9 Vehicle Research HR Integration: completed / success — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152388
+- v0.32 Supply Foundation Verification: completed / success — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152564
+- v0.31 Demand Allocation Regression: completed / success — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152560
+- Review four operational fixes (not merged): completed / success — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152389
+- v0.34 Inventory Forecast Regression: completed / success — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152634
+- STEP 9 1200-month Long Run: in_progress / not concluded — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152321
+- World Economy Expansion / Development CI: completed / failure — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152581
+- Specialist factory real-world scenario regression: completed / success — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152338
+- STEP 9 Real IndexedDB Long Save: completed / success — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152337
+- v0.34-dev.3 reload and factory production regressions: completed / success — https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152372
+
+- Failure job 143425362213: https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152581/job/143425362213
+- Reproduce: `python -B tests/audit_world_freight_coverage.py` (calls `tests/test_world_phase4_markets.py`, test_australia, line 138). Assertion migration=False; remaining nine flags true. Migration combines AU/NO market availability, history event coverage/uniqueness, exact companies registry, RNG and check(restored). Root cause is not yet isolated. Do not weaken the assertion.
+- Latest long-run jobs observed: 143425361544 (world + international cargo), 143425361670 (2020 specialists), 143425361849 (1900 specialists), 143425361961 (2020 baseline), 143425362036 (1900 baseline). Recheck actual statuses on resume.
+
+## Resume at STEP 1 (not STEP 2)
+- Re-fetch remote refs and PR #26–30; re-fetch all required workflow runs and logs; verify deployed main SHA and HTML via Pages and real browser. Resolve access to the precise city candidate JSON and Figma design if applicable. Obtain approved quantitative performance thresholds. Complete all current-code mappings below and check explicit save/version scope before accepting STEP 1.
+- In a network-enabled checkout: `git fetch origin main codex/world-economy-full`; `git rev-parse origin/main origin/codex/world-economy-full`; `gh run view 46871152581 --log-failed`; `gh run view 46871152321`; `python -B tests/audit_world_freight_coverage.py` after establishing the target checkout. No main or draft PR modifications are authorized before the release gates.
+
+## 174-ID evidence crosswalk (preliminary, not acceptance)
+Old design references and candidate test paths are pointers only. Source specifications and private saves are not copied. All current-SHA implementation/operation/result validation remains open.
+
+| ID | Original ID present | Design v1.0 row present | Existing ledger status | Candidate test pointers | Current-SHA final acceptance |
+|---|---|---|---|---|---|
+| 001 | yes | yes | ACCEPTED | `tests/test_world_foundation.py`, `tests/test_world_phase9_replay.py` | NOT REVIEWED |
+| 002 | yes | yes | ACCEPTED | `tests/test_world_foundation.py`, `tests/test_world_phase9_replay.py` | NOT REVIEWED |
+| 003 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
+| 004 | yes | yes | OPEN_SCOPE | `tests/test_world_phase2l_services.py`, `tests/test_world_phase2_property_services.py` | NOT REVIEWED |
+| 005 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_demand.py` | NOT REVIEWED |
+| 006 | yes | yes | OPEN_SCOPE | `tests/test_world_foundation.py` | NOT REVIEWED |
+| 007 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py`, `tests/test_world_phase9_replay.py` | NOT REVIEWED |
+| 008 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
+| 009 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_construction.py` | NOT REVIEWED |
+| 010 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_demand.py` | NOT REVIEWED |
+| 011 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_services.py` | NOT REVIEWED |
+| 012 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_construction.py` | NOT REVIEWED |
+| 013 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_products.py` | NOT REVIEWED |
+| 014 | yes | yes | OPEN_SCOPE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
+| 015 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 016 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_power_contracts.py` | NOT REVIEWED |
+| 017 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_market_b2b.py` | NOT REVIEWED |
+| 018 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_products.py`, `tests/test_world_phase2_property_services.py`, `tests/test_world_phase9_replay.py` | NOT REVIEWED |
+| 019 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_demand.py`, `tests/test_world_phase6_labor.py` | NOT REVIEWED |
+| 020 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 021 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_bank.py`, `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 022 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_step9_1200_months.py`, `tests/test_world_phase9_replay.py` | NOT REVIEWED |
+| 023 | yes | yes | OPEN_SCOPE | `tests/test_world_foundation.py` | NOT REVIEWED |
+| 024 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_construction.py` | NOT REVIEWED |
+| 025 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 026 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 027 | yes | yes | OPEN_SCOPE | `tests/test_world_catalog_integrity.py`, `tests/test_world_phase9_replay.py` | NOT REVIEWED |
+| 028 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_products.py` | NOT REVIEWED |
+| 029 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_products.py` | NOT REVIEWED |
+| 030 | yes | yes | ACCEPTED | `tests/test_world_foundation.py` | NOT REVIEWED |
+| 031 | yes | yes | OPEN_SCOPE | `tests/test_v031_demand_allocation.py`, `tests/test_world_phase3_market_b2b.py` | NOT REVIEWED |
+| 032 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_products.py`, `tests/test_world_phase6_power_contracts.py` | NOT REVIEWED |
+| 033 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
+| 034 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_construction.py`, `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 035 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_services.py`, `tests/test_world_phase5_map.py` | NOT REVIEWED |
+| 036 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_exploration.py` | NOT REVIEWED |
+| 037 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_construction.py` | NOT REVIEWED |
+| 038 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
+| 039 | yes | yes | OPEN_SCOPE |  | NOT REVIEWED |
+| 040 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase7_control.py`, `tests/test_step13_120_months.py`, `tests/test_world_phase9_replay.py` | NOT REVIEWED |
+| 041 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_exploration.py` | NOT REVIEWED |
+| 042 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_services.py` | NOT REVIEWED |
+| 043 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_demand.py` | NOT REVIEWED |
+| 044 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_bank.py`, `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 045 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_construction.py` | NOT REVIEWED |
+| 046 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_exploration.py` | NOT REVIEWED |
+| 047 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2d.py`, `tests/test_world_phase2l_products.py`, `tests/test_world_phase6_power_contracts.py` | NOT REVIEWED |
+| 048 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_construction.py` | NOT REVIEWED |
+| 049 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_construction.py` | NOT REVIEWED |
+| 050 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_step9_1200_months.py`, `tests/test_step13_120_months.py` | NOT REVIEWED |
+| 051 | yes | yes | OPEN_SCOPE | `tests/test_step10_37_pages.py`, `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 052 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_market_b2b.py` | NOT REVIEWED |
+| 053 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
+| 054 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_bank.py`, `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 055 | yes | yes | OPEN_SCOPE | `tests/test_world_phase3_demand.py` | NOT REVIEWED |
+| 056 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 057 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_market_b2b.py` | NOT REVIEWED |
+| 058 | yes | yes | OPEN_SCOPE | `tests/test_world_catalog_integrity.py` | NOT REVIEWED |
+| 059 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_construction.py` | NOT REVIEWED |
+| 060 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 061 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_market_b2b.py` | NOT REVIEWED |
+| 062 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_construction.py` | NOT REVIEWED |
+| 063 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
+| 064 | yes | yes | OPEN_SCOPE |  | NOT REVIEWED |
+| 065 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_demand.py` | NOT REVIEWED |
+| 066 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_labor.py` | NOT REVIEWED |
+| 067 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_products.py` | NOT REVIEWED |
+| 068 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_market_b2b.py` | NOT REVIEWED |
+| 069 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_construction.py` | NOT REVIEWED |
+| 070 | yes | yes | OPEN_SCOPE | `tests/test_world_foundation.py`, `tests/test_world_phase9_replay.py`, `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 071 | yes | yes | OPEN_SCOPE |  | NOT REVIEWED |
+| 072 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_products.py` | NOT REVIEWED |
+| 073 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_services.py`, `tests/test_world_phase6_construction.py` | NOT REVIEWED |
+| 074 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
+| 075 | yes | yes | OPEN_SCOPE | `tests/test_world_phase9_replay.py`, `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 076 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_exploration.py` | NOT REVIEWED |
+| 077 | yes | yes | OPEN_SCOPE |  | NOT REVIEWED |
+| 078 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_power_contracts.py` | NOT REVIEWED |
+| 079 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_catalog_integrity.py` | NOT REVIEWED |
+| 080 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 081 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_exploration.py` | NOT REVIEWED |
+| 082 | yes | yes | OPEN_SCOPE | `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 083 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
+| 084 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 085 | yes | yes | OPEN_SCOPE | `tests/test_world_phase3_demand.py` | NOT REVIEWED |
+| 086 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_bank.py`, `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 087 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_products.py` | NOT REVIEWED |
+| 088 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_construction.py` | NOT REVIEWED |
+| 089 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_market_b2b.py` | NOT REVIEWED |
+| 090 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_construction.py` | NOT REVIEWED |
+| 091 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_bank.py`, `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 092 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_services.py` | NOT REVIEWED |
+| 093 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_construction.py` | NOT REVIEWED |
+| 094 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_products.py`, `tests/test_world_phase6_power_contracts.py` | NOT REVIEWED |
+| 095 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 096 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_market_b2b.py` | NOT REVIEWED |
+| 097 | yes | yes | OPEN_SCOPE | `tests/test_world_phase3_demand.py` | NOT REVIEWED |
+| 098 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
+| 099 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
+| 100 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 101 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_market_b2b.py` | NOT REVIEWED |
+| 102 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_demand.py` | NOT REVIEWED |
+| 103 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_market_b2b.py` | NOT REVIEWED |
+| 104 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
+| 105 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_step9_1200_months.py`, `tests/test_step13_120_months.py`, `tests/test_world_phase9_replay.py` | NOT REVIEWED |
+| 106 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_products.py` | NOT REVIEWED |
+| 107 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_market_b2b.py` | NOT REVIEWED |
+| 108 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
+| 109 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
+| 110 | yes | yes | OPEN_SCOPE | `tests/test_step9_1200_months.py` | NOT REVIEWED |
+| 111 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 112 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py`, `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 113 | yes | yes | OPEN_SCOPE | `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 114 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 115 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 116 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 117 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 118 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 119 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 120 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase7_control.py`, `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 121 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase7_control.py`, `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 122 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 123 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 124 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 125 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 126 | yes | yes | ACCEPTED | `tests/test_world_phase7_control.py`, `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 127 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 128 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 129 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 130 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 131 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 132 | yes | yes | OPEN_SCOPE | `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 133 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 134 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 135 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 136 | yes | yes | OPEN_SCOPE | `tests/test_world_phase7_control.py`, `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 137 | yes | yes | OPEN_SCOPE | `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 138 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 139 | yes | yes | OPEN_SCOPE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 140 | yes | yes | OPEN_SCOPE | `tests/test_world_phase7_control.py` | NOT REVIEWED |
+| 141 | yes | yes | OPEN_SCOPE | `tests/test_world_foundation.py` | NOT REVIEWED |
+| 142 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_foundation.py` | NOT REVIEWED |
+| 143 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_products.py` | NOT REVIEWED |
+| 144 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
+| 145 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_demand.py` | NOT REVIEWED |
+| 146 | yes | yes | OPEN_SCOPE | `tests/test_world_foundation.py`, `tests/test_world_phase3_demand.py` | NOT REVIEWED |
+| 147 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_products.py` | NOT REVIEWED |
+| 148 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_catalog_integrity.py` | NOT REVIEWED |
+| 149 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
+| 150 | yes | yes | OPEN_SCOPE | `tests/test_world_phase9_replay.py` | NOT REVIEWED |
+| 151 | yes | yes | OPEN_SCOPE | `tests/test_world_phase9_replay.py` | NOT REVIEWED |
+| 152 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_market_b2b.py` | NOT REVIEWED |
+| 153 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_exploration.py` | NOT REVIEWED |
+| 154 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py`, `tests/test_world_phase6_construction.py` | NOT REVIEWED |
+| 155 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_catalog_integrity.py` | NOT REVIEWED |
+| 156 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase3_demand.py` | NOT REVIEWED |
+| 157 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_catalog_integrity.py` | NOT REVIEWED |
+| 158 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_exploration.py` | NOT REVIEWED |
+| 159 | yes | yes | OPEN_SCOPE | `tests/test_world_phase9_replay.py` | NOT REVIEWED |
+| 160 | yes | yes | OPEN_SCOPE | `tests/test_world_foundation.py` | NOT REVIEWED |
+| 161 | yes | yes | OPEN_SCOPE | `tests/test_world_phase3_demand.py`, `tests/test_world_phase9_replay.py` | NOT REVIEWED |
+| 162 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_construction.py` | NOT REVIEWED |
+| 163 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase6_exploration.py` | NOT REVIEWED |
+| 164 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase8_competitive_bids.py` | NOT REVIEWED |
+| 165 | yes | yes | ACCEPTED | `tests/test_world_phase6_labor.py` | NOT REVIEWED |
+| 166 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_foundation.py` | NOT REVIEWED |
+| 167 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase5_map.py` | NOT REVIEWED |
+| 168 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_foundation.py`, `tests/test_world_phase9_replay.py` | NOT REVIEWED |
+| 169 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
+| 170 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_step9_1200_months.py`, `tests/test_step13_120_months.py`, `tests/test_world_phase9_replay.py` | NOT REVIEWED |
+| 171 | yes | yes | ACCEPTED | `tests/test_world_foundation.py`, `tests/test_world_phase9_replay.py` | NOT REVIEWED |
+| 172 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_phase2l_products.py`, `tests/test_world_phase2_property_services.py`, `tests/test_world_phase9_replay.py`, `tests/test_world_foundation.py` | NOT REVIEWED |
+| 173 | yes | yes | CANDIDATE_EVIDENCE | `tests/audit_world_freight_coverage.py` | NOT REVIEWED |
+| 174 | yes | yes | CANDIDATE_EVIDENCE | `tests/test_world_foundation.py`, `tests/test_world_phase9_replay.py` | NOT REVIEWED |
