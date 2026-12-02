@@ -17641,7 +17641,7 @@ function worldFulfillLocalSupplyPlans(s,events=[]){
    bp=buyer.plants.find(v=>v.id===p.buyerPlantId);
   const available=Math.max(0,Math.floor(bp.capacity*10)-(buyer.stock[p.productId]?.q??0));
   const q=Math.min(p.quantity,d.lastExtractedQuantity,seller.stock[p.productId]?.q??0,
-   Math.floor(Math.max(0,acc(buyer,'cash'))/p.unitPrice),available);
+   Math.floor(phase7AvailableCash(s,buyer)/p.unitPrice),available);
   if(q<1)continue;
   const r=worldLocalPhysicalDelivery(s,seller.id,p.sellerPlantId,buyer.id,p.buyerPlantId,
    p.productId,q,p.unitPrice);
@@ -17665,7 +17665,7 @@ function worldLocalPhysicalDelivery(s,sellerId,sellerPlantId,buyerId,buyerPlantI
   throw Error('同一拠点にある稼働設備間の現物検収が必要です');
  const stock=seller.stock?.[productId],total=quantity*unitPrice;
  const availableSpace=Math.max(0,Math.floor(bp.capacity*10)-(buyer.stock?.[productId]?.q??0));
- if(!Number.isSafeInteger(total)||!stock||stock.q<quantity||acc(buyer,'cash')<total||quantity>availableSpace)
+ if(!Number.isSafeInteger(total)||!stock||stock.q<quantity||phase7AvailableCash(s,buyer)<total||quantity>availableSpace)
   throw Error('現物在庫または買手現預金が不足しています');
  const provenance={},sellerJournal=s.seq;
  const cost=consume(seller,productId,quantity,provenance);

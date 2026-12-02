@@ -118,6 +118,42 @@ def main():
             rejectTamper,costRejected,zeroCostRejected,futureRejected,duplicateRejected,clean,count,noServiceRevenue};
         }""")
         assert all(result.values()),result
+        reserved_supply=page.evaluate("""()=>{
+          const results=[];
+          for(const mode of ['direct','planned']) for(const available of [0,30,31,62,93]){
+            S=newWorldGame({country:'JP',name:'Reservation local delivery'});VIEW_FIRM=S.playerId;const buyer=current(),bp=buyer.plants[0];
+            const seller=S.firms.find(f=>f.industry==='resource'&&f.country===buyer.country&&f.plants.some(p=>factoryLaborPlanV026(f).byId[p.id]?.assigned>0)),sp=seller?.plants.find(p=>factoryLaborPlanV026(seller).byId[p.id]?.assigned>0);
+            if(!sp)throw Error('missing JP mine');bp.siteId=sp.siteId;syncWorldIdentities(S);
+            const id='DEP-RESERVED-LOCAL';
+            S.worldExpansion.resourceDeposits[id]={id,productId:'PRD-R04',status:'TEST_FIXTURE',ownerCompanyId:seller.id,plantId:sp.id,locationId:'LOC-'+sp.siteId,initialReserve:12,remaining:12,extracted:0,availableFromYear:1900,requiredTech:null,lastExtractedAt:null};
+            if(worldExtractFromDeposit(S,seller.id,sp.id,id,5,19,[])!==5)throw Error('fixture extraction failed');
+            const target=S.firms.find(t=>t.id!==buyer.id&&t.country===buyer.country),quote=maQuote(S,buyer,target,1,1),reserved=localFromBase(quote.total,buyer.country,S);
+            const spend=acc(buyer,'cash')-reserved-available;post(buyer,{otherExpense:spend},{cash:spend},'試験支出','operating',S);phase7ProposeMA(S,buyer.id,target.id,1,1);
+            if(mode==='planned')worldSetLocalSupplyPlan(S,id,buyer.id,bp.id,3,31);
+            const before=JSON.stringify(S),sellerQ=seller.stock['PRD-R04'].q,sellerV=seller.stock['PRD-R04'].v,
+              buyerQ=buyer.stock['PRD-R04']?.q??0,buyerV=buyer.stock['PRD-R04']?.v??0,
+              sellerCash=acc(seller,'cash'),buyerCash=acc(buyer,'cash'),reserve=JSON.stringify(S.worldExpansion.maReservations);
+            let error=null;try{if(mode==='direct')worldLocalPhysicalDelivery(S,seller.id,sp.id,buyer.id,bp.id,'PRD-R04',3,31);else worldFulfillLocalSupplyPlans(S,[])}catch(e){error=e.message}
+            const expected=mode==='direct'?(available>=93?3:0):Math.floor(available/31),
+              actual=(buyer.stock['PRD-R04']?.q??0)-buyerQ,receipt=S.worldExpansion.physicalDeliveries?.at(-1);
+            const checks={errorExpected:mode==='direct'&&expected===0?!!error:!error,
+              qty:actual===expected&&seller.stock['PRD-R04'].q===sellerQ-expected,
+              cash:buyerCash-acc(buyer,'cash')===expected*31&&acc(seller,'cash')-sellerCash===expected*31,
+              stockCost:(buyer.stock['PRD-R04']?.v??0)-buyerV===expected*31,
+              receipt:expected===0?!receipt:receipt?.quantity===expected&&receipt.bookCost===sellerV-seller.stock['PRD-R04'].v,
+              zero:expected!==0||before===JSON.stringify(S),reserve:reserve===JSON.stringify(S.worldExpansion.maReservations),
+              valid:check(S).length===0&&consolidate(S).errors.length===0};
+            if(mode==='planned'&&!error){const after=JSON.stringify(S);worldFulfillLocalSupplyPlans(S,[]);checks.noDuplicate=after===JSON.stringify(S)}else checks.noDuplicate=true;
+            try{const saved=parsePayload(savePayload(S)),loaded=company(buyer.id,saved),loadedSeller=company(seller.id,saved);
+              checks.restored=JSON.stringify(loaded.stock)===JSON.stringify(buyer.stock)&&JSON.stringify(loadedSeller.stock)===JSON.stringify(seller.stock)&&
+                acc(loaded,'cash')===acc(buyer,'cash')&&JSON.stringify(saved.worldExpansion.maReservations)===reserve&&check(saved).length===0
+            }catch{checks.restored=false}
+            results.push({mode,available,error,checks});
+          }
+          return results;
+        }""")
+        assert len(reserved_supply)==10 and all(all(row["checks"].values()) for row in reserved_supply),reserved_supply
+        print("PASS: 10 local supply reserved cash boundaries, atomic refusal, partial receipt, accounting and JSON restore")
         assert not errors,errors
         browser.close()
     print("PASS Phase 2-D: auto finite mining, local physical receipt, generator asset, fuel, loss, kWh, save")
