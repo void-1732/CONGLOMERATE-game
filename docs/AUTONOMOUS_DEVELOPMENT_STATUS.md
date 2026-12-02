@@ -19,3 +19,7 @@ Updated 2026-12-03 JST. This is a continuation record, not release approval.
 
 ## Resume
 Read this file and latest RELEASE_STEP1_CHECKPOINT.md on checkpoint branch codex/release-step1-checkpoint-ee85e2a, then execute standing instructions, not merely summarize. Inspect active original CI, continue substantive repairs and requirement-level verification without unnecessary restarting or repeated short check-ins. No main change, PR29 Draft, no new phase/STEP2.
+
+### Follow-up original browser evidence (same continuation)
+- New staged candidate 44f4b73e211d8b7116a12cb4fa9aa507f166fe32 run46967118756: 4/5 completed success; raw logs retrieved for job143771093632 international freight/markets (all listed countries), 143771094143 copper-wire planning/monthly cost/save including added chain and UI assertions, 143771094196 domestic logistics, 143771094199 104 production/cost/constraint cases and 30 finite resource receipts. Each log includes exact candidate SHA, explicit PASS, zero error markers. Construction job143771093822 still in progress; do not restart. No integration of this descendant yet.
+- Current integrated aca30e7f push and PR dev jobs both in Phase8 highest admissible competitive offer at final query, all five long jobs in progress. No current long-run months credited until original completion evidence.
