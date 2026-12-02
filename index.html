@@ -20502,7 +20502,7 @@ function worldTransferDomesticAsset(s,{kind,assetId,fromCompanyId,toCompanyId,to
    &&(kind==='route'?t.routeId===assetId:t.warehouseId===assetId)))
   throw Error('未検収の出荷・受入引当を先に精算してください');
  const gross=asset.assetValue,dep=asset.accumulatedDepreciation??0,net=gross-dep;
- if(net<1||acc(buyer,'cash')<net||acc(seller,'ppe')<gross||-acc(seller,'accdep')<dep)
+ if(net<1||phase7AvailableCash(s,buyer)<net||acc(seller,'ppe')<gross||-acc(seller,'accdep')<dep)
   throw Error('物流設備の残存簿価・取得資金・償却台帳を確認してください');
  const expense=asset.monthlyDepreciation??Math.ceil(gross/120);
  const sellerJournal=s.seq;
@@ -20592,7 +20592,7 @@ function worldDomesticQuote(cargo,quantity,unitPrice,s=S){
  const freight=priced?worldFreightCharge(profile,quantity,seller.country,s):fuelBookCost;
  const amount=quantity*unitPrice,prepay=amount+freight;
  if(!Number.isSafeInteger(amount)||!Number.isSafeInteger(prepay)||bookCost<1||fuelBookCost<1||freight<1
-  ||acc(buyer,'cash')<prepay||acc(seller,'materials')<bookCost+fuelBookCost)
+  ||phase7AvailableCash(s,buyer)<prepay||acc(seller,'materials')<bookCost+fuelBookCost)
   return {problem:'貨物・実燃料の簿価または買手資金が不足しています'};
  return {quantity,unitPrice,bookCost,freight,amount,prepay,fuelId,fuelRequired,...(priced?{fuelBookCost}:{})};
 }
