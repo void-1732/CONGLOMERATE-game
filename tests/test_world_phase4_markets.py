@@ -1427,7 +1427,22 @@ def main(observe_receipts=None):
             post(f,{materials:amount},{cash:amount},'検証用の有償現物設備','operating',S);
             f.stock[id]={q,v:amount};
           }
-          const purchase=worldBuyRegionalSupply(S,seller.id,plant.id,'CA-MTL-WHEAT',20);
+          const supplierCapital=localFromBase(750000,buyer.country,S),supplierJournal=S.seq;
+          post(buyer,{investment:supplierCapital},{cash:supplierCapital},'上流会社の資本払込','investing',S);
+          const upstream=initFirm(S,{name:'Montreal wheat supplier',country:'CA',industry:'manufacturing',seedBase:750000,publicOwnership:false});
+          upstream.owners=[{id:buyer.id,econ:1,vote:1}];
+          registerEquityLink(S,{parentId:buyer.id,childId:upstream.id,ratio:1,kind:'foundation',considerationLocal:supplierCapital,
+            buyerJournal:supplierJournal,childJournal:upstream.journals.find(j=>j.text==='創業資本').id,
+            bookEquityBase:baseFromLocal(financials(upstream).equity,upstream.country,S),
+            cashAcquiredBase:baseFromLocal(acc(upstream,'cash'),upstream.country,S)});
+          upstream.plants[0].siteId=plant.siteId;syncWorldIdentities(S);
+          const purchase=worldBuyRegionalSupply(S,upstream.id,upstream.plants[0].id,'CA-MTL-WHEAT',20);
+          const localOrigin=worldLocalPhysicalDelivery(S,upstream.id,upstream.plants[0].id,seller.id,plant.id,'PRD-R22',20,
+            Math.ceil(upstream.stock['PRD-R22'].v/20)+2);
+          const originMargin=worldDomesticMargin(localOrigin);
+          const originGroup=ownedGroup(S,buyer.id),originIds=new Set(originGroup.members.map(f=>f.id));
+          const originRetained=state=>worldDomesticCostAdjustments(state,originIds,()=>true,originGroup.shares).retained;
+          const localBefore=originRetained(S);
           worldBuyRegionalSupply(S,seller.id,plant.id,'CA-MTL-COAL',30);
           const route=worldInternationalRegisterRoute(S,seller.id,profile);
           const warehouse=worldInternationalInstallWarehouse(S,buyer.id,home.id,profile);
@@ -1444,6 +1459,8 @@ def main(observe_receipts=None):
           const sourceCity=WORLD_SITE_CITIES[plant.siteId],destinationCity=WORLD_SITE_CITIES[home.siteId];
           const dispatchView=worldCityEconomicActivity(S,sourceCity);
           const committedView=worldCityEconomicActivity({...S,monthCommitted:ym(1909,6)},sourceCity);
+          const localTransit=originRetained(S),savedTransitLocal=parsePayload(savePayload(S));
+          const localTransitRestored=originRetained(savedTransitLocal)===localTransit;
           const loading=a?.quantity===6&&a.cargoLitres===51&&a.loadKg===26&&a.fuelRequired===8
             &&b?.quantity===1&&b.cargoLitres===4&&b.loadKg===2&&b.fuelRequired===1
             &&first.acceptedQty===6&&second.acceptedQty===1;
@@ -1473,6 +1490,9 @@ def main(observe_receipts=None):
             &&!check(restored).length&&!consolidate(restored).errors.length;
           // Preserve both imported wheat shipments' unrealized intercompany
           // margin when part of their stock is transformed into flour.
+          const localAfter=originRetained(S),receivedDomestic=buyer.stock['PRD-R22'].domesticCostLayers??{};
+          const receivedChain=[a,b].every(t=>receivedDomestic[localOrigin.id+'|'+t.id]===t.domesticCostLayers?.[localOrigin.id]);
+          const originAccounting=originMargin>0&&localBefore!==0&&localBefore===localTransit&&localBefore===localAfter&&localTransitRestored&&receivedChain;
           const group=ownedGroup(S,buyer.id),ids=new Set(group.members.map(f=>f.id));
           const report=()=>worldInternationalConsolidationAdjustments(S,ids,()=>true,group.shares);
           const sourceStock=buyer.stock['PRD-R22'],sourceLayers=structuredClone(sourceStock.internationalCostLayers);
@@ -1521,7 +1541,7 @@ def main(observe_receipts=None):
           advanceFreightFixtureMonth(11);
           const seasonal=closedAtStart&&!worldInternationalRouteAvailable(S,profile)
             &&rejects(()=>worldInternationalPlaceOrder(S,buyer.id,base));
-          return {registryUpgrade,downgradeRejected,selected,invalid,loading,ownership,audit,prepaid,settlement,seasonal,cityDispatch,flourAccounting,onwardAccounting};
+          return {registryUpgrade,downgradeRejected,selected,invalid,loading,ownership,audit,prepaid,settlement,seasonal,cityDispatch,flourAccounting,onwardAccounting,originAccounting};
         }""")
         assert all(result.values()), result
         test_all_market_coverage(page)
