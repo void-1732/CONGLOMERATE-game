@@ -251,3 +251,37 @@ Old design references and candidate test paths are pointers only. Source specifi
 
 ### Resume conditions
 STEP 1 INCOMPLETE. Recheck remote refs and Actions, verify Pages deployment and public HTML in network-enabled environment, resolve approved numerical performance limits (monthly close, initial map render, save/load, peak memory, save size under specified scenarios and hardware), identify Figma source if applicable, confirm existing-save regression/version scope, complete 174 requirement-level expected action/result/criteria and current implementation mapping. Use `python -B tests/audit_world_freight_coverage.py` in actual checkout to isolate migration failure; do not claim acceptance before exact test proof. Do not advance STEP 2 or change main/PR #29 status while STEP 1 gates remain incomplete.
+
+
+## STEP 1 continuation — requirement criteria and checkout verification (2026-12-02 JST)
+
+- Re-read checkpoint 62cce0c4e99aa0588b86cf1979191556d8c90c19 and remote state. Main remains 61ac0f640d9e99a6d6f93aa49f95048070b76fc5; PR #29 draft head ee85e2a835804fff4d8f3ae017eb4fba889ce32a. No implementation or release changes.
+- Corrected the distinction between workflow head association and actual checkout: completed job logs show checkout of PR merge commit 183b1c5ec61ef884d7f1744c7aacde7b13aca6a6. GitHub compare from ee85e2a to 183b1c5: ahead 1, behind 0, changed files 0. This supports equal file content, but not exact-head SHA execution; final acceptance must record actual checked-out SHA. Running long-job checkout logs unavailable.
+- Created docs/RELEASE_STEP1_REQUIREMENT_CRITERIA.md (commit 0481b87f25d67d6baafa4509e19a29235dc3a24f): all 174 IDs have a design scope/criterion, source pointers and candidate test paths with observed script-level evidence. Ten of 22 distinct referenced scripts completed successfully, one failed, one is running, ten unconfirmed. Row grouping prioritizes failed evidence, then passed, then running: 69 with passing candidate scripts, 19 linked to failed freight audit, 5 running/other unconfirmed, 81 no confirmed run. These are not per-spec pass counts. No acceptance status promoted.
+- Re-reviewed six previously accepted requirements against current test assertions: SPEC-001 foundation lines 18–19,72–78 asserts 40 unique market IDs and registry count; SPEC-002 lines 43–48 asserts 155 unique cities, 3–5 per market and territory inclusion; SPEC-030 lines 218–241 asserts world difficulty selector absent, easy/hard normalized, altered difficulty rejected and separate legacy mode preserved; SPEC-171 lines 20–42 asserts regional counts and four named composites. Foundation log PASS at actual merge checkout; candidate evidence refreshed, not formal acceptance. SPEC-126 control lines 106–138 verifies paid share threshold boundaries 29.99/30/69.99/70/99.99/100 and ownership/control/consolidation, but current script run not confirmed. SPEC-165 labor lines 31–94 verifies constrained first-come real UI hiring, partial fulfillment, rejection, release, AI and save checks; current run not confirmed. Earlier six accepted statuses remain scoped to older SHA.
+- Dedicated expanded-world 120-month and 37-page scripts not observed completing in retrieved current jobs. Existing AI/factory 120-month regressions passed; do not substitute them for the dedicated tests.
+- Public site, Pages API, deployments page retrieval retried and failed; local curl and git DNS failure confirmed. Main branch protection API returned 403 Resource not accessible by integration, Pages endpoint unsupported by connector. No inference of outage or absence of protections. No main Actions runs returned by commit query. Do not infer deployment status from this.
+- Searched historical approvals and design documents again. Numerical performance criteria remain AUDIT_PENDING; no later approved threshold or Figma URL found. For approval, propose same Chromium/runner specification, fixed scenarios and seed; report wall time, per-month median/P95, map initial render, save/restore median/P95, sampled JS heap and peak browser process memory, save bytes at 120/300/1200 months. Measure main/old candidate separately when feasible and new expanded-world scenarios separately; do not compare unlike loads as equivalent. Numerical limits require approval; 180-minute workflow timeout and >=10 MB save fixture are not product limits. Existing observed 300-month 62,662,983-byte save is a measurement only.
+- All five in-progress long-run job log retrieval attempts returned 404 BlobNotFound; cannot see current completed month or confirm actual checkout; no restart/cancellation. Recheck on resume.
+
+### Latest workflow status
+- Main BOM Factory Production Hotfix: completed/success https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152698
+- STEP 9 Vehicle Research HR Integration: completed/success https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152388
+- v0.32 Supply Foundation Verification: completed/success https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152564
+- v0.31 Demand Allocation Regression: completed/success https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152560
+- Review four operational fixes (not merged): completed/success https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152389
+- v0.34 Inventory Forecast Regression: completed/success https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152634
+- STEP 9 1200-month Long Run: in_progress/not concluded https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152321
+- World Economy Expansion / Development CI: completed/failure https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152581
+- Specialist factory real-world scenario regression: completed/success https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152338
+- STEP 9 Real IndexedDB Long Save: completed/success https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152337
+- v0.34-dev.3 reload and factory production regressions: completed/success https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152372
+
+### Latest long-run job status
+- 1200 closes (1900 / world and international cargo): in_progress/not concluded https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152321/job/143425361544
+- 1200 closes (2020 / specialists): in_progress/not concluded https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152321/job/143425361670
+- 1200 closes (1900 / specialists): in_progress/not concluded https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152321/job/143425361849
+- 1200 closes (2020 / baseline): in_progress/not concluded https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152321/job/143425361961
+- 1200 closes (1900 / baseline): in_progress/not concluded https://github.com/void-1732/CONGLOMERATE-game/actions/runs/46871152321/job/143425362036
+
+STEP 1 INCOMPLETE. Current criteria matrix is a planning/evidence reconciliation, not full semantic review. Resume at requirement-level audit and approved performance/compatibility gates, verify public deployment from network-enabled environment; recheck all current refs/jobs first. No STEP 2 or main merge until gate completion. Existing repro command: python -B tests/audit_world_freight_coverage.py. Do not weaken the failure condition or promote prior SHA results.
