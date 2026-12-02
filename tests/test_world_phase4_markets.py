@@ -1471,10 +1471,34 @@ def main(observe_receipts=None):
             &&buyer.stock['PRD-R22'].q===7&&buyer.stock['PRD-R22'].v===a.totalBuyer+b.totalBuyer
             &&!acc(seller,'worldShipmentStock')&&!acc(buyer,'worldSupplierAdvances')
             &&!check(restored).length&&!consolidate(restored).errors.length;
+          // Preserve both imported wheat shipments' unrealized intercompany
+          // margin when part of their stock is transformed into flour.
+          const group=ownedGroup(S,buyer.id),ids=new Set(group.members.map(f=>f.id));
+          const report=()=>worldInternationalConsolidationAdjustments(S,ids,()=>true,group.shares);
+          const sourceStock=buyer.stock['PRD-R22'],sourceLayers=structuredClone(sourceStock.internationalCostLayers);
+          const beforeRetained=report().retained,initialQ=sourceStock.q,initialV=sourceStock.v;
+          const p=home; p.kind='integrated';p.lastProduced=0;p.componentLines=[];p.wirePlan=0;
+          buyer.staff.production=Math.max(100,buyer.staff.production);
+          if(!buyer.research.tree.done.includes('materials-1'))buyer.research.tree.done.push('materials-1');
+          syncPlant(buyer);
+          worldPlanSave(buyer,p,'PRD-M41',2);
+          const cash=acc(buyer,'cash');
+          produceWorldSupplemental(S,[]);
+          const out=buyer.stock['PRD-M41'],expected=Object.fromEntries(Object.entries(sourceLayers).map(([id,v])=>[id,Math.sign(v)*Math.round(Math.abs(v)*4/initialQ)]));
+          const layers=Object.entries(expected).every(([id,v])=>(out?.internationalCostLayers?.[id]??0)===v
+            &&(sourceStock.internationalCostLayers?.[id]??0)+(out?.internationalCostLayers?.[id]??0)===sourceLayers[id]);
+          const afterRetained=report().retained;
+          const physical=out?.q===2&&sourceStock.q===initialQ-4&&out.v===initialV-sourceStock.v+cash-acc(buyer,'cash');
+          const beforeDup=JSON.stringify(S);produceWorldSupplemental(S,[]);
+          const once=JSON.stringify(S)===beforeDup;
+          const rebuilt=parsePayload(savePayload(S)),rebuiltBuyer=company(buyer.id,rebuilt);
+          const preserved=JSON.stringify(rebuiltBuyer.stock['PRD-M41'])===JSON.stringify(out)
+            &&!check(rebuilt).length&&!consolidate(rebuilt).errors.length;
+          const flourAccounting=physical&&layers&&beforeRetained!==0&&afterRetained===beforeRetained&&once&&preserved;
           advanceFreightFixtureMonth(11);
           const seasonal=closedAtStart&&!worldInternationalRouteAvailable(S,profile)
             &&rejects(()=>worldInternationalPlaceOrder(S,buyer.id,base));
-          return {registryUpgrade,downgradeRejected,selected,invalid,loading,ownership,audit,prepaid,settlement,seasonal,cityDispatch};
+          return {registryUpgrade,downgradeRejected,selected,invalid,loading,ownership,audit,prepaid,settlement,seasonal,cityDispatch,flourAccounting};
         }""")
         assert all(result.values()), result
         test_all_market_coverage(page)
