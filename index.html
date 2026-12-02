@@ -12956,22 +12956,26 @@ function worldMapRouteDetail(s,r,shipments){
 function worldCityEconomicActivity(s,cityId){
  const loc=worldCityLocation(s,cityId),w=s.worldExpansion;
  const result={cityId,connected:loc.marketOpen,operatingFacilities:0,buildingFacilities:0,
-  inactiveFacilities:0,fixedProductionWorkers:0,completedInfrastructure:0,
+  inactiveFacilities:0,fixedProductionWorkers:0,automaticProductionWorkers:0,completedInfrastructure:0,
   domesticReceipts:0,internationalReceipts:0,lastClosedMonthReceipts:0};
  const isLocal=site=>WORLD_SITE_CITIES[site]===cityId;
  for(const f of s.firms){
   if(!isActiveCorporateFirm(f))continue;
-  let remaining=step5ParentCount(f,'production');
+  // Reuse the actual factory staffing allocation, including specialist
+  // reservations. Copy the organization shell because allocation normalizes
+  // its history; a city information query must never modify the save.
+  const localFirm=f.step4OrgV1?{...f,step4OrgV1:{...f.step4OrgV1}}:f;
+  const labor=factoryLaborPlanV026(localFirm);
   for(const p of f.plants??[]){
    const active=!p.construction&&!p.renovation&&!p.paused;
-   const fixed=f.factoryOps?.staffAssignments?.[p.id];
-   const assigned=active&&Number.isSafeInteger(fixed)&&fixed>=0?Math.min(remaining,fixed):0;
-   remaining-=assigned;
+   const allocation=labor.byId[p.id];
+   const assigned=active?(allocation?.assigned??0):0;
    if(!isLocal(p.siteId))continue;
    if(p.construction)result.buildingFacilities++;
    else if(active)result.operatingFacilities++;
    else result.inactiveFacilities++;
-   result.fixedProductionWorkers+=assigned;
+   if(allocation?.manual!=null)result.fixedProductionWorkers+=assigned;
+   else result.automaticProductionWorkers+=assigned;
   }
  }
  const contracts=new Map((w.constructionContracts??[]).map(c=>[c.id,c]));
@@ -13001,12 +13005,13 @@ function worldCityEconomicActivityPanel(s,cityId){
   +rowstat('稼働施設',nfmt(a.operatingFacilities)+'件')
   +rowstat('建設中施設',nfmt(a.buildingFacilities)+'件')
   +rowstat('休止・改修施設',nfmt(a.inactiveFacilities)+'件')
-  +rowstat('固定配属の製造人員',nfmt(a.fixedProductionWorkers)+'人')
+  +rowstat('固定配属の製造人員（現時点の配分）',nfmt(a.fixedProductionWorkers)+'人')
+  +rowstat('自動配属の製造人員（現時点の配分）',nfmt(a.automaticProductionWorkers)+'人')
   +rowstat('竣工済みインフラ工事（累計）',nfmt(a.completedInfrastructure)+'件')
   +rowstat('国内貨物受領（累計）',nfmt(a.domesticReceipts)+'件')
   +rowstat('国際貨物受領（累計）',nfmt(a.internationalReceipts)+'件')
   +rowstat('最終確定月の貨物受領',nfmt(a.lastClosedMonthReceipts)+'件')
-  +'<p class="hint">登録立地に対応するゲーム内の実施設・固定配属・竣工台帳・受領記録のみ。都市全体のGDP・人口・総雇用・地価の推計ではありません。立地未登録の貨物等は推定配賦しません。</p></div>';
+  +'<p class="hint">登録立地に対応するゲーム内の実施設・製造人員配分・竣工台帳・受領記録のみ。都市全体のGDP・人口・総雇用・地価の推計ではありません。立地未登録の貨物等は推定配賦しません。</p></div>';
 }
 function worldMapCityDetail(s,city){
  if(!city)return '';
