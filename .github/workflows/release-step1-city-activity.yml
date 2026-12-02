@@ -14,15 +14,15 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        script: [test_world_production.py, test_world_phase2l_products.py, test_world_phase2g.py, test_world_phase4_markets.py, test_world_phase6_construction.py]
+        script: [test_world_production.py, test_world_phase2l_products.py, test_world_phase2g.py, test_world_phase4_markets.py, test_world_phase6_construction.py, test_world_phase7_control.py]
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 44f4b73e211d8b7116a12cb4fa9aa507f166fe32
+          ref: db2f56049f4ff11b4c509c3f7fbe2b84966ba43d
           persist-credentials: false
       - name: Verify exact staged repair
         run: |
-          test "$(git rev-parse HEAD)" = "44f4b73e211d8b7116a12cb4fa9aa507f166fe32"
+          test "$(git rev-parse HEAD)" = "db2f56049f4ff11b4c509c3f7fbe2b84966ba43d"
           git rev-parse HEAD^{tree}
           git status --porcelain
       - uses: actions/setup-python@v5
@@ -32,7 +32,7 @@ jobs:
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
-      - name: Existing browser regression plus production and provenance assertions
+      - name: Existing browser regression plus cash reservation, production and provenance assertions
         env:
           TEST_SCRIPT: ${{ matrix.script }}
         run: python -B "tests/$TEST_SCRIPT"
