@@ -99,6 +99,44 @@ def main():
         page.locator("#wire-source-0").select_option("copper")
         page.get_by_role("button", name="目標を保存").first.click()
         assert page.evaluate("!Object.hasOwn(current().plants[0],'wireInputStockKey')")
+        reserved_cash = page.evaluate("""() => {
+          const results=[];
+          for(const kind of ['wire','physicalWire','supplemental']) for(const boundary of [-1,0,1,2,3]){
+            S=newWorldGame({country:'JP',name:'Reservation production'});VIEW_FIRM=S.playerId;
+            const f=current(),p=f.plants[0],target=S.firms.find(t=>t.id!==f.id&&t.country===f.country);
+            f.auto=false;f.delegate.mode='manual';for(const m of f.models)f.plans[m.id]=0;p.lastProduced=0;p.componentLines=[];
+            const wire=kind!=='supplemental',key=kind==='physicalWire'?'PRD-M05':wire?'copper':'steel',
+              output=wire?'PRD-M06':'PRD-M03',recipe=WORLD_SUPPLEMENTAL_BY_ID.get('PRD-M03'),
+              cost=Math.max(1,localFromBase((wire?WIRE_RECIPE.baseCostPerUnit:recipe.cost)*eraCostFactor(S.year),f.country,S));
+            if(!f.research.tree.done.includes('materials-1'))f.research.tree.done.push('materials-1');
+            const stock=f.stock[key]??={q:0,v:0};post(f,{materials:1000},{cash:1000},'試験原料購入','operating',S);stock.q+=10;stock.v+=1000;
+            const quote=maQuote(S,f,target,1,1),reserved=localFromBase(quote.total,f.country,S),
+              available=boundary===-1?0:boundary===0?cost-1:cost*boundary;
+            const spend=acc(f,'cash')-reserved-available;post(f,{otherExpense:spend},{cash:spend},'試験支出','operating',S);
+            phase7ProposeMA(S,f.id,target.id,1,1);phase7ValidateMAReservations(S);
+            if(wire)setWireProductionPlan(f,p,3,key);else worldPlanSave(f,p,output,3);
+            const before={q:stock.q,v:stock.v,cash:acc(f,'cash'),seq:S.seq,journals:f.journals.length,
+              stock:JSON.stringify(f.stock),reserve:JSON.stringify(S.worldExpansion.maReservations)};
+            const produce=()=>wire?produceWorldWire(S,[]):produceWorldSupplemental(S,[]);
+            produce();
+            const expected=Math.max(0,boundary),actual=f.stock[output]?.q??0,spent=before.cash-acc(f,'cash');
+            phase7ValidateMAReservations(S);
+            const after=JSON.stringify(S);produce();
+            const saved=parsePayload(savePayload(S)),loaded=company(f.id,saved);
+            const checks={qty:actual===expected,exactCash:spent===expected*cost,
+              inputs:before.q-stock.q===expected*(wire?1:2),
+              cost:(f.stock[output]?.v??0)===before.v-stock.v+spent,
+              reservation:JSON.stringify(S.worldExpansion.maReservations)===before.reserve,
+              zeroUnchanged:expected!==0||(JSON.stringify(f.stock)===before.stock&&S.seq===before.seq&&f.journals.length===before.journals),
+              noDuplicate:after===JSON.stringify(S),accounting:check(S).length===0&&consolidate(S).errors.length===0,
+              restored:JSON.stringify(loaded.stock)===JSON.stringify(f.stock)&&acc(loaded,'cash')===acc(f,'cash')&&
+                JSON.stringify(saved.worldExpansion.maReservations)===before.reserve&&check(saved).length===0};
+            results.push({kind,boundary,checks});
+          }
+          return results;
+        }""")
+        assert len(reserved_cash) == 15 and all(all(row["checks"].values()) for row in reserved_cash), reserved_cash
+        print("PASS: 15 production cash-reservation boundaries, input and cost conservation, same-month idempotence, and JSON restore")
         assert not errors, errors
         browser.close()
     print("PASS: 150 provisional products, copper-wire planning, monthly material/conversion accounting, and save")

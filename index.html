@@ -16654,7 +16654,7 @@ function produceWorldWire(s,events){
    if(![recipe.inputStockKey,recipe.inputProductId].includes(inputKey))throw Error('銅線の原料台帳が不正です');
    const copper=firm.stock[inputKey]?.q??0;
    const quantity=Math.min(plant.wirePlan,capacity,people,Math.floor(copper/recipe.inputPerUnit),
-    Math.floor(acc(firm,'cash')/unitCost));
+    Math.floor(phase7AvailableCash(s,firm)/unitCost));
    if(quantity<=0)continue;
    const processingCost=quantity*unitCost;
    const provenance={};
@@ -23278,7 +23278,7 @@ function produceWorldSupplemental(state,events){
    const capacity=Math.floor(plant.capacity*Math.min(plant.condition,tool?.condition??100)/100);
    const people=labor[plant.id]?.assigned??0;
    const conversion=Math.max(1,localFromBase(recipe.cost*eraCostFactor(state.year),firm.country,state));
-   let quantity=Math.min(plan.quantity,capacity,people,Math.floor(acc(firm,'cash')/conversion));
+   let quantity=Math.min(plan.quantity,capacity,people,Math.floor(phase7AvailableCash(state,firm)/conversion));
    if(recipe.powerKwh)quantity=Math.min(quantity,Math.floor(worldPowerAvailable(state,plant.id)/recipe.powerKwh));
    for(const [input,amount] of recipe.inputs){
     quantity=Math.min(quantity,Math.floor((firm.stock[input]?.q??0)/amount));
