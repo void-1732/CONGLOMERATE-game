@@ -20142,7 +20142,7 @@ function worldPlaceTelephoneCall(s,clientId,exchangeId,fromPlantId,toPlantId){
  const budget=worldTelephonePower(s,exchange,provider);
  if(!budget)throw Error('稼働交換機・実電力または当月の通話枠が不足しています');
  const fee=worldTelephoneFee(s),powerUseAt=budget.usedKwh;
- if(acc(client,'cash')<fee)throw Error('通話料を支払う現金が不足しています');
+ if(phase7AvailableCash(s,client)<fee)throw Error('通話料を支払う現金が不足しています');
  // Existing fuel generation already expensed this share. No inventory capitalization.
  const fuelCost=worldConsumePower(s,exchange.plantId,1,null,true);
  const journal=s.seq;
@@ -20244,7 +20244,7 @@ function worldPerformMedicalService(s,providerId,requestId,quantity){
  if(quantity>worldMedicalOpenSlots(s,clinic))
   throw Error('医療従事者・医療機器の月間診療枠が不足しています');
  const fee=quantity*request.unitFee;
- if(!Number.isSafeInteger(fee)||acc(client,'cash')<fee)
+ if(!Number.isSafeInteger(fee)||phase7AvailableCash(s,client)<fee)
   throw Error('医療の実施費用を支払う現金が不足しています');
  const power=worldMedicalNeedsPower(s,clinic)?worldMedicalPower(s,clinic):null;
  if(worldMedicalNeedsPower(s,clinic)&&(!power||worldPowerAvailable(s,clinic.plantId)<quantity))

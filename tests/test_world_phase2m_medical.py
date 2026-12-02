@@ -161,6 +161,36 @@ def main():
           }};
         }""")
         assert final["depreciated"] and final["closed"], final
+        reserved_service=page.evaluate("""() => {
+ const result=[],kind='medical';
+ for(const boundary of [-1,0,1,2]){
+  S=newWorldGame({country:'JP',name:'Reserved service cash'});VIEW_FIRM=S.playerId;const parent=current(),source=parent.plants[0];
+  const capital=60000000,payer=S.seq;
+  if(kind==='telephone'){parent.plants.push({...structuredClone(source),id:'P-TEL-YOK',name:'横浜支店',siteId:'JP-YOK'});syncPlant(parent);}
+  post(parent,{investment:capital},{cash:capital},'検証用の設立','investing',S);
+  const provider=initFirm(S,{name:'検証法人',country:'JP',industry:'service',seedBase:600000,publicOwnership:false});
+  provider.owners=[{id:parent.id,econ:1,vote:1}];registerEquityLink(S,{parentId:parent.id,childId:provider.id,ratio:1,kind:'foundation',considerationLocal:capital,buyerJournal:payer,childJournal:provider.journals.find(j=>j.text==='創業資本').id,bookEquityBase:baseFromLocal(capital,'JP'),cashAcquiredBase:baseFromLocal(acc(provider,'cash'),'JP')});
+  parent.staff.sales=Math.max(2,parent.staff.sales);provider.staff.sales=Math.max(2,provider.staff.sales);
+  provider.research.tree.done=[...new Set([...provider.research.tree.done,'electronics-1','energy-1','production-1'])];
+  const plant=provider.plants[0];S.year=kind==='telephone'?1985:1950;S.month=kind==='telephone'?4:1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+  for(const [id,q,v] of [[kind==='telephone'?'PRD-E23':'PRD-E27',1,1400],['PRD-E04',1,600],['PRD-R04',2,180]]){post(provider,{materials:v},{cash:v},'検証用有償現物','operating',S);provider.stock[id]={q,v};}
+  worldInstallGenerator(S,provider.id,plant.id);worldGeneratePower(S,provider.id,plant.id,2);
+  let service,req,fee,execute;
+  if(kind==='telephone'){service=worldInstallTelephone(S,provider.id,plant.id);fee=worldTelephoneFee(S);execute=()=>worldPlaceTelephoneCall(S,parent.id,service.id,source.id,'P-TEL-YOK');}
+  else{service=worldInstallMedicalClinic(S,provider.id,plant.id,2);req=worldRequestMedicalService(S,parent.id,service.id,source.id,3);fee=2*worldMedicalFee(S);execute=()=>worldPerformMedicalService(S,provider.id,req.id,2);}
+  const target=S.firms.find(t=>t.id!==parent.id&&t.id!==provider.id&&t.country===parent.country),q=maQuote(S,parent,target,1,1),reserved=localFromBase(q.total,parent.country,S),available=boundary===-1?0:boundary===0?fee-1:fee*boundary;
+  const spend=acc(parent,'cash')-reserved-available;if(spend<0)throw Error('fixture cash');post(parent,{otherExpense:spend},{cash:spend},'検証用資金制限','operating',S);phase7ProposeMA(S,parent.id,target.id,1,1);
+  const before=JSON.stringify(S),cash=acc(parent,'cash'),pCash=acc(provider,'cash'),budget=S.worldExpansion.powerAllocations[plant.id],used=budget.usedKwh,reserve=JSON.stringify(S.worldExpansion.maReservations);
+  let error=null;try{execute()}catch(e){error=e.message}
+  const expected=available>=fee,units=kind==='telephone'?1:2,receipts=kind==='telephone'?S.worldExpansion.telephoneCalls:S.worldExpansion.medicalTreatments;
+  const checks={refusal:expected?!error:!!error,unchanged:expected||before===JSON.stringify(S),power:budget.usedKwh===used+(expected?units:0),cash:cash-acc(parent,'cash')===(expected?fee:0)&&acc(provider,'cash')-pCash===(expected?fee:0),receipt:(receipts?.length??0)===(expected?1:0),reserve:reserve===JSON.stringify(S.worldExpansion.maReservations),request:kind==='telephone'||req.performedQuantity===(expected?2:0),accounting:!check(S).length&&!consolidate(S).errors.length};
+  let restored=false;try{const saved=parsePayload(savePayload(S));restored=!check(saved).length&&JSON.stringify(saved.worldExpansion.maReservations)===reserve&&saved.worldExpansion.powerAllocations[plant.id].usedKwh===budget.usedKwh}catch{}checks.restored=restored;
+  result.push({kind,boundary,fee,error,checks});
+ }
+ return result;
+}""")
+        assert len(reserved_service)==4 and all(all(row["checks"].values()) for row in reserved_service),reserved_service
+        print("PASS medical: 4 reserved cash boundaries, power metering, atomic refusal and JSON restore")
         assert not errors,errors
         browser.close()
     print("PASS Phase 2-M S08 E27, real worker allocation, delivery-only revenue, capacity, "
