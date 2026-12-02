@@ -1433,6 +1433,9 @@ def main(observe_receipts=None):
           for(const o of [first,second])worldInternationalActOrder(S,seller.id,o.id,'approve');
           advanceFreightFixtureMonth(6);worldInternationalResolveOrders(S);worldInternationalSettleCredit(S);
           const [a,b]=S.worldExpansion.internationalShipments;
+          const sourceCity=WORLD_SITE_CITIES[plant.siteId],destinationCity=WORLD_SITE_CITIES[home.siteId];
+          const dispatchView=worldCityEconomicActivity(S,sourceCity);
+          const committedView=worldCityEconomicActivity({...S,monthCommitted:ym(1909,6)},sourceCity);
           const loading=a?.quantity===6&&a.cargoLitres===51&&a.loadKg===26&&a.fuelRequired===8
             &&b?.quantity===1&&b.cargoLitres===4&&b.loadKg===2&&b.fuelRequired===1
             &&first.acceptedQty===6&&second.acceptedQty===1;
@@ -1449,6 +1452,12 @@ def main(observe_receipts=None):
           advanceFreightFixtureMonth(8);worldInternationalReceiveShipments(S);
           const restored=parsePayload(savePayload(S));
           const shipment=restored.worldExpansion.internationalShipments[0];
+          const dispatchFinal=worldCityEconomicActivity(S,sourceCity);
+          const destFinal=destinationCity?worldCityEconomicActivity(S,destinationCity):null;
+          const cityDispatch=dispatchView.internationalDispatches===2&&dispatchView.internationalReceipts===0
+            &&committedView.lastClosedMonthDispatches===2&&dispatchFinal.internationalDispatches===2
+            &&(!destFinal||destFinal.internationalReceipts===2&&destFinal.internationalDispatches===0)
+            &&JSON.stringify(worldCityEconomicActivity(restored,sourceCity))===JSON.stringify(dispatchFinal);
           const settlement=a?.status==='DELIVERED'&&b?.status==='DELIVERED'
             &&shipment.cargoLitres===51&&shipment.credit.paidAt===ym(1909,7)
             &&buyer.stock['PRD-R22'].q===7&&buyer.stock['PRD-R22'].v===a.totalBuyer+b.totalBuyer
@@ -1457,7 +1466,7 @@ def main(observe_receipts=None):
           advanceFreightFixtureMonth(11);
           const seasonal=closedAtStart&&!worldInternationalRouteAvailable(S,profile)
             &&rejects(()=>worldInternationalPlaceOrder(S,buyer.id,base));
-          return {registryUpgrade,downgradeRejected,selected,invalid,loading,ownership,audit,prepaid,settlement,seasonal};
+          return {registryUpgrade,downgradeRejected,selected,invalid,loading,ownership,audit,prepaid,settlement,seasonal,cityDispatch};
         }""")
         assert all(result.values()), result
         test_all_market_coverage(page)
