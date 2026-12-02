@@ -22330,7 +22330,7 @@ function worldBuyCargoInsurance(s,clientId,providerId,shipmentId,coverage,premiu
  if(!Number.isSafeInteger(coverage)||coverage<1||coverage>cargo.bookCost
   ||!Number.isSafeInteger(premium)||premium<1||premium>coverage)
   throw Error('補償・保険料の金額が現物簿価の範囲外です');
- if(acc(client,'cash')<premium||acc(provider,'cash')<coverage)
+ if(phase7AvailableCash(s,client)<premium||phase7AvailableCash(s,provider)<coverage)
   throw Error('保険料と全額の補償準備金に必要な現預金が不足しています');
  const journal=s.seq;
  post(client,{worldInsurancePrepaid:premium},{cash:premium},'世界貨物保険料の前払','operating',s);
@@ -22401,7 +22401,7 @@ function worldRefundDomesticShipment(s,shipmentId){
  if(!t||t.status!=='IN_TRANSIT'||ym(s.year,s.month)<=t.dueAt)
   throw Error('納品期限超過・未検収の貨物のみ返金できます');
  const seller=company(phase8CargoSellerAt(s,t),s),buyer=company(phase8CargoBuyerAt(s,t),s);
- if(!seller||!buyer||acc(seller,'cash')<t.prepaid)
+ if(!seller||!buyer||phase7AvailableCash(s,seller)<t.prepaid)
   throw Error('未納品返金に必要な現預金が不足。債務を架空消込できません');
  if(t.accounting)t.accounting.terminal=s.seq;
  post(seller,{worldCustomerAdvances:t.prepaid},{cash:t.prepaid},'未着物理貨物の全額返金','operating',s);
