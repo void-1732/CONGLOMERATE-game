@@ -191,6 +191,61 @@ def test_saves(page):
     assert page.evaluate("check(S)") == []
 
 
+def test_explicit_legacy_import(browser, origin):
+    """Read a real old-version synthetic JSON via the file picker, never auto-upgrade old storage."""
+    fixture = ROOT / "tests/fixtures/step1_legacy_v1_main_61ac0f6.json"
+    original = fixture.read_bytes()
+    envelope = json.loads(original)
+    before = json.loads(envelope["payload"])
+    assert envelope["version"] == 1 and "worldExpansion" not in before
+    expected_id = next(f for f in before["firms"] if f["id"] == before["playerId"])["distribution"]["salesCorporations"]["US"]
+    with browser.new_context() as context:
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.goto(origin + "/index.html")
+        page.wait_for_function("STORAGE_READY && IDB && S === null")
+        # Generic parsing remains strict: v1 world and auto-recovery cannot silently migrate.
+        checks = page.evaluate("""raw => {
+          let strict=false, checksum=false, world=false;
+          try{parsePayload(raw)}catch(e){strict=true}
+          const corrupt=JSON.parse(raw);corrupt.checksum='invalid';
+          try{normalizeExplicitImport(JSON.stringify(corrupt))}catch(e){checksum=e.message.includes('チェックサム')}
+          const forged=JSON.parse(savePayload(newWorldGame({country:'JP',name:'world v1 rejection'})));
+          forged.version=1;
+          try{normalizeExplicitImport(JSON.stringify(forged))}catch(e){world=e.message.includes('移行対象外')}
+          const normalized=JSON.parse(normalizeExplicitImport(raw)),old=JSON.parse(raw);
+          return {strict,checksum,world,unchanged:normalized.payload===old.payload&&normalized.checksum===old.checksum};
+        }""", original.decode("utf-8"))
+        assert all(checks.values()), checks
+        page.locator("#importFile").set_input_files(str(fixture))
+        page.wait_for_function("S !== null && !SAVE_BUSY && OPERATION_SAVE_TIMER_V037 === null")
+        actual = page.evaluate("""async () => {
+          const p=company(S.playerId,S),meta=await idbRead('meta','active');
+          const rec=meta&&await idbRead('snapshots','auto:'+meta.slot);
+          return {id:p.distribution.contracts.US.dealerId,year:S.year,month:S.month,
+            firms:S.firms.map(f=>({id:f.id,ledger:f.ledger,journals:f.journals,stock:f.stock,owners:f.owners})),
+            clean:!check(S).length&&!consolidate(S).errors.length,legacy:!S.worldExpansion,
+            version:rec&&JSON.parse(rec.serialized).version};
+        }""")
+        assert actual["clean"] and actual["legacy"] and actual["version"] == 2, actual
+        assert actual["id"] == expected_id and (actual["year"], actual["month"]) == (before["year"], before["month"])
+        assert actual["firms"] == [{k:f[k] for k in ("id","ledger","journals","stock","owners")} for f in before["firms"]]
+        # Force recovery from the new committed IndexedDB generation, not localStorage.
+        page.evaluate("() => {S=null;localStorage.clear()}")
+        page.reload()
+        page.wait_for_function("STORAGE_READY && IDB && S !== null")
+        assert page.evaluate("""id => company(S.playerId,S).distribution.contracts.US.dealerId===id
+            && !check(S).length&&!consolidate(S).errors.length""", expected_id)
+        page.evaluate("runMonth()")
+        assert page.evaluate("""m => S.monthCommitted===m && !LAST_MONTH_DIAGNOSTIC
+            && !check(S).length&&!consolidate(S).errors.length""", before["year"]*12+before["month"]-1)
+        assert not errors, errors
+    assert fixture.read_bytes() == original
+    print("PASS explicit legacy v1 JSON import, unchanged books and original file, v2 IndexedDB cold reload and real monthly close")
+
+
 def main():
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=ROOT))
     thread = Thread(target=server.serve_forever, daemon=True)
@@ -201,6 +256,7 @@ def main():
                 executable_path=os.getenv("CHROMIUM_EXECUTABLE") or shutil.which("chromium") or None,
                 args=["--no-sandbox"]
             )
+            test_explicit_legacy_import(browser, f"http://127.0.0.1:{server.server_port}")
             with browser.new_context() as context:
                 page = context.new_page()
                 errors, external = [], []
