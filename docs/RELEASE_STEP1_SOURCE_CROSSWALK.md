@@ -174,12 +174,41 @@ Method: textual declaration-name matching only, not semantic implementation revi
 | 165 | ACCEPTED | hireStaff:L7469 | tests/test_world_phase6_labor.py |
 | 166 | CANDIDATE_EVIDENCE | blankWorld:L2081 | tests/test_world_foundation.py |
 | 167 | CANDIDATE_EVIDENCE | worldMapPage:L13220 | tests/test_world_phase5_map.py |
-| 168 | CANDIDATE_EVIDENCE | manual mapping needed | tests/test_world_foundation.py; tests/test_world_phase9_replay.py |
+| 168 | CANDIDATE_EVIDENCE | newWorldGame:L15480; newGame:L2703; savePayload:L7258; parsePayload:L7289; restore:L7405; boot:L7444 (manual mapping) | tests/test_world_foundation.py; tests/test_world_phase9_replay.py |
 | 169 | CANDIDATE_EVIDENCE | recordExportDelivery:L2453 | tests/audit_world_freight_coverage.py |
-| 170 | CANDIDATE_EVIDENCE | manual mapping needed | tests/test_step9_1200_months.py; tests/test_step13_120_months.py; tests/test_world_phase9_replay.py |
+| 170 | CANDIDATE_EVIDENCE | runMonth:L4650; check:L3674; consolidate:L7832; validateWorldExpansion:L15610; saveAuto:L7378 (manual mapping, cross-cutting audit) | tests/test_step9_1200_months.py; tests/test_step13_120_months.py; tests/test_world_phase9_replay.py |
 | 171 | ACCEPTED | COUNTRIES:L768 | tests/test_world_foundation.py; tests/test_world_phase9_replay.py |
 | 172 | CANDIDATE_EVIDENCE | SUPPLY_TYPES:L2089 | tests/test_world_phase2l_products.py; tests/test_world_phase2_property_services.py; tests/test_world_phase9_replay.py; tests/test_world_foundation.py |
 | 173 | CANDIDATE_EVIDENCE | accruePartClaim:L6893 | tests/audit_world_freight_coverage.py |
 | 174 | CANDIDATE_EVIDENCE | newGame:L2703 | tests/test_world_foundation.py; tests/test_world_phase9_replay.py |
 
 Remaining: semantic operation/result/coverage review of every requirement; exact final-SHA tests; confirmed quantitative performance criteria; published HTML/deployment SHA; approved old-save/version scope and Figma if applicable. STEP 1 remains incomplete.
+
+## Verified test file inventory
+
+All 22 distinct ledger test paths were retrieved at the audit SHA. File existence is not a test pass or proof of full requirement coverage. The two unmatched original design rows 168/170 now have manually identified current source pointers. 174/174 rows have source pointers, but semantic review and exact coverage remain pending.
+
+| Path | Blob SHA | Source lines |
+|---|---|---:|
+| tests/test_world_foundation.py | ca699882fef2bd805df046bf8fb405762fa4c28c | 276 |
+| tests/test_world_phase9_replay.py | ac2e62966699e73f27dafac8339712266f240426 | 136 |
+| tests/audit_world_freight_coverage.py | 27826828cf5aa80ca195b467de0a8e3801f9fec9 | 176 |
+| tests/test_world_phase2l_services.py | 5e226cfc4a7de600966a7e6605f1ab63a88ec147 | 195 |
+| tests/test_world_phase2_property_services.py | 0d7e64da535247382e0b8c8122fddda6640bd8e3 | 117 |
+| tests/test_world_phase3_demand.py | a653bf8df9f5bb2cd489f0aa33b85d2b4bf49251 | 112 |
+| tests/test_world_phase8_competitive_bids.py | bc981f0362382354b9fa88e6de85b4df3b3ab5fd | 2408 |
+| tests/test_world_phase6_construction.py | 9abc7b1efa3cb5a253945c93d4f991c91e552e65 | 6288 |
+| tests/test_world_phase2l_products.py | bc1d77911c835f0a532a07f36b1f5924ec4032cf | 119 |
+| tests/test_world_phase6_power_contracts.py | 1d62f8ff6335b49b49b2392c33c1c9442352ca04 | 183 |
+| tests/test_world_phase3_market_b2b.py | aaf7f0936b1fdfabe07a4b57ef476cfdba33c6e6 | 102 |
+| tests/test_world_phase6_labor.py | cf7bb1bf5f5d49b76efbb913a688bd369c44cbc4 | 99 |
+| tests/test_world_phase2l_bank.py | f1f28177f0c966ae05e1319e708ba19a724366ae | 226 |
+| tests/test_world_phase7_control.py | 268a2168a31670494df06eabbd28df5f48c05b6f | 1587 |
+| tests/test_step9_1200_months.py | 2dbe58b44df121739a264280ad5b835a764ad27b | 361 |
+| tests/test_world_catalog_integrity.py | 5987e3560d78ec012426dc67c5ab8e4f04dc4c40 | 284 |
+| tests/test_v031_demand_allocation.py | 385d11e14b4f3a568a80f215ec50ecd68e896a1a | 118 |
+| tests/test_world_phase5_map.py | 005aa0c14fb42295b9bf33f05d4d3fe3bbe003aa | 385 |
+| tests/test_world_phase6_exploration.py | d769a5880acc47280529480f3db25c0f7d99ac83 | 103 |
+| tests/test_step13_120_months.py | b396a6571d7831f4df3d68ff6ab536c7353bac71 | 135 |
+| tests/test_world_phase2d.py | 8404d73b3be89280d05ca276c3e97c43f5ccd35f | 126 |
+| tests/test_step10_37_pages.py | 300a299e0edc98c1aa9ae06f0358958ea89da075 | 226 |
