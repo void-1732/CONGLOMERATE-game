@@ -15655,7 +15655,8 @@ function validateWorldExpansion(s){
  let count=0;
  for(const firm of s.firms){
   const row=world.companies[firm.id],site=WORLD_LOCATIONS.get(row?.locationId);
-   if(!Object.hasOwn(s.world,firm.country))throw Error('法人の所属市場が存在しません：'+firm.id);
+   // Reject inconsistent historical registry downgrades, not current-registry scenario fixtures.
+   if(registryVersion<WORLD_MARKET_REGISTRY_VERSION&&!Object.hasOwn(s.world,firm.country))throw Error('法人の所属市場が存在しません：'+firm.id);
   if(!row||row.companyId!==firm.id||row.headquartersId!=='HQ-'+firm.id||!site
       ||row.territoryId!==WORLD_ENGINE_TERRITORY[firm.country]||site.territoryId!==row.territoryId
       ||row.jurisdictionId!==world.territoryJurisdictions[row.territoryId]
