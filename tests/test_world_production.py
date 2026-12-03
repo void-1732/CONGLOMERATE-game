@@ -137,6 +137,40 @@ def main():
         }""")
         assert len(reserved_cash) == 15 and all(all(row["checks"].values()) for row in reserved_cash), reserved_cash
         print("PASS: 15 production cash-reservation boundaries, input and cost conservation, same-month idempotence, and JSON restore")
+        production_months = page.evaluate("""()=>{const results=[];
+for(const kind of ['wire','supplemental'])for(const variant of ['valid','previous','legacyMissing','future','fraction','string','before1900','bothSameMonth']){
+ S=newWorldGame({country:'JP',name:'Production month validation'});VIEW_FIRM=S.playerId;
+ const f=current(),p=f.plants[0];f.auto=false;f.delegate.mode='manual';for(const m of f.models)f.plans[m.id]=0;p.lastProduced=0;p.componentLines=[];
+ S.month=2;S.monthCommitted=ym(S.year,S.month)-1;
+ if(!f.research.tree.done.includes('materials-1'))f.research.tree.done.push('materials-1');
+ const wire=kind==='wire',key=wire?'copper':'steel',out=wire?'PRD-M06':'PRD-M03',marker=wire?'wireProductionMonth':'worldProductionMonth',other=wire?'worldProductionMonth':'wireProductionMonth';
+ const stock=f.stock[key]??={q:0,v:0};post(f,{materials:1000},{cash:1000},'試験原料購入','operating',S);stock.q+=10;stock.v+=1000;
+ if(wire)setWireProductionPlan(f,p,2,key);else worldPlanSave(f,p,out,2);
+ const produce=state=>wire?produceWorldWire(state,[]):produceWorldSupplemental(state,[]);
+ produce(S);const month=ym(S.year,S.month);if(p[marker]!==month||f.stock[out]?.q!==2)throw Error('fixture production failed');
+ if(variant==='previous'){S.month++;S.monthCommitted=ym(S.year,S.month)-1;}
+ if(variant==='legacyMissing'){delete p[marker];S.month++;S.monthCommitted=ym(S.year,S.month)-1;}
+ if(variant==='future')p[marker]=month+1;
+ if(variant==='fraction')p[marker]=month-.5;
+ if(variant==='string')p[marker]=String(month);
+ if(variant==='before1900')p[marker]=ym(1899,12);
+ if(variant==='bothSameMonth')p[other]=month;
+ const valid=['valid','previous','legacyMissing'].includes(variant),before=JSON.stringify(S);
+ let saved,error=null;try{saved=parsePayload(savePayload(S))}catch(e){error=e.message}
+ const checks={restore:valid?!!saved&&!error:!saved&&!!error,sourceUnchanged:before===JSON.stringify(S)};
+ if(saved&&valid){const sf=company(f.id,saved),sp=sf.plants[0],cash=acc(sf,'cash'),q=sf.stock[out].q,v=sf.stock[out].v,rawQ=sf.stock[key].q,rawV=sf.stock[key].v;
+ const beforeReplay=JSON.stringify(saved);produce(saved);
+ const expected=variant==='valid'?0:2;
+ checks.replay=sf.stock[out].q===q+expected&&sf.stock[key].q===rawQ-expected*(wire?1:2);
+ checks.cost=sf.stock[out].v-v===rawV-sf.stock[key].v+cash-acc(sf,'cash');
+ checks.noDuplicate=variant!=='valid'||JSON.stringify(saved)===beforeReplay;
+ checks.clean=!check(saved).length&&!consolidate(saved).errors.length;
+ const once=JSON.stringify(saved);produce(saved);checks.secondReplay=once===JSON.stringify(saved);
+ }
+ results.push({kind,variant,error,checks});
+}return results;}""")
+        assert len(production_months)==16 and all(all(row["checks"].values()) for row in production_months),production_months
+        print("PASS: 16 production month integrity, legacy restore, tamper rejection and same-month replay cases")
         assert not errors, errors
         browser.close()
     print("PASS: 150 provisional products, copper-wire planning, monthly material/conversion accounting, and save")
