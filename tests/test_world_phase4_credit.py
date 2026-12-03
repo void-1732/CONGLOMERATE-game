@@ -76,6 +76,57 @@ def main(observe_receipts=None):
  }return results;}""")
         assert len(reserved_credit)==12 and all(all(row["checks"].values()) for row in reserved_credit),reserved_credit
         print("PASS international trade reserved cash: 12 dispatch/credit/refund boundaries, deferred claims, repayment and JSON restore")
+        partial = page.evaluate("""()=>{
+          S=newWorldGame({country:'UK',name:'International partial fulfillment'});
+          const buyer=company(S.playerId),capital=localFromBase(1200000,'UK',S),buyerJournal=S.seq;
+          post(buyer,{investment:capital},{cash:capital},'検証用海外法人への払込','investing',S);
+          const {seedBase}=worldFoundationCapital(S,buyer,'US',capital);
+          const seller=initFirm(S,{name:'US freight supplier',country:'US',industry:'manufacturing',
+            seedBase,publicOwnership:false});
+          seller.owners=[{id:buyer.id,econ:1,vote:1}];
+          registerEquityLink(S,{parentId:buyer.id,childId:seller.id,ratio:1,kind:'foundation',
+            considerationLocal:capital,buyerJournal,childJournal:seller.journals.find(j=>j.text==='創業資本').id,
+            bookEquityBase:baseFromLocal(capital,'UK',S),cashAcquiredBase:baseFromLocal(acc(seller,'cash'),'US',S)});
+          const source=seller.plants[0],target=buyer.plants[0],product='PRD-R19',profile='US-UK-SEA-1900';
+          source.siteId='US-NEWORLEANS';target.siteId='UK-LIV';
+          for(const firm of [seller,buyer]){
+            firm.research.tree.done=[...new Set([...firm.research.tree.done,'production-1'])];
+            syncPlant(firm);
+          }
+          syncWorldIdentities(S);
+          for(const [firm,id,q,v] of [[seller,'PRD-E18',1,4500],[seller,'PRD-R04',24,240],
+              [seller,product,30,1500],[buyer,'PRD-E20',1,200],[buyer,'PRD-E21',1,300]]){
+            post(firm,{materials:v},{cash:v},'検証用現物購入','operating',S);
+            firm.stock[id]={q,v};
+          }
+          const route=worldInternationalRegisterRoute(S,seller.id,profile);
+          const warehouse=worldInternationalInstallWarehouse(S,buyer.id,target.id,profile);
+          const order=worldInternationalPlaceOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,
+            productId:product,quantity:50,unitPriceSeller:500,maxPaymentBuyer:1000000});
+          worldInternationalActOrder(S,seller.id,order.id,'approve');
+          const cash=acc(buyer,'cash');
+          S.month=2;S.monthCommitted=ym(S.year,S.month)-1;
+          worldInternationalResolveOrders(S);
+          const cargo=S.worldExpansion.internationalShipments[0];
+          if(!cargo)throw Error('Partial dispatch missing: '+order.result);
+          const accepted=order.status==='PARTIAL'&&order.acceptedQty===30&&cargo.quantity===30&&cargo.orderId===order.id;
+          const stockLimit=seller.stock[product].q===0&&acc(seller,'worldShipmentStock')===1500
+            &&worldInternationalWarehouseReservations(S.worldExpansion,warehouse.id)===30;
+          const remainder=order.quantity-order.acceptedQty===20&&order.result==='REMAINDER_UNFILLED';
+          const paid=cash-acc(buyer,'cash')===cargo.totalBuyer&&acc(buyer,'worldSupplierAdvances')===cargo.prepaidBuyer;
+          const after=JSON.stringify(S);worldInternationalResolveOrders(S);
+          const once=JSON.stringify(S)===after&&S.worldExpansion.internationalShipments.length===1;
+          S.month=cargo.dueAt%12+1;S.monthCommitted=cargo.dueAt-1;
+          worldInternationalReceiveShipments(S);
+          const delivered=cargo.status==='DELIVERED'&&buyer.stock[product].q===30
+            &&acc(seller,'worldShipmentStock')===0&&acc(buyer,'worldSupplierAdvances')===0;
+          const saved=parsePayload(savePayload(S));
+          const audit=!check(saved).length&&!consolidate(saved).errors.length
+            &&saved.worldExpansion.internationalOrders[0].acceptedQty===30;
+          return {accepted,stockLimit,remainder,paid,once,delivered,audit};
+        }""")
+        assert len(partial) == 7 and all(partial.values()), partial
+        print("PASS international 50/30/20 partial acceptance, inventory, payment and JSON restore")
         result = page.evaluate("""() => {
           S=newWorldGame({country:'UK',name:'International credit'});
           const buyer=company(S.playerId),plant=buyer.plants[0],capital=300000,payer=S.seq;

@@ -15872,7 +15872,7 @@ function worldPhase3B2BMarketSnapshot(s,marketId,month=ym(s.year,s.month),code=W
   const r=item(order.productId);
   if(!r)continue;
   if(order.placedAt===month)r.requestedQty+=order.requestedQty;
-  if(order.status==='OPEN')r.pendingQty+=order.requestedQty;
+  if(order.placedAt<=month&&(order.closedAt==null||order.closedAt>month))r.pendingQty+=order.requestedQty;
   if(order.closedAt===month)r.acceptedQty+=order.acceptedQty;
  }
  for(const shipment of s.worldExpansion.domesticShipments??[]){
