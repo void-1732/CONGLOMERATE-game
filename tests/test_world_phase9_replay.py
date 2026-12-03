@@ -122,6 +122,85 @@ currency:WORLD_EURO_MEMBERS.every(code=>!b.world[code]||b.world[code].fx===b.wor
         }""")
         assert result == {"replay":True,"clean":True,"marketCount":40,"productCount":150,
                           "distinctProducts":150,"technologyCount":800,"months":12,"macro":True,"tamper":True},result
+        fault_matrix = page.evaluate("""async()=>{
+          S=newWorldGame({country:'JP',name:'Month atomicity matrix'});
+          VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';render=()=>{};
+          const initial=S,baseline=JSON.stringify(initial),month=initial.monthCommitted;
+          const stages=[
+            ['CHECK_BEFORE','check'],
+            ['WORLD','refreshPartContracts'],
+            ['SUPPLY_RISK','advanceSupplierRisks'],
+            ['FACTORY_JOBS','advanceComponentLines'],
+            ['AI_PREPARE','autoOperations'],
+            ['PEOPLE','processHumanResources'],
+            ['WORLD_INFRA_DEPRECIATION','worldDepreciateInfrastructure'],
+            ['RESOURCE_PRODUCTION','worldFulfillLocalSupplyPlans'],
+            ['DOMESTIC_WORLD_DELIVERIES','worldFinishPassengerTrips'],
+            ['BANKING_SERVICE','worldReturnClosedBankDeposits'],
+            ['NPC_PRODUCTION','produceNpcV033'],
+            ['PROCUREMENT','procureNetwork'],
+            ['NPC_SETTLEMENT','settleNpcMarketV033'],
+            ['LEGACY_RECEIPTS','deliverInterplant'],
+            ['MODULE_RECEIPTS','deliverModulesV21'],
+            ['BOM_RECEIPTS','acceptPartOrders'],
+            ['BOM_PARTS','produceBomParts'],
+            ['LEGACY_PARTS','produceSupportParts'],
+            ['MODULE_PRODUCTION','produceModulesV21'],
+            ['AUTO_LOGISTICS','autoShipModulesV21'],
+            ['BOM_DISPATCH','autoDispatchBomParts'],
+            ['WORLD_GRID_DISPATCH','worldDispatchGrid'],
+            ['VEHICLE_PRODUCTION','produceWorldSupplemental'],
+            ['WORLD_CONSTRUCTION','worldAdvanceConstructionContracts'],
+            ['DOMESTIC_WORLD_ORDERS','worldPlanDomesticPurchases'],
+            ['INTERNATIONAL_PAYMENTS','worldInternationalSettleCredit'],
+            ['EXPORTS','deliverExports'],
+            ['WARRANTIES','processWarrantyMonth'],
+            ['SALES','settleRegionalSalesAgentsV035'],
+            ['PROPERTY_SERVICES','worldSettlePropertyServices'],
+            ['GROUP_ADMIN','chargeGroupAdministration'],
+            ['MA','processMAMonth'],
+            ['EQUITY','aiCapitalIssuance'],
+            ['FINANCE','settlePartClaims'],
+            ['GROUP_MERGER','processGroupMergers'],
+            ['AI_EVOLUTION','proposeAIComponentLines'],
+            ['MARKET_STATS','worldRecordMacroHistory'],
+            ['CLOSE','nextMonthDate'],
+            ['CHECK_AFTER','check'],
+            ['CONSOLIDATION','consolidate'],
+          ];
+          let saves=0;
+          saveAuto=async()=>{saves++;return false};
+          const failures=[];
+          for(const [stage,fn] of stages){
+            const operation=window[fn];
+            if(typeof operation!=='function')throw Error('Missing month operation '+fn);
+            let fired=false;
+            window[fn]=function(...args){
+              const result=operation.apply(this,args),trial=args[0];
+              // A few helpers also run in other stages or in the diagnostic.
+              const atCommitMonth=stage==='CHECK_AFTER'||stage==='CONSOLIDATION';
+              if(!fired&&trial!==initial&&(!atCommitMonth||trial?.monthCommitted===month+1)){
+                fired=true;
+                throw Error('Injected month failure: '+stage);
+              }
+              return result;
+            };
+            try{await runMonth()}finally{window[fn]=operation}
+            if(!fired||S!==initial||JSON.stringify(S)!==baseline||saves!==0||MONTH_RUNNING
+              ||LAST_MONTH_DIAGNOSTIC?.stage!==stage||LAST_MONTH_DIAGNOSTIC.committed
+              ||!LAST_MONTH_DIAGNOSTIC.message.includes('Injected month failure'))
+              failures.push({stage,fired,actual:LAST_MONTH_DIAGNOSTIC?.stage,detail:LAST_MONTH_DIAGNOSTIC?.message});
+          }
+          await runMonth();
+          const saved=parsePayload(savePayload(S));
+          const storageFailure=LAST_MONTH_DIAGNOSTIC?.stage==='AUTOSAVE'&&LAST_MONTH_DIAGNOSTIC.committed
+            &&saves===1&&S.monthCommitted===month+1&&saved.history.length===initial.history.length+1
+            &&saved.worldExpansion.macroHistory.frames.length===1&&!check(saved).length
+            &&!consolidate(saved).errors.length&&consolidate(saved).cf.reconciled;
+          return {count:stages.length,failures,storageFailure};
+        }""")
+        assert fault_matrix == {"count": 40, "failures": [], "storageFailure": True}, fault_matrix
+        print("PASS monthly rollback: 40 precommit faults and one committed month after autosave failure")
         assert not errors and not external,(errors,external)
         browser.close()
     print("PASS Phase 9 offline world replay, catalog and accounting")
