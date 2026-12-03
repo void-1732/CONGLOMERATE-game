@@ -17522,7 +17522,8 @@ function validateWorldResourceDeposits(s){
    ||d.initialReserve!==d.remaining+d.extracted
    ||!Number.isSafeInteger(d.availableFromYear)||d.availableFromYear<1900
    ||(d.requiredTech!==null&&!TECH_BY_ID[d.requiredTech])
-   ||(d.lastExtractedAt!==null&&!Number.isSafeInteger(d.lastExtractedAt))
+   ||(d.lastExtractedAt!==null&&(!Number.isSafeInteger(d.lastExtractedAt)
+    ||d.lastExtractedAt<ym(d.availableFromYear,1)||d.lastExtractedAt>ym(s.year,s.month)))
    ||(d.lastExtractedQuantity!==undefined&&(!Number.isSafeInteger(d.lastExtractedQuantity)||d.lastExtractedQuantity<1||d.lastExtractedQuantity>d.extracted)))
    throw Error('鉱床の所有・所在地・埋蔵量が不正：'+key);
  }
