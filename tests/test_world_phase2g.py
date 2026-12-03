@@ -119,6 +119,25 @@ def main():
           const dispatch=(route,p,product,quantity)=>worldDispatchDomesticShipment(
             S,route.id,seller.id,origin.id,buyer.id,p.id,product,quantity,16);
 
+ if(kind==='asset'&&boundary===-1){
+  for(const [qty,value,take] of [[3,4503599627370493,3],[5,4503599627370494,5],[3,100,1]]){
+   const trial=structuredClone(S),f=company(seller.id,trial),product='PRD-R19';
+   const old=consume(f,product,f.stock[product].q);
+   post(f,{cogs:old},{materials:old},'検証用の在庫払出','operating',trial);
+   post(f,{cash:value},{capital:value},'検証用の境界資本','financing',trial);
+   post(f,{materials:value},{cash:value},'検証用の境界貨物','operating',trial);
+   f.stock[product]={q:qty,v:value};
+   const shipmentCargo=worldDomesticCargo(trial,rail.id,f.id,origin.id,buyer.id,railReceiver.id,product);
+   if(shipmentCargo.problem)throw Error(shipmentCargo.problem);
+   const quote=worldDomesticQuote(shipmentCargo,take,16,trial);
+   const expected=take===qty?value:Math.round(value*take/qty),materials=acc(f,'materials');
+   if(quote.problem||quote.bookCost!==expected)throw Error('国内貨物見積簿価 '+JSON.stringify(quote));
+   const receipt=worldPostDomesticShipment(trial,shipmentCargo,quote);
+   if(receipt.bookCost!==expected||f.stock[product].q!==qty-take||f.stock[product].v!==value-expected
+     ||acc(f,'worldShipmentStock')!==expected||acc(f,'materials')!==materials-expected-quote.fuelBookCost)
+     throw Error('国内貨物払出と仕訳の不一致');
+  }
+ }
  const net=rail.assetValue-(rail.accumulatedDepreciation??0),cargo=worldDomesticCargo(S,rail.id,seller.id,origin.id,buyer.id,railReceiver.id,'PRD-R19'),quote=worldDomesticQuote(cargo,3,16,S),fee=kind==='asset'?net:quote.prepay;
  const target=S.firms.find(f=>f.id!==buyer.id&&f.id!==seller.id&&f.country===buyer.country),q=maQuote(S,buyer,target,1,1),reserved=localFromBase(q.total,buyer.country,S),available=boundary===-1?0:boundary===0?fee-1:fee*boundary;
  const spend=acc(buyer,'cash')-reserved-available;if(spend<0)throw Error('fixture cash');post(buyer,{otherExpense:spend},{cash:spend},'検証用資金制限','operating',S);phase7ProposeMA(S,buyer.id,target.id,1,1);
@@ -130,6 +149,7 @@ def main():
  results.push({kind,boundary,fee,error,checks});
  }return results;}""")
         assert len(reserved_transport)==8 and all(all(row["checks"].values()) for row in reserved_transport), reserved_transport
+        print("PASS domestic full-lot exact quote: 3 actual cargo dispatch and ledger boundaries")
         print("PASS domestic asset/dispatch: 8 reserved cash boundaries, atomic refusal, ownership, inventory and JSON restore")
         inactive_install = page.evaluate("""()=>{const results=[];for(const kind of ['route','warehouse'])for(const status of ['active','withdrawn','integrated']){          saveAuto=async()=>true;
           S=newWorldGame({country:'JP',name:'Phase 2-G'});

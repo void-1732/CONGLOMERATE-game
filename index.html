@@ -3843,10 +3843,12 @@ function worldMoveInternationalLayers(source,target,part,total){
  }
  if(!Object.keys(layers).length)delete source.internationalCostLayers;
 }
+// Match the actual remaining lot basis without an unnecessary full-lot multiply/divide.
+function worldStockBookPortion(st,q){return q===st.q?st.v:Math.round(st.v*q/st.q);}
 function consume(f,key,q,provenance=null){
  const st=f.stock[key];
  if(q<=0)return 0;
- const amount=q===st.q?st.v:Math.round(st.v*q/st.q);
+ const amount=worldStockBookPortion(st,q);
  worldMoveCostLayers(st,provenance,q,st.q);
  worldMoveInternationalLayers(st,provenance,q,st.q);
  st.q-=q;st.v-=amount;
@@ -20698,8 +20700,8 @@ function worldDomesticQuote(cargo,quantity,unitPrice,s=S){
  if(!stock||stock.q<quantity+(shared?fuelRequired:0)||stock.v<1
   ||!fuel||fuel.q<fuelRequired||fuel.v<1)
   return {problem:'輸送貨物または燃料の実在庫・取得原価が不足しています'};
- const bookCost=Math.round(stock.v*quantity/stock.q);
- const fuelBookCost=Math.round((fuel.v-(shared?bookCost:0))*fuelRequired/(fuel.q-(shared?quantity:0)));
+ const bookCost=worldStockBookPortion(stock,quantity);
+ const fuelBookCost=worldStockBookPortion({q:fuel.q-(shared?quantity:0),v:fuel.v-(shared?bookCost:0)},fuelRequired);
  const priced=profile&&cargo.w.freightRateFromSeq!==undefined;
  const freight=priced?worldFreightCharge(profile,quantity,seller.country,s):fuelBookCost;
  const amount=quantity*unitPrice,prepay=amount+freight;
@@ -21584,10 +21586,10 @@ function worldInternationalQuote(s,route,productId,quantity,unitPriceSeller,buye
   ||(productId===profile.fuel&&cargo.q<quantity+fuelRequired)
   ||!Number.isSafeInteger(quantity)||quantity<1)
   return {problem:'国際貨物または実使用燃料が不足'};
- const bookCost=Math.round(cargo.v*quantity/cargo.q);
+ const bookCost=worldStockBookPortion(cargo,quantity);
  const fuelCost=productId===profile.fuel
-  ?Math.round((cargo.v-bookCost)*fuelRequired/(cargo.q-quantity))
-  :Math.round(fuel.v*fuelRequired/fuel.q);
+  ?worldStockBookPortion({q:cargo.q-quantity,v:cargo.v-bookCost},fuelRequired)
+  :worldStockBookPortion(fuel,fuelRequired);
  const priced=s.seq>=s.worldExpansion.freightRateFromSeq;
  const freightSeller=priced?worldFreightCharge(profile,load.loadKg,seller.country,s):fuelCost;
  const goodsSeller=quantity*unitPriceSeller,prepaidSeller=goodsSeller+freightSeller;
