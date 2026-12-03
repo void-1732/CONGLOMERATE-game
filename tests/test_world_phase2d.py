@@ -279,6 +279,34 @@ def main():
         }""")
         assert len(supply_replay)==4 and all(all(row["checks"].values()) for row in supply_replay),supply_replay
         print("PASS: 4 supply plan edit/cancel replay cases, legacy receipt compatibility, stock, cash, next month and tamper rejection")
+        supply_metadata=page.evaluate("""()=>{
+          S=newWorldGame({country:'JP',name:'Local supply saved metadata'});VIEW_FIRM=S.playerId;
+          const buyer=current(),bp=buyer.plants[0],seller=S.firms.find(f=>f.industry==='resource'&&f.country===buyer.country&&f.plants.some(p=>factoryLaborPlanV026(f).byId[p.id]?.assigned>0)),sp=seller.plants.find(p=>factoryLaborPlanV026(seller).byId[p.id]?.assigned>0);
+          bp.siteId=sp.siteId;syncWorldIdentities(S);
+          const id='DEP-PLAN-METADATA';S.worldExpansion.resourceDeposits[id]={id,productId:'PRD-R04',status:'TEST_FIXTURE',ownerCompanyId:seller.id,plantId:sp.id,locationId:'LOC-'+sp.siteId,initialReserve:12,remaining:12,extracted:0,availableFromYear:1900,requiredTech:null,lastExtractedAt:null};
+          if(worldExtractFromDeposit(S,seller.id,sp.id,id,2,19,[])!==2)throw Error('fixture extraction failed');
+          worldSetLocalSupplyPlan(S,id,buyer.id,bp.id,3,31);
+          const pending=structuredClone(S);
+          worldFulfillLocalSupplyPlans(S,[]);
+          const delivered=structuredClone(S),now=ym(S.year,S.month);
+          const test=(name,state,mutate,expected)=>{const copy=structuredClone(state);mutate(copy.worldExpansion.localSupplyPlans[id],copy);let accepted=false;try{const restored=parsePayload(savePayload(copy));accepted=check(restored).length===0&&consolidate(restored).errors.length===0}catch{}return {name,accepted,expected,pass:accepted===expected}};
+          return [
+            test('pending valid',pending,p=>{},true),
+            test('partial fulfillment valid',delivered,p=>{},true),
+            test('untagged legacy receipt valid',delivered,(p,s)=>delete s.worldExpansion.physicalDeliveries[0].supplyDepositId,true),
+            test('future pending creation',pending,p=>p.createdAt=now+1,false),
+            test('future fulfilled creation',delivered,p=>p.createdAt=now+1,false),
+            test('before creation delivery',delivered,(p,s)=>{p.createdAt=now;p.lastDeliveredAt=now-1;s.worldExpansion.physicalDeliveries[0].month=now-1;delete s.worldExpansion.physicalDeliveries[0].supplyDepositId},false),
+            test('missing receipt date',delivered,p=>p.lastDeliveredAt=null,false),
+            test('pending phantom receipt',pending,p=>p.receiptId='WD-99999999',false),
+            test('quantity below delivered',delivered,p=>p.quantity=1,false),
+            test('different receipt unit price',delivered,p=>p.unitPrice=32,false),
+            test('non-integer delivery date',delivered,p=>p.lastDeliveredAt=now+0.5,false),
+            test('future delivery date',delivered,p=>p.lastDeliveredAt=now+1,false)
+          ];
+        }""")
+        assert len(supply_metadata)==12 and all(row["pass"] for row in supply_metadata),supply_metadata
+        print("PASS: 12 local supply plan metadata cases, valid partial and legacy receipt, date and contract tamper rejection")
         assert not errors,errors
         browser.close()
     print("PASS Phase 2-D: auto finite mining, local physical receipt, generator asset, fuel, loss, kWh, save")
