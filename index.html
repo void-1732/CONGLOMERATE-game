@@ -19760,7 +19760,7 @@ function worldRegisterDomesticRoute(s,carrierId,fromSiteId,toSiteId,distanceKm,s
  if(!from||!to||!carrier||!plant||from.id===to.id||from.country!==to.country
   ||from.country!==carrier.country||!WORLD_LOCATIONS.has('LOC-'+from.id)
   ||!WORLD_LOCATIONS.has('LOC-'+to.id)||s.year<1910
-  ||carrier.reorgStatus==='integrated'||!carrier.research?.tree?.done?.includes('production-1'))
+  ||!isActiveCorporateFirm(carrier)||!carrier.research?.tree?.done?.includes('production-1'))
   throw Error('同国内の実所在地・稼働輸送基地・時代・研究が必要です');
  const equipment=profile?.equipment??['PRD-E16'];
  const asset=worldCapitalizeDomesticEquipment(s,carrier,equipment,'国内物流の現物輸送機材を資産化');
@@ -19776,7 +19776,7 @@ function worldRegisterDomesticRoute(s,carrierId,fromSiteId,toSiteId,distanceKm,s
 function worldInstallDomesticWarehouse(s,ownerId,plantId,profileId){
  const w=s.worldExpansion,owner=company(ownerId,s),plant=owner?.plants.find(p=>p.id===plantId),
   profile=worldDomesticProfile(WORLD_DOMESTIC_WAREHOUSE_PROFILES,profileId);
- if(!w||!owner||!profile||owner.reorgStatus==='integrated'||owner.country!==findSite(profile.site)?.country
+ if(!w||!isActiveCorporateFirm(owner)||!profile||owner.country!==findSite(profile.site)?.country
   ||!worldDomesticSiteActive(plant,profile.site)||ym(s.year,s.month)<profile.opensAt
   ||!owner.research?.tree?.done?.includes('production-1'))
   throw Error('倉庫の史料・所在地・稼働工場・時代・研究が必要です');
