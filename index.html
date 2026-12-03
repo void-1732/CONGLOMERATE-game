@@ -15799,9 +15799,12 @@ function worldPhase3CityShares(market){
 }
 function worldPhase3AllocateQuantity(quantity,market){
  if(!Number.isSafeInteger(quantity)||quantity<0)throw Error('国内消費需要の数量が不正です');
+ // Split the safe-integer quantity before multiplication; the full product
+ // quantity * shareBps can exceed the exact integer range of Number.
+ const remainder=quantity%10000,whole=(quantity-remainder)/10000;
  const rows=worldPhase3CityShares(market).map((c,i)=>({
-  ...c,quantity:Math.floor(quantity*c.shareBps/10000),
-  fraction:quantity*c.shareBps%10000,order:i
+  ...c,quantity:whole*c.shareBps+Math.floor(remainder*c.shareBps/10000),
+  fraction:remainder*c.shareBps%10000,order:i
  }));
  const remaining=quantity-rows.reduce((sum,c)=>sum+c.quantity,0);
  const priority=[...rows].sort((a,b)=>b.fraction-a.fraction||a.order-b.order);
