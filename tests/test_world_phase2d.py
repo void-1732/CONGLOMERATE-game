@@ -12,6 +12,35 @@ def main():
         page.on("pageerror",lambda e:errors.append(str(e)))
         page.set_content((ROOT/"index.html").read_text(encoding="utf-8"))
         page.wait_for_function("STORAGE_READY")
+        active_power_line=page.evaluate("""()=>{
+          const results=[];
+          for(const operation of ['install','transfer'])for(const status of ['operating','withdrawn','integrated']){
+            S=newWorldGame({country:'JP',name:'Power line authority'});
+            const f=company(S.playerId,S),p=f.plants.find(x=>x.kind==='integrated');
+            const target={...structuredClone(p),id:'P-POWER-STATUS',name:'受電先工場',lastProduced:0,componentLines:[],worldPlan:null,worldProductionMonth:null,wireProductionMonth:null};
+            f.plants.push(target);syncPlant(f);syncWorldIdentities(S);
+            S.year=1950;S.month=3;applyWorldHistory(S);syncWorldIdentities(S);
+            for(const name of ['energy-1','materials-1','production-1'])if(!f.research.tree.done.includes(name))f.research.tree.done.push(name);
+            post(f,{materials:1140},{cash:1140},'検証用現物仕入','operating',S);
+            f.stock['PRD-E04']={q:1,v:900};f.stock['PRD-M06']={q:2,v:120};f.stock['PRD-R04']={q:2,v:120};
+            worldInstallGenerator(S,f.id,p.id);
+            if(operation==='transfer'){worldInstallPowerLine(S,f.id,p.id,target.id);worldGeneratePower(S,f.id,p.id,2);}
+            const original=f.reorgStatus;f.reorgStatus=status;
+            const before=JSON.stringify(S);let error=null;
+            try{if(operation==='install')worldInstallPowerLine(S,f.id,p.id,target.id);else worldTransferPower(S,f.id,p.id,target.id,12);}catch(e){error=e.message;}
+            const unchanged=JSON.stringify(S)===before;
+            const checks=status==='operating'?[!error,!unchanged,operation==='install'?f.stock['PRD-M06'].q===0:worldPowerAvailable(S,target.id)===11]:[!!error,unchanged];
+            // Return the synthetic fixture to its original lifecycle only to validate its books/save.
+            f.reorgStatus=original;
+            checks.push(!check(S).length,!consolidate(S).errors.length);
+            const restored=parsePayload(savePayload(S));
+            checks.push(!check(restored).length,!consolidate(restored).errors.length);
+            results.push({operation,status,error,unchanged,checks});
+          }
+          return results;
+        }""")
+        assert len(active_power_line)==6 and all(all(c["checks"]) for c in active_power_line),active_power_line
+        print("PASS power line active owner: 6 installation/transfer cases, atomic refusal, inventory, power, accounting and restore")
         result=page.evaluate("""async()=>{
           saveAuto=async()=>true;
           S=newWorldGame({country:'JP',name:'Phase2-D 有限資源・発電・検収'});
