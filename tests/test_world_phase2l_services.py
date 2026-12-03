@@ -58,6 +58,27 @@ def main():
           put(warehouseFirm,'PRD-E20',1,120);
           const route=worldRegisterDomesticRoute(S,parent.id,'JP-TOK','JP-YOK',29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
           const depot=worldInstallDomesticWarehouse(S,warehouseFirm.id,destination.id,'JP-YOKOHAMA-SHINKO');
+          if(available===0){
+            // Use a separate real game state: the full-lot basis must not
+            // be recomputed via an unsafe multiplication, even when both
+            // the quantity and book value are safe integers.
+            for(const [qty,value,take] of [[3,4503599627370493,3],[5,4503599627370494,5],[3,100,3],[3,100,1]]){
+              const trial=structuredClone(S),f=company(parent.id,trial),st=f.stock['PRD-R19'];
+              const oldCost=consume(f,'PRD-R19',st.q);
+              post(f,{cogs:oldCost},{materials:oldCost},'検証用の在庫払出','operating',trial);
+              post(f,{cash:value},{capital:value},'検証用の境界資本','financing',trial);
+              post(f,{materials:value},{cash:value},'検証用の境界現物仕入','operating',trial);
+              f.stock['PRD-R19']={q:qty,v:value};
+              const materials=acc(f,'materials'),stored=acc(f,'worldStoredStock');
+              const expected=take===qty?value:Math.round(value*take/qty);
+              const r=worldStartStorageService(trial,f.id,coLocated.id,depot.id,'PRD-R19',take,2,12);
+              const lot=f.stock['PRD-R19'];
+              if(r.cost!==expected||lot.q!==qty-take||lot.v!==value-expected
+                ||acc(f,'materials')!==materials-expected||acc(f,'worldStoredStock')!==stored+expected)
+                throw Error('倉庫全量預託の原価・数量・帳簿不一致 '+JSON.stringify({qty,value,take,r,lot}));
+              worldValidateStorageServices(trial,new Map());
+            }
+          }
           depot.condition=50;
           let blocksDamagedStorage=false;
           try{worldStartStorageService(S,parent.id,coLocated.id,depot.id,'PRD-R19',5,2,12);}
@@ -88,6 +109,7 @@ def main():
           return results;
         }""")
         assert len(reservation_cases) == 4 and all(all(c["checks"]) for c in reservation_cases), reservation_cases
+        print("PASS storage full-lot exact book value: 4 real-game full/partial boundaries, receipt and ledger validation")
         print("PASS storage service acquisition cash reservation: 4 boundaries, atomic refusal, settlement, idempotence and restore")
         reserved_cases = page.evaluate("""() => {const results=[];for(const kind of ['client','provider'])for(const boundary of [-1,0,1,2]){
           S=newWorldGame({country:'JP',name:'Phase 2-L services'});
