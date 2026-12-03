@@ -16625,6 +16625,14 @@ function validateWorldProduction(s){
    throw Error('銅線の数量・原価が不正です：'+firm.id);
   }
   for(const plant of firm.plants){
+   const now=ym(s.year,s.month);
+   for(const marker of ['wireProductionMonth','worldProductionMonth']){
+    const value=plant[marker];
+    if(value!=null&&(!Number.isSafeInteger(value)||value<WORLD_START_MONTH||value>now))
+     throw Error('商品生産実績月が不正です：'+plant.id+'/'+marker);
+   }
+   if(plant.wireProductionMonth!=null&&plant.wireProductionMonth===plant.worldProductionMonth)
+    throw Error('同一設備の同月二重生産実績が不正です：'+plant.id);
    if(plant.wireInputStockKey!==undefined&&(!canPlanWireProduction(plant)
     ||plant.wirePlan===undefined||plant.wireInputStockKey!==WIRE_RECIPE.inputProductId))
      throw Error('銅線の原料台帳が不正です：'+plant.id);
