@@ -17588,7 +17588,9 @@ function produceWorldDeposits(s,events){
  validateWorldMiningPlans(s);
  for(const f of s.firms)for(const p of f.plants){
   const plan=p.worldMiningPlan;
-  if(plan?.quantity>0)worldExtractFromDeposit(s,f.id,p.id,plan.depositId,plan.quantity,plan.unitCost,events);
+  // A saved plan is not permission to mine while the firm or facility is inactive.
+  if(plan?.quantity>0&&isActiveCorporateFirm(f)&&worldDomesticSiteActive(p,p.siteId))
+   worldExtractFromDeposit(s,f.id,p.id,plan.depositId,plan.quantity,plan.unitCost,events);
  }
 }
 

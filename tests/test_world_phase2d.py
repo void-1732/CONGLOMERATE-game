@@ -218,6 +218,34 @@ def main():
         }""")
         assert len(inactive_supply)==12 and all(all(row["checks"].values()) for row in inactive_supply),inactive_supply
         print("PASS: 12 local supply inactive company cases, atomic refusal, deferred delivery, valid receipt and JSON restore")
+        scheduled_mining=page.evaluate("""()=>{
+          const results=[];
+          for(const flag of ['paused','construction','renovation','withdrawn','integrated']){
+            S=newWorldGame({country:'JP',name:'Scheduled mining operational state'});VIEW_FIRM=S.playerId;
+            const f=S.firms.find(f=>f.industry==='resource'&&f.country==='JP'&&f.plants.some(p=>factoryLaborPlanV026(f).byId[p.id]?.assigned>0)),p=f?.plants.find(p=>factoryLaborPlanV026(f).byId[p.id]?.assigned>0);
+            if(!p)throw Error('fixture mine missing');
+            const id='DEP-SCHEDULE-STATUS',d={id,productId:'PRD-R04',status:'TEST_FIXTURE',ownerCompanyId:f.id,plantId:p.id,locationId:'LOC-'+p.siteId,initialReserve:12,remaining:12,extracted:0,availableFromYear:1900,requiredTech:null,lastExtractedAt:null};
+            S.worldExpansion.resourceDeposits[id]=d;worldSetMiningPlan(S,f.id,p.id,id,5,19);
+            const oldPhase=f.lifecycle.phase,oldReorg=f.reorgStatus,old=p[flag];
+            if(flag==='withdrawn')f.lifecycle.phase='withdrawn';else if(flag==='integrated')f.reorgStatus='integrated';else p[flag]=flag==='paused'?true:{monthsLeft:1};
+            const before=JSON.stringify(S),events=[],cash=acc(f,'cash'),qty=f.stock['PRD-R04']?.q??0,value=f.stock['PRD-R04']?.v??0;
+            let error=null;try{produceWorldDeposits(S,events)}catch(e){error=e.message}
+            const checks={noException:!error,unchanged:before===JSON.stringify(S),noEvent:events.length===0};
+            // Restore fixture flags only; this does not simulate corporate revival.
+            f.lifecycle.phase=oldPhase;if(oldReorg===undefined)delete f.reorgStatus;else f.reorgStatus=oldReorg;
+            if(!['withdrawn','integrated'].includes(flag)){if(old===undefined)delete p[flag];else p[flag]=old;}
+            try{
+              produceWorldDeposits(S,events);
+              checks.actualMining=d.remaining===7&&d.extracted===5&&acc(f,'cash')===cash-95&&(f.stock['PRD-R04']?.q??0)===qty+5&&(f.stock['PRD-R04']?.v??0)===value+95&&events.length===1;
+              const after=JSON.stringify(S);produceWorldDeposits(S,events);checks.noDuplicate=after===JSON.stringify(S)&&events.length===1;
+              const saved=parsePayload(savePayload(S));checks.restored=saved.worldExpansion.resourceDeposits[id].remaining===7&&check(saved).length===0&&consolidate(saved).errors.length===0;
+            }catch(e){checks.actualMining=false;checks.restored=false}
+            results.push({flag,error,checks});
+          }
+          return results;
+        }""")
+        assert len(scheduled_mining)==5 and all(all(row["checks"].values()) for row in scheduled_mining),scheduled_mining
+        print("PASS: 5 scheduled mining inactive status cases, no mutation, reserve and cost conservation, idempotence and JSON restore")
         assert not errors,errors
         browser.close()
     print("PASS Phase 2-D: auto finite mining, local physical receipt, generator asset, fuel, loss, kWh, save")
