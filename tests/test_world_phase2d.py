@@ -226,9 +226,17 @@ def main():
           const receipt=worldLocalPhysicalDelivery(S,seller.id,sp.id,buyer.id,bp.id,'PRD-R04',2,31);
           const original=structuredClone(S);
           return ['current','historical','historical-legacy','earlier-than-posting',
-              'future','future-legacy','seller-posting','cost-posting','buyer-posting'].map(kind=>{
+              'future','future-legacy','seller-posting','cost-posting','buyer-posting','archived'].map(kind=>{
             const s=structuredClone(original),row=s.worldExpansion.physicalDeliveries[0];
-            if(kind.startsWith('historical')){s.month++;s.monthCommitted++;}
+            if(kind.startsWith('historical')||kind==='archived'){s.month++;s.monthCommitted++;}
+            if(kind==='archived'){
+              for(const [firmId,journal] of [[seller.id,row.costReceipt.sellerJournal],[buyer.id,row.costReceipt.buyerJournal]]){
+                const firm=company(firmId,s);
+                for(let i=0;i<10000;i++)post(firm,{cash:1},{otherRevenue:1},'検証用後続取引','operating',s);
+                if(firm.journals.length!==10000||firm.journals[0].id<=journal)
+                  throw Error('fixture did not age out the receipt journals');
+              }
+            }
             if(kind.endsWith('legacy')){
               delete row.costReceipt;
               delete company(buyer.id,s).stock[row.productId].domesticCostLayers;
@@ -240,7 +248,7 @@ def main():
               const journal=row.costReceipt[party+'Journal']+(kind==='cost-posting'?1:0);
               company(row[party+'Id'],s).journals.find(j=>j.id===journal).when--;
             }
-            const before=JSON.stringify(s),expected=['current','historical','historical-legacy'].includes(kind);
+            const before=JSON.stringify(s),expected=['current','historical','historical-legacy','archived'].includes(kind);
             let direct=false,restored=false;
             try{direct=validateWorldPhysicalDeliveries(s)}catch{}
             try{
@@ -251,11 +259,11 @@ def main():
             return {kind,direct,restored,atomic:JSON.stringify(s)===before,expected};
           });
         }""")
-        assert len(delivery_dates)==9 and all(
+        assert len(delivery_dates)==10 and all(
             row["direct"] == row["restored"] == row["expected"] and row["atomic"]
             for row in delivery_dates
         ),delivery_dates
-        print("PASS: 9 actual local delivery receipt date boundaries, posting months and legacy JSON restore")
+        print("PASS: 10 actual local delivery receipt date boundaries, current/archived journals and legacy JSON restore")
         site_status=page.evaluate("""()=>{
           const results=[];
           for(const mode of ['direct','planned','create'])for(const side of ['seller','buyer'])for(const flag of ['paused','construction','renovation']){
