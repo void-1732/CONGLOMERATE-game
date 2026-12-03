@@ -17600,7 +17600,7 @@ function worldSetLocalSupplyPlan(s,depositId,buyerId,buyerPlantId,quantity,price
  const d=s.worldExpansion.resourceDeposits?.[depositId],seller=d&&company(d.ownerCompanyId,s),
   sp=seller?.plants.find(p=>p.id===d.plantId),buyer=company(buyerId,s),
   bp=buyer?.plants.find(p=>p.id===buyerPlantId);
- if(!d||d.status==='PROVISIONAL'||!sp||!bp||seller.id===buyer.id||sp.siteId!==bp.siteId
+ if(!d||d.status==='PROVISIONAL'||!isActiveCorporateFirm(seller)||!isActiveCorporateFirm(buyer)||!sp||!bp||seller.id===buyer.id||sp.siteId!==bp.siteId
   ||sp.paused||bp.paused||sp.construction||bp.construction||sp.renovation||bp.renovation)throw Error('実鉱床と同一地区検収施設が必要');
  validateWorldResourceDeposits(s);
  if(quantity)(s.worldExpansion.localSupplyPlans??={})[depositId]={
@@ -17641,7 +17641,7 @@ function worldFulfillLocalSupplyPlans(s,events=[]){
    sp=seller.plants.find(v=>v.id===p.sellerPlantId),bp=buyer.plants.find(v=>v.id===p.buyerPlantId);
   // A previously valid contract may become temporarily unfulfillable after planning.
   // Do not call the immediate delivery API or mark a receipt until both sites reopen.
-  if(!worldDomesticSiteActive(sp,sp?.siteId)||!worldDomesticSiteActive(bp,sp?.siteId))continue;
+  if(!isActiveCorporateFirm(seller)||!isActiveCorporateFirm(buyer)||!worldDomesticSiteActive(sp,sp?.siteId)||!worldDomesticSiteActive(bp,sp?.siteId))continue;
   const available=Math.max(0,Math.floor(bp.capacity*10)-(buyer.stock[p.productId]?.q??0));
   const q=Math.min(p.quantity,d.lastExtractedQuantity,seller.stock[p.productId]?.q??0,
    Math.floor(phase7AvailableCash(s,buyer)/p.unitPrice),available);
@@ -17664,7 +17664,7 @@ function worldLocalPhysicalDelivery(s,sellerId,sellerPlantId,buyerId,buyerPlantI
  const sp=seller?.plants.find(p=>p.id===sellerPlantId),bp=buyer?.plants.find(p=>p.id===buyerPlantId);
  if(!product||product.category==='service'||!sp||!bp||sp.siteId!==bp.siteId
   ||sp.construction||sp.paused||bp.construction||bp.paused||sp.renovation||bp.renovation
-  ||seller.reorgStatus==='integrated'||buyer.reorgStatus==='integrated')
+  ||!isActiveCorporateFirm(seller)||!isActiveCorporateFirm(buyer))
   throw Error('同一拠点にある稼働設備間の現物検収が必要です');
  const stock=seller.stock?.[productId],total=quantity*unitPrice;
  const availableSpace=Math.max(0,Math.floor(bp.capacity*10)-(buyer.stock?.[productId]?.q??0));
