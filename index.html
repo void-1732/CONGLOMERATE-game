@@ -17723,21 +17723,30 @@ function validateWorldPhysicalDeliveries(s){
  const records=s.worldExpansion?.physicalDeliveries;
  if(records===undefined)return true;
  if(!Array.isArray(records))throw Error('現物検収台帳が不正');
- const seen=new Set(),supplyMonths=new Set();
+ const seen=new Set(),supplyMonths=new Set(),matches=worldServiceJournalMatcher(s);
+ const month=ym(s.year,s.month);
  for(const x of records){
-  const seller=company(x.sellerId,s),buyer=company(x.buyerId,s);
+  const seller=company(x.sellerId,s),buyer=company(x.buyerId,s),product=WORLD_PRODUCT_BY_ID.get(x.productId);
   const sp=seller?.plants.find(p=>p.id===x.sellerPlantId),bp=buyer?.plants.find(p=>p.id===x.buyerPlantId);
   if(!/^WD-\d+$/.test(x.id)||seen.has(x.id)||x.sellerId===x.buyerId
    ||!sp||!bp||sp.siteId!==x.siteId||bp.siteId!==x.siteId
-   ||WORLD_PRODUCT_BY_ID.get(x.productId)?.category==='service'||!WORLD_PRODUCT_BY_ID.has(x.productId)
-   ||!Number.isSafeInteger(x.month)||x.month<WORLD_START_MONTH
+   ||!product||product.category==='service'
+   ||!Number.isSafeInteger(x.month)||x.month<WORLD_START_MONTH||x.month>month
    ||!Number.isSafeInteger(x.quantity)||x.quantity<1
    ||!Number.isSafeInteger(x.unitPrice)||x.unitPrice<1||x.amount!==x.quantity*x.unitPrice
    ||!Number.isSafeInteger(x.bookCost)||x.bookCost<0)
    throw Error('現物検収・所有権・計算が不一致：'+x.id);
+  // Older receipts may predate explicit links to their accounting entries.
+  if(x.costReceipt!==undefined){
+   const {sellerJournal,buyerJournal}=x.costReceipt??{};
+   if(!matches(seller,sellerJournal,x.month,x.amount,'cash','sales','operating','世界現物引渡・'+product.name)
+    ||(x.bookCost>0&&!matches(seller,sellerJournal+1,x.month,x.bookCost,'cogs','materials','operating','世界現物の原価払出'))
+    ||!matches(buyer,buyerJournal,x.month,x.amount,'materials','cash','operating','世界現物を検収・'+product.name))
+    throw Error('現物検収月・現金・取得原価の仕訳が一致しません：'+x.id);
+  }
   if(x.supplyDepositId!==undefined){
    const d=s.worldExpansion.resourceDeposits?.[x.supplyDepositId],key=x.supplyDepositId+'|'+x.month;
-   if(!d||d.productId!==x.productId||d.locationId!=='LOC-'+x.siteId||x.month>ym(s.year,s.month)||supplyMonths.has(key))
+   if(!d||d.productId!==x.productId||d.locationId!=='LOC-'+x.siteId||supplyMonths.has(key))
     throw Error('有限鉱床の月次供給検収が不正：'+x.id);
    supplyMonths.add(key);
   }

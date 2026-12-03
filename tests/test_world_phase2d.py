@@ -209,6 +209,53 @@ def main():
         }""")
         assert len(reserved_supply)==10 and all(all(row["checks"].values()) for row in reserved_supply),reserved_supply
         print("PASS: 10 local supply reserved cash boundaries, atomic refusal, partial receipt, accounting and JSON restore")
+        delivery_dates=page.evaluate("""()=>{
+          S=newWorldGame({country:'JP',name:'Physical delivery posting month'});
+          S.month=3;S.monthCommitted=ym(S.year,S.month)-1;
+          const buyer=company(S.playerId,S),bp=buyer.plants[0];
+          const seller=S.firms.find(f=>f.country===buyer.country&&f.industry==='resource'&&
+            f.plants.some(p=>factoryLaborPlanV026(f).byId[p.id]?.assigned>0));
+          const sp=seller.plants.find(p=>factoryLaborPlanV026(seller).byId[p.id]?.assigned>0);
+          bp.siteId=sp.siteId;syncWorldIdentities(S);
+          const id='DEP-DELIVERY-DATES';
+          S.worldExpansion.resourceDeposits[id]={id,productId:'PRD-R04',status:'TEST_FIXTURE',
+            ownerCompanyId:seller.id,plantId:sp.id,locationId:'LOC-'+sp.siteId,
+            initialReserve:12,remaining:12,extracted:0,availableFromYear:1900,
+            requiredTech:null,lastExtractedAt:null};
+          if(worldExtractFromDeposit(S,seller.id,sp.id,id,5,19,[])!==5)throw Error('fixture extraction failed');
+          const receipt=worldLocalPhysicalDelivery(S,seller.id,sp.id,buyer.id,bp.id,'PRD-R04',2,31);
+          const original=structuredClone(S);
+          return ['current','historical','historical-legacy','earlier-than-posting',
+              'future','future-legacy','seller-posting','cost-posting','buyer-posting'].map(kind=>{
+            const s=structuredClone(original),row=s.worldExpansion.physicalDeliveries[0];
+            if(kind.startsWith('historical')){s.month++;s.monthCommitted++;}
+            if(kind.endsWith('legacy')){
+              delete row.costReceipt;
+              delete company(buyer.id,s).stock[row.productId].domesticCostLayers;
+            }
+            if(kind==='earlier-than-posting')row.month--;
+            if(kind.startsWith('future'))row.month++;
+            if(kind.endsWith('-posting')&&!kind.startsWith('earlier')){
+              const party=kind==='buyer-posting'?'buyer':'seller';
+              const journal=row.costReceipt[party+'Journal']+(kind==='cost-posting'?1:0);
+              company(row[party+'Id'],s).journals.find(j=>j.id===journal).when--;
+            }
+            const before=JSON.stringify(s),expected=['current','historical','historical-legacy'].includes(kind);
+            let direct=false,restored=false;
+            try{direct=validateWorldPhysicalDeliveries(s)}catch{}
+            try{
+              const saved=parsePayload(savePayload(s));
+              restored=!check(saved).length&&!consolidate(saved).errors.length&&
+                saved.worldExpansion.physicalDeliveries[0].id===receipt.id;
+            }catch{}
+            return {kind,direct,restored,atomic:JSON.stringify(s)===before,expected};
+          });
+        }""")
+        assert len(delivery_dates)==9 and all(
+            row["direct"] == row["restored"] == row["expected"] and row["atomic"]
+            for row in delivery_dates
+        ),delivery_dates
+        print("PASS: 9 actual local delivery receipt date boundaries, posting months and legacy JSON restore")
         site_status=page.evaluate("""()=>{
           const results=[];
           for(const mode of ['direct','planned','create'])for(const side of ['seller','buyer'])for(const flag of ['paused','construction','renovation']){
