@@ -131,6 +131,107 @@ def main():
  }return results;}""")
         assert len(reserved_transport)==8 and all(all(row["checks"].values()) for row in reserved_transport), reserved_transport
         print("PASS domestic asset/dispatch: 8 reserved cash boundaries, atomic refusal, ownership, inventory and JSON restore")
+        inactive_install = page.evaluate("""()=>{const results=[];for(const kind of ['route','warehouse'])for(const status of ['active','withdrawn','integrated']){          saveAuto=async()=>true;
+          S=newWorldGame({country:'JP',name:'Phase 2-G'});
+          const seller=company(S.playerId),origin=seller.plants.find(p=>p.kind==='integrated');
+          const capital=60000000;
+          post(seller,{investment:capital},{cash:capital},'検証用子会社の設立','investing',S);
+          const parentJournal=seller.journals.at(-1).id;
+          const buyer=initFirm(S,{name:'Phase 2-G buyer',country:'JP',industry:'manufacturing',
+            seedBase:capital*COUNTRIES.JP.fx/100,size:.7,strategy:'balanced',publicOwnership:false});
+          buyer.owners=[{id:seller.id,econ:1,vote:1}];
+          registerEquityLink(S,{parentId:seller.id,childId:buyer.id,ratio:1,kind:'foundation',
+            considerationLocal:capital,buyerJournal:parentJournal,
+            childJournal:buyer.journals.find(j=>j.text==='創業資本').id,
+            bookEquityBase:baseFromLocal(capital,'JP'),cashAcquiredBase:baseFromLocal(acc(buyer,'cash'),'JP')});
+          const buyerOrigin=buyer.plants[0];
+          const place=(firm,site,id)=>{
+            const p={...structuredClone(firm.plants[0]),id,siteId:site,siteCountry:'JP',
+              name:id,construction:null,paused:false,renovation:null};
+            firm.plants.push(p);
+            syncPlant(firm);
+            return p;
+          };
+          origin.siteId=buyerOrigin.siteId='JP-TOK';
+          const railReceiver=place(buyer,'JP-YOK','P-G-RAIL');
+          const roadReceiver=place(buyer,'JP-NGO','P-G-ROAD');
+          const warehouseBuyer=place(seller,'JP-YOK','P-G-XFER');
+          for(const firm of [seller,buyer]){
+            firm.auto=false;
+            firm.delegate.mode='manual';
+            for(const model of firm.models)firm.plans[model.id]=0;
+            for(const tech of ['production-1','materials-6','energy-1']){
+              if(!firm.research.tree.done.includes(tech))firm.research.tree.done.push(tech);
+            }
+          }
+          const date=(year,month)=>{
+            S.year=year; S.month=month;
+            S.monthCommitted=ym(year,month)-1;
+            applyWorldHistory(S);
+            syncWorldIdentities(S);
+          };
+          const buy=(f,id,q,v)=>{
+            post(f,{materials:v},{cash:v},'検証用現物購入','operating',S);
+            const stock=f.stock[id]??={q:0,v:0};
+            stock.q+=q; stock.v+=v;
+          };
+          const refuses=(action,expected)=>{
+            try{action();return false}
+            catch(error){return error.message.includes(expected)}
+          };
+          const railId='JP-SHIMBASHI-YOKOHAMA',roadId='JP-TOMEI-TOKYO-KOMAKI';
+          const railWarehouseId='JP-YOKOHAMA-SHINKO',roadWarehouseId='JP-NAGOYA-SILO';
+          const register=(id,from='JP-TOK',to='JP-NGO',km=347)=>
+            worldRegisterDomesticRoute(S,seller.id,from,to,km,'VERIFIED',id);
+          date(1969,5);
+          const opens=refuses(()=>register(roadId),'開通月');
+          date(1970,1);
+          origin.componentLines=[];origin.wirePlan=0;
+          const rejectsFiction=refuses(()=>register('made-up-source'),'史料')
+            &&refuses(()=>register(roadId,'JP-TOK','JP-OSA',347),'端点');
+          buy(seller,'PRD-E16',1,1200);
+          const needsWagon=refuses(()=>register(railId,'JP-TOK','JP-YOK',29),'現物設備')
+            &&seller.stock['PRD-E16'].q===1;
+          buy(seller,'PRD-E17',1,360);
+          buy(seller,'PRD-E15',1,720);
+          buy(seller,'PRD-R19',16,160);
+          buy(seller,'PRD-R04',6,30);
+          buy(seller,'PRD-R22',8,64);
+          buy(seller,'PRD-R05',9,90);
+          buy(seller,'PRD-M16',8,48);
+          const recipeIds=['PRD-M15','PRD-M16','PRD-M17'];
+          const refineries=recipeIds.every(id=>{
+            const r=WORLD_SUPPLEMENTAL_BY_ID.get(id);
+            return r.unit==='L'&&r.inputs[0][0]==='PRD-R05'&&r.powerKwh>0
+              &&worldRecipeUnlocked(seller,r,1970)&&!worldRecipeUnlocked(seller,r,1900);
+          });
+          seller.staff.production=500;
+          origin.lastProduced=0;
+          worldPlanSave(seller,origin,'PRD-M15',1);
+          produceWorldSupplemental(S,[]);
+          const noFreeFuel=!seller.stock['PRD-M15']&&seller.stock['PRD-R05'].q===9;
+          buy(seller,'PRD-E04',1,500);
+          buy(seller,'PRD-R04',1,5);
+          worldInstallGenerator(S,seller.id,origin.id);
+          worldGeneratePower(S,seller.id,origin.id,1);
+          const beforeProcessing=acc(seller,'cash');
+          produceWorldSupplemental(S,[]);
+          const refining=noFreeFuel&&seller.stock['PRD-M15']?.q===1
+            &&seller.stock['PRD-R05'].q===6&&seller.stock['PRD-R04'].q===6
+            &&seller.stock['PRD-M15'].v>30+beforeProcessing-acc(seller,'cash');
+          buy(buyer,'PRD-E20',2,240);
+
+const firm=kind==='route'?seller:buyer,plant=kind==='route'?origin:railReceiver;const oldLifecycle=firm.lifecycle,oldReorg=firm.reorgStatus;
+if(status==='withdrawn')firm.lifecycle={...oldLifecycle,phase:'withdrawn'};if(status==='integrated')firm.reorgStatus='integrated';
+const before=JSON.stringify(S),oldPpe=acc(firm,'ppe'),oldMaterials=acc(firm,'materials'),cash=acc(firm,'cash');
+const keys=kind==='route'?['PRD-E16','PRD-E17']:['PRD-E20'];const stocks=keys.map(id=>({...firm.stock[id]}));const cost=stocks.reduce((n,t)=>n+Math.round(t.v/t.q),0);let receipt,error=null;
+try{receipt=kind==='route'?register(railId,'JP-TOK','JP-YOK',29):worldInstallDomesticWarehouse(S,firm.id,plant.id,railWarehouseId)}catch(e){error=e.message}
+const expected=status==='active',checks={result:expected?!error&&!!receipt:!!error&&!receipt,unchanged:expected||before===JSON.stringify(S),ppe:acc(firm,'ppe')===oldPpe+(expected?cost:0),materials:acc(firm,'materials')===oldMaterials-(expected?cost:0),cash:acc(firm,'cash')===cash,stock:keys.every((id,i)=>firm.stock[id].q===stocks[i].q-(expected?1:0)),owner:!expected||receipt?.ownerCompanyId===firm.id};
+if(oldLifecycle===undefined)delete firm.lifecycle;else firm.lifecycle=oldLifecycle;if(oldReorg===undefined)delete firm.reorgStatus;else firm.reorgStatus=oldReorg;
+try{const saved=parsePayload(savePayload(S));checks.restored=!check(saved).length&&!consolidate(saved).errors.length}catch(e){checks.restored=false}
+results.push({kind,status,error,checks});}return results;}""")
+        assert len(inactive_install)==6 and all(all(row["checks"].values()) for row in inactive_install),inactive_install
+        print("PASS: six active/inactive logistics installation cases with atomic refusal and accounting restore")
         inactive_asset_buyer = page.evaluate("""()=>{const results=[];for(const kind of ['route','warehouse'])for(const status of ['active','withdrawn','integrated']){          saveAuto=async()=>true;
           S=newWorldGame({country:'JP',name:'Phase 2-G'});
           const seller=company(S.playerId),origin=seller.plants.find(p=>p.kind==='integrated');
