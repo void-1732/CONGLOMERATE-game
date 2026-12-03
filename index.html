@@ -20513,7 +20513,7 @@ function worldTransferDomesticAsset(s,{kind,assetId,fromCompanyId,toCompanyId,to
  const asset=assets?.[assetId],seller=company(fromCompanyId,s),buyer=company(toCompanyId,s);
  if(!asset||!seller||!buyer||seller===buyer||seller.country!==buyer.country
   ||asset.ownerCompanyId!==seller.id||asset.retiredAt!=null||seller.reorgStatus==='integrated'
-  ||buyer.reorgStatus==='integrated'||(kind==='route'&&!asset.profileId))
+  ||!isActiveCorporateFirm(buyer)||(kind==='route'&&!asset.profileId))
   throw Error('同国内の稼働中の確認済み物流設備のみ譲渡できます');
  if(worldInfrastructurePublicLock(s,asset))throw Error('補助金を受けた物流設備は36か月の公共供用が必要です');
  worldValidateDomesticLogistics(s);
