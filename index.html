@@ -17633,9 +17633,14 @@ function worldValidateLocalSupply(s){
    ||!bp||sp.siteId!==bp.siteId||p.buyerId===f.id||p.productId!==d.productId
    ||!Number.isSafeInteger(p.quantity)||p.quantity<1||p.quantity>100000
    ||!Number.isSafeInteger(p.unitPrice)||p.unitPrice<1||p.unitPrice>10000000
-   ||!Number.isSafeInteger(p.createdAt)||p.createdAt<WORLD_START_MONTH
-   ||(p.lastDeliveredAt!==null&&(!r||r.month!==p.lastDeliveredAt||r.sellerId!==p.sellerId
-     ||r.buyerId!==p.buyerId||r.productId!==p.productId||(r.supplyDepositId!==undefined&&r.supplyDepositId!==id))))
+   ||!Number.isSafeInteger(p.createdAt)||p.createdAt<WORLD_START_MONTH||p.createdAt>ym(s.year,s.month)
+   ||(p.lastDeliveredAt===null&&p.receiptId!=null)
+   ||(p.lastDeliveredAt!==null&&(!Number.isSafeInteger(p.lastDeliveredAt)
+     ||p.lastDeliveredAt<p.createdAt||p.lastDeliveredAt>ym(s.year,s.month)
+     ||!r||r.month!==p.lastDeliveredAt||r.sellerId!==p.sellerId
+     ||r.buyerId!==p.buyerId||r.sellerPlantId!==p.sellerPlantId||r.buyerPlantId!==p.buyerPlantId
+     ||r.productId!==p.productId||r.quantity>p.quantity||r.unitPrice!==p.unitPrice
+     ||(r.supplyDepositId!==undefined&&r.supplyDepositId!==id))))
    throw Error('有限鉱床と現物検収の参照不一致：'+id);
  }
  return true;
