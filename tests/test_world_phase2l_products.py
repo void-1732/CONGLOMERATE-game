@@ -109,6 +109,22 @@ def main():
             "errors": [],
             "units": ["volume", "piece", "length", "mass"],
         }, report
+        retirement_dates=page.evaluate("""()=>{const rows=[];for(const kind of ['valid','same-month','after-retirement','future','before-install','no-depreciation']){
+ S=newWorldGame({country:'JP',name:'Equipment retirement date audit'});VIEW_FIRM=S.playerId;const f=current(),p=f.plants[0],id=[...WORLD_MANUFACTURING_TOOL_IDS][0],recipe=WORLD_SUPPLEMENTAL_BY_ID.get(id);
+ S.year=Math.max(1950,recipe.year,TECH_BY_ID[recipe.tech].year);S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ if(!f.research.tree.done.includes(recipe.tech))f.research.tree.done.push(recipe.tech);
+ post(f,{materials:1200},{cash:1200},'検証用現物設備','operating',S);f.stock[id]={q:1,v:1200};const beforePpe=acc(f,'ppe'),beforeDep=acc(f,'accdep');const tool=worldInstallManufacturingTool(S,f.id,p.id,id);
+ S.month=2;S.monthCommitted=ym(S.year,S.month)-1;if(kind!=='no-depreciation')worldDepreciateAsset(S,tool,f,ym(S.year,S.month),'試験設備償却');
+ if(kind!=='same-month'){S.month=3;S.monthCommitted=ym(S.year,S.month)-1;}
+ worldRetireManufacturingTool(S,f.id,tool.id);
+ S.month=5;S.monthCommitted=ym(S.year,S.month)-1;
+ if(kind==='after-retirement')tool.lastDepreciatedAt=tool.retiredAt+1;else if(kind==='future')tool.lastDepreciatedAt=ym(S.year,S.month)+1;else if(kind==='before-install')tool.lastDepreciatedAt=tool.installedAt-1;
+ const expected=['valid','same-month','no-depreciation'].includes(kind),before=JSON.stringify(S);let direct=true,restored=true,clean=true;
+ try{worldValidateEnergyAsset(tool,S)}catch(e){direct=false}
+ try{const saved=parsePayload(savePayload(S));clean=!check(saved).length&&!consolidate(saved).errors.length&&saved.worldExpansion.manufacturingTools[tool.id].lastDepreciatedAt===tool.lastDepreciatedAt}catch(e){restored=false}
+ rows.push({kind,checks:{direct:direct===expected,restored:restored===expected,clean,atomic:before===JSON.stringify(S),books:acc(f,'ppe')===beforePpe&&acc(f,'accdep')===beforeDep,retired:!worldManufacturingTool(S,f.id,p.id,id)}});}return rows;}""")
+        assert len(retirement_dates)==6 and all(all(row["checks"].values()) for row in retirement_dates),retirement_dates
+        print("PASS equipment retirement chronology: six actual asset accounting and restore boundaries")
         assert not errors, errors
         browser.close()
     print("PASS Phase 2-L catalog: 104 production/cost/constraint cases, 30 finite resource receipts")
