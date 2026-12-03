@@ -7651,8 +7651,7 @@ function playerSalesPanel(){const f=current();ensureFirmGameplay(f);const last=f
  return `<section class="panel span12"><h2>自社販売分析 — 直近確定月</h2><p class="hint">対象：${esc(f.name)} / ${last?Math.floor(last.month/12)+'年'+(last.month%12+1)+'月':'月次処理前'} / 国別の実販売、仮の地域需要、各車種の内訳。需要は全市場値であり自社の受注数ではありません。</p><div class="scroll"><table><thead><tr><th>市場</th><th class="num">国全体の潜在需要</th><th class="num">自社販売</th><th class="num">市場販売比（参考）</th><th>製品別販売内訳</th></tr></thead><tbody>${list.map(c=>{const x=markets[c]||{},qty=x.units||0,model=Object.entries(x.models||{}).map(([k,v])=>`${esc(f.models.find(m=>m.id===k)?.name||k)}：${v.units}`).join(' / ')||'―';const d=last?.demand?.[c]??S.world[c].demand;return `<tr><td>${NAMES[c]}</td><td class="num">${nfmt(d)}</td><td class="num"><b>${nfmt(qty)}</b></td><td class="num">${nfmt(d?100*qty/d:0)}%</td><td>${model}</td></tr>`}).join('')}</tbody></table></div><div class="footnote">自社販売合計：${nfmt(ownSales)}台・件。需要・シェアは仮モデルでの参考比較です。国全体の潜在需要と実際の競合販売総量は異なるため、厳密な実市場シェアではありません。</div></section>`;}
 function marketPage(){
  const w=S.world[VIEW_COUNTRY],series=worldMacroSeries(S,VIEW_COUNTRY,120),end=ym(S.year,S.month)-1;
- const oldestRecent=series[Math.max(0,series.length-12)]?.month??end;
- const trade=phase8TradeByJurisdiction(S,Math.min(end-11,oldestRecent),end);
+ const trade=phase8TradeByJurisdiction(S,Math.min(end-11,series[0]?.month??end),end);
  return titlePage('全世界の市場分析','自社グループと独立した世界全体の景気・金融・原材料・競合環境を確認します。',`${tag('短期景気＋長期成長')}`)+`<div class="grid">${card('地域市場需要',nfmt(w.demand)+' 台/月','競争力スコアで一回配分','span3')}${card('景気変動指数',nfmt((100+w.cycle*100)),'100が中立水準','span3')}${card('物価変動率',nfmt((w.inflation*100))+'%','年率相当の内部仮値','span3')}${card('政策金利',nfmt(w.rate*100)+'%','契約金利とは区別','span3')}
  <section class="panel span7"><h2>国・地域別マクロ経済</h2><div class="scroll"><table><thead><tr><th>国</th><th class="num">人口（百万人）</th><th class="num">相対所得</th>${S.worldExpansion?'<th class="num">史料GDP（百万国際ドル）</th>':''}<th class="num">自動車需要</th><th class="num">失業率</th><th class="num">為替（円相当）</th></tr></thead><tbody>${Object.entries(S.world).map(([c,v])=>{
   const gdp=worldReferenceGdp(c,S.year);
@@ -13320,8 +13319,16 @@ function worldPopulationPage(){
 
 function worldPolicyPage(){
  const code=worldSelectedCode(),w=S.world[code],currency=firmCurrency({country:code});
+ const gdp=worldReferenceGdp(code,S.year),latest=worldMacroSeries(S,code,1).at(-1);
+ const month=latest?.month,jurisdiction=latest?.row[1];
+ const trade=jurisdiction?phase8TradeByJurisdiction(S,month,month).find(row=>row.jurisdictionId===jurisdiction):null;
+ const worldStats=S.worldExpansion?`<div data-world-macro-gdp>${rowstat(S.year+'年の史料GDP（百万国際ドル）',gdp===null?'資料なし':nfmt(gdp))}</div>
+  <div data-world-macro-prices>${rowstat('消費者物価指数（モデル値・基準100）',nfmt(100*(w.consumerPriceIndex??1)))}</div>
+  <div data-world-macro-trade>${rowstat(jurisdiction?Math.floor(month/12)+'年'+(month%12+1)+'月の商品貿易収支':'確定月の商品貿易収支',
+   jurisdiction?baseMoney(trade?trade.exports-trade.imports:0):'未確定')}</div>
+  <p class="hint">GDPは2011年価格の購買力平価換算値です。<a href="${WORLD_REFERENCE_GDP_SOURCE}" target="_blank" rel="noopener noreferrer">Maddison Project Database 2023</a></p>`:'';
  return titlePage('政策・歴史','国別の景気・金融政策に関係する既存指標と現在のシナリオ年代を確認します。',tag('政策変更操作は未実装','warn'))+worldRegionSelector()+`<div class="grid">${card('現在の年月',S.year+'年'+S.month+'月','ゲーム内シナリオ','span3')}${card('政策金利',nfmt(w.rate*100)+'%',NAMES[code],'span3')}${card('インフレ率',nfmt(w.inflation*100)+'%',NAMES[code]+'・内部計算','span3')}${card('景気循環指数',nfmt(100+w.cycle*100),'100を中立水準とした参考値','span3')}
- <section class="panel span6"><h2>${esc(NAMES[code])}の政策・景気指標</h2>${rowstat('通貨',currency)}${rowstat('政策金利',nfmt(w.rate*100)+'%')}${rowstat('物価上昇率',nfmt(w.inflation*100)+'%')}${rowstat('失業率',nfmt(w.unemployment*100)+'%')}${rowstat('相対所得',nfmt(w.wealth))}${rowstat('戦争ショック',w.war?tag('影響あり','warn'):tag('なし','good'))}<p class="hint">政策金利や物価はゲーム内の景気計算値であり、実際の歴史上の同年の統計値を再現したものではありません。</p></section>
+ <section class="panel span6"><h2>${esc(NAMES[code])}の政策・景気指標</h2>${worldStats}${rowstat('通貨',currency)}${rowstat('政策金利',nfmt(w.rate*100)+'%')}${rowstat('物価上昇率',nfmt(w.inflation*100)+'%')}${rowstat('失業率',nfmt(w.unemployment*100)+'%')}${rowstat('相対所得',nfmt(w.wealth))}${rowstat('戦争ショック',w.war?tag('影響あり','warn'):tag('なし','good'))}<p class="hint">政策金利や物価はゲーム内の景気計算値であり、実際の歴史上の同年の統計値を再現したものではありません。</p></section>
  <section class="panel span6"><h2>国別の政策・経済比較</h2><div class="scroll"><table><thead><tr><th>国</th><th class="num">政策金利</th><th class="num">インフレ</th><th class="num">景気指数</th><th>戦争</th></tr></thead><tbody>${Object.entries(S.world).map(([c,v])=>`<tr><td>${esc(NAMES[c]||c)}</td><td class="num">${nfmt(v.rate*100)}%</td><td class="num">${nfmt(v.inflation*100)}%</td><td class="num">${nfmt(100+v.cycle*100)}</td><td>${v.war?'影響あり':'なし'}</td></tr>`).join('')}</tbody></table></div><p class="hint">新たな政策立案・条約・歴史イベントの追加は今回行っていません。</p></section>
  <section class="panel span12"><h2>既存の世界マクロ・原材料・競合データ</h2><p class="hint">旧画面の詳細表を維持しています。必要に応じて展開してください。</p><details><summary>従来の世界マクロ分析を開く</summary>${mkLegacyWorldV025()}</details></section></div>`;
 }
@@ -16485,21 +16492,56 @@ function worldMacroSeries(s,code,limit=120){
 }
 function worldMacroHistoryPanel(s,code,series=worldMacroSeries(s,code,120),trade=null){
  if(!s.worldExpansion)return '';
- const recent=series.slice(-12).reverse();
- const tradeRows=trade??(recent.length?phase8TradeByJurisdiction(s,recent.at(-1).month,recent[0].month):[]);
+ const first=series[0]?.month,last=series.at(-1)?.month;
+ const tradeRows=trade??(series.length?phase8TradeByJurisdiction(s,first,last):[]);
  const balance=new Map(tradeRows.map(row=>[row.month+'|'+row.jurisdictionId,row.exports-row.imports]));
+ const netTrade=({month,row})=>row[1]?(balance.get(month+'|'+row[1])??0):null;
  const date=m=>Math.floor(m/12)+'/'+String(m%12+1).padStart(2,'0');
  const percent=x=>(x*100).toFixed(2)+'%';
- const values=series.flatMap(x=>[x.row[4],x.row[5],x.row[6]]);
- const lo=Math.min(0,...values),hi=Math.max(.01,...values),span=hi-lo;
- const chart=series.length?'<svg viewBox="0 0 640 200" role="img" aria-label="インフレ率・失業率・政策金利の推移" style="width:100%;max-height:220px"><path d="M40 10 V170 H620" fill="none" stroke="currentColor" opacity=".35"/>'+
-  [[4,'#d97706'],[5,'#2563eb'],[6,'#059669']].map(([idx,color])=>'<polyline fill="none" stroke="'+color+'" stroke-width="2" points="'+series.map((x,i)=>(40+580*i/Math.max(1,series.length-1)).toFixed(2)+','+(170-160*(x.row[idx]-lo)/span).toFixed(2)).join(' ')+'"/>').join('')+
-  '<text x="40" y="193" font-size="11" fill="currentColor">'+date(series[0].month)+'</text><text x="620" y="193" text-anchor="end" font-size="11" fill="currentColor">'+date(series.at(-1).month)+'</text></svg>':'<p class="hint">月次確定後に表示します。</p>';
- const rows=recent.map(({month,row:r})=>{
-  const net=r[1]?baseMoney(balance.get(month+'|'+r[1])??0):'—';
-  return '<tr><td>'+date(month)+'</td><td>'+esc(WORLD_JURISDICTIONS.get(r[1])?.name??r[1]??'未確定')+'</td><td class="num">'+nfmt(r[2])+'</td><td class="num">'+nfmt(r[8])+'</td><td class="num">'+percent(r[4])+'</td><td class="num">'+percent(r[5])+'</td><td class="num">'+percent(r[6])+'</td><td class="num">'+net+'</td></tr>';
+ const chart=(id,label,lines,format,reference)=>{
+  const values=lines.flatMap(({value})=>series.map(value)).filter(v=>v!==null);
+  if(!values.length)return '';
+  const lo=Math.min(reference,...values),hi=Math.max(reference,...values);
+  const x=month=>72+548*(month-first)/Math.max(1,last-first);
+  const y=value=>hi===lo?85:160-145*(value-lo)/(hi-lo);
+  const traces=lines.map(({value,color})=>{
+   const segments=[];
+   let points=[],prior=null;
+   for(const sample of series){
+    const amount=value(sample);
+    if(amount===null||sample.month!==prior+1){
+     if(points.length)segments.push(points);
+     points=[];
+    }
+    if(amount!==null)points.push([x(sample.month).toFixed(2),y(amount).toFixed(2)]);
+    prior=sample.month;
+   }
+   if(points.length)segments.push(points);
+   return segments.map(points=>points.length===1
+    ?`<circle cx="${points[0][0]}" cy="${points[0][1]}" r="3" fill="${color}"/>`
+    :`<polyline fill="none" stroke="${color}" stroke-width="2" points="${points.map(point=>point.join(',')).join(' ')}"/>`).join('');
+  }).join('');
+  return `<h3>${label}</h3><svg data-macro-chart="${id}" viewBox="0 0 640 188" role="img" aria-label="${label}" style="width:100%;max-height:220px">
+   <path d="M72 15 V160 H620 M72 ${y(reference)} H620" fill="none" stroke="currentColor" opacity=".35"/>
+   <text x="67" y="20" text-anchor="end" font-size="11" fill="currentColor">${esc(format(hi))}</text>
+   ${hi===lo?'':`<text x="67" y="160" text-anchor="end" font-size="11" fill="currentColor">${esc(format(lo))}</text>`}
+   ${traces}
+   <text x="72" y="181" font-size="11" fill="currentColor">${date(first)}</text>
+   ${first===last?'':`<text x="620" y="181" text-anchor="end" font-size="11" fill="currentColor">${date(last)}</text>`}
+  </svg>`;
+ };
+ const tradeAxis=new Intl.NumberFormat('ja-JP',{notation:'compact',maximumFractionDigits:2});
+ const charts=series.length
+  ?chart('rates','インフレ率・失業率・政策金利',[
+    {value:x=>x.row[4],color:'#d97706'},{value:x=>x.row[5],color:'#2563eb'},{value:x=>x.row[6],color:'#059669'}
+   ],percent,0)+chart('output-index','生産規模指数（モデル値）',[{value:x=>x.row[8],color:'#2563eb'}],nfmt,100)
+    +chart('goods-trade','商品貿易収支（管轄国・円相当）',[{value:netTrade,color:'#059669'}],amount=>tradeAxis.format(amount/100),0)
+  :'<p class="hint">月次確定後に表示します。</p>';
+ const rows=series.slice(-12).reverse().map(sample=>{
+  const {month,row:r}=sample,balanceValue=netTrade(sample);
+  return '<tr><td>'+date(month)+'</td><td>'+esc(WORLD_JURISDICTIONS.get(r[1])?.name??r[1]??'未確定')+'</td><td class="num">'+nfmt(r[2])+'</td><td class="num">'+nfmt(r[8])+'</td><td class="num">'+percent(r[4])+'</td><td class="num">'+percent(r[5])+'</td><td class="num">'+percent(r[6])+'</td><td class="num">'+(balanceValue===null?'—':baseMoney(balanceValue))+'</td></tr>';
  }).join('');
- return '<section class="panel span12" data-world-macro-history><h2>'+esc(NAMES[code]??code)+'：月次マクロ履歴</h2><p class="hint">最大100年保存・直近10年グラフ。オレンジ：インフレ、青：失業率、緑：政策金利。生産規模指数は人口×相対所得×産業指数によるモデル値（基準100）で、実測GDPではありません。</p>'+chart+'<div class="scroll"><table><thead><tr><th>確定月</th><th>当時の管轄</th><th>人口（百万人）</th><th>生産規模指数</th><th>インフレ</th><th>失業率</th><th>政策金利</th><th>商品貿易収支（管轄国・円相当）</th></tr></thead><tbody>'+rows+'</tbody></table></div></section>';
+ return '<section class="panel span12" data-world-macro-history><h2>'+esc(NAMES[code]??code)+'：月次マクロ履歴</h2><p class="hint">最大100年保存・直近10年グラフ。オレンジ：インフレ、青：失業率、緑：政策金利。生産規模指数は人口×相対所得×産業指数によるモデル値（基準100）です。</p>'+charts+'<div class="scroll"><table><thead><tr><th>確定月</th><th>当時の管轄</th><th>人口（百万人）</th><th>生産規模指数</th><th>インフレ</th><th>失業率</th><th>政策金利</th><th>商品貿易収支（管轄国・円相当）</th></tr></thead><tbody>'+rows+'</tbody></table></div></section>';
 }
 function phase8TradePanel(s,trade=null){
  if(!s.worldExpansion)return '';

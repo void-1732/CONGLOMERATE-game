@@ -1,5 +1,6 @@
 """Phase 8 SPEC-122 competitive quote selection (actual browser game function)."""
 import json
+import os
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -8,9 +9,9 @@ CASES = json.loads("[[[{\"buyerId\":\"A\",\"targetId\":\"T\",\"total\":100,\"sco
 
 def main():
     with sync_playwright() as pw:
-        browser = pw.chromium.launch()
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
         page = browser.new_page()
-        page.goto((ROOT / "index.html").as_uri(), wait_until="load")
+        page.goto(os.getenv("CONGLOMERATE_TEST_URL", (ROOT / "index.html").as_uri()), wait_until="load")
         page.wait_for_function("STORAGE_READY")
         page.evaluate("()=>{window.renderMergerArchive=render}")
         for proposals, expected in CASES:
@@ -95,20 +96,57 @@ def main():
             &&company(firm.id,restored).journals.find(j=>j.id===receipt.journal).amount===receipt.goodsSeller;
           const balance=trade.find(t=>t.jurisdictionId==='JUR-JP')?.exports===value
             &&trade.find(t=>t.jurisdictionId==='JUR-UK')?.imports===value;
-          const history=code=>{
-            const doc=new DOMParser().parseFromString(worldMacroHistoryPanel(restored,code),'text/html');
-            return [...doc.querySelectorAll('[data-world-macro-history] tbody tr td:last-child')].map(td=>td.textContent);
-          };
-          const [exports,exportDispatch]=history('JP'),[imports,importDispatch]=history('UK');
+          const history=code=>new DOMParser().parseFromString(worldMacroHistoryPanel(restored,code),'text/html');
+          const stateBefore=JSON.stringify(restored);
+          const exportPage=history('JP'),importPage=history('UK');
+          const values=doc=>[...doc.querySelectorAll('[data-world-macro-history] tbody tr td:last-child')].map(td=>td.textContent);
+          const [exports,exportDispatch]=values(exportPage),[imports,importDispatch]=values(importPage);
           const macroBalances=exports===baseMoney(value)&&imports===baseMoney(-value);
           const macroDispatch=exportDispatch===baseMoney(0)&&importDispatch===baseMoney(0);
+          const points=(doc,kind)=>[...doc.querySelectorAll('[data-macro-chart="'+kind+'"] polyline')].map(
+            row=>row.getAttribute('points').split(' ').map(point=>point.split(',').map(Number)));
+          const exportLine=points(exportPage,'goods-trade')[0],importLine=points(importPage,'goods-trade')[0];
+          const tradeCharts=exportLine?.length===2&&importLine?.length===2
+            &&exportLine[1][1]<exportLine[0][1]&&importLine[1][1]>importLine[0][1];
+          const outputAndRates=points(exportPage,'output-index')[0]?.length===2
+            &&points(exportPage,'rates').length===3;
+          const firstSample=worldMacroSeries(restored,'JP',2).slice(0,1);
+          const firstPage=new DOMParser().parseFromString(worldMacroHistoryPanel(restored,'JP',firstSample),'text/html');
+          const singleMonth=firstPage.querySelectorAll('[data-macro-chart] circle').length===5;
+          const noHistory=newWorldGame({country:'JP',name:'No committed macro months'});
+          const empty=new DOMParser().parseFromString(worldMacroHistoryPanel(noHistory,'JP'),'text/html');
+          const emptyChart=!empty.querySelector('[data-macro-chart]')&&empty.body.textContent.includes('月次確定後');
+          const noMutation=JSON.stringify(restored)===stateBefore;
+          window.macroPolicyTest={saved:savePayload(restored),tradeValue:value};
           receipt.sellerRate++;
           let rejects=false;try{parsePayload(savePayload(restored));}catch(e){rejects=e.message.includes('輸出検収');}
-          return {noDispatchTrade,noEarlyReceipt,posted,balance,rejects,macroBalances,macroDispatch};
+          return {noDispatchTrade,noEarlyReceipt,posted,balance,rejects,macroBalances,macroDispatch,tradeCharts,outputAndRates,singleMonth,emptyChart,noMutation};
         }""")
-        assert len(vehicles) == 7 and all(vehicles.values()), vehicles
+        assert len(vehicles) == 12 and all(vehicles.values()), vehicles
         print("Phase 8 finished vehicle trade: dispatch exclusion, real delivery, saved accounting and tamper rejection")
-        print("PASS national macro trade balance from actual vehicle deliveries: 2/2")
+        print("PASS national macro trade balance and charts from actual vehicle deliveries and JSON restore")
+        page.evaluate("""()=>{
+          S=parsePayload(window.macroPolicyTest.saved);
+          VIEW_FIRM=S.playerId;
+          VIEW_COUNTRY='JP';
+          PAGE='worldPolicy';
+          render=window.renderMergerArchive;
+          render();
+        }""")
+        for country, sign in (("JP", 1), ("UK", -1)):
+            page.locator(f'[data-world-region="{country}"]').click()
+            expected = page.evaluate("""([country,sign])=>({
+              gdp:nfmt(worldReferenceGdp(country,S.year)),
+              prices:nfmt(100*(S.world[country].consumerPriceIndex??1)),
+              trade:baseMoney(sign*window.macroPolicyTest.tradeValue),
+              unemployment:nfmt(S.world[country].unemployment*100)+'%',
+              rate:nfmt(S.world[country].rate*100)+'%'
+            })""", [country, sign])
+            for indicator in ("gdp", "prices", "trade"):
+                assert expected[indicator] in page.locator(f"[data-world-macro-{indicator}]").inner_text()
+            indicators = page.locator("section.panel").filter(has=page.locator("[data-world-macro-gdp]")).inner_text()
+            assert "失業率" in indicators and expected["unemployment"] in indicators and expected["rate"] in indicators
+        print("PASS national macro indicators follow the real country selector after JSON restore")
         merger=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'AI merger scenario'}),root=company(s.playerId,s);
  const buyer=initFirm(s,{name:'AI service parent',country:'JP',industry:'service',seedBase:2000000});
