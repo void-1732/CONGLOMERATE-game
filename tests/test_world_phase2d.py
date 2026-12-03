@@ -307,6 +307,45 @@ def main():
         }""")
         assert len(supply_metadata)==12 and all(row["pass"] for row in supply_metadata),supply_metadata
         print("PASS: 12 local supply plan metadata cases, valid partial and legacy receipt, date and contract tamper rejection")
+        generation_status=page.evaluate("""()=>{const rows=[];for(const status of ['active','withdrawn','integrated']){S=newWorldGame({country:'JP',name:'Power and production boundary'});VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';
+const f=current(),p=f.plants[0];S.year=1925;S.month=4;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+f.auto=false;f.delegate.mode='manual';for(const m of f.models)f.plans[m.id]=0;p.lastProduced=0;p.componentLines=[];p.wirePlan=0;
+for(const tech of ['energy-1','materials-1','production-1'])if(!f.research.tree.done.includes(tech))f.research.tree.done.push(tech);
+const put=(id,q,v)=>{post(f,{materials:v},{cash:v},'検証用現物仕入','operating',S);const stock=f.stock[id]??={q:0,v:0};stock.q+=q;stock.v+=v;};
+put('PRD-E04',1,900);put('PRD-R04',5,100);const g=worldInstallGenerator(S,f.id,p.id);
+const oldLifecycle=f.lifecycle,oldReorg=f.reorgStatus;
+if(status==='withdrawn')f.lifecycle={...oldLifecycle,phase:'withdrawn'};if(status==='integrated')f.reorgStatus='integrated';
+const before=JSON.stringify(S),stock=structuredClone(f.stock['PRD-R04']),materials=acc(f,'materials'),expense=acc(f,'otherExpense'),cash=acc(f,'cash');
+let receipt,error=null;try{receipt=worldGeneratePower(S,f.id,p.id,1)}catch(e){error=e.message}
+const valid=status==='active',cost=valid?Math.round(stock.v/stock.q):0;
+const checks={result:valid?!!receipt&&!error:!receipt&&!!error,unchanged:valid||before===JSON.stringify(S),fuel:f.stock['PRD-R04'].q===stock.q-(valid?1:0)&&f.stock['PRD-R04'].v===stock.v-cost,materials:acc(f,'materials')===materials-cost,expense:acc(f,'otherExpense')===expense+cost,cash:acc(f,'cash')===cash,power:worldPowerAvailable(S,p.id)===(valid?9:0)};
+if(oldLifecycle===undefined)delete f.lifecycle;else f.lifecycle=oldLifecycle;if(oldReorg===undefined)delete f.reorgStatus;else f.reorgStatus=oldReorg;
+try{const saved=parsePayload(savePayload(S));checks.restored=!check(saved).length&&!consolidate(saved).errors.length}catch(e){checks.restored=false}
+rows.push({status,error,checks});}return rows;}""")
+        assert len(generation_status)==3 and all(all(row["checks"].values()) for row in generation_status),generation_status
+        print("PASS: active/inactive power generation, fuel and accounting boundaries")
+        production_limits=page.evaluate("""()=>{const rows=[];for(const scenario of ['noMaterial','noPower','noLabor','oneUnit','materialLimited','laborLimited','powerLimited','twoUnits']){S=newWorldGame({country:'JP',name:'Power and production boundary'});VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';
+const f=current(),p=f.plants[0];S.year=1925;S.month=4;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+f.auto=false;f.delegate.mode='manual';for(const m of f.models)f.plans[m.id]=0;p.lastProduced=0;p.componentLines=[];p.wirePlan=0;
+for(const tech of ['energy-1','materials-1','production-1'])if(!f.research.tree.done.includes(tech))f.research.tree.done.push(tech);
+const put=(id,q,v)=>{post(f,{materials:v},{cash:v},'検証用現物仕入','operating',S);const stock=f.stock[id]??={q:0,v:0};stock.q+=q;stock.v+=v;};
+put('PRD-E04',1,900);put('PRD-R04',5,100);const g=worldInstallGenerator(S,f.id,p.id);
+const material=['noMaterial'].includes(scenario)?0:scenario==='materialLimited'?3:6;
+if(material)put('PRD-R03',material,material*35);
+f.staff.production=scenario==='noLabor'?0:scenario==='laborLimited'?1:300;
+const fuel=scenario==='noPower'?0:scenario==='powerLimited'||scenario==='oneUnit'?1:2;
+if(fuel)worldGeneratePower(S,f.id,p.id,fuel);
+worldPlanSave(f,p,'PRD-M07',scenario==='oneUnit'?1:2);
+const before=JSON.stringify(S),rawQ=f.stock['PRD-R03']?.q??0,rawV=f.stock['PRD-R03']?.v??0,cash=acc(f,'cash'),kwh=worldPowerAvailable(S,p.id),materialLedger=acc(f,'materials'),expense=acc(f,'otherExpense');
+produceWorldSupplemental(S,[]);
+const expected=scenario.startsWith('no')?0:scenario==='twoUnits'?2:1,q=f.stock['PRD-M07']?.q??0,v=f.stock['PRD-M07']?.v??0,spent=cash-acc(f,'cash'),capitalized=expense-acc(f,'otherExpense');
+const checks={qty:q===expected,raw:rawQ-(f.stock['PRD-R03']?.q??0)===3*expected,power:kwh-worldPowerAvailable(S,p.id)===5*expected,
+cost:v===rawV-(f.stock['PRD-R03']?.v??0)+spent+capitalized,ledger:acc(f,'materials')-materialLedger===spent+capitalized,atomic:expected!==0||before===JSON.stringify(S),clean:!check(S).length&&!consolidate(S).errors.length};
+const once=JSON.stringify(S);produceWorldSupplemental(S,[]);checks.noDuplicate=once===JSON.stringify(S);
+try{const saved=parsePayload(savePayload(S));checks.restored=!check(saved).length&&!consolidate(saved).errors.length&&(company(f.id,saved).stock['PRD-M07']?.q??0)===expected}catch(e){checks.restored=false}
+rows.push({scenario,expected,checks});}return rows;}""")
+        assert len(production_limits)==8 and all(all(row["checks"].values()) for row in production_limits),production_limits
+        print("PASS SPEC-094 candidate: eight material, real power and labor production boundaries with no duplicate or phantom costs")
         assert not errors,errors
         browser.close()
     print("PASS Phase 2-D: auto finite mining, local physical receipt, generator asset, fuel, loss, kWh, save")
