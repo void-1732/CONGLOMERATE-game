@@ -401,6 +401,21 @@ try{const saved=parsePayload(savePayload(S));checks.restored=!check(saved).lengt
 rows.push({scenario,expected,checks});}return rows;}""")
         assert len(production_limits)==8 and all(all(row["checks"].values()) for row in production_limits),production_limits
         print("PASS SPEC-094 candidate: eight material, real power and labor production boundaries with no duplicate or phantom costs")
+        extraction_dates=page.evaluate("""()=>{const rows=[];for(const kind of ['unchanged','past','before-opening','future','fractional','null-legacy']){
+ S=newWorldGame({country:'JP',name:'Deposit date audit'});VIEW_FIRM=S.playerId;S.year=1925;S.month=4;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ const f=S.firms.find(f=>f.industry==='resource'&&f.country==='JP'&&f.plants.some(p=>factoryLaborPlanV026(f).byId[p.id]?.assigned>0)),p=f?.plants.find(p=>factoryLaborPlanV026(f).byId[p.id]?.assigned>0);
+ if(!p)throw Error('missing mine');const id='DEP-EXTRACTION-DATE';
+ S.worldExpansion.resourceDeposits[id]={id,productId:'PRD-R04',status:'TEST_FIXTURE',ownerCompanyId:f.id,plantId:p.id,locationId:'LOC-'+p.siteId,initialReserve:12,remaining:12,extracted:0,availableFromYear:1925,requiredTech:null,lastExtractedAt:null};
+ if(worldExtractFromDeposit(S,f.id,p.id,id,1,19,[])!==1)throw Error('extraction fixture');
+ const d=S.worldExpansion.resourceDeposits[id],now=ym(S.year,S.month);
+ if(kind==='past')d.lastExtractedAt=now-1;else if(kind==='before-opening')d.lastExtractedAt=ym(1925,1)-1;else if(kind==='future')d.lastExtractedAt=now+1;else if(kind==='fractional')d.lastExtractedAt=now+.5;else if(kind==='null-legacy'){d.lastExtractedAt=null;delete d.lastExtractedQuantity;}
+ const before=JSON.stringify(S),expected=['unchanged','past','null-legacy'].includes(kind);let direct=true,restored=true,clean=true;
+ try{validateWorldResourceDeposits(S)}catch(e){direct=false}
+ try{const saved=parsePayload(savePayload(S));clean=!check(saved).length&&!consolidate(saved).errors.length&&saved.worldExpansion.resourceDeposits[id].lastExtractedAt===d.lastExtractedAt}catch(e){restored=false}
+ rows.push({kind,checks:{direct:direct===expected,restored:restored===expected,clean,atomic:before===JSON.stringify(S)}});
+ }return rows;}""")
+        assert len(extraction_dates)==6 and all(all(row["checks"].values()) for row in extraction_dates),extraction_dates
+        print("PASS finite deposit extraction dates: six normal, legacy and rejected restore boundaries")
         assert not errors,errors
         browser.close()
     print("PASS Phase 2-D: auto finite mining, local physical receipt, generator asset, fuel, loss, kWh, save")
