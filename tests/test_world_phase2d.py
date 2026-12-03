@@ -42,6 +42,31 @@ def main():
         }""")
         assert len(active_power_line)==8 and all(all(c["checks"]) for c in active_power_line),active_power_line
         print("PASS power line active owner: 8 installation/transfer cases, atomic refusal, inventory, power, accounting and restore")
+        equipment_dates=page.evaluate("""()=>{
+          const results=[];
+          for(const kind of ['generator','line'])for(const legacy of [false,true])for(const offset of [0,1]){
+            S=newWorldGame({country:'JP',name:'Equipment installation date boundary'});
+            const f=company(S.playerId,S),p=f.plants.find(x=>x.kind==='integrated');
+            const target={...structuredClone(p),id:'P-ASSET-DATE',name:'Target',lastProduced:0,componentLines:[],worldPlan:null,wireProductionMonth:null,worldProductionMonth:null};
+            f.plants.push(target);syncPlant(f);S.year=1950;S.month=3;applyWorldHistory(S);syncWorldIdentities(S);
+            for(const n of ['energy-1','materials-1','production-1'])if(!f.research.tree.done.includes(n))f.research.tree.done.push(n);
+            post(f,{materials:1140},{cash:1140},'検証用現物仕入','operating',S);
+            f.stock['PRD-E04']={q:1,v:900};f.stock['PRD-M06']={q:2,v:120};f.stock['PRD-R04']={q:2,v:120};
+            const g=worldInstallGenerator(S,f.id,p.id),l=worldInstallPowerLine(S,f.id,p.id,target.id);
+            const a=kind==='generator'?g:l;
+            if(legacy)delete a.acquisitionJournal;
+            a.installedAt+=offset;
+            const before=JSON.stringify(S);let error=null,restored=null;
+            try{restored=parsePayload(savePayload(S));}catch(e){error=e.message;}
+            const unchanged=before===JSON.stringify(S);
+            const pass=offset===0?!error&&!!restored&&!check(restored).length&&!consolidate(restored).errors.length:
+              !!error&&(error.includes('取得仕訳')||error.includes('取得原価'));
+            results.push({kind,legacy,offset,error,pass:pass&&unchanged});
+          }
+          return results;
+        }""")
+        assert len(equipment_dates)==8 and all(row["pass"] for row in equipment_dates),equipment_dates
+        print("PASS equipment installation date: 8 current/future modern and legacy asset save cases")
         result=page.evaluate("""async()=>{
           saveAuto=async()=>true;
           S=newWorldGame({country:'JP',name:'Phase2-D 有限資源・発電・検収'});
