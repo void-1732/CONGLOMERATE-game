@@ -90,6 +90,40 @@ def main():
           return {reference,allNationalBaselines,first,second,reject,founding,persistent,tamper,released,month,realTamper,aiExpansion,aiEntryDenied};
         }""")
         assert len(result)==13 and all(result.values()),result
+        payroll = page.evaluate("""async()=>{
+          S=newWorldGame({country:'JP',name:'Assigned production payroll'});
+          VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';saveAuto=async()=>true;
+          const baseline=structuredClone(S),result=[];
+          for(const [tokyo,osaka] of [[12,0],[0,12],[6,0],[6,6],[0,0]]){
+            S=structuredClone(baseline);
+            const f=company(S.playerId,S),a=f.plants[0];
+            a.siteId='JP-TOK';a.componentLines=[];a.lastProduced=0;
+            const b={...structuredClone(a),id:'P-TEST-OSAKA',siteId:'JP-OSA'};
+            f.plants.push(b);syncPlant(f);syncWorldIdentities(S);
+            f.staff.production=12;f.delegate.mode='manual';
+            f.factoryOps.staffAssignments={[a.id]:tokyo,[b.id]:osaka};
+            for(const model of f.models)f.plans[model.id]=0;
+            const before=S.monthCommitted;
+            await runMonth();
+            if(S.monthCommitted!==before+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));
+            const paid=company(f.id,S);
+            const salary=localFromBase(S.world.JP.wage*eraCostFactor(S.year)*(1+(paid.hr.payPremium||0)),'JP',S);
+            const weights=tokyo*findSite('JP-TOK').wage+osaka*findSite('JP-OSA').wage+12-tokyo-osaka;
+            const expected=Math.round(weights*salary)+(paid.staff.research+paid.staff.sales+engineers(paid))*salary;
+            const journal=paid.journals.findLast(j=>j.text==='月次給与・製造労務原価');
+            const saved=parsePayload(savePayload(S)),restored=company(f.id,saved);
+            result.push({tokyo,osaka,actual:journal?.amount,expected,
+              assignments:factoryLaborPlanV026(restored).byId[a.id].assigned===tokyo
+                &&factoryLaborPlanV026(restored).byId[b.id].assigned===osaka,
+              clean:!check(saved).length&&!consolidate(saved).errors.length
+                &&restored.journals.find(j=>j.id===journal.id)?.amount===journal.amount});
+          }
+          return result;
+        }""")
+        assert len(payroll)==5 and all(
+            row["actual"]==row["expected"] and row["assignments"] and row["clean"] for row in payroll
+        ),payroll
+        print("PASS monthly production payroll: 5 fixed staffing, idle headcount, books and restore cases")
         assert not errors,errors
         print("PASS SPEC-165: 13 checks, national baselines, finite first-come hiring, costs, AI expansion/entry, monthly close, save and tamper")
         browser.close()

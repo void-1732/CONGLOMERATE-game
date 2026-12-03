@@ -1694,7 +1694,25 @@ const homeSite=country=>SITE_CATALOG.find(x=>x.country===country)||SITE_CATALOG[
 function ensurePlantLocation(f,p){const site=findSite(p.siteId)||homeSite(f.country);p.siteId=site.id;p.siteCountry=site.country;return site;}
 function siteEfficiency(f,p){const a=ensurePlantLocation(f,p);return clamp(.65+a.infra*.22+a.labor*.13,.75,1.23);}
 function siteInvestmentQuote(siteId,scale,kind,s=S){const site=findSite(siteId);if(!site||!siteVisibleInGame(site,s)||!FACTORY_SCALES[scale]||!FACTORY_KINDS[kind])return null;const factory=FACTORY_SCALES[scale];const base=factory.price*(kind==='integrated'?1.25:kind==='assembly'?1:.8);return Math.round(base*(.40+.60*site.land)*eraCostFactor(s?.year||1900));}
-function sitePayrollFactor(f,s){const sites=activeFactories(f);if(!sites.length)return 1;let sum=0,capacity=0;for(const p of sites){const site=ensurePlantLocation(f,p),w=s.world[site.country]?.wage||s.world[f.country].wage;sum+=p.capacity*site.wage*w/Math.max(1,s.world[f.country].wage);capacity+=p.capacity;}return clamp(sum/Math.max(1,capacity),.6,1.8);}
+function sitePayrollFactor(f,s){
+ const sites=activeFactories(f);
+ if(!sites.length)return 1;
+ const assignments=f.factoryOps?.staffAssignments;
+ const labor=s.worldExpansion&&assignments&&sites.some(p=>Object.hasOwn(assignments,p.id))
+  ?factoryLaborPlanV026(f):null;
+ if(labor?.total===0)return 1;
+ const homeWage=s.world[f.country].wage;
+ let weightedWage=0,weight=0;
+ for(const plant of sites){
+  const site=ensurePlantLocation(f,plant),wage=s.world[site.country]?.wage||homeWage;
+  const count=labor?labor.byId[plant.id].assigned:plant.capacity;
+  weightedWage+=count*site.wage*wage/Math.max(1,homeWage);
+  weight+=count;
+ }
+ // Production staff without an assignment at these plants retain the home wage.
+ const remaining=labor?labor.total-weight:0;
+ return clamp((weightedWage+remaining)/Math.max(1,weight+remaining),.6,1.8);
+}
 function siteLogisticsExpenseBase(f){let amount=0;for(const p of activeFactories(f)){const site=ensurePlantLocation(f,p);const transfer=site.country===f.country?25:180;amount+=Math.round((p.lastProduced||0)*(transfer*site.freight));}return amount;}
 function factorySiteAvailable(f,site,s){
  if(!site||!Object.hasOwn(s.world,site.country)||!siteVisibleInGame(site,s))return false;
