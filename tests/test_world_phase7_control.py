@@ -13,6 +13,42 @@ def main():
         page.on("pageerror",lambda e:errors.append(str(e)))
         page.set_content((ROOT/"index.html").read_text(encoding="utf-8"))
         page.wait_for_function("STORAGE_READY")
+        # SPEC-084: exercise the actual capital page and its delegated click handler.
+        for pct in (5, 35):
+            for factor in (80, 120):
+                before=page.evaluate("""({pct,factor})=>{
+ S=newWorldGame({country:'JP',name:'SPEC084 primary issuance'});VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';PAGE='capital';
+ const root=company(S.playerId,S),target=S.firms.find(f=>f.id!==root.id&&f.country==='JP'&&f.owners.every(o=>o.id==='PUBLIC'));
+ post(root,{cash:1000000000},{capital:1000000000},'検証資本','financing',S);
+ executeMADeal(S,root.id,target.id,80,2.5);VIEW_FIRM=target.id;render();
+ const q=capitalQuote(S,target,pct,factor/100);
+ return {id:target.id,root:root.id,cash:acc(target,'cash'),capital:acc(target,'capital'),shares:target.sharesOutstanding,
+ rootCash:acc(root,'cash'),rootCount:target.shareRegistry.owners.find(o=>o.id===root.id).count,
+ publicCount:target.shareRegistry.owners.find(o=>o.id==='PUBLIC').count,
+ history:S.capitalHistory.length,seq:S.seq,q};
+}""",{"pct":pct,"factor":factor})
+                page.locator("#capitalIssuePct").select_option(str(pct))
+                page.locator("#capitalIssueFactor").select_option(str(factor))
+                page.locator("#capitalInvestor").select_option("institutional")
+                page.locator('[data-action="issueShares"]').click()
+                proof=page.evaluate("""before=>{
+ const target=company(before.id,S),root=company(before.root,S),q=before.q,entry=S.capitalHistory[0];
+ const journal=target.journals.find(j=>j.id>=before.seq&&j.text.startsWith('外部向け新株発行：'));
+ const loaded=parsePayload(savePayload(S)),saved=company(before.id,loaded);
+ return {cash:acc(target,'cash')-before.cash===q.proceedsLocal,
+ capital:before.capital-acc(target,'capital')===q.proceedsLocal,shares:target.sharesOutstanding===before.shares+q.newShares,
+ parentCash:acc(root,'cash')===before.rootCash,rootCount:target.shareRegistry.owners.find(o=>o.id===root.id).count===before.rootCount,
+ publicCount:target.shareRegistry.owners.find(o=>o.id==='PUBLIC').count===before.publicCount+q.newShares,
+ dilution:target.owners.find(o=>o.id===root.id).econ===before.rootCount/q.postShares,
+ control:controller(S,target.id)===(before.rootCount/q.postShares>=.7),
+ history:S.capitalHistory.length===before.history+1&&entry.firmId===target.id&&entry.actor==='player'&&entry.proceedsLocal===q.proceedsLocal&&entry.newShares===q.newShares,
+ journal:journal?.kind==='financing'&&journal.dr.length===1&&journal.cr.length===1&&journal.dr[0][0]==='cash'&&journal.cr[0][0]==='capital'&&journal.dr[0][1]===q.proceedsLocal&&journal.cr[0][1]===q.proceedsLocal,
+ restored:acc(saved,'cash')===acc(target,'cash')&&acc(saved,'capital')===acc(target,'capital')&&JSON.stringify(saved.shareRegistry)===JSON.stringify(target.shareRegistry),
+ clean:!check(S).length&&!consolidate(S).errors.length&&!check(loaded).length&&!consolidate(loaded).errors.length};
+}""",before)
+                assert all(proof.values()),(pct,factor,proof)
+                assert page.locator('[data-action="issueShares"]').is_disabled()
+        print("PASS SPEC-084 four actual capital UI boundaries: cash, capital, shares, ownership, dilution, financing journal and restore")
         founding=page.evaluate("""()=>{
 const old={state:S,view:VIEW_FIRM,country:VIEW_COUNTRY,page:PAGE,render,inputValue,toast};
 let message='',values={};
