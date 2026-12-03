@@ -17788,12 +17788,14 @@ function validateWorldPhysicalDeliveries(s){
  for(const x of records){
   const seller=company(x.sellerId,s),buyer=company(x.buyerId,s),product=WORLD_PRODUCT_BY_ID.get(x.productId);
   const sp=seller?.plants.find(p=>p.id===x.sellerPlantId),bp=buyer?.plants.find(p=>p.id===x.buyerPlantId);
-  if(!/^WD-\d+$/.test(x.id)||seen.has(x.id)||x.sellerId===x.buyerId
+  const sequence=Number(x.id?.split('-')[1]);
+  if(!/^WD-\d+$/.test(x.id)||!Number.isSafeInteger(sequence)||sequence<1||sequence>=s.seq
+   ||x.id!=='WD-'+sequence||seen.has(x.id)||x.sellerId===x.buyerId
    ||!sp||!bp||sp.siteId!==x.siteId||bp.siteId!==x.siteId
    ||!product||product.category==='service'
    ||!Number.isSafeInteger(x.month)||x.month<WORLD_START_MONTH||x.month>month
    ||!Number.isSafeInteger(x.quantity)||x.quantity<1
-   ||!Number.isSafeInteger(x.unitPrice)||x.unitPrice<1||x.amount!==x.quantity*x.unitPrice
+   ||!Number.isSafeInteger(x.unitPrice)||x.unitPrice<1||!Number.isSafeInteger(x.amount)||x.amount!==x.quantity*x.unitPrice
    ||!Number.isSafeInteger(x.bookCost)||x.bookCost<0)
    throw Error('現物検収・所有権・計算が不一致：'+x.id);
   // Older receipts may predate explicit links to their accounting entries.

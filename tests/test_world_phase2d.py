@@ -226,7 +226,9 @@ def main():
           const receipt=worldLocalPhysicalDelivery(S,seller.id,sp.id,buyer.id,bp.id,'PRD-R04',2,31);
           const original=structuredClone(S);
           return ['current','historical','historical-legacy','earlier-than-posting',
-              'future','future-legacy','seller-posting','cost-posting','buyer-posting','archived'].map(kind=>{
+              'future','future-legacy','seller-posting','cost-posting','buyer-posting','archived',
+              'next-id-legacy','zero-id-legacy','leading-zero-id-legacy','unsafe-id-legacy',
+              'unsafe-amount-legacy','duplicate-id-legacy'].map(kind=>{
             const s=structuredClone(original),row=s.worldExpansion.physicalDeliveries[0];
             if(kind.startsWith('historical')||kind==='archived'){s.month++;s.monthCommitted++;}
             if(kind==='archived'){
@@ -241,6 +243,14 @@ def main():
               delete row.costReceipt;
               delete company(buyer.id,s).stock[row.productId].domesticCostLayers;
             }
+            if(kind==='next-id-legacy')row.id='WD-'+s.seq;
+            if(kind==='zero-id-legacy')row.id='WD-0';
+            if(kind==='leading-zero-id-legacy')row.id='WD-0'+row.id.slice(3);
+            if(kind==='unsafe-id-legacy')row.id='WD-9007199254740992';
+            if(kind==='unsafe-amount-legacy'){
+              row.quantity=Number.MAX_SAFE_INTEGER;row.unitPrice=2;row.amount=row.quantity*row.unitPrice;
+            }
+            if(kind==='duplicate-id-legacy')s.worldExpansion.physicalDeliveries.push(structuredClone(row));
             if(kind==='earlier-than-posting')row.month--;
             if(kind.startsWith('future'))row.month++;
             if(kind.endsWith('-posting')&&!kind.startsWith('earlier')){
@@ -254,16 +264,16 @@ def main():
             try{
               const saved=parsePayload(savePayload(s));
               restored=!check(saved).length&&!consolidate(saved).errors.length&&
-                saved.worldExpansion.physicalDeliveries[0].id===receipt.id;
+                saved.worldExpansion.physicalDeliveries[0].id===row.id;
             }catch{}
             return {kind,direct,restored,atomic:JSON.stringify(s)===before,expected};
           });
         }""")
-        assert len(delivery_dates)==10 and all(
+        assert len(delivery_dates)==16 and all(
             row["direct"] == row["restored"] == row["expected"] and row["atomic"]
             for row in delivery_dates
         ),delivery_dates
-        print("PASS: 10 actual local delivery receipt date boundaries, current/archived journals and legacy JSON restore")
+        print("PASS: 16 actual local delivery receipt date, sequence and safe amount boundaries, current/archived journals and legacy JSON restore")
         site_status=page.evaluate("""()=>{
           const results=[];
           for(const mode of ['direct','planned','create'])for(const side of ['seller','buyer'])for(const flag of ['paused','construction','renovation']){
