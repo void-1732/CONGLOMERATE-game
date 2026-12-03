@@ -343,6 +343,33 @@ def main():
         assert page.locator('[data-world-map-route-row]').count() == country_count
         assert page.locator('[data-world-map-focus="country"]').get_attribute("aria-pressed") == "true"
 
+        # SPEC-167: switch the real country selector, not a synthetic VIEW_COUNTRY
+        # assignment. Check the list, the drawn route IDs, and the endpoint
+        # markers against the exact game network for every existing layer.
+        for country in ("UK", "DE", "JP"):
+            page.locator("#regionSelect").select_option(country)
+            assert page.evaluate("code => VIEW_COUNTRY===code && worldSelectedCode()===code", country)
+            assert page.locator('[data-world-map-focus="country"]').get_attribute("aria-pressed") == "true"
+            label = page.evaluate("code => NAMES[code]", country)
+            assert label in page.locator('[data-world-map-focus="country"]').inner_text()
+            for mode in ("sea", "rail", "road", "air", "rail+sea", "road+rail-shuttle", "all"):
+                page.locator(f'[data-world-map-mode="{mode}"]').click()
+                expected = page.evaluate("""([country,mode])=>{
+                  const routes=worldMapNetwork().routes.filter(r=>
+                    (r.from.country===country||r.to.country===country)&&(mode==='all'||r.mode===mode));
+                  return {routes:routes.map(r=>r.id).sort(),
+                    sites:[...new Set(routes.flatMap(r=>[r.from.id,r.to.id,...(r.via?[r.via.id]:[])]))].sort()};
+                }""", [country,mode])
+                actual = page.evaluate("""()=>({
+                  rows:[...document.querySelectorAll('[data-world-map-route-row]')].map(n=>n.dataset.worldMapRouteRow).sort(),
+                  drawn:[...document.querySelectorAll('[data-world-map-route]')].map(n=>n.dataset.worldMapRoute).sort(),
+                  sites:[...document.querySelectorAll('[data-world-map-site]')].map(n=>n.dataset.worldMapSite).sort()
+                })""")
+                assert actual == {"rows":expected["routes"],"drawn":expected["routes"],"sites":expected["sites"]}, (country,mode,actual,expected)
+                assert page.locator(f'[data-world-map-mode="{mode}"]').get_attribute("aria-pressed") == "true"
+                assert page.evaluate("JSON.stringify(S)===window.__phase5PreUiState")
+        print("PASS SPEC-167 country selection: 3 countries x 7 map layers, exact route and site graphics, no game mutation")
+
         page.locator('[data-world-map-focus="global"]').click()
         assert page.locator('[data-world-map-route-row]').count() == audit["routes"]
 
