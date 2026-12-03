@@ -22381,9 +22381,10 @@ function worldPlanDomesticPurchases(s,events=[]){
    const ordered=open.reduce((sum,o)=>sum+(o.productId===productId?o.requestedQty:0),0);
    const shipping=inbound.reduce((sum,t)=>sum+(t.productId===productId?t.quantity:0),0);
    let missing=need.quantity-(buyer.stock[productId]?.q??0)-ordered-shipping;
+   if(missing<1||budget<1)continue;
+   const sources=[];
    for(const h of need.warehouses){
     for(const route of routes){
-     if(missing<1||budget<1)break;
      const seller=company(route.ownerCompanyId,s),stock=seller?.stock[productId];
      if(seller===buyer||!isActiveCorporateFirm(seller)||!stock?.q||!stock.v)continue;
      const corridor=WORLD_DOMESTIC_CORRIDORS[route.profileId];
@@ -22391,19 +22392,30 @@ function worldPlanDomesticPurchases(s,events=[]){
      const from=seller.plants.find(p=>worldDomesticSiteActive(p,route.fromSiteId));
      const cargo=worldDomesticCargo(s,route.id,seller.id,from?.id,buyerId,h.plantId,productId);
      if(cargo.problem)continue;
-     // Real seller cost, regional conditions and existing unsettled orders.
-     const unitPrice=worldPhase3RegionalB2BUnitPrice(s,seller,productId,cargo.to.siteId);
+     const capacity=Math.min(stock.q,Math.floor(route.capacityQty*(route.condition??100)/100),cargo.receiving.capacity);
+     sources.push({cargo,capacity});
+    }
+   }
+   while(missing>0&&budget>0&&sources.length){
+    let best=null;
+    for(const [index,{cargo,capacity}] of sources.entries()){
+     const unitPrice=worldPhase3RegionalB2BUnitPrice(s,cargo.seller,productId,cargo.to.siteId);
      if(!Number.isSafeInteger(unitPrice)||unitPrice<1||unitPrice>10000000)continue;
-     const cap=Math.min(missing,stock.q,Math.floor(route.capacityQty*(route.condition??100)/100),cargo.receiving.capacity);
-     for(let quantity=cap;quantity>=1;quantity--){
+     for(let quantity=Math.min(missing,capacity);quantity>=1;quantity--){
       const quote=worldDomesticQuote(cargo,quantity,unitPrice,s);
       if(quote.problem||quote.prepay>budget||quote.freight>100000000)continue;
-      const order=worldQueueDomesticOrder(s,cargo,quantity,unitPrice,quote.freight,'AI');
-      budget-=quote.prepay;missing-=quantity;
-      events.push('国内B2B '+order.id+' 生産用原料を発注');
+      // Compare the actual total per delivered unit, inclusive of freight.
+      if(!best||BigInt(quote.prepay)*BigInt(best.quote.quantity)<BigInt(best.quote.prepay)*BigInt(quote.quantity))
+       best={index,cargo,quote};
       break;
      }
     }
+    if(!best)break;
+    const {cargo,quote}=best;
+    const order=worldQueueDomesticOrder(s,cargo,quote.quantity,quote.unitPrice,quote.freight,'AI');
+    budget-=quote.prepay;missing-=quote.quantity;
+    sources.splice(best.index,1);
+    events.push('国内B2B '+order.id+' 生産用原料を発注');
    }
   }
  }

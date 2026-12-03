@@ -172,6 +172,74 @@ def main():
         }""")
         assert len(ordered) == 9 and all(ordered.values()), ordered
         print("PASS domestic B2B FIFO, 5/3/2 partial fulfillment and historical pending quantities")
+        landed_cost = page.evaluate("""()=>{
+          S=newWorldGame({country:'JP',name:'Landed cost comparison'});
+          S.year=1970;S.month=1;S.monthCommitted=ym(1970,1)-1;
+          applyWorldHistory(S);
+          const sellerA=company(S.playerId),sellerB=initFirm(S,{name:'Near origin',country:'JP',seedBase:5000000});
+          const buyer=initFirm(S,{name:'AI processor',country:'JP',seedBase:5000000});
+          const product='PRD-R23',roadSite='JP-NGO',railSite='JP-YOK';
+          const roadPlant=buyer.plants[0],railPlant={...structuredClone(roadPlant),id:'P-TEST-RECEIVER-RAIL'};
+          buyer.plants.push(railPlant);
+          roadPlant.siteId=roadSite;railPlant.siteId=railSite;
+          for(const seller of [sellerA,sellerB])seller.plants[0].siteId='JP-TOK';
+          for(const firm of [sellerA,sellerB,buyer]){
+            if(!firm.research.tree.done.includes('production-1'))firm.research.tree.done.push('production-1');
+            syncPlant(firm);
+          }
+          for(const plant of [roadPlant,railPlant]){
+            plant.kind='assembly';plant.componentLines=[];plant.lastProduced=0;
+            worldPlanSave(buyer,plant,'PRD-C02',1);
+          }
+          syncPlant(buyer);syncWorldIdentities(S);
+          const put=(firm,id,q,v)=>{
+            post(firm,{materials:v},{cash:v},'検証用現物購入','operating',S);
+            firm.stock[id]={q,v};
+          };
+          put(sellerA,'PRD-E15',1,1000);put(sellerA,'PRD-M16',12,240);put(sellerA,product,10,100);
+          put(sellerB,'PRD-E16',1,1200);put(sellerB,'PRD-E17',1,300);
+          put(sellerB,'PRD-R04',12,120);put(sellerB,product,10,900);
+          put(buyer,'PRD-E20',2,480);
+          const road=worldRegisterDomesticRoute(S,sellerA.id,'JP-TOK',roadSite,347,'VERIFIED','JP-TOMEI-TOKYO-KOMAKI');
+          const rail=worldRegisterDomesticRoute(S,sellerB.id,'JP-TOK',railSite,29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
+          worldInstallDomesticWarehouse(S,buyer.id,roadPlant.id,'JP-NAGOYA-SILO');
+          worldInstallDomesticWarehouse(S,buyer.id,railPlant.id,'JP-YOKOHAMA-SHINKO');
+          buyer.auto=true;
+          const quote=(route,seller,plant)=>{
+            const cargo=worldDomesticCargo(S,route.id,seller.id,seller.plants[0].id,buyer.id,plant.id,product);
+            if(cargo.problem)throw Error(cargo.problem);
+            const price=worldPhase3RegionalB2BUnitPrice(S,seller,product,plant.siteId);
+            const value=worldDomesticQuote(cargo,4,price,S);
+            if(value.problem)throw Error(value.problem);
+            return value;
+          };
+          const roadPrice=quote(road,sellerA,roadPlant),railPrice=quote(rail,sellerB,railPlant);
+          const fallback=structuredClone(S),noFuel=company(sellerB.id,fallback);
+          const fuelCost=consume(noFuel,'PRD-R04',12);
+          post(noFuel,{otherExpense:fuelCost},{materials:fuelCost},'検証用燃料の払出','operating',fallback);
+          const limited=structuredClone(S),limitedSeller=company(sellerB.id,limited);
+          const stockCost=consume(limitedSeller,product,8);
+          post(limitedSeller,{otherExpense:stockCost},{materials:stockCost},'検証用原料の払出','operating',limited);
+          const stock=JSON.stringify(buyer.stock),cash=acc(buyer,'cash');
+          worldPlanDomesticPurchases(S);worldPlanDomesticPurchases(S);
+          worldPlanDomesticPurchases(fallback);worldPlanDomesticPurchases(limited);
+          const orders=S.worldExpansion.domesticOrders,backup=fallback.worldExpansion.domesticOrders;
+          const costComparison=roadPrice.unitPrice<railPrice.unitPrice&&roadPrice.prepay>railPrice.prepay;
+          const cheapest=orders.length===1&&orders[0].routeId===rail.id&&orders[0].requestedQty===4
+            &&orders[0].requestedQty*orders[0].unitPrice+orders[0].maxFreight===railPrice.prepay;
+          const available=backup.length===1&&backup[0].routeId===road.id;
+          const split=limited.worldExpansion.domesticOrders;
+          const residual=split.length===2&&split[0].routeId===rail.id&&split[0].requestedQty===2
+            &&split[1].routeId===road.id&&split[1].requestedQty===2;
+          const unchanged=JSON.stringify(buyer.stock)===stock&&acc(buyer,'cash')===cash;
+          const saved=parsePayload(savePayload(S)),savedFallback=parsePayload(savePayload(fallback));
+          const restore=JSON.stringify(saved.worldExpansion.domesticOrders)===JSON.stringify(orders)
+            &&JSON.stringify(savedFallback.worldExpansion.domesticOrders)===JSON.stringify(backup)
+            &&!check(saved).length&&!check(savedFallback).length;
+          return {costComparison,cheapest,available,residual,unchanged,restore,roadPrice,railPrice};
+        }""")
+        assert all(landed_cost[name] for name in ("costComparison", "cheapest", "available", "residual", "unchanged", "restore")), landed_cost
+        print("PASS AI B2B compares landed prices and falls back when the cheapest route lacks fuel")
         browser.close()
     print("PASS Phase 3: demand-aware AI purchase, regional price, real stock, "
           "dispatch, delivery, accounting and validated save")
