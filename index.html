@@ -17601,7 +17601,7 @@ function worldSetLocalSupplyPlan(s,depositId,buyerId,buyerPlantId,quantity,price
   sp=seller?.plants.find(p=>p.id===d.plantId),buyer=company(buyerId,s),
   bp=buyer?.plants.find(p=>p.id===buyerPlantId);
  if(!d||d.status==='PROVISIONAL'||!sp||!bp||seller.id===buyer.id||sp.siteId!==bp.siteId
-  ||sp.paused||bp.paused||sp.construction||bp.construction)throw Error('実鉱床と同一地区検収施設が必要');
+  ||sp.paused||bp.paused||sp.construction||bp.construction||sp.renovation||bp.renovation)throw Error('実鉱床と同一地区検収施設が必要');
  validateWorldResourceDeposits(s);
  if(quantity)(s.worldExpansion.localSupplyPlans??={})[depositId]={
   depositId,sellerId:seller.id,sellerPlantId:sp.id,buyerId,buyerPlantId,productId:d.productId,
@@ -17638,7 +17638,10 @@ function worldFulfillLocalSupplyPlans(s,events=[]){
   const d=s.worldExpansion.resourceDeposits[p.depositId];
   if(d.lastExtractedAt!==month||!(d.lastExtractedQuantity>0))continue;
   const seller=company(p.sellerId,s),buyer=company(p.buyerId,s),
-   bp=buyer.plants.find(v=>v.id===p.buyerPlantId);
+   sp=seller.plants.find(v=>v.id===p.sellerPlantId),bp=buyer.plants.find(v=>v.id===p.buyerPlantId);
+  // A previously valid contract may become temporarily unfulfillable after planning.
+  // Do not call the immediate delivery API or mark a receipt until both sites reopen.
+  if(!worldDomesticSiteActive(sp,sp?.siteId)||!worldDomesticSiteActive(bp,sp?.siteId))continue;
   const available=Math.max(0,Math.floor(bp.capacity*10)-(buyer.stock[p.productId]?.q??0));
   const q=Math.min(p.quantity,d.lastExtractedQuantity,seller.stock[p.productId]?.q??0,
    Math.floor(phase7AvailableCash(s,buyer)/p.unitPrice),available);
@@ -17660,7 +17663,7 @@ function worldLocalPhysicalDelivery(s,sellerId,sellerPlantId,buyerId,buyerPlantI
  const product=WORLD_PRODUCT_BY_ID.get(productId),seller=company(sellerId,s),buyer=company(buyerId,s);
  const sp=seller?.plants.find(p=>p.id===sellerPlantId),bp=buyer?.plants.find(p=>p.id===buyerPlantId);
  if(!product||product.category==='service'||!sp||!bp||sp.siteId!==bp.siteId
-  ||sp.construction||sp.paused||bp.construction||bp.paused
+  ||sp.construction||sp.paused||bp.construction||bp.paused||sp.renovation||bp.renovation
   ||seller.reorgStatus==='integrated'||buyer.reorgStatus==='integrated')
   throw Error('同一拠点にある稼働設備間の現物検収が必要です');
  const stock=seller.stock?.[productId],total=quantity*unitPrice;

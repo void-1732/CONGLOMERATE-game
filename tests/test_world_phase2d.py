@@ -154,6 +154,37 @@ def main():
         }""")
         assert len(reserved_supply)==10 and all(all(row["checks"].values()) for row in reserved_supply),reserved_supply
         print("PASS: 10 local supply reserved cash boundaries, atomic refusal, partial receipt, accounting and JSON restore")
+        site_status=page.evaluate("""()=>{
+          const results=[];
+          for(const mode of ['direct','planned','create'])for(const side of ['seller','buyer'])for(const flag of ['paused','construction','renovation']){
+            S=newWorldGame({country:'JP',name:'Local supply operational status'});VIEW_FIRM=S.playerId;
+            const buyer=current(),bp=buyer.plants[0],seller=S.firms.find(f=>f.industry==='resource'&&f.country===buyer.country&&f.plants.some(p=>factoryLaborPlanV026(f).byId[p.id]?.assigned>0)),sp=seller?.plants.find(p=>factoryLaborPlanV026(seller).byId[p.id]?.assigned>0);
+            if(!sp)throw Error('fixture mine missing');
+            bp.siteId=sp.siteId;syncWorldIdentities(S);
+            const id='DEP-LOCAL-STATUS';
+            S.worldExpansion.resourceDeposits[id]={id,productId:'PRD-R04',status:'TEST_FIXTURE',ownerCompanyId:seller.id,plantId:sp.id,locationId:'LOC-'+sp.siteId,initialReserve:12,remaining:12,extracted:0,availableFromYear:1900,requiredTech:null,lastExtractedAt:null};
+            if(worldExtractFromDeposit(S,seller.id,sp.id,id,5,19,[])!==5)throw Error('fixture extraction failed');
+            const plan=()=>worldSetLocalSupplyPlan(S,id,buyer.id,bp.id,3,31);
+            if(mode==='planned')plan();
+            const plant=side==='seller'?sp:bp,old=plant[flag];plant[flag]=flag==='paused'?true:{monthsLeft:1};
+            const before=JSON.stringify(S),sellerQ=seller.stock['PRD-R04'].q,buyerQ=buyer.stock['PRD-R04']?.q??0,cash=acc(buyer,'cash'),sellerCash=acc(seller,'cash');
+            const deliver=()=>worldLocalPhysicalDelivery(S,seller.id,sp.id,buyer.id,bp.id,'PRD-R04',3,31);
+            let error=null;try{if(mode==='direct')deliver();else if(mode==='create')plan();else worldFulfillLocalSupplyPlans(S,[])}catch(e){error=e.message}
+            const checks={blocked:before===JSON.stringify(S),noException:mode==='planned'?!error:!!error};
+            plant[flag]=old;
+            try{
+              if(mode==='create')plan();
+              if(mode==='direct')deliver();else worldFulfillLocalSupplyPlans(S,[]);
+              checks.resumed=seller.stock['PRD-R04'].q===sellerQ-3&&(buyer.stock['PRD-R04']?.q??0)===buyerQ+3&&cash-acc(buyer,'cash')===93&&acc(seller,'cash')-sellerCash===93;
+              if(mode!=='direct'){const after=JSON.stringify(S);worldFulfillLocalSupplyPlans(S,[]);checks.noDuplicate=after===JSON.stringify(S)}else checks.noDuplicate=true;
+              const saved=parsePayload(savePayload(S));checks.restored=check(saved).length===0&&consolidate(saved).errors.length===0&&saved.worldExpansion.physicalDeliveries.length===1&&saved.worldExpansion.physicalDeliveries[0].quantity===3;
+            }catch(e){checks.resumed=false;checks.restored=false}
+            results.push({mode,side,flag,error,checks});
+          }
+          return results;
+        }""")
+        assert len(site_status)==18 and all(all(row["checks"].values()) for row in site_status),site_status
+        print("PASS: 18 local supply operational status cases, atomic refusal, deferred receipt, resume and JSON restore")
         assert not errors,errors
         browser.close()
     print("PASS Phase 2-D: auto finite mining, local physical receipt, generator asset, fuel, loss, kWh, save")
