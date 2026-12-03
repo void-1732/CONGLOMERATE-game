@@ -17859,7 +17859,7 @@ function worldGeneratePower(s,firmId,plantId,fuelQty){
   throw Error('発電量の指定が不正');
  validateWorldPowerAllocations(s);
  const f=company(firmId,s),p=f?.plants.find(p=>p.id===plantId),g=s.worldExpansion.powerGenerators?.[plantId];
- if(!f||!p||!g||g.ownerCompanyId!==firmId||g.retiredAt!=null||p.construction||p.paused||p.renovation
+ if(!isActiveCorporateFirm(f)||!p||!g||g.ownerCompanyId!==firmId||g.retiredAt!=null||p.construction||p.paused||p.renovation
   ||s.year<1915||!f.research?.tree?.done.includes('energy-1'))
   throw Error('稼働中の所有発電機、研究または年代の条件が不正');
  const month=ym(s.year,s.month),prev=s.worldExpansion.powerAllocations?.[plantId];
