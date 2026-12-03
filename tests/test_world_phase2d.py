@@ -246,6 +246,39 @@ def main():
         }""")
         assert len(scheduled_mining)==5 and all(all(row["checks"].values()) for row in scheduled_mining),scheduled_mining
         print("PASS: 5 scheduled mining inactive status cases, no mutation, reserve and cost conservation, idempotence and JSON restore")
+        supply_replay=page.evaluate("""()=>{
+          const results=[];
+          for(const mode of ['edit','cancel','legacy-edit','legacy-cancel']){
+            S=newWorldGame({country:'JP',name:'Local supply plan replay'});VIEW_FIRM=S.playerId;
+            let buyer=current(),bp=buyer.plants[0],seller=S.firms.find(f=>f.industry==='resource'&&f.country===buyer.country&&f.plants.some(p=>factoryLaborPlanV026(f).byId[p.id]?.assigned>0)),sp=seller?.plants.find(p=>factoryLaborPlanV026(seller).byId[p.id]?.assigned>0);
+            if(!sp)throw Error('fixture mine missing');
+            bp.siteId=sp.siteId;syncWorldIdentities(S);
+            const id='DEP-PLAN-REPLAY',buyerId=buyer.id,sellerId=seller.id,plantId=bp.id,mineId=sp.id;
+            S.worldExpansion.resourceDeposits[id]={id,productId:'PRD-R04',status:'TEST_FIXTURE',ownerCompanyId:sellerId,plantId:mineId,locationId:'LOC-'+sp.siteId,initialReserve:12,remaining:12,extracted:0,availableFromYear:1900,requiredTech:null,lastExtractedAt:null};
+            if(worldExtractFromDeposit(S,sellerId,mineId,id,5,19,[])!==5)throw Error('fixture extraction failed');
+            const set=q=>worldSetLocalSupplyPlan(S,id,buyerId,plantId,q,31);
+            set(2);worldFulfillLocalSupplyPlans(S,[]);
+            if(mode.startsWith('legacy'))delete S.worldExpansion.physicalDeliveries[0].supplyDepositId;
+            S=parsePayload(savePayload(S));buyer=company(buyerId,S);seller=company(sellerId,S);
+            const cash=acc(buyer,'cash'),sellerCash=acc(seller,'cash'),sellerQ=seller.stock['PRD-R04'].q,buyerQ=buyer.stock['PRD-R04'].q;
+            if(mode.endsWith('cancel'))set(0);
+            set(2);
+            S=parsePayload(savePayload(S));buyer=company(buyerId,S);seller=company(sellerId,S);
+            const before=JSON.stringify(S);worldFulfillLocalSupplyPlans(S,[]);
+            const checks={noDuplicate:before===JSON.stringify(S),oneReceipt:S.worldExpansion.physicalDeliveries.length===1,stock:seller.stock['PRD-R04'].q===sellerQ&&buyer.stock['PRD-R04'].q===buyerQ,cash:acc(buyer,'cash')===cash&&acc(seller,'cash')===sellerCash};
+            const m=ym(S.year,S.month)+1;S.year=Math.floor(m/12);S.month=m%12+1;S.monthCommitted=m-1;applyWorldHistory(S);syncWorldIdentities(S);
+            const mined=worldExtractFromDeposit(S,sellerId,mineId,id,5,19,[]);
+            worldFulfillLocalSupplyPlans(S,[]);
+            checks.nextMonth=mined===5&&S.worldExpansion.physicalDeliveries.length===2&&buyer.stock['PRD-R04'].q===buyerQ+2&&acc(buyer,'cash')===cash-62;
+            const saved=parsePayload(savePayload(S));checks.restored=check(saved).length===0&&consolidate(saved).errors.length===0&&saved.worldExpansion.physicalDeliveries.length===2;
+            const forged=structuredClone(saved);forged.worldExpansion.physicalDeliveries[1].supplyDepositId='DEP-UNKNOWN';
+            try{parsePayload(savePayload(forged));checks.tamper=false}catch(e){checks.tamper=true}
+            results.push({mode,checks});
+          }
+          return results;
+        }""")
+        assert len(supply_replay)==4 and all(all(row["checks"].values()) for row in supply_replay),supply_replay
+        print("PASS: 4 supply plan edit/cancel replay cases, legacy receipt compatibility, stock, cash, next month and tamper rejection")
         assert not errors,errors
         browser.close()
     print("PASS Phase 2-D: auto finite mining, local physical receipt, generator asset, fuel, loss, kWh, save")
