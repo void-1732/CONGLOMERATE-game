@@ -95,10 +95,12 @@ def main(observe_receipts=None):
           const fifo=[];
           for(const firstKind of ['international','domestic'])for(const explicit of [false,true]){
             const trial=structuredClone(S),producer=company(seller.id,trial);
-            const capital=localFromBase(100000,'JP',trial),payer=trial.seq;
+            const capital=localFromBase(5000000,'JP',trial);
+            post(producer,{cash:capital},{capital:capital},'検証用払込資本','financing',trial);
+            const payer=trial.seq;
             post(producer,{investment:capital},{cash:capital},'検証用の国内法人設立','investing',trial);
             const {seedBase}=worldFoundationCapital(trial,producer,'JP',capital);
-            const local=initFirm(trial,{name:'FIFO domestic importer',country:'JP',industry:'manufacturing',seedBase,publicOwnership:false});
+            const local=initFirm(trial,{name:'FIFO domestic importer',country:'JP',industry:'manufacturing',seedBase,size:.7,publicOwnership:false});
             local.owners=[{id:producer.id,econ:1,vote:1}];
             registerEquityLink(trial,{parentId:producer.id,childId:local.id,ratio:1,kind:'foundation',considerationLocal:capital,buyerJournal:payer,
               childJournal:local.journals.find(j=>j.text==='創業資本').id,bookEquityBase:baseFromLocal(capital,'JP',trial),
@@ -110,6 +112,7 @@ def main(observe_receipts=None):
               post(firm,{materials:value},{cash:value},'検証用国内物流設備','operating',trial);
               firm.stock[id]={q,v:value};
             }
+            if(phase7AvailableCash(trial,local)<100000)throw Error('FIFO buyer lacks genuine settlement capital');
             const dr=worldRegisterDomesticRoute(trial,producer.id,'JP-TOK','JP-YOK',29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
             const dw=worldInstallDomesticWarehouse(trial,local.id,local.plants[0].id,'JP-YOKOHAMA-SHINKO');
             const intl=()=>worldInternationalPlaceOrder(trial,buyer.id,{...options,quantity:7,cargoLitres:14,paymentDays:60,...(explicit?{orderDay:31}:{})});

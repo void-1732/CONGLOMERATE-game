@@ -8055,8 +8055,9 @@ function consolidate(s,rootId=s.playerId){
   if(!t.accounting||t.credit)return [];
   const dispatch={kind:'domesticTradeCash',seller:t.sellerId,buyer:t.buyerId,yearMonth:t.dispatchedAt,
    fromJournal:t.accounting.dispatch+3,toJournal:t.accounting.dispatch+2};
-  return t.status==='REFUNDED'?[dispatch,{...dispatch,seller:phase8CargoSellerAt(s,t,t.accounting.terminal),buyer:phase8CargoBuyerAt(s,t,t.accounting.terminal),yearMonth:t.refundedAt,
-   fromJournal:t.accounting.terminal,toJournal:t.accounting.terminal+1}]:[dispatch];
+  const refundJournal=t.refund?.journal??t.accounting.terminal;
+  return t.status==='REFUNDED'?[dispatch,{...dispatch,seller:phase8CargoSellerAt(s,t,refundJournal),buyer:phase8CargoBuyerAt(s,t,refundJournal+1),yearMonth:t.refundedAt,
+   fromJournal:refundJournal,toJournal:refundJournal+1}]:[dispatch];
  });
  const storageCash=(domestic?.storageServices??[]).filter(t=>t.closedAt!==null).map(t=>({
   kind:'domesticTradeCash',seller:phase8StorageProviderAt(s,t,t.closeJournal),buyer:phase8StorageClientAt(s,t,t.closeJournal),yearMonth:t.closedAt,
@@ -22832,7 +22833,7 @@ function worldFinishCargoInsurance(s,cargo){
  policy.closedAt=month;
 }
 function worldDomesticFunded(t){return !t.credit||t.credit.paidAt!==null;}
-function worldDomesticCreditOutstanding(t){return !!t.credit&&(t.status==='IN_TRANSIT'||t.status==='REFUND_PENDING'||(t.status==='DELIVERED'&&!worldDomesticFunded(t)));}
+function worldDomesticCreditOutstanding(t){return t.status==='REFUND_PENDING'||!!t.credit&&(t.status==='IN_TRANSIT'||(t.status==='DELIVERED'&&!worldDomesticFunded(t)));}
 function worldSettleDomesticCredit(s,events=[]){
  if(!s.worldExpansion)return;
  const month=ym(s.year,s.month),rows=s.worldExpansion.domesticShipments??[];
@@ -22904,9 +22905,10 @@ function worldRefundDomesticShipment(s,shipmentId){
  const seller=company(phase8CargoSellerAt(s,t),s),buyer=company(phase8CargoBuyerAt(s,t),s);
  if(!seller||!buyer)throw Error('返金先法人が不正です');
  const funded=worldDomesticFunded(t),deferred=funded&&(phase7AvailableCash(s,seller)<t.prepaid||!Number.isSafeInteger(acc(buyer,'cash')+t.prepaid));
- // Preserve old prepaid contract behavior; versioned positive-day contracts
- // recognize a real refund claim and loss even if the seller cannot pay yet.
- if(deferred&&!t.credit)throw Error('未納品返金に必要な現預金が不足。債務を架空消込できません');
+ // Preserve old prepaid contract behavior; every new versioned order
+ // recognizes an actual refund claim, including immediate payment.
+ const versioned=(s.worldExpansion.domesticOrders??[]).find(o=>o.id===t.orderId)?.settlementVersion===1;
+ if(deferred&&!versioned)throw Error('未納品返金に必要な現預金が不足。債務を架空消込できません');
  if(t.accounting)t.accounting.terminal=s.seq;
  if(deferred){
   post(seller,{worldCustomerAdvances:t.prepaid},{worldDomesticPayable:t.prepaid},'国内未納返金債務の確定 '+t.id,'operating',s);
@@ -23196,7 +23198,7 @@ function worldValidateDomesticShipmentPostings(s,shipments){
   if(t.status==='REFUNDED'||t.status==='REFUND_PENDING'){
    const funded=worldDomesticFunded(t),r=t.refund,month=r?.cancelledAt??t.refundedAt;
    if(r){
-    if(!t.credit||!funded||Object.keys(r).length!==2||!Number.isSafeInteger(month)||month<=t.dueAt||month>ym(s.year,s.month)
+    if(orders.get(t.orderId)?.settlementVersion!==1||!funded||Object.keys(r).length!==2||!Number.isSafeInteger(month)||month<=t.dueAt||month>ym(s.year,s.month)
      ||(t.status==='REFUND_PENDING'?r.journal!==null||t.refundedAt!==null:!Number.isSafeInteger(r.journal)||r.journal<=c+2||r.journal+1>=s.seq||t.refundedAt<month))
       throw Error('国内未納返金の履歴が不正：'+t.id);
     match(terminalSeller,c,month,{worldCustomerAdvances:t.prepaid},{worldDomesticPayable:t.prepaid},'国内未納返金債務の確定 '+t.id);
@@ -23664,7 +23666,7 @@ function worldValidateDomesticLogistics(s){
    ||!Number.isSafeInteger(t.dispatchedAt)||t.dispatchedAt<route.installedAt
    ||t.dueAt!==t.dispatchedAt+route.transitMonths
    ||!['IN_TRANSIT','DELIVERED','REFUND_PENDING','REFUNDED'].includes(t.status)
-   ||(t.refund!=null&&(!t.credit||!t.accounting||!['REFUND_PENDING','REFUNDED'].includes(t.status)))
+   ||(t.refund!=null&&(!t.accounting||!t.orderId||!['REFUND_PENDING','REFUNDED'].includes(t.status)))
    ||(t.status==='REFUND_PENDING'&&(!t.refund||!worldDomesticFunded(t)||t.receivedAt!==null||t.refundedAt!==null))
    ||(t.status==='IN_TRANSIT'&&(t.receivedAt!=null||t.refundedAt!=null))
    ||(t.status==='DELIVERED'&&(!Number.isSafeInteger(t.receivedAt)

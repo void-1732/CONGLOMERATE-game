@@ -243,11 +243,14 @@ def main():
             if(S.monthCommitted!==month)throw Error('月末処理が確定しません: '+LAST_MONTH_DIAGNOSTIC?.message);
           };
           const before=advance(),legacy=structuredClone(S);
+          const wh=S.worldExpansion.domesticWarehouses[warehouse1],rt=S.worldExpansion.domesticRoutes[manualRouteId];
+          const expected=Math.min(8,Math.floor(8*wh.condition/100),Math.floor(rt.capacityQty*rt.condition/100),company(manualId).stock['PRD-R19'].q);
+          if(expected!==7)throw Error('Expected worn warehouse capacity 7: '+JSON.stringify({expected,wh,rt}));
           await close(ym(1999,12));
           const accepted=order(late.id),cargo=shipment(late.id);
-          const sameMonth=accepted.closedAt===ym(1999,12)&&accepted.status==='PARTIAL'&&accepted.acceptedQty===8
+          const sameMonth=accepted.closedAt===ym(1999,12)&&accepted.status==='PARTIAL'&&accepted.acceptedQty===expected
             &&order(early.id).status==='REJECTED'&&order(early.id).result==='NO_ALLOCATION'
-            &&cargo?.quantity===8&&cargo.dispatchedAt===ym(1999,12)&&cargo.credit?.dueDate==='2000-02-29'
+            &&cargo?.quantity===expected&&cargo.dispatchedAt===ym(1999,12)&&cargo.credit?.dueDate==='2000-02-29'
             &&cargo.credit.paidAt===null&&advance()===before;
           await close(ym(2000,1));
           const claim=shipment(late.id);
@@ -256,8 +259,8 @@ def main():
             &&-acc(company(buyerId),'worldDomesticPayable')===claim.prepaid;
           await close(ym(2000,2));
           const t=shipment(late.id),filled=order(late.id);
-          const partial=filled.status==='PARTIAL'&&filled.acceptedQty===8&&filled.paymentTerms.dueDate==='2000-02-29'
-            &&t.quantity===8&&t.credit.paidAt===ym(2000,2)&&advance()===before
+          const partial=filled.status==='PARTIAL'&&filled.acceptedQty===expected&&filled.paymentTerms.dueDate==='2000-02-29'
+            &&t.quantity===expected&&t.credit.paidAt===ym(2000,2)&&advance()===before
             &&acc(company(manualId),'worldDomesticReceivable')===0&&acc(company(buyerId),'worldDomesticPayable')===0;
           const balances=consolidate(S).cf.reconciled&&!check(S).length;
           const saved=parsePayload(savePayload(S));

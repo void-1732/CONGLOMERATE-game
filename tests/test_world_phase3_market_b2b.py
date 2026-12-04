@@ -174,7 +174,7 @@ def main():
         print("PASS domestic B2B FIFO, 5/3/2 partial fulfillment and historical pending quantities")
         credit = page.evaluate("""async()=>{
           const rows=[];
-          for(const kind of ['post','advance','same-month','immediate','unpaid-refund','paid-refund','arrears','mixed','sixty','monthly','deferred-refund']){
+          for(const kind of ['post','advance','same-month','immediate','unpaid-refund','paid-refund','arrears','mixed','sixty','monthly','deferred-refund','immediate-deferred']){
           const year=kind==='monthly'?2020:1970,product='PRD-R23';
           S=newWorldGame({country:'JP',name:'Domestic credit lifecycle',era:kind==='monthly'?2020:1900});
           const date=month=>{
@@ -211,7 +211,7 @@ def main():
           const route=worldRegisterDomesticRoute(S,seller.id,'JP-TOK','JP-YOK',29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
 
           const warehouses=buyers.map(buyer=>worldInstallDomesticWarehouse(S,buyer.id,buyer.plants[0].id,'JP-YOKOHAMA-SHINKO'));
-          const days=kind==='immediate'?0:kind==='advance'||kind==='paid-refund'||kind==='deferred-refund'?30:kind==='same-month'?30:kind==='sixty'?60:90;
+          const days=kind==='immediate'||kind==='immediate-deferred'?0:kind==='advance'||kind==='paid-refund'||kind==='deferred-refund'?30:kind==='same-month'?30:kind==='sixty'?60:90;
           const day=kind==='advance'||kind==='paid-refund'||kind==='deferred-refund'?1:15;
           const place=(i,term,d)=>worldPlaceDomesticOrder(S,buyers[i].id,{routeId:route.id,warehouseId:warehouses[i].id,productId:product,quantity:5,unitPrice:31,maxFreight:100000,orderDay:d,paymentDays:term});
           const first=place(0,days,day),second=kind==='mixed'?place(1,0,15):null;
@@ -270,7 +270,7 @@ def main():
           const funded=worldDomesticFunded(t);
           const earlyCorrect=funded===(early||!days)&&acc(buyer,'cash')===b0-(funded?amount:0)&&acc(buyer,'worldSupplierAdvances')===(funded?amount:0);
           const protectedMerger=days?phase8CargoBuyerMoves(S,buyer)===null&&phase8CargoSellerMoves(S,seller)===null:true;
-          if(kind==='deferred-refund'){
+          if(kind==='deferred-refund'||kind==='immediate-deferred'){
            const cash=acc(seller,'cash');post(seller,{otherExpense:cash},{cash},'検証用返金資金不足','operating',S);
            date(3);worldRefundDomesticShipment(S,t.id);
            const pending=t.status==='REFUND_PENDING'&&t.refundedAt===null&&acc(seller,'cash')===0&&acc(buyer,'cash')===b0-amount
@@ -282,7 +282,9 @@ def main():
            post(seller,{cash:amount},{otherRevenue:amount},'検証用返金資金回復','operating',S);
            date(4);worldSettleDomesticCredit(S);
            const recovered=t.status==='REFUNDED'&&t.refundedAt===ym(year,4)&&t.refund.cancelledAt===ym(year,3)
-             &&acc(seller,'cash')===0&&acc(buyer,'cash')===b0&&acc(seller,'worldDomesticPayable')===0&&acc(buyer,'worldDomesticReceivable')===0;
+             &&acc(seller,'cash')===0&&acc(buyer,'cash')===b0&&acc(seller,'worldDomesticPayable')===0&&acc(buyer,'worldDomesticReceivable')===0
+             &&cashOfJournal(seller.journals.find(j=>j.id===t.refund.journal))===-amount
+             &&cashOfJournal(buyer.journals.find(j=>j.id===t.refund.journal+1))===amount;
            rows.push({kind,dispatch,initial,noDispatchReplay,startClean,tamper,earlyCorrect,protectedMerger,pending,pendingClean,noPhantom,noReceipt,refundTamper,blocked,recovered,clean:clean(),replay:repeat(worldSettleDomesticCredit)});
            continue;
           }
@@ -311,7 +313,7 @@ def main():
           }
           return {rows,calendar:worldDomesticOrderTerms(ym(1900,1),31,30).dueDate==='1900-03-02'&&worldDomesticOrderTerms(ym(2000,1),31,30).dueDate==='2000-03-01'&&worldDomesticOrderTerms(ym(1900,12),31,90).dueDate==='1901-03-31'};
         }""")
-        assert credit["calendar"] and len(credit["rows"]) == 11 and all(all(v for k,v in row.items() if k!="kind") for row in credit["rows"]),credit
+        assert credit["calendar"] and len(credit["rows"]) == 12 and all(all(v for k,v in row.items() if k!="kind") for row in credit["rows"]),credit
         print("PASS domestic credit: 0/30/60/90 days, mixed FIFO, actual monthly CF, fixed/spot open balance elimination, exact cash legs, overdue, cancellation, deferred refund claims and recovery, calendar and restore")
         landed_cost = page.evaluate("""()=>{
           S=newWorldGame({country:'JP',name:'Landed cost comparison'});
