@@ -7520,7 +7520,8 @@ function partTradePanel(f,edit){
  const month=ym(S.year,S.month);
  const found=edit?tradeListings(S,f):[];
  const targets=f.plants.filter(p=>['integrated','assembly'].includes(p.kind)&&!p.construction);
- const ownOrders=orders.filter(o=>phase8PartOrderSellerAt(S,o)===f.id||phase8PartOrderBuyerAt(S,o)===f.id||(o.refund&&['seller','buyer'].some(role=>phase8PartDebtPartyAt(S,o,'refund',role)===f.id))||tradeEvents.some(e=>e.orderId===o.orderId&&['seller','buyer'].some(role=>phase8PartDebtPartyAt(S,e,'event',role)===f.id))).slice().reverse();
+ const relatedOrders=new Set(tradeEvents.filter(e=>e.orderId&&['seller','buyer'].some(role=>phase8PartDebtPartyAt(S,e,'event',role)===f.id)).map(e=>e.orderId));
+ const ownOrders=orders.filter(o=>phase8PartOrderSellerAt(S,o)===f.id||phase8PartOrderBuyerAt(S,o)===f.id||(o.refund&&['seller','buyer'].some(role=>phase8PartDebtPartyAt(S,o,'refund',role)===f.id))||relatedOrders.has(o.orderId)).slice().reverse();
  const royalties=tradeEvents.filter(e=>e.kind==='royalty'&&(phase8PartDebtPartyAt(S,e,'event','seller')===f.id||phase8PartDebtPartyAt(S,e,'event','buyer')===f.id)).slice().reverse();
  const button=(key,o,label)=>`<button class="btn sm" data-action="${key}" data-id="${esc(o.orderId)}">${label}</button>`;
  const field=(id,label,control)=>`<div class="field"><label for="${id}">${label}</label>${control}</div>`;
@@ -10805,6 +10806,7 @@ function phase8PartOrderSellerAt(s,o,journal=Infinity){
 function phase8PartOrderSellerMovesAt(s,from,to,journal=Infinity){
  const moves=[];
  for(const o of s.partEconomy?.orders??[]){
+  if(journal!==Infinity&&o.successionVersion!==1)continue;
   const terminal=phase8PartOrderTerminal(s,o);
   if(journal===Infinity?!partOrderOpen(o):o.orderSequence>=journal||terminal!==null&&terminal<journal)continue;
   if(phase8PartOrderSellerAt(s,o,journal)!==from.id)continue;
@@ -19346,7 +19348,8 @@ function worldPlanAiManufacturingPower(s,events=[]){
    }
    // Existing scheduled generators (including public power) keep their explicit
    // schedules. Only an autonomous firm's own fuel may be replenished here.
-   const desired=Math.min(g.monthlyFuelQty??0,worldGeneratorFuelCapacity(p,g));
+   const publicDemand=publicLine?.aiManaged===true?Math.min(worldPublicPowerDemand(s,publicLine.siteId),Math.floor(worldFiscalTaxWindow(s,f.country,month-1)/20/Math.max(1,localFromBase(3,f.country,s)))):0;
+   const desired=Math.min(Math.max(g.monthlyFuelQty??0,Math.ceil(publicDemand/Math.max(1,worldGeneratorNetOutput(g,1)-Math.ceil(worldGeneratorNetOutput(g,1)*(publicLine?.lossBps??0)/10000)))),worldGeneratorFuelCapacity(p,g));
    const missing=desired-(f.stock[g.fuelProductId]?.q??0);
    if(missing>0)budget-=worldAiPowerProcureLocal(s,f,p,g.fuelProductId,missing,budget);
   }
