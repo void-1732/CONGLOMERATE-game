@@ -4761,7 +4761,7 @@ async function runMonth(){
   step('LEGACY_RECEIPTS',()=>deliverInterplant(trial,events));
   step('MODULE_RECEIPTS',()=>deliverModulesV21(trial,events));
   step('BOM_RECEIPTS',()=>{dispatchExternalPartOrders(trial);receiveBomParts(trial);acceptPartOrders(trial)});
-  step('WORLD_GRID_DISPATCH',()=>worldDispatchGrid(trial,events));
+  step('WORLD_GRID_DISPATCH',()=>{worldPlanAiEquipmentSupply(trial,events,true);worldDispatchGrid(trial,events)});
   step('BOM_PARTS',()=>produceBomParts(trial));
   step('LEGACY_PARTS',()=>produceSupportParts(trial,events));
   step('MODULE_PRODUCTION',()=>produceModulesV21(trial,events));
@@ -12643,6 +12643,7 @@ function factoryResourceTargetV026(f,type,s=S){
   if(plan?.quantity>0&&recipe&&worldRecipeUnlocked(f,recipe,s.year))demand+=Math.min(p.capacity,plan.quantity)*(recipe.inputs.find(([id])=>id===type)?.[1]??0);
   if(p.wirePlan>0&&(p.wireInputStockKey??WIRE_RECIPE.inputStockKey)===type)demand+=Math.min(p.capacity,p.wirePlan)*WIRE_RECIPE.inputPerUnit;
  }
+ if(s.worldExpansion)demand+=worldAiEquipmentInputIntent.get(f)?.[type]??0;
  const order=resourceOrderPointV034(f,type,s,demand);
  return {demand,buffer,...order};
 }
@@ -18353,7 +18354,7 @@ function worldServiceActivity(s,productId){
   return t.returnedAt===null?[deposit]:[deposit,{ref:t.id+':RETURN',contractId:t.id,action:'WITHDRAWAL',providerId:phase8DepositPartyAt(s,t,'bank',t.returnJournal),customerId:phase8DepositPartyAt(s,t,'client',t.returnJournal+1),month:t.returnedAt,quantity:1,amount:0,principal:t.principal,journal:t.returnJournal}];
  });
  if(productId==='PRD-S06')return [...(w.externalLoanReceipts??[]).map(t=>({
-  ref:t.id,contractId:t.id,action:'DISBURSEMENT',providerId:null,customerId:t.borrowerId,month:t.month,quantity:1,amount:0,principal:t.principal
+  ref:t.id,contractId:t.id,action:'DISBURSEMENT',providerId:null,customerId:t.borrowerId,month:t.month,quantity:1,amount:0,principal:t.principal,journal:t.journal
  })),...(w.bankLoans??[]).flatMap(t=>[{ref:t.id,contractId:t.id,action:'DISBURSEMENT',providerId:t.bankId,customerId:t.borrowerId,month:t.month,quantity:1,amount:0,principal:t.principal,journal:t.fromJournal},...t.payments.map(p=>({
   ref:t.id+':'+p.bankJournal,contractId:t.id,action:p.kind==='principal'?'PRINCIPAL_REPAYMENT':'INTEREST_PAYMENT',
   providerId:phase8LoanLenderAt(s,t,p.bankJournal),customerId:phase8LoanBorrowerAt(s,t,p.borrowerJournal),month:p.month,quantity:1,
@@ -18365,9 +18366,9 @@ function worldServiceActivity(s,productId){
  if(productId==='PRD-S10')return (w.telephoneCalls??[]).map(t=>({
   ref:t.id,providerId:t.providerId,customerId:t.clientId,month:t.month,quantity:1,amount:t.fee,action:'CALL_CONNECTED',journal:t.journal+1
  }));
- if(productId==='PRD-S11')return [...(w.constructionReceipts??[]).map(t=>({ref:t.id,providerId:t.sellerId,customerId:t.buyerId,month:t.month,quantity:1,amount:t.amount})),...(s.partEconomy?.aiInvestmentPlans??[]).filter(t=>
+ if(productId==='PRD-S11')return [...(w.constructionReceipts??[]).map(t=>({ref:t.id,contractId:t.contractId,providerId:t.sellerId,customerId:t.buyerId,month:t.month,quantity:1,amount:t.amount,action:'CONSTRUCTION_COMPLETED',journal:t.costReceipt?.sellerJournal,payerJournal:t.costReceipt?.buyerJournal})),...(s.partEconomy?.aiInvestmentPlans??[]).filter(t=>
   t.state==='COMPLETE'&&t.paymentJournal!==null&&t.closeJournal!==null).map(t=>({
-   ref:t.planId,providerId:null,customerId:t.firmId,month:t.finishedAt,quantity:1,amount:t.cost
+   ref:t.planId,providerId:null,customerId:t.firmId,month:t.finishedAt,quantity:1,amount:t.cost,action:'INVESTMENT_COMPLETED',journal:t.closeJournal,payerJournal:t.paymentJournal
   }))];
  if(productId==='PRD-S07')return (w.cargoInsurance??[]).filter(t=>t.closedAt!==null).map(t=>({
   ref:t.id,providerId:phase8InsuranceProviderAt(s,t,t.closeJournal),customerId:phase8InsuranceClientAt(s,t,t.closeJournal),month:t.closedAt,quantity:1,
@@ -19432,13 +19433,21 @@ function worldAiEquipmentDemand(s){
  }
  return demand;
 }
-function worldPlanAiEquipmentSupply(s,events=[]){
+// The intention is transient for the current monthly transaction only.
+// It does not occupy production capacity or manufacture inventory.
+const worldAiEquipmentInputIntent=new WeakMap();
+function worldPlanAiEquipmentSupply(s,events=[],afterProcurement=false){
  if(!s.worldExpansion)return;
  const demand=worldAiEquipmentDemand(s),claimed=new Set();
+ if(afterProcurement)for(const f of s.firms)for(const p of f.plants)if(p.aiPowerSupplyPlan===true)claimed.add(p.siteId);
  for(const f of s.firms){
   if(!f.auto||f.player||controller(s,f.id)||f.industry!=='manufacturing'||!isActiveCorporateFirm(f))continue;
-  // Release last month's autonomous allocation; never overwrite a human plan.
-  for(const p of f.plants)if(p.aiPowerSupplyPlan===true){delete p.aiPowerSupplyPlan;p.wirePlan=0;delete p.worldPlan;p.lastProduced=0;}
+  // Release last month's autonomous allocation only before procurement.
+  if(afterProcurement){if(!worldAiEquipmentInputIntent.has(f)||f.plants.some(p=>p.aiPowerSupplyPlan===true))continue;}
+  else{
+   worldAiEquipmentInputIntent.delete(f);
+   for(const p of f.plants)if(p.aiPowerSupplyPlan===true){delete p.aiPowerSupplyPlan;p.wirePlan=0;delete p.worldPlan;p.lastProduced=0;}
+  }
   const candidates=f.plants.filter(p=>worldAiPowerEligible(s,f,p)&&canPlanWireProduction(p)&&!p.componentLines?.length&&!p.wirePlan&&!p.worldPlan?.quantity
    &&!(f.partOperations?.approvedModels??[]).some(b=>b.plantId===p.id)&&
    ((s.worldExpansion.powerGenerators?.[p.id]?.retiredAt===null)||(s.worldExpansion.powerLines?.[p.id]?.retiredAt===null))&&
@@ -19452,7 +19461,9 @@ function worldPlanAiEquipmentSupply(s,events=[]){
   if(!labor||phase7AvailableCash(s,f)<=0)continue;
   // Procure actual upstream inputs within a separate provisional 5% cash
   // envelope. Preserve ordinary vehicle capacity when no feasible batch exists.
-  let budget=Math.floor(phase7AvailableCash(s,f)/20);
+  let budget=afterProcurement?0:Math.floor(phase7AvailableCash(s,f)/20);
+  const intent={};
+  const remember=(id,n)=>{if(!afterProcurement&&SUPPLY_TYPES.includes(id)&&n>(f.stock[id]?.q??0))intent[id]=Math.max(intent[id]??0,n);};
   const capacity=staffedProductionCapacity(f,Math.floor(p.capacity*p.condition/100),labor);
   const procure=(id,needed)=>{
    const missing=Math.max(0,needed-(f.stock[id]?.q??0));
@@ -19465,7 +19476,7 @@ function worldPlanAiEquipmentSupply(s,events=[]){
    const unit=Math.max(1,localFromBase(recipe.cost*eraCostFactor(s.year),f.country,s));
    const limit=Math.min(want,capacity,Math.floor(phase7AvailableCash(s,f)/unit));
    if(limit<1)continue;
-   for(const [input,n] of recipe.inputs)procure(input,limit*n);
+   for(const [input,n] of recipe.inputs){procure(input,limit*n);remember(input,limit*n);}
    const feasible=Math.min(limit,Math.floor(phase7AvailableCash(s,f)/unit),...recipe.inputs.map(([input,n])=>Math.floor((f.stock[input]?.q??0)/n)));
    if(feasible>0){target=id;planned=feasible;worldPlanSave(f,p,id,planned);break;}
   }
@@ -19478,8 +19489,9 @@ function worldPlanAiEquipmentSupply(s,events=[]){
     procure(WIRE_RECIPE.inputProductId,limit*WIRE_RECIPE.inputPerUnit);
     if((f.stock[WIRE_RECIPE.inputProductId]?.q??0)>(f.stock[input]?.q??0))input=WIRE_RECIPE.inputProductId;
    }
+   remember(WIRE_RECIPE.inputStockKey,limit*WIRE_RECIPE.inputPerUnit);
    planned=Math.min(limit,Math.floor(phase7AvailableCash(s,f)/unit),Math.floor((f.stock[input]?.q??0)/WIRE_RECIPE.inputPerUnit));
-   if(planned<1)continue;
+   if(planned<1){if(Object.keys(intent).length)worldAiEquipmentInputIntent.set(f,intent);continue;}
    target='PRD-M06';setWireProductionPlan(f,p,planned,input);
   }
   p.aiPowerSupplyPlan=true;p.lastProduced=0;claimed.add(p.siteId);
@@ -25521,9 +25533,9 @@ function worldServiceHistory(s,firm){
   .sort((a,b)=>b.month-a.month).slice(0,12);
  if(!rows.length)return '';
  return '<details><summary>サービスの履行・精算</summary><ul>'+rows.map(t=>
-  '<li>'+esc(WORLD_PRODUCT_BY_ID.get(t.id).name)+ ' / '+esc(t.ref)+(t.action?' / '+esc(({DEPOSIT:'預入',WITHDRAWAL:'払戻',DISBURSEMENT:'融資実行',PRINCIPAL_REPAYMENT:'元本返済',INTEREST_PAYMENT:'利息支払',DOMESTIC_DELIVERY:'国内貨物検収',INTERNATIONAL_DELIVERY:'国際貨物検収',DEVELOPMENT_CONTRIBUTION:'実開発費分担',TRAVEL_COMPLETED:'出張完了',STORAGE_RETURN:'倉庫返却',TREATMENT_COMPLETED:'診療実施',CALL_CONNECTED:'電話接続',INSURANCE_CLOSED:'保険履行',LEASE_USED:'賃貸利用',STAY_COMPLETED:'宿泊完了'})[t.action]??t.action):'')+' / '+nfmt(t.quantity)+' '+t.unit
+  '<li>'+esc(WORLD_PRODUCT_BY_ID.get(t.id).name)+ ' / '+esc(t.ref)+(t.action?' / '+esc(({DEPOSIT:'預入',WITHDRAWAL:'払戻',DISBURSEMENT:'融資実行',PRINCIPAL_REPAYMENT:'元本返済',INTEREST_PAYMENT:'利息支払',DOMESTIC_DELIVERY:'国内貨物検収',INTERNATIONAL_DELIVERY:'国際貨物検収',DEVELOPMENT_CONTRIBUTION:'実開発費分担',CONSTRUCTION_COMPLETED:'建設竣工検収',INVESTMENT_COMPLETED:'設備投資完了',TRAVEL_COMPLETED:'出張完了',STORAGE_RETURN:'倉庫返却',TREATMENT_COMPLETED:'診療実施',CALL_CONNECTED:'電話接続',INSURANCE_CLOSED:'保険履行',LEASE_USED:'賃貸利用',STAY_COMPLETED:'宿泊完了'})[t.action]??t.action):'')+' / '+nfmt(t.quantity)+' '+t.unit
    +' / '+(t.principal?'元本 '+fnum(company(t.customerId,s),t.principal):
-    fnum(company(t.providerId??t.customerId,s),t.amount))+(Number.isSafeInteger(t.journal)?' / 仕訳 #'+t.journal:'')+'</li>').join('')+'</ul></details>';
+    fnum(company(t.providerId??t.customerId,s),t.amount))+(Number.isSafeInteger(t.journal)?' / 仕訳 #'+t.journal:'')+(Number.isSafeInteger(t.payerJournal)?' / 支払仕訳 #'+t.payerJournal:'')+'</li>').join('')+'</ul></details>';
 }
 function worldDomesticLogisticsPanel(firm,editable){
  const w=S.worldExpansion,owned=Object.values(w.domesticRoutes??{}).filter(r=>r.ownerCompanyId===firm.id&&r.retiredAt==null),
