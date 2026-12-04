@@ -7562,6 +7562,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   // Preserve pre-existing shipment terms; newly dispatched cargo uses SPEC-079.
   s.worldExpansion.uniformDutyFromSeq??=s.seq;
   s.worldExpansion.freightRateFromSeq??=s.seq;
+  s.worldExpansion.customsDeclarationFromSeq??=s.seq;
   s.worldExpansion.corporateTaxFromSeq??=s.seq;
   s.worldExpansion.corporateTaxJPFromSeq??=s.seq;
   s.worldExpansion.corporateTaxUKEarlyFromSeq??=s.seq;
@@ -10525,7 +10526,7 @@ function phase8InternationalCargoMoves(s,from,to=null){
    const asset=role==='seller'?w.internationalRoutes[t.routeId]:w.internationalWarehouses[t.warehouseId];
    const profileId=w.internationalRoutes[t.routeId]?.profileId,profile=worldInternationalProfileOrNull(profileId,s);
    const rule=worldInternationalCustomsRule(s,profileId,t.productId,t.dueAt,t.journals?.dispatch);
-   if(!worldInternationalCustomsEvidenceValid(rule,t,profile,ym(s.year,s.month)))return null;
+   if(!worldInternationalCustomsEvidenceValid(s,rule,t,profile,ym(s.year,s.month)))return null;
    assets??=phase8InfrastructureMoves(s,from);
    if(!other||!isActiveCorporateFirm(other)||other===from||other===to||other.country===from.country||(to&&to.country!==from.country)
     ||!asset||asset.ownerCompanyId!==from.id||asset.retiredAt!=null||!assets.some(m=>phase8InternationalCargoMoveAsset(w,m,t,role,assets))
@@ -16111,6 +16112,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.mergerAccountArchiveFromSeq=1;
  state.worldExpansion.miningLandFromSeq=1;
  state.worldExpansion.freightRateFromSeq=1;
+ state.worldExpansion.customsDeclarationFromSeq=1;
  // Existing saves keep their booked exchange-rate histories. New games share the EUR rate.
  state.worldExpansion.euroFxUnified=true;
  if(!legacyCurrency){state.worldExpansion.modernIndependentCurrencyVersion=1;state.worldExpansion.modernCurrencyVersion=1;}
@@ -16243,6 +16245,7 @@ function validateWorldExpansion(s){
   ||world.uniformDutyFromSeq<1||world.uniformDutyFromSeq>s.seq))throw Error('国別一律関税の適用開始が不正');
  if(Object.hasOwn(world,'freightRateFromSeq')&&(!Number.isSafeInteger(world.freightRateFromSeq)
   ||world.freightRateFromSeq<1||world.freightRateFromSeq>s.seq))throw Error('方式別運賃の適用開始が不正');
+ if(!Number.isSafeInteger(world.customsDeclarationFromSeq)||world.customsDeclarationFromSeq<1||world.customsDeclarationFromSeq>s.seq)throw Error('個別通関申告番号の適用開始が不正');
  if(Object.hasOwn(world,'routeDistanceVersion')&&![1,2].includes(world.routeDistanceVersion))throw Error('路線距離の版が不正');
  if(Object.hasOwn(world,'modernCurrencyVersion')&&world.modernCurrencyVersion!==1)throw Error('現代通貨制度の版が不正');
  if(worldUsesModernCurrency(s)){
@@ -22429,9 +22432,10 @@ function worldInternationalDutyBuyer(rule,tariffBps,goodsSeller,sellerRate,buyer
  if(rule?.centsPerHundredweight!=null)return worldInternationalWeightDuty(rule,quantity);
  return Math.round(goodsSeller*sellerRate/buyerRate*(tariffBps??0)/10000);
 }
-function worldInternationalDeclaration(rule,t,arrivalAt=null,releasedAt=null){
+function worldInternationalDeclarationNumber(t){return 'ICD-'+t.id.slice(3);}
+function worldInternationalDeclaration(rule,t,arrivalAt=null,releasedAt=null,numbered=Object.hasOwn(t.customs??{},'declarationNumber')){
  const assessment=releasedAt===null?null:worldInternationalCustomsAtArrival(rule,arrivalAt);
- return {authorityId:rule.id,siteId:rule.siteId,jurisdictionId:rule.jurisdictionId,currencyId:rule.currencyId,
+ return {...(numbered?{declarationNumber:worldInternationalDeclarationNumber(t)}:{}),authorityId:rule.id,siteId:rule.siteId,jurisdictionId:rule.jurisdictionId,currencyId:rule.currencyId,
   importerId:t.buyerId,warehouseId:t.warehouseId,productId:t.productId,weightKg:t.quantity,
   ...(rule.centsPerHundredweight!=null?{centsPerHundredweight:rule.centsPerHundredweight}:{}),
   ...(assessment&&assessment!==rule?{assessmentId:assessment.id,
@@ -22442,11 +22446,15 @@ function worldInternationalDeclaration(rule,t,arrivalAt=null,releasedAt=null){
 // Keep the original customs declaration as dispatch evidence, even after a
 // legal succession. Recheck its tariff basis, original importer and chronology
 // before moving any outstanding cargo; never substitute the current owner.
-function worldInternationalCustomsEvidenceValid(rule,t,profile,month){
+function worldInternationalCustomsEvidenceValid(s,rule,t,profile,month){
  if(!rule)return !Object.hasOwn(t,'customs');
  if(!profile||!t.customs||typeof t.customs!=='object'||Array.isArray(t.customs))return false;
  const {arrivalAt,releasedAt}=t.customs;
- const declaration=worldInternationalDeclaration(rule,t,arrivalAt,releasedAt);
+ const numbered=t.journals.dispatch>=s.worldExpansion.customsDeclarationFromSeq;
+ const declaration=worldInternationalDeclaration(rule,t,arrivalAt,releasedAt,numbered);
+ const dispatch=company(t.sellerId,s)?.journals.find(j=>j.id===t.journals.dispatch);
+ if(numbered&&dispatch?.customsDeclarationNumber!==declaration.declarationNumber)return false;
+ if(!numbered&&dispatch?.customsDeclarationNumber!==undefined)return false;
  const terminal=t.receivedAt??t.refund?.confirmedAt??t.refundedAt??month;
  return t.tariffBps===rule.tariffBps&&Number.isSafeInteger(t.dutyBuyer)&&t.dutyBuyer>=0
   &&t.dutyBuyer===worldInternationalDutyBuyer(rule,t.tariffBps,t.goodsSeller,t.sellerRate,t.buyerRate,t.quantity)
@@ -22583,7 +22591,11 @@ function worldProcessInternationalOrders(s,events,pending,controlled){
    if(bank&&t.credit)t.credit.remittance={bankId:bank.id,currencyId:bank.currencyId,
     principal:t.prepaidBuyer,sentAt:null,sentJournal:null,returnedAt:null,returnJournal:null};
    const rule=worldInternationalCustomsRule(s,route.profileId,t.productId,t.dueAt,start);
-   if(rule)t.customs=worldInternationalDeclaration(rule,t);
+   if(rule){
+    const numbered=start>=w.customsDeclarationFromSeq;
+    t.customs=worldInternationalDeclaration(rule,t,null,null,numbered);
+    if(numbered)seller.journals.find(j=>j.id===start).customsDeclarationNumber=t.customs.declarationNumber;
+   }
    if(provenance.internationalCostLayers)t.internationalCostLayers=provenance.internationalCostLayers;
    if(provenance.domesticCostLayers)t.domesticCostLayers=provenance.domesticCostLayers;
    (w.internationalShipments??=[]).push(t);
@@ -22642,7 +22654,7 @@ function worldInternationalCustomsReleaseRule(s,t){
 function worldInternationalCustomsReleaseRecord(t,from,to,month,sequence,importerId){
  const lot=worldInternationalCargoPortion(t,from,to);
  const portion=v=>worldRoundCostPortion(v,to,t.quantity)-worldRoundCostPortion(v,from,t.quantity);
- return {id:'ICR-'+sequence,sequence,month,quantity:to-from,importerId,authorityId:t.customs.authorityId,
+ return {id:'ICR-'+sequence,...(t.customs.declarationNumber?{declarationNumber:t.customs.declarationNumber}:{}),sequence,month,quantity:to-from,importerId,authorityId:t.customs.authorityId,
   weightKg:to-from,cargoLitres:lot.cargoLitres,dutiableValue:portion(t.customs.dutiableValue),duty:lot.dutyBuyer};
 }
 function worldInternationalCanReleaseCustoms(s,t,buyerId){
@@ -23198,7 +23210,7 @@ function worldValidateInternationalLogistics(s){
    const rest=worldInternationalRemainingCargo(t);
    if(rest.quantity&&![rest.prepaidSeller,rest.prepaidBuyer,rest.bookCost].every(v=>Number.isSafeInteger(v)&&v>0))throw invalid();
   }
-  if(!worldInternationalCustomsEvidenceValid(rule,t,profile,month))
+  if(!worldInternationalCustomsEvidenceValid(s,rule,t,profile,month))
    throw Error((rule?'税関の貨物申告・搬入・輸入許可の記録が不正：':'この区間の史料付き通関制度は未登録です：')+t.id);
   seenShipments.add(t.id);
   shipmentSequence=seq;
@@ -23365,7 +23377,7 @@ function worldInternationalTradePanel(firm,editable){
    +(t.credit.paidAt!==null?'決済済':t.credit.remittance?.sentAt!=null?'外部銀行で送金中'
     :ym(S.year,S.month)>t.credit.dueMonth?'延滞':'未決済')
    +(t.credit.remittance?' / '+esc(t.credit.remittance.bankId):''))
-  +(t.customs?'</td><td>'+esc(t.customs.authorityId)+' ／ '
+  +(t.customs?'</td><td>'+esc(t.customs.declarationNumber??'旧申告')+' ／ '+esc(t.customs.authorityId)+' ／ '
    +(t.customs.releasedAt!==null?'輸入許可':t.customs.arrivalAt!==null?'保税・通関審査中':'申告準備')
    +(t.customs.centsPerHundredweight!=null?' ／ 通常重量税（原産地特恵未適用）':'')
    +' ／ '+(t.customs.assessedDuty!=null?nfmt(t.customs.assessedDuty)+'（改定後の査定額）'
