@@ -7605,6 +7605,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.uniformDutyFromSeq??=s.seq;
   s.worldExpansion.freightRateFromSeq??=s.seq;
   s.worldExpansion.customsDeclarationFromSeq??=s.seq;
+  s.worldExpansion.customsHistoricalBoundaryFromSeq??=s.seq;
   s.worldExpansion.medicalSuccessionFromSeq??=s.seq;
   s.worldExpansion.corporateTaxFromSeq??=s.seq;
   s.worldExpansion.corporateTaxJPFromSeq??=s.seq;
@@ -16487,6 +16488,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.miningLandFromSeq=1;
  state.worldExpansion.freightRateFromSeq=1;
  state.worldExpansion.customsDeclarationFromSeq=1;
+ state.worldExpansion.customsHistoricalBoundaryFromSeq=1;
  state.worldExpansion.medicalSuccessionFromSeq=1;
  // Existing saves keep their booked exchange-rate histories. New games share the EUR rate.
  state.worldExpansion.euroFxUnified=true;
@@ -16621,6 +16623,7 @@ function validateWorldExpansion(s){
  if(Object.hasOwn(world,'freightRateFromSeq')&&(!Number.isSafeInteger(world.freightRateFromSeq)
   ||world.freightRateFromSeq<1||world.freightRateFromSeq>s.seq))throw Error('方式別運賃の適用開始が不正');
  if(Object.hasOwn(world,'medicalSuccessionFromSeq')&&(!Number.isSafeInteger(world.medicalSuccessionFromSeq)||world.medicalSuccessionFromSeq<1||world.medicalSuccessionFromSeq>s.seq))throw Error('医療契約承継の適用開始が不正');
+ if(Object.hasOwn(world,'customsHistoricalBoundaryFromSeq')&&(!Number.isSafeInteger(world.customsHistoricalBoundaryFromSeq)||world.customsHistoricalBoundaryFromSeq<1||world.customsHistoricalBoundaryFromSeq>s.seq))throw Error('通関史料の年代境界の適用開始が不正');
  if(Object.hasOwn(world,'customsDeclarationFromSeq')&&(!Number.isSafeInteger(world.customsDeclarationFromSeq)||world.customsDeclarationFromSeq<1||world.customsDeclarationFromSeq>s.seq))throw Error('個別通関申告番号の適用開始が不正');
  if(Object.hasOwn(world,'routeDistanceVersion')&&![1,2].includes(world.routeDistanceVersion))throw Error('路線距離の版が不正');
  if(Object.hasOwn(world,'modernCurrencyVersion')&&world.modernCurrencyVersion!==1)throw Error('現代通貨制度の版が不正');
@@ -22900,18 +22903,34 @@ function worldInternationalCustomsMonthAllowed(rule,month){
   &&(rule.untilImportMonth==null||month<rule.untilImportMonth);
 }
 function worldInternationalCustomsAtArrival(rule,month){
- if(rule.uniformCountryDuty||worldInternationalCustomsMonthAllowed(rule,month))return rule;
+ if(!rule||!Number.isSafeInteger(month))return null;
+ if((rule.uniformCountryDuty&&!rule.historicalBoundary)||worldInternationalCustomsMonthAllowed(rule,month))return rule;
  const later=rule.laterImportDuty;
  return later&&worldInternationalCustomsMonthAllowed(later,month)?later:null;
 }
 function worldInternationalCustomsRule(s,profileId,productId,importMonth,dispatchSequence){
- const rule=WORLD_INTERNATIONAL_CUSTOMS[profileId];
- if(!rule||rule.productId!==productId||!worldInternationalCustomsMonthAllowed(rule,importMonth))return null;
- if(dispatchSequence>=s.worldExpansion.uniformDutyFromSeq){
-  // Historical sources still govern the documented inspection, not the game tax rate.
+ const base=WORLD_INTERNATIONAL_CUSTOMS[profileId];
+ if(!base||base.productId!==productId)return null;
+ const historicalBoundary=dispatchSequence>=(s.worldExpansion.customsHistoricalBoundaryFromSeq??Infinity);
+ const uniform=dispatchSequence>=s.worldExpansion.uniformDutyFromSeq;
+ let rule=base;
+ if(!worldInternationalCustomsMonthAllowed(base,importMonth)){
+  if(!historicalBoundary||!uniform||!base.laterImportDuty||!worldInternationalCustomsMonthAllowed(base.laterImportDuty,importMonth))return null;
+  const {laterImportDuty,...original}=base;rule={...original,...laterImportDuty};
+ }
+ if(uniform){
+  // Apply the approved country duty; historical evidence still constrains the
+  // actual arrival inspection. Older declarations retain their booked rule.
   const {centsPerHundredweight,annualQuotaKg,laterImportDuty,...inspection}=rule;
   const country=findSite(WORLD_INTERNATIONAL_CORRIDORS[profileId].to).country;
-  return {...inspection,currencyId:worldUsesModernCurrency(s)?worldLedgerCurrencyId(s,country):inspection.currencyId,uniformCountryDuty:true,tariffBps:WORLD_PHASE4_TARIFF_BPS[country]};
+  const currencyId=worldUsesModernCurrency(s)?worldLedgerCurrencyId(s,country):inspection.currencyId;
+  const tariffBps=WORLD_PHASE4_TARIFF_BPS[country];
+  const result={...inspection,currencyId,uniformCountryDuty:true,tariffBps};
+  if(historicalBoundary){
+   result.historicalBoundary=true;
+   if(laterImportDuty){const {centsPerHundredweight:weightDuty,...next}=laterImportDuty;result.laterImportDuty={...inspection,...next,currencyId,uniformCountryDuty:true,historicalBoundary:true,tariffBps};}
+  }
+  return result;
  }
  if(rule.centsPerHundredweight!=null&&!(dispatchSequence>=s.worldExpansion.weightDutyFromSeq))return null;
  return rule;
@@ -22941,7 +22960,7 @@ function worldInternationalDeclaration(rule,t,arrivalAt=null,releasedAt=null,num
   importerId:t.buyerId,warehouseId:t.warehouseId,productId:t.productId,weightKg:t.quantity,
   ...(rule.centsPerHundredweight!=null?{centsPerHundredweight:rule.centsPerHundredweight}:{}),
   ...(assessment&&assessment!==rule?{assessmentId:assessment.id,
-   assessedDuty:worldInternationalWeightDuty(assessment,t.quantity)}:{}),
+   assessedDuty:assessment.uniformCountryDuty?t.dutyBuyer:worldInternationalWeightDuty(assessment,t.quantity)}:{}),
   cargoLitres:t.cargoLitres,dutiableValue:Math.round(t.goodsSeller*t.sellerRate/t.buyerRate),
   duty:t.dutyBuyer,arrivalAt,releasedAt};
 }
@@ -22999,6 +23018,8 @@ function worldInternationalQuote(s,route,productId,quantity,unitPriceSeller,buye
  const prepaidBuyer=Math.round(prepaidSeller*sellerRate/buyerRate);
  const customsRule=worldInternationalCustomsRule(s,route.profileId,productId,
   ym(s.year,s.month)+profile.transitMonths,s.seq);
+ const documented=WORLD_INTERNATIONAL_CUSTOMS[route.profileId];
+ if(s.seq>=(s.worldExpansion.customsHistoricalBoundaryFromSeq??Infinity)&&documented?.productId===productId&&!customsRule)return {problem:'予定到着月の通関根拠がありません（史料の年代範囲外）'};
  if(customsRule?.annualQuotaKg!=null){
   const yearStart=ym(s.year,1),yearEnd=ym(s.year+1,1);
   const used=(s.worldExpansion?.internationalShipments??[])
@@ -23164,7 +23185,7 @@ function worldInternationalCanReleaseCustoms(s,t,buyerId){
  const profile=WORLD_INTERNATIONAL_CORRIDORS[w.internationalRoutes[t.routeId]?.profileId];
  const buyer=company(buyerId,s),h=w.internationalWarehouses[t.warehouseId];
  return t.status==='IN_TRANSIT'&&t.customs&&rule?.uniformCountryDuty===true
-  &&t.customs.releasedAt===null&&Number.isSafeInteger(t.customs.arrivalAt)&&month>=t.customs.arrivalAt+rule.reviewMonths
+  &&t.customs.releasedAt===null&&Number.isSafeInteger(t.customs.arrivalAt)&&!!worldInternationalCustomsAtArrival(rule,t.customs.arrivalAt)&&month>=t.customs.arrivalAt+rule.reviewMonths
   &&month>=t.dueAt&&worldInternationalClearedQuantity(t)<t.quantity
   &&(!t.transfer||Number.isSafeInteger(t.transfer.boardedAt))
   &&(w.internationalOrders??[]).some(o=>o.id===t.orderId&&o.paymentTerms)
@@ -23186,7 +23207,7 @@ function worldValidateInternationalCustomsReleases(s,t,rule,month){
  if(!Object.hasOwn(t,'customsReleases'))return;
  const rows=t.customsReleases,fail=()=>Error('国際貨物の数量別通関許可が不正：'+t.id);
  if(!Array.isArray(rows)||!rows.length||!t.customs||rule?.uniformCountryDuty!==true
-  ||!Number.isSafeInteger(t.customs.arrivalAt)||!(s.worldExpansion.internationalOrders??[]).some(o=>o.id===t.orderId&&o.paymentTerms))throw fail();
+  ||!Number.isSafeInteger(t.customs.arrivalAt)||!worldInternationalCustomsAtArrival(rule,t.customs.arrivalAt)||!(s.worldExpansion.internationalOrders??[]).some(o=>o.id===t.orderId&&o.paymentTerms))throw fail();
  let from=0,last=Number(t.id.slice(3)),when=Math.max(t.dueAt,t.customs.arrivalAt+rule.reviewMonths);
  const terminal=t.receivedAt??t.refund?.confirmedAt??t.refundedAt??month;
  for(const row of rows){
@@ -23289,7 +23310,7 @@ function worldInternationalReceiveShipments(s,events=[]){
     t.customs.arrivalAt=month;
     events.push(rule.authority+' 保税貨物の搬入 '+t.id);
    }
-   if(!worldInternationalCustomsAtArrival(rule,t.customs.arrivalAt))continue;
+   if(!worldInternationalCustomsAtArrival(rule,t.customs.arrivalAt)){events.push(rule.authority+' 通関根拠の年代範囲外・保税保留 '+t.id);continue;}
    if(month<t.customs.arrivalAt+rule.reviewMonths)continue;
    if(t.customs.releasedAt===null&&!t.customsReleases){
     t.customs=worldInternationalDeclaration(rule,t,t.customs.arrivalAt,month);
