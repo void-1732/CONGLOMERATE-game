@@ -3231,6 +3231,7 @@ function siblingMergerEligibility(s,parent,from,to,actor='player'){
  if(s.worldExpansion&&phase8DomesticDebtMoves(s,from,to)===null)throw Error('国内債権債務の承継残高または自己取引が不正');
  if(s.worldExpansion&&(phase8InsuranceMoves(s,from,to)===null||phase8CargoSellerMoves(s,from,to)===null||phase8CargoBuyerMoves(s,from,to)===null))throw Error('貨物保険の承継残高または自己取引が不正');
  if(s.worldExpansion&&(phase8MedicalClientMoves(s,from,to)===null||phase8MedicalProviderMoves(s,from,to)===null))throw Error('医療依頼の承継または自己取引が不正');
+ if(s.worldExpansion&&phase8PartDebtMoves(s,from,to)===null)throw Error('部品債権債務の承継残高または自己取引が不正');
  if(s.worldExpansion&&phase8PartOrderBuyerMoves(s,from,to)===null)throw Error('未検収BOM発注の承継条件が不正・未対応');
  if(s.worldExpansion&&phase8DevelopmentMoves(s,from,to)===null)throw Error('共同開発費分担契約の承継条件が不正・未対応');
  if(s.worldExpansion&&phase8PartLicenseMoves(s,from,to)===null)throw Error('部品利用許諾の承継条件が不正・未対応');
@@ -3246,7 +3247,7 @@ function siblingMergerEligibility(s,parent,from,to,actor='player'){
  mergerHeldShares(s,from,to);
  if(from.plants.some(p=>p.construction||p.renovation||lineSiteJobs(s,p).some(lineUnderConstruction)))throw Error('統合元の工場工事を完了してください');
  if(from.projects?.length||from.partOperations?.engineering?.projects?.length)throw Error('統合元の開発・研究案件を完了してください');
- if(from.partOperations?.inventoryLots?.length||from.partOperations?.productionPlans?.length||from.partOperations?.approvedModels?.length||from.models.some(m=>m.componentMode==='detailed'))throw Error('BOM・部品の取引や在庫を解消してください');
+ if((s.worldExpansion?phase8PartLotMoves(s,from,to)===null:from.partOperations?.inventoryLots?.length)||from.partOperations?.productionPlans?.length||from.partOperations?.approvedModels?.length||from.models.some(m=>m.componentMode==='detailed'))throw Error('BOM・部品の取引や在庫を解消してください');
  if(from.factoryOps?.mode!==to.factoryOps?.mode)throw Error('製造方式をそろえてください');
  if(from.distribution?.outbound?.length||from.supply?.inbound?.length||from.interplant?.shipments?.length||from.factoryOps?.shipments?.length)throw Error('未到着の輸送・調達を検収してください');
  if(to.loans?.some(l=>l.parent)||(from.loans?.some(l=>l.parent)&&(!s.worldExpansion||!phase8BankBorrowerSuccessionSafe(s,from,to))))throw Error('未対応の会社間貸付を先に清算してください');
@@ -3259,7 +3260,7 @@ function siblingMergerEligibility(s,parent,from,to,actor='player'){
  const lenderMoves=s.worldExpansion?phase8BankLenderMoves(s,from,to):[];
  if(lenderMoves===null)throw Error('未対応の貸出債権・引当金を精算してください');
  if(s.worldExpansion&&phase8DepositMoves(s,from,to)===null)throw Error('未対応の預金・分別準備金を先に精算してください');
- const allowed=new Set(['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits','worldStoredStock','worldInsuranceUnearned','worldInsuranceReserve','worldShipmentStock','worldCustomerAdvances','worldInsurancePrepaid','worldSupplierAdvances','worldConstructionWip','worldImportDutyPrepaid','worldInternationalReceivable','worldInternationalPayable','worldInternationalDutyPayable','worldBankRemittance','worldDomesticReceivable','worldDomesticPayable','worldTravelAdvance','partSupplierAdvances']:[])]);
+ const allowed=new Set(['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits','worldStoredStock','worldInsuranceUnearned','worldInsuranceReserve','worldShipmentStock','worldCustomerAdvances','worldInsurancePrepaid','worldSupplierAdvances','worldConstructionWip','worldImportDutyPrepaid','worldInternationalReceivable','worldInternationalPayable','worldInternationalDutyPayable','worldBankRemittance','worldDomesticReceivable','worldDomesticPayable','worldTravelAdvance','partSupplierAdvances','componentStock','partReceivable','partPayable']:[])]);
  for(const [k,t] of Object.entries(ACCTYPE))if(['asset','liability','contra','contraEquity'].includes(t)&&!allowed.has(k)&&acc(from,k))throw Error('統合元の未対応勘定 '+k+' を精算してください');
  if(from.loans?.some(l=>!Number.isSafeInteger(l.outstanding)||l.outstanding<0)||Math.abs((from.loans||[]).reduce((n,l)=>n+l.outstanding,0)+acc(from,'debt'))>1)throw Error('借入契約の元本残高が一致しません');
  if(Object.values(from.stock).reduce((a,l)=>a+(l.v||0),0)!==acc(from,'materials')||Object.values(from.goods).reduce((a,l)=>a+(l.v||0),0)!==acc(from,'goods'))throw Error('在庫数量・原価台帳に差異があります');
@@ -3302,6 +3303,8 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const partLicenseMoves=s.worldExpansion?phase8PartLicenseMoves(s,from,to):[];
  const developmentMoves=s.worldExpansion?phase8DevelopmentMoves(s,from,to):[];
  const partOrderBuyerMoves=s.worldExpansion?phase8PartOrderBuyerMoves(s,from,to):[];
+ const partLotMoves=s.worldExpansion?phase8PartLotMoves(s,from,to):[];
+ const partDebtMoves=s.worldExpansion?phase8PartDebtMoves(s,from,to):[];
  const passengerMoves=s.worldExpansion?phase8PassengerMoves(s,from,to):[];
  const propertyMoves=s.worldExpansion?phase8PropertyMoves(s,from,to):[];
  const insuranceMoves=s.worldExpansion?phase8InsuranceMoves(s,from,to):[];
@@ -3313,7 +3316,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const constructionSellerMoves=s.worldExpansion?phase8ConstructionSellerMoves(s,from,to):[];
  const logisticsOrderMoves=s.worldExpansion?phase8LogisticsOrderMoves(s,from,to):[];
  const fDr={},fCr={},tDr={},tCr={};
- for(const k of ['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits','worldStoredStock','worldInsuranceUnearned','worldInsuranceReserve','worldShipmentStock','worldCustomerAdvances','worldInsurancePrepaid','worldSupplierAdvances','worldConstructionWip','worldImportDutyPrepaid','worldInternationalReceivable','worldInternationalPayable','worldInternationalDutyPayable','worldBankRemittance','worldDomesticReceivable','worldDomesticPayable','worldTravelAdvance','partSupplierAdvances']:[])]){
+ for(const k of ['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits','worldStoredStock','worldInsuranceUnearned','worldInsuranceReserve','worldShipmentStock','worldCustomerAdvances','worldInsurancePrepaid','worldSupplierAdvances','worldConstructionWip','worldImportDutyPrepaid','worldInternationalReceivable','worldInternationalPayable','worldInternationalDutyPayable','worldBankRemittance','worldDomesticReceivable','worldDomesticPayable','worldTravelAdvance','partSupplierAdvances','componentStock','partReceivable','partPayable']:[])]){
   const n=acc(from,k);if(n>0){fCr[k]=n;tDr[k]=n;}else if(n<0){fDr[k]=-n;tCr[k]=-n;}
  }
  if(transferredEquity>0){fDr.capital=transferredEquity;tCr.capital=transferredEquity;}
@@ -3350,6 +3353,9 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
   if(constructionSellerMoves.length){succession.constructionSellerMoves=constructionSellerMoves;to.journals.at(-1).mergerConstructionSellerContracts=constructionSellerMoves.map(m=>({...m}));}
   if(constructionBuyerMoves.length){succession.constructionBuyerMoves=constructionBuyerMoves;to.journals.at(-1).mergerConstructionBuyerContracts=constructionBuyerMoves.map(m=>({...m}));}
   if(logisticsOrderMoves.length){succession.logisticsOrderMoves=logisticsOrderMoves;to.journals.at(-1).mergerLogisticsOrders=logisticsOrderMoves.map(m=>({...m}));}
+  if(partLotMoves.length){succession.partLotMoves=structuredClone(partLotMoves);from.journals.at(-1).mergerPartLots=structuredClone(partLotMoves);to.journals.at(-1).mergerPartLots=structuredClone(partLotMoves);
+   for(const m of partLotMoves){const old=from.partOperations.inventoryLots.find(l=>l.lotId===m.id);old.quantity=0;old.cost=0;const lot=newBomPartLot(s,to,m.plantId,m.specKey,m.quantity,m.cost,{mergerLotId:m.id,mergerJournal:sourceJournal});if(lot.lotId!==m.targetLotId)throw Error('部品在庫承継採番が不正');}}
+  if(partDebtMoves.length){succession.partDebtMoves=structuredClone(partDebtMoves);from.journals.at(-1).mergerPartDebts=structuredClone(partDebtMoves);to.journals.at(-1).mergerPartDebts=structuredClone(partDebtMoves);}
   if(partOrderBuyerMoves.length){succession.partOrderBuyerMoves=structuredClone(partOrderBuyerMoves);from.journals.at(-1).mergerPartOrders=structuredClone(partOrderBuyerMoves);to.journals.at(-1).mergerPartOrders=structuredClone(partOrderBuyerMoves);}
   if(developmentMoves.length){succession.developmentMoves=structuredClone(developmentMoves);from.journals.at(-1).mergerDevelopmentContracts=structuredClone(developmentMoves);to.journals.at(-1).mergerDevelopmentContracts=structuredClone(developmentMoves);}
   if(partLicenseMoves.length){succession.partLicenseMoves=structuredClone(partLicenseMoves);from.journals.at(-1).mergerPartLicenses=structuredClone(partLicenseMoves);to.journals.at(-1).mergerPartLicenses=structuredClone(partLicenseMoves);}
@@ -6715,7 +6721,7 @@ function validateBomOperations(s){
   for(const lot of o.inventoryLots){
    if(!validLot(lot,'LOT-','lotId')||!partRecord(s,lot.specKey)||typeof lot.plantId!=='string'||
       (lot.quantity>0&&!plants.has(lot.plantId))||!lot.origin||
-      (['lineId','shipId','orderId'].filter(k=>typeof lot.origin[k]==='string').length!==1)){
+      (['lineId','shipId','orderId','mergerLotId'].filter(k=>typeof lot.origin[k]==='string').length!==1)){
     errors.push(f.id+'：部品ロットが不正です');continue;
    }
    if(lot.origin.lineId&&!(Array.isArray(s.partEconomy.aiInvestmentPlans)&&s.partEconomy.aiInvestmentPlans.some(j=>j?.lineId===lot.origin.lineId&&j.plantId===lot.plantId&&
@@ -6724,6 +6730,8 @@ function validateBomOperations(s){
    }
    ids.add(lot.lotId);lots.set(lot.lotId,lot);stock+=lot.cost;
   }
+  for(const p of s.groupMergerPlans??[]){if(p.status!=='completed')continue;
+   for(const m of p.succession?.partLotMoves??[]){if(p.fromId===f.id)countUses([{id:m.id,quantity:m.quantity,cost:m.cost}]);if(p.toId===f.id){const lot=lots.get(m.targetLotId);if(!lot||arrivalIds.has(m.targetLotId)||lot.origin.mergerLotId!==m.id||lot.origin.mergerJournal!==p.succession.sourceJournal)errors.push(f.id+'：部品承継ロット不正');else arrivalIds.add(m.targetLotId);}}}
   const inspectedLots=new Set(),inspectionFrom=o.bomInspectionFrom;
   if(inspectionFrom!==undefined&&(!int(inspectionFrom,1)||inspectionFrom>=s.seq))errors.push(f.id+'：BOM部品の不良検査履歴が不正です');
   // A retained inspection must not be hidden by deleting or advancing its audit boundary.
@@ -6855,7 +6863,7 @@ function validateBomOperations(s){
   for(const lot of lots.values()){
    const debited=used.get(lot.lotId)??{quantity:0,cost:0};
    if(lot.initialQty!==lot.quantity+debited.quantity||lot.initialCost!==lot.cost+debited.cost||
-      ((lot.origin.shipId||lot.origin.orderId)&&!arrivalIds.has(lot.lotId)))errors.push(f.id+'：部品ロットの数量・原価系譜が不一致です');
+      ((lot.origin.shipId||lot.origin.orderId||lot.origin.mergerLotId)&&!arrivalIds.has(lot.lotId)))errors.push(f.id+'：部品ロットの数量・原価系譜が不一致です');
   }
   for(const id of bindings){
    const {q,v}=carQuantities.get(id)??{q:0,v:0};
@@ -7014,12 +7022,12 @@ function placePartOrder(s,buyer,seller,from,to,specKey,quantity,unitPrice,paymen
  }
  const external=!controller(s,seller.id);
  if(!from.componentLines?.some(l=>l.specKey===specKey)&&!seller.partOperations.inventoryLots.some(
-    l=>l.specKey===specKey&&l.plantId===from.id&&l.quantity>0&&(l.origin.orderId||l.origin.shipId))){
+    l=>l.specKey===specKey&&l.plantId===from.id&&l.quantity>0&&(l.origin.orderId||l.origin.shipId||l.origin.mergerLotId))){
   throw Error('売り手の製造・仕入元と在庫を確認してください');
  }
  const issue=lineSpecIssue(s,seller,from,spec);
  // Resale of a legitimately purchased physical lot does not grant design or manufacturing rights.
- const lots=bomPlantLots(seller,from.id,specKey).filter(l=>!issue||l.origin.orderId||l.origin.shipId);
+ const lots=bomPlantLots(seller,from.id,specKey).filter(l=>!issue||l.origin.orderId||l.origin.shipId||l.origin.mergerLotId);
  const requestedQty=quantity,available=lots.reduce((n,l)=>n+l.quantity,0);
  quantity=Math.min(requestedQty,available);
  if(quantity<1)throw Error('出荷可能な部品在庫が不足しています');
@@ -7066,8 +7074,8 @@ function payPartOrderAdvance(s,o){
 }
 function settlePartOrderRefund(s,o){
  const q=o.refund;if(!q||q.paidAt!==null)return false;
- const buyer=company(phase8PartOrderBuyerAt(s,o),s),seller=company(o.seller,s),amount=partOrderValue(o);
- if(phase7AvailableCash(s,seller)<amount||!Number.isSafeInteger(acc(buyer,'cash')+amount))return false;
+ const buyer=company(phase8PartDebtPartyAt(s,o,'refund','buyer'),s),seller=company(phase8PartDebtPartyAt(s,o,'refund','seller'),s),amount=partOrderValue(o);
+ if(!buyer||!seller||buyer===seller||phase7AvailableCash(s,seller)<amount||!Number.isSafeInteger(acc(buyer,'cash')+amount))return false;
  q.paySellerJournal=s.seq;
  post(seller,{partPayable:amount},{cash:amount},'部品返金債務の決済 '+o.orderId,'operating',s);
  post(buyer,{cash:amount},{partReceivable:amount},'部品返金債権の回収 '+o.orderId,'operating',s);
@@ -7152,8 +7160,8 @@ function settlePartClaims(s){
  }
  for(const e of s.partEconomy?.tradeEvents??[]){
   if(e.settlement||e.due>month)continue;
-  const buyer=company(e.buyer,s),seller=company(e.seller,s);
-  if(phase7AvailableCash(s,buyer)<e.amount||!Number.isSafeInteger(acc(seller,'cash')+e.amount))continue;
+  const buyer=company(phase8PartDebtPartyAt(s,e,'event','buyer'),s),seller=company(phase8PartDebtPartyAt(s,e,'event','seller'),s);
+  if(!buyer||!seller||buyer===seller||phase7AvailableCash(s,buyer)<e.amount||!Number.isSafeInteger(acc(seller,'cash')+e.amount))continue;
   const settlementId=e.eventId+'-PAY',fromJournal=s.seq;
   post(buyer,{partPayable:e.amount},{cash:e.amount},'部品取引支払 '+settlementId,'operating',s);
   const toJournal=s.seq;
@@ -7164,13 +7172,13 @@ function settlePartClaims(s){
 }
 function partCashPairs(s){
  const pairs=(s.partEconomy?.tradeEvents??[]).filter(e=>!e.prepaid&&e.settlement?.month===s.monthCommitted).map(e=>({
-  kind:'partTradeCash',seller:e.buyer,buyer:e.seller,yearMonth:e.settlement.month,
+  kind:'partTradeCash',seller:phase8PartDebtPartyAt(s,e,'event','buyer',e.settlement.fromJournal),buyer:phase8PartDebtPartyAt(s,e,'event','seller',e.settlement.toJournal),yearMonth:e.settlement.month,
   fromJournal:e.settlement.fromJournal,toJournal:e.settlement.toJournal
  }));
  for(const o of s.partEconomy?.orders??[]){
   if(o.advance?.month===s.monthCommitted)pairs.push({kind:'partTradeCash',seller:phase8PartOrderBuyerAt(s,o,o.advance.buyerJournal),buyer:o.seller,yearMonth:o.advance.month,
    fromJournal:o.advance.buyerJournal,toJournal:o.advance.sellerJournal});
-  if(o.refund?.paidAt===s.monthCommitted)pairs.push({kind:'partTradeCash',seller:o.seller,buyer:phase8PartOrderBuyerAt(s,o,o.refund.payBuyerJournal),yearMonth:o.refund.paidAt,
+  if(o.refund?.paidAt===s.monthCommitted)pairs.push({kind:'partTradeCash',seller:phase8PartDebtPartyAt(s,o,'refund','seller',o.refund.paySellerJournal),buyer:phase8PartDebtPartyAt(s,o,'refund','buyer',o.refund.payBuyerJournal),yearMonth:o.refund.paidAt,
    fromJournal:o.refund.paySellerJournal,toJournal:o.refund.payBuyerJournal});
  }
  return pairs;
@@ -7202,23 +7210,22 @@ function partConsolidation(s,members,links,opens,period,shares,scopeEntries=null
   nci:0,spotNci:0,periodNci:0,periodDeferral:0,byEvent:{},localByEvent:{}};
  const ids=new Set(members.map(f=>f.id));
  for(const o of s.partEconomy?.orders??[]){
-  if(!ids.has(o.seller)||!ids.has(phase8PartOrderBuyerAt(s,o)))continue;
   const seller=company(o.seller,s),amount=partOrderValue(o),base=baseFromLocal(amount,seller.country,s),spot=Math.round(amount*balanceFxRate(s,seller));
-  if(o.advance&&partOrderOpen(o)){result.advances+=base;result.spotAdvances+=spot;}
-  if(o.refund&&o.refund.paidAt===null){result.claims+=base;result.spotClaims+=spot;}
+  if(o.advance&&partOrderOpen(o)&&ids.has(o.seller)&&ids.has(phase8PartOrderBuyerAt(s,o))){result.advances+=base;result.spotAdvances+=spot;}
+  if(o.refund&&o.refund.paidAt===null&&ids.has(phase8PartDebtPartyAt(s,o,'refund','seller'))&&ids.has(phase8PartDebtPartyAt(s,o,'refund','buyer'))){result.claims+=base;result.spotClaims+=spot;}
  }
  if(!events.length)return result;
  const records=new Map(),componentEvents=new Map(),batchEvents=new Map();
  const starts=scopeEntries?new Map(Object.entries(scopeEntries).map(([id,e])=>[id,e.buyerJournal])):new Map(links.filter(l=>l.month===opens[l.childId]).slice()
   .sort((a,b)=>b.buyerJournal-a.buyerJournal).map(l=>[l.childId,l.buyerJournal]));
  for(const e of events){
-  if(!ids.has(e.seller)||!ids.has(e.buyer))continue;
   const seller=company(e.seller,s);
   const spot=balanceFxRate(s,seller),reference=worldReferenceFx(seller.country,s);
-  if(!e.settlement){
+  if(!e.settlement&&ids.has(phase8PartDebtPartyAt(s,e,'event','seller'))&&ids.has(phase8PartDebtPartyAt(s,e,'event','buyer'))){
    result.claims+=Math.round(e.amount*reference);
    result.spotClaims+=Math.round(e.amount*spot);
   }
+  if(!ids.has(e.seller)||!ids.has(e.buyer))continue;
   if([[e.seller,e.sellerJournal],[e.buyer,e.buyerJournal]].some(([id,j])=>e.recognizedAt<(opens[id]??0)||
      (e.recognizedAt===opens[id]&&j<(starts.get(id)??0))))continue;
   result.sales+=Math.round(e.amount*reference);
@@ -7244,7 +7251,8 @@ function partConsolidation(s,members,links,opens,period,shares,scopeEntries=null
   if(!part||working.has(id))return out;
   working.add(id);
   const {origin}=part;
-  if(origin.shipId){
+  if(origin.mergerLotId){add(out,trace(origin.mergerLotId),part.initialQty);}
+  else if(origin.shipId){
    const ship=ships.get(origin.shipId);
    if(ship)for(const slice of ship.inputs)add(out,trace(slice.id),slice.quantity);
   }else if(origin.orderId){
@@ -7361,10 +7369,11 @@ function validatePartTrading(s){
     errors.push('部品注文の返金債務が不正です');
    if(refund.paidAt===null){
     if(refund.paySellerJournal!==null||refund.payBuyerJournal!==null)errors.push('部品未払返金に決済があります');
-    claims.set(buyer.id,(claims.get(buyer.id)??0)+amount);dues.set(seller.id,(dues.get(seller.id)??0)+amount);
+    const creditor=phase8PartDebtPartyAt(s,o,'refund','buyer'),debtor=phase8PartDebtPartyAt(s,o,'refund','seller');
+    claims.set(creditor,(claims.get(creditor)??0)+amount);dues.set(debtor,(dues.get(debtor)??0)+amount);
    }else if(!date(refund.paidAt,refund.month)||refund.paySellerJournal<=refund.buyerJournal||refund.payBuyerJournal!==refund.paySellerJournal+1
-    ||!journal(seller,refund.paySellerJournal,refund.paidAt,'部品返金債務の決済 '+o.orderId,'partPayable','cash',amount)
-    ||!journal(firms.get(phase8PartOrderBuyerAt(s,o,refund.payBuyerJournal)),refund.payBuyerJournal,refund.paidAt,'部品返金債権の回収 '+o.orderId,'cash','partReceivable',amount))
+    ||!journal(firms.get(phase8PartDebtPartyAt(s,o,'refund','seller',refund.paySellerJournal)),refund.paySellerJournal,refund.paidAt,'部品返金債務の決済 '+o.orderId,'partPayable','cash',amount)
+    ||!journal(firms.get(phase8PartDebtPartyAt(s,o,'refund','buyer',refund.payBuyerJournal)),refund.payBuyerJournal,refund.paidAt,'部品返金債権の回収 '+o.orderId,'cash','partReceivable',amount))
     errors.push('部品返金の決済仕訳が不正です');
   }else if(advance&&o.state==='CANCELLED')errors.push('前払済み取消注文に返金台帳がありません');
   const dispatched=o.dispatchedAt!==null;
@@ -7430,13 +7439,14 @@ function validatePartTrading(s){
    if(!pay||pay.settlementId!==e.eventId+'-PAY'||pay.month!==advance.month||pay.fromJournal!==advance.buyerJournal||pay.toJournal!==advance.sellerJournal
     ||advance.month>e.recognizedAt||advance.sellerJournal>=e.sellerJournal)errors.push('部品の前払消込履歴が不正です');
   }else if(e.settlement===null){
-   claims.set(seller.id,(claims.get(seller.id)??0)+e.amount);
-   dues.set(buyer.id,(dues.get(buyer.id)??0)+e.amount);
+   const creditor=phase8PartDebtPartyAt(s,e,'event','seller'),debtor=phase8PartDebtPartyAt(s,e,'event','buyer');
+   claims.set(creditor,(claims.get(creditor)??0)+e.amount);
+   dues.set(debtor,(dues.get(debtor)??0)+e.amount);
   }else{
    const pay=e.settlement;
    if(!pay||pay.settlementId!==e.eventId+'-PAY'||!date(pay.month,Math.max(e.due,e.recognizedAt))||
-      !journal(buyer,pay.fromJournal,pay.month,'部品取引支払 '+pay.settlementId,'partPayable','cash',e.amount)||
-      !journal(seller,pay.toJournal,pay.month,'部品取引入金 '+pay.settlementId,'cash','partReceivable',e.amount)){
+      !journal(firms.get(phase8PartDebtPartyAt(s,e,'event','buyer',pay.fromJournal)),pay.fromJournal,pay.month,'部品取引支払 '+pay.settlementId,'partPayable','cash',e.amount)||
+      !journal(firms.get(phase8PartDebtPartyAt(s,e,'event','seller',pay.toJournal)),pay.toJournal,pay.month,'部品取引入金 '+pay.settlementId,'cash','partReceivable',e.amount)){
     errors.push('部品取引の決済が不正または重複しています');
    }
   }
@@ -7493,7 +7503,7 @@ function tradeListings(s,f){
    if(!lot.origin.orderId&&!lot.origin.shipId&&
       (!plant.componentLines?.some(l=>l.specKey===lot.specKey)||lineSpecIssue(s,seller,plant,spec)))continue;
    seen.add(key);
-   const amount=bomPlantLots(seller,plant.id,lot.specKey).filter(l=>l.origin.orderId||l.origin.shipId||
+   const amount=bomPlantLots(seller,plant.id,lot.specKey).filter(l=>l.origin.orderId||l.origin.shipId||l.origin.mergerLotId||
     !lineSpecIssue(s,seller,plant,spec)).reduce((n,x)=>n+x.quantity,0);
    rows.push({seller,plant,lot,spec,amount});
   }
@@ -10719,6 +10729,67 @@ function phase8InsuranceMoves(s,from,to=null){
 // Unperformed medical services have no prepaid asset or liability. Preserve
 // the request identity; only subsequent treatment/cancellation uses the successor.
 // SPEC-119/136: retain the original parties and terms of unperformed property contracts.
+// SPEC-119/136: preserve original inventory lots and transfer their remaining basis.
+function phase8PartLotMoves(s,from,to){
+ const lots=from.partOperations?.inventoryLots??[];
+ if((s.partEconomy?.shipments??[]).some(x=>x.firmId===from.id&&x.arrivedAt===null)||
+    (from.partOperations?.vehicleLots??[]).some(x=>x.quantity>0)||acc(from,'componentTransit')!==0)return null;
+ const moves=lots.filter(x=>x.quantity>0).map((x,i)=>({id:x.lotId,targetLotId:'LOT-'+(s.partEconomy.nextSerial+i),plantId:x.plantId,specKey:x.specKey,quantity:x.quantity,cost:x.cost}));
+ if(moves.some(m=>!from.plants.some(p=>p.id===m.plantId)||to.plants.some(p=>p.id===m.plantId)||!Number.isSafeInteger(m.quantity)||m.quantity<=0||!Number.isSafeInteger(m.cost)||m.cost<0)||
+    moves.reduce((n,m)=>n+m.cost,0)!==acc(from,'componentStock'))return null;
+ if(moves.length&&validateBomOperations(s).length)return null;
+ return moves;
+}
+function phase8ValidatePartLotSuccession(s,p,from,to,fj,tj,fail){
+ const a=p.succession,rows=a.partLotMoves??[],seen=new Set(),targets=new Set();
+ if(!Array.isArray(rows)||(fj&&JSON.stringify(fj.mergerPartLots??[])!==JSON.stringify(rows))||(tj&&JSON.stringify(tj.mergerPartLots??[])!==JSON.stringify(rows)))throw fail();
+ let total=0;
+ for(const m of rows){
+  const old=from.partOperations?.inventoryLots?.find(x=>x.lotId===m?.id),lot=to.partOperations?.inventoryLots?.find(x=>x.lotId===m?.targetLotId);
+  if(!old||!lot||seen.has(m.id)||targets.has(m.targetLotId)||Object.keys(m).length!==6||
+     !Number.isSafeInteger(m.quantity)||m.quantity<=0||!Number.isSafeInteger(m.cost)||m.cost<0||old.quantity!==0||old.cost!==0||
+     old.createdAt>lot.createdAt||old.plantId!==m.plantId||old.specKey!==m.specKey||lot.plantId!==m.plantId||lot.specKey!==m.specKey||
+     lot.initialQty!==m.quantity||lot.initialCost!==m.cost||lot.origin?.mergerLotId!==m.id||lot.origin?.mergerJournal!==a.sourceJournal||
+     Number(m.targetLotId.slice(4))<=Number(m.id.slice(4)))throw fail();
+  seen.add(m.id);targets.add(m.targetLotId);total+=m.cost;
+ }
+ if(!Number.isSafeInteger(total)||(fj&&journalAccountFlow(fj,'componentStock')!==-total)||(tj&&journalAccountFlow(tj,'componentStock')!==total))throw fail();
+}
+function phase8PartDebtPartyAt(s,x,kind,role,journal=Infinity){
+ const key=kind==='event'?x.eventId:x.orderId;
+ let id=kind==='event'?x[role]:role==='buyer'?phase8PartOrderBuyerAt(s,x,x.refund.buyerJournal):x.seller;
+ const steps=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.targetJournal<journal&&p.succession.partDebtMoves?.some(m=>m.id===key&&m.kind===kind&&m.role===role)).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
+ for(const p of steps){if(p.fromId!==id)throw Error('部品債権債務承継経路が不正：'+key);id=p.toId;}
+ return id;
+}
+function phase8PartDebtMovesAt(s,from,to,journal=Infinity){
+ const moves=[];
+ const sources=[...(s.partEconomy?.tradeEvents??[]).filter(x=>!x.prepaid&&x.buyerJournal<journal&&(!x.settlement||x.settlement.fromJournal>=journal)).map(x=>({x,kind:'event',id:x.eventId,amount:x.amount})),
+ ...(s.partEconomy?.orders??[]).filter(x=>x.refund&&x.refund.buyerJournal<journal&&(x.refund.paidAt===null||x.refund.paySellerJournal>=journal)).map(x=>({x,kind:'refund',id:x.orderId,amount:partOrderValue(x)}))];
+ for(const {x,kind,id,amount} of sources){
+  for(const role of ['seller','buyer']){
+   if(phase8PartDebtPartyAt(s,x,kind,role,journal)!==from.id)continue;
+   const other=company(phase8PartDebtPartyAt(s,x,kind,role==='seller'?'buyer':'seller',journal),s);
+   if(!other||other===from||other===to||other.country!==from.country||!Number.isSafeInteger(amount)||amount<=0)return null;
+   moves.push({id,kind,role,amount,account:(kind==='event'?role==='seller':role==='buyer')?'partReceivable':'partPayable'});
+  }
+ }
+ return moves;
+}
+function phase8PartDebtTotals(rows){
+ return {partReceivable:rows.filter(m=>m.account==='partReceivable').reduce((n,m)=>n+m.amount,0),partPayable:-rows.filter(m=>m.account==='partPayable').reduce((n,m)=>n+m.amount,0)};
+}
+function phase8PartDebtMoves(s,from,to){
+ const rows=phase8PartDebtMovesAt(s,from,to);
+ if(!rows||Object.entries(phase8PartDebtTotals(rows)).some(([k,v])=>!Number.isSafeInteger(v)||acc(from,k)!==v))return null;
+ if(rows.length&&validatePartTrading(s).length)return null;
+ return rows;
+}
+function phase8ValidatePartDebtSuccession(s,p,from,to,fj,tj,fail){
+ const a=p.succession,rows=a.partDebtMoves??[],expected=phase8PartDebtMovesAt(s,from,to,a.sourceJournal);
+ if(!Array.isArray(rows)||!expected||JSON.stringify(expected)!==JSON.stringify(rows)||(fj&&JSON.stringify(fj.mergerPartDebts??[])!==JSON.stringify(rows))||(tj&&JSON.stringify(tj.mergerPartDebts??[])!==JSON.stringify(rows)))throw fail();
+ for(const [k,v] of Object.entries(phase8PartDebtTotals(rows)))if(!Number.isSafeInteger(v)||(fj&&journalAccountFlow(fj,k)!==-v)||(tj&&journalAccountFlow(tj,k)!==v))throw fail();
+}
 function phase8PartOrderBuyerAt(s,o,journal=Infinity){
  let id=o.buyer;
  const steps=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.targetJournal<journal&&p.succession.partOrderBuyerMoves?.some(m=>m.id===o.orderId)).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
@@ -11002,6 +11073,8 @@ function phase8ValidateSuccession(s,p){
  phase8ValidatePartLicenseSuccession(s,p,from,to,fj,tj,fail);
  phase8ValidateDevelopmentSuccession(s,p,from,to,fj,tj,fail);
  phase8ValidatePartOrderSuccession(s,p,from,to,fj,tj,fail);
+ phase8ValidatePartLotSuccession(s,p,from,to,fj,tj,fail);
+ phase8ValidatePartDebtSuccession(s,p,from,to,fj,tj,fail);
  phase8ValidateLogisticsOrderSuccession(s,p,from,to,tj);
  phase8ValidateDomesticDebtSuccession(s,p,from,to,fj,tj,fail);
  const intlCargoTotals=phase8ValidateInternationalCargoSuccession(s,p,from,to,fj,tj,fail);
