@@ -3964,15 +3964,40 @@ function worldApplyNpcOperatingPlan(s,f){
  }
  f.rnd.budgetBase=Math.max(0,Math.min(Math.floor(f.rnd.budgetBase*crisis),Math.floor(baseFromLocal(discretionary,f.country,s)/100*.15)));
 }
-// Gradual staffing changes, restricted to autonomous manufacturing firms.
+function worldNpcCommercialStaffing(s,f,crisis,runway){
+ const resource=f.industry==='resource',field=resource?'production':'sales',current=f.staff[field],month=ym(s.year,s.month);
+ const history=f.marketHistory?.at(-1);
+ if(history?.month!==month-1)return;
+ const sales=Object.values(history.markets??{}).reduce((n,row)=>n+Math.max(0,Number(row.units)||0),0);
+ let minimum=resource?3:1,target=0;
+ if(resource){
+  if(f.plants.some(p=>p.worldMiningPlan?.quantity>0||p.worldExplorationFacility))return;
+  target=Math.ceil(40*Math.max(sales,f._produced??0)/Math.max(1,f.plant.capacity));
+ }else if(f.industry==='service'){
+  const leases=(s.worldExpansion.propertyContracts??[]).filter(t=>t.status==='ACCEPTED'&&worldPropertyCoversMonth(t,month)
+   &&phase8PropertyPartyAt(s,t,'provider')===f.id);
+  const occupancy=leases.reduce((n,t)=>n+worldPropertyUsage(t,month),0);
+  minimum=Math.max(1,worldMedicalAssignedWorkers(s,f.id),Math.ceil(occupancy/worldPropertyDays(month)));
+  target=Math.ceil(sales/2);
+ }else target=Math.ceil(sales/3);
+ const capacity=f.plants.reduce((n,p)=>n+(worldDomesticSiteActive(p,p.siteId)?p.capacity:0),0);
+ if((crisis<.8||runway<2)&&f.monthly.profit<=0&&current>Math.max(minimum,target))f.staff[field]--;
+ else if(crisis>=.9&&runway>=4&&f.monthly.profit>0&&target>=Math.max(1,current)&&current<capacity
+  &&worldLaborAvailable(s,f.country)>0)f.staff[field]++;
+ if(f.staff[field]!==current){
+  const department=resource?'生産人員':'営業・サービス人員';
+  recordRivalAction(s,f,'staff',department+' '+current+' → '+f.staff[field]+'（実績・契約・資金）');
+ }
+}
 // Avoid reducing personnel assigned to specialist factories or active projects.
 function worldAdjustNpcStaff(s,f,events){
  if(!s.worldExpansion||!f.auto||f.player||controller(s,f.id)||!isActiveCorporateFirm(f))return;
  const crisis=phase8CrisisFactor(s.world[f.country]),cash=phase7AvailableCash(s,f),payroll=worldNpcPayroll(s,f);
+ const runway=Math.max(0,cash-worldNpcOperatingReserve(s,f,0))/Math.max(1,payroll);
  if(!['auto','manufacturing'].includes(f.industry)){
+  worldNpcCommercialStaffing(s,f,crisis,runway);
   return Math.floor(baseFromLocal(Math.max(0,cash-worldNpcOperatingReserve(s,f,2)),f.country,s)/100*.02);
  }
- const runway=Math.max(0,cash-worldNpcOperatingReserve(s,f,0))/Math.max(1,payroll);
  const target=Object.values(f.plans??{}).reduce((n,q)=>n+Math.max(0,Number(q)||0),0);
  const special=f.plants.some(p=>p.worldPlan?.quantity>0||p.wirePlan>0||p.componentLines?.length||p.aiPowerSupplyPlan||!['integrated','assembly'].includes(p.kind))||(f.partOperations?.productionPlans??[]).some(p=>p.quantity>0);
  const previous=f.staff.production;
@@ -4921,7 +4946,7 @@ async function runMonth(){
   step('LEGACY_RECEIPTS',()=>deliverInterplant(trial,events));
   step('MODULE_RECEIPTS',()=>deliverModulesV21(trial,events));
   step('BOM_RECEIPTS',()=>{dispatchExternalPartOrders(trial);receiveBomParts(trial);acceptPartOrders(trial)});
-  step('WORLD_GRID_DISPATCH',()=>{worldPlanAiEquipmentSupply(trial,events,true);worldDispatchGrid(trial,events)});
+  step('WORLD_GRID_DISPATCH',()=>{worldPlanAiEquipmentSupply(trial,events,true);worldDispatchGrid(trial,events);worldPerformAiMedicalServices(trial,events)});
   step('BOM_PARTS',()=>produceBomParts(trial));
   step('LEGACY_PARTS',()=>produceSupportParts(trial,events));
   step('MODULE_PRODUCTION',()=>produceModulesV21(trial,events));
@@ -5061,7 +5086,7 @@ const engineeringHoursPerPerson=f=>120*(.6+.008*engineeringSkill(f))*(acc(f,'ppe
 
 function worldEngineeringTrainingProvider(s,f,provider){
  return !!s.worldExpansion&&provider&&provider!==f&&provider.country===f.country
-  &&provider.industry==='service'&&isActiveCorporateFirm(provider)&&controller(s,provider.id);
+  &&provider.industry==='service'&&isActiveCorporateFirm(provider)&&(controller(s,provider.id)||provider.auto);
 }
 
 function validateEngineering(f,s,e){
@@ -5118,6 +5143,11 @@ function processEngineering(s,f){
   if(!controller(s,f.id)||!worldEngineeringTrainingProvider(s,f,provider)||used+engineers(f)>capacity
    ||!Number.isSafeInteger(acc(provider,'cash')+training)
    ||!Number.isSafeInteger(acc(provider,'serviceRevenue')-training))training=0;
+  else if(!controller(s,provider.id)){
+   const instructorWage=worldNpcPayroll(s,provider)/Math.max(1,worldLaborHeadcount(provider));
+   const minimum=Math.ceil(instructorWage*Math.ceil(engineers(f)/4)/4);
+   if(provider.distress.stage>=3||training<minimum)training=0;
+  }
  }
  if(training&&engineeringSkill(f)<100){
   const before=engineeringSkill(f),trainees=engineers(f),journal=s.seq;
@@ -5189,7 +5219,7 @@ function engineeringAction(action,id){
   if(action==='engineeringTraining'){
    const budget=aiNumber('engineeringTraining',0,200000);
    const providerId=S.worldExpansion?inputValue('engineeringTrainingProvider'):'';
-   if(providerId&&!worldEngineeringTrainingProvider(S,f,company(providerId,S)))throw Error('同じ国内の管理下にある稼働中のサービス法人を指定してください');
+   if(providerId&&!worldEngineeringTrainingProvider(S,f,company(providerId,S)))throw Error('同じ法域の受付可能なサービス法人を指定してください');
    e.policy.trainingBase=budget;
    if(providerId)e.policy.trainingProviderId=providerId;else delete e.policy.trainingProviderId;
   }else if(action==='engineeringPropose'){
@@ -19509,16 +19539,20 @@ function worldPowerAvailable(state,plantId){
  return b&&['TEST_FIXTURE','FUEL_GENERATED','FUEL_TRANSFERRED'].includes(b.source)&&b.month===ym(state.year,state.month)
   ?Math.max(0,b.capacityKwh-b.usedKwh):0;
 }
+function worldPowerAllocationBasis(s,budget){
+ if(budget.source==='FUEL_GENERATED')return s.worldExpansion.energyReceipts.find(t=>t.id===budget.receiptId)?.fuelBookCost??0;
+ if(budget.source==='FUEL_TRANSFERRED'){
+  const t=s.worldExpansion.powerTransfers.find(t=>t.id===budget.receiptId);
+  return t?.amount??t?.fuelBookCost??0;
+ }
+ return 0;
+}
 function worldConsumePower(state,plantId,kwh,provenance=null,asOperatingExpense=false,memo='実使用電力の製品原価振替'){
  if(kwh===0)return 0;
  if(!Number.isSafeInteger(kwh)||kwh<0||worldPowerAvailable(state,plantId)<kwh)
   throw Error('確認された電力供給枠が不足しています：'+plantId);
  const budget=state.worldExpansion.powerAllocations[plantId];
- let costPool=0;
- if(budget.source==='FUEL_GENERATED')
-  costPool=state.worldExpansion.energyReceipts.find(x=>x.id===budget.receiptId)?.fuelBookCost??0;
- if(budget.source==='FUEL_TRANSFERRED')
-  {const t=state.worldExpansion.powerTransfers.find(x=>x.id===budget.receiptId);costPool=t?.amount??t?.fuelBookCost??0;}
+ const costPool=worldPowerAllocationBasis(state,budget);
  const field=asOperatingExpense?'expensedFuelCost':'capitalizedFuelCost';
  const amount=worldMeterPowerDraw(budget,costPool,kwh,field,provenance);
  if(amount&&!asOperatingExpense){
@@ -22200,17 +22234,24 @@ function worldTelephonePower(s,exchange,provider){
  const used=(s.worldExpansion.telephoneCalls??[]).filter(t=>t.exchangeId===exchange.id&&t.month===month).length;
  return used<Math.floor(WORLD_TELEPHONE_PROFILE.callsPerMonth*(exchange.condition??100)/100)?budget:null;
 }
+function worldTelephoneProviderAvailable(s,provider,budget,fee){
+ return !!budget&&(controller(s,provider.id)||(provider.auto&&provider.distress.stage<3
+  &&fee>worldFuelCostForDraw(budget,worldPowerAllocationBasis(s,budget),1)));
+}
 function worldPlaceTelephoneCall(s,clientId,exchangeId,fromPlantId,toPlantId){
  const w=s.worldExpansion,client=company(clientId,s),exchange=w?.telephoneExchanges?.[exchangeId],
   provider=company(exchange?.ownerCompanyId,s),profile=WORLD_TELEPHONE_PROFILE,month=ym(s.year,s.month);
  if(!exchange||!provider||!isActiveCorporateFirm(client)||client===provider||client.country!=='JP'||!client.staff.sales
-  ||!controller(s,clientId)||!controller(s,provider.id)
+  ||!controller(s,clientId)
   ||!worldPassengerEndpoint(s,client,fromPlantId,profile.from)||!worldPassengerEndpoint(s,client,toPlantId,profile.to))
-  throw Error('東京・横浜の稼働拠点・営業人員と両法人の操作権限が必要です');
+  throw Error('東京・横浜の稼働拠点と利用法人の営業人員・操作権限が必要です');
  const budget=worldTelephonePower(s,exchange,provider);
  if(!budget)throw Error('稼働交換機・実電力または当月の通話枠が不足しています');
  const fee=worldTelephoneFee(s),powerUseAt=budget.usedKwh;
- if(phase7AvailableCash(s,client)<fee)throw Error('通話料を支払う現金が不足しています');
+ if(!worldTelephoneProviderAvailable(s,provider,budget,fee))throw Error('提供法人が現在の費用では通話を受け付けていません');
+ if(phase7AvailableCash(s,client)<fee||!Number.isSafeInteger(acc(provider,'cash')+fee)
+  ||!Number.isSafeInteger(acc(provider,'serviceRevenue')-fee)||!Number.isSafeInteger(acc(client,'otherExpense')+fee))
+  throw Error('通話料の支払可能額または帳簿残高が不正です');
  // Existing fuel generation already expensed this share. No inventory capitalization.
  const fuelCost=worldConsumePower(s,exchange.plantId,1,null,true);
  const journal=s.seq;
@@ -22262,7 +22303,7 @@ function worldMedicalPower(s,clinic){
  const b=s.worldExpansion.powerAllocations?.[clinic.plantId];
  return b&&b.source!=='TEST_FIXTURE'&&worldPowerAvailable(s,clinic.plantId)>0?b:null;
 }
-function worldMedicalOpenSlots(s,clinic,includeReservations=false){
+function worldMedicalOpenSlots(s,clinic,includeReservations=false,requireMeter=true){
  const provider=company(clinic?.ownerCompanyId,s),month=ym(s.year,s.month),
   plant=provider?.plants.find(p=>p.id===clinic?.plantId);
  if(!provider||!isActiveCorporateFirm(provider)||clinic.retiredAt!=null
@@ -22276,7 +22317,7 @@ function worldMedicalOpenSlots(s,clinic,includeReservations=false){
  const reserved=includeReservations?(s.worldExpansion.medicalRequests??[])
   .filter(r=>r.clinicId===clinic.id&&r.month===month&&['OPEN','PARTIAL'].includes(r.status))
   .reduce((n,r)=>n+r.quantity-r.performedQuantity,0):0;
- const remaining=worldMedicalNeedsPower(s,clinic)
+ const remaining=requireMeter&&worldMedicalNeedsPower(s,clinic)
   ?Math.min(capacity-used,worldMedicalPower(s,clinic)?worldPowerAvailable(s,clinic.plantId):0)
   :capacity-used;
  return Math.max(0,remaining-reserved);
@@ -22284,25 +22325,26 @@ function worldMedicalOpenSlots(s,clinic,includeReservations=false){
 function worldRequestMedicalService(s,clientId,clinicId,plantId,quantity){
  const clinic=s.worldExpansion?.medicalClinics?.[clinicId],provider=company(clinic?.ownerCompanyId,s),
   client=company(clientId,s),site=WORLD_MEDICAL_PROFILE.siteId,month=ym(s.year,s.month);
- if(!clinic||!provider||!client||client===provider||!isActiveCorporateFirm(client)
-  ||!controller(s,clientId)||!controller(s,provider.id)||client.country!=='JP'
+ const operate=provider&&controller(s,provider.id);
+ if(!clinic||!isActiveCorporateFirm(provider)||!client||client===provider||!isActiveCorporateFirm(client)
+  ||!controller(s,clientId)||(!operate&&!provider.auto)||client.country!=='JP'
   ||!worldDomesticSiteActive(client.plants.find(p=>p.id===plantId),site))
-  throw Error('同一東京拠点の稼働施設と両法人の操作権限が必要です');
+  throw Error('東京の稼働拠点と受付可能な医療法人を指定してください');
  if(!Number.isSafeInteger(quantity)||quantity<1||quantity>(client.staff?.sales??0))
   throw Error('実在する利用者人数が不足しています');
- if(quantity>worldMedicalOpenSlots(s,clinic,true))
+ if(quantity>worldMedicalOpenSlots(s,clinic,true,operate))
   throw Error('医療従事者・医療機器の月間診療枠が不足しています');
  const request={id:'WMR-'+s.seq++,clinicId,providerId:provider.id,clientId,plantId,
   month,quantity,performedQuantity:0,unitFee:worldMedicalFee(s),status:'OPEN',cancelledAt:null,successionVersion:2};
  (s.worldExpansion.medicalRequests??=[]).push(request);
  return request;
 }
-function worldPerformMedicalService(s,providerId,requestId,quantity){
+function worldPerformMedicalService(s,providerId,requestId,quantity,autonomous=false){
  const request=(s.worldExpansion?.medicalRequests??[]).find(r=>r.id===requestId),
   clinic=s.worldExpansion?.medicalClinics?.[request?.clinicId],
   provider=company(providerId,s),client=company(request&&phase8MedicalClientAt(s,request),s),month=ym(s.year,s.month);
  if(!request||!clinic||clinic.ownerCompanyId!==providerId||phase8MedicalProviderAt(s,request)!==providerId||!provider||!client||provider===client
-  ||!controller(s,providerId)||!controller(s,client.id)
+  ||!(autonomous?provider.auto&&!controller(s,providerId):controller(s,providerId)&&controller(s,client.id))
   ||!['OPEN','PARTIAL'].includes(request.status)
   ||!worldDomesticSiteActive(client.plants.find(p=>p.id===request.plantId),WORLD_MEDICAL_PROFILE.siteId)
   ||!isActiveCorporateFirm(client))
@@ -22323,11 +22365,32 @@ function worldPerformMedicalService(s,providerId,requestId,quantity){
  post(client,{otherExpense:fee},{cash:fee},'実施済み医療サービスの利用料','operating',s);
  post(provider,{cash:fee},{serviceRevenue:fee},'実施済み医療サービスの提供料','operating',s);
  const treatment={id:'WMT-'+s.seq++,requestId,clinicId:clinic.id,clientId:client.id,
-  providerId,month,quantity,fee,journal,workersAt:clinic.workers,...meter};
+  providerId,month,quantity,fee,journal,workersAt:clinic.workers,...meter,...(autonomous?{acceptanceMode:'AI'}:{})};
  (s.worldExpansion.medicalTreatments??=[]).push(treatment);
  request.performedQuantity+=quantity;
  request.status=request.performedQuantity===request.quantity?'COMPLETE':'PARTIAL';
  return treatment;
+}
+function worldPerformAiMedicalServices(s,events){
+ const w=s.worldExpansion;
+ if(!w)return;
+ const month=ym(s.year,s.month);
+ for(const r of w.medicalRequests??[]){
+  if(!['OPEN','PARTIAL'].includes(r.status)||r.month>month)continue;
+  const clinic=w.medicalClinics[r.clinicId],provider=company(clinic?.ownerCompanyId,s),client=company(phase8MedicalClientAt(s,r),s);
+  if(!isActiveCorporateFirm(provider)||!provider.auto||controller(s,provider.id)||provider.distress.stage>=3
+   ||phase8MedicalProviderAt(s,r)!==provider.id||provider===client||!isActiveCorporateFirm(client)
+   ||!worldDomesticSiteActive(client.plants.find(p=>p.id===r.plantId),WORLD_MEDICAL_PROFILE.siteId))continue;
+  const quantity=Math.min(r.quantity-r.performedQuantity,worldMedicalOpenSlots(s,clinic),
+   Math.floor(phase7AvailableCash(s,client)/r.unitFee));
+  if(quantity<1)continue;
+  const power=worldMedicalPower(s,clinic),fee=quantity*r.unitFee;
+  const powerCost=power?worldFuelCostForDraw(power,worldPowerAllocationBasis(s,power),quantity):0;
+  if(fee<=powerCost||!Number.isSafeInteger(acc(provider,'cash')+fee)||!Number.isSafeInteger(acc(provider,'serviceRevenue')-fee)
+   ||!Number.isSafeInteger(acc(client,'otherExpense')+fee))continue;
+  worldPerformMedicalService(s,provider.id,r.id,quantity,true);
+  events.push(provider.name+'：診療を実施 '+quantity+'件');
+ }
 }
 function worldCancelMedicalRequest(s,clientId,requestId){
  const request=(s.worldExpansion?.medicalRequests??[]).find(r=>r.id===requestId);
@@ -22398,6 +22461,7 @@ function worldValidateMedicalServices(s){
    ||!Number.isSafeInteger(t.quantity)||t.quantity<1||t.quantity>r.quantity
    ||t.fee!==t.quantity*r.unitFee||!Number.isSafeInteger(t.fee)
    ||!Number.isSafeInteger(t.workersAt)||t.workersAt<1||t.workersAt>clinic.workers
+   ||(t.acceptanceMode!==undefined&&t.acceptanceMode!=='AI')
    ||!matches(client,t.journal,t.month,t.fee,'otherExpense','cash')
    ||!matches(provider,t.journal+1,t.month,t.fee,'cash','serviceRevenue'))
    throw Error('医療の実施件数・売上仕訳が不正：'+t?.id);
@@ -26406,8 +26470,11 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
    select('request','未実施の依頼',queued.map(r=>option(r.id,r.id+' / 残'+(r.quantity-r.performedQuantity)+'件')).join(''))
    +number('quantity','実施件数',medical.patientsPerDevice)));
  }
- const availableClinics=clinics.filter(c=>c.ownerCompanyId!==firm.id&&canEdit(company(c.ownerCompanyId))
-  &&worldMedicalOpenSlots(S,c,true)>0);
+ const availableClinics=clinics.filter(c=>{
+  const provider=company(c.ownerCompanyId);
+  return c.ownerCompanyId!==firm.id&&(canEdit(provider)||provider?.auto)
+   &&worldMedicalOpenSlots(S,c,true,canEdit(provider))>0;
+ });
  const medicalOptions=availableClinics.flatMap(c=>firm.plants.filter(p=>
   worldDomesticSiteActive(p,medical.siteId)).map(p=>
   option(c.id+'|'+p.id,company(c.ownerCompanyId).name+' / '+p.name))).join('');
@@ -26448,7 +26515,7 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
  const phone=WORLD_TELEPHONE_PROFILE;
  const phoneOptions=exchanges.filter(t=>{
   const provider=company(t.ownerCompanyId);
-  return provider!==firm&&canEdit(provider)&&!!worldTelephonePower(S,t,provider);
+  return provider&&provider!==firm&&worldTelephoneProviderAvailable(S,provider,worldTelephonePower(S,t,provider),worldTelephoneFee(S));
  }).flatMap(exchange=>firm.plants.filter(p=>worldPassengerEndpoint(S,firm,p.id,phone.from)).flatMap(a=>
   firm.plants.filter(p=>worldPassengerEndpoint(S,firm,p.id,phone.to)).map(b=>
    option([exchange.id,a.id,b.id].join('|'),company(exchange.ownerCompanyId).name+' / '+a.name+' → '+b.name)))).join('');
