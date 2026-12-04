@@ -8,23 +8,48 @@ permissions:
   contents: read
 jobs:
   city-activity:
+    name: ${{ matrix.label || 'a1c0decb' }} / ${{ matrix.script }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
-        script: [test_world_production.py, test_world_phase2l_products.py, test_world_phase2g.py, test_world_phase4_markets.py, test_world_phase4_credit.py, test_world_phase6_construction.py, test_world_phase7_control.py, test_world_phase2d.py, test_world_phase2l_services.py, test_world_phase2l_telephone.py, test_world_phase2m_medical.py, test_world_phase3_demand.py, test_world_phase3_market_b2b.py, test_world_phase5_map.py, test_world_phase6_labor.py, test_world_phase9_replay.py]
+        sha: [a1c0decbd2f11cde4fbadd3b7769b4850c945cf0]
+        script: [test_world_production.py, test_world_phase2l_products.py, test_world_phase2g.py, test_world_phase4_markets.py, test_world_phase4_credit.py, test_world_phase6_construction.py, test_world_phase7_control.py, test_world_phase2d.py, test_world_phase2l_services.py, test_world_phase2l_telephone.py, test_world_phase2m_medical.py, test_world_phase3_demand.py, test_world_phase3_market_b2b.py, test_world_phase5_map.py, test_world_phase6_labor.py, test_world_phase9_replay.py, test_world_phase6_known_deposits.py]
+        include:
+          - {label: b626fcce, sha: b626fcce68a311e48efdb2489495d81b75adba68, script: test_world_phase2l_products.py}
+          - {label: fa4cba8d, sha: fa4cba8df70714969cb11667312202e4757d115a, script: test_world_phase6_construction.py}
+          - {label: b253f7dc, sha: b253f7dc08b95b9eda1241368db38fd25c2ce7e3, script: test_world_phase6_known_deposits.py}
+          - {label: 7f04b2e, sha: 7f04b2e3998fa580c9bac78ece54b4a4ec729cce, script: test_world_phase6_known_deposits.py, pause_fixture: true}
+          - {label: cddad595, sha: cddad595f9e8dafcf4ad89f502ed6dbde632d860, script: test_world_phase6_known_deposits.py, pause_fixture: true}
+          - {label: 8530ec7f, sha: 8530ec7f94cf1e9cb1c65ff641558af17c2e25a7, script: test_world_phase2l_products.py}
+          - {label: 8da94b2a, sha: 8da94b2a06679f32fb52ef99267d36facc6a33c7, script: test_world_phase2d.py}
+          - {label: 75ab4130, sha: 75ab41305a00a8e6b40be5a080183687c2b212d1, script: test_world_phase6_known_deposits.py}
+          - {label: d4242bde, sha: d4242bdef39f73b91dc28059801cb251f0f8d044, script: test_world_phase2h.py}
+          - {label: d4242bde, sha: d4242bdef39f73b91dc28059801cb251f0f8d044, script: test_world_production.py}
+          - {label: d4242bde, sha: d4242bdef39f73b91dc28059801cb251f0f8d044, script: test_world_phase6_power_contracts.py}
+          - {label: d4242bde, sha: d4242bdef39f73b91dc28059801cb251f0f8d044, script: test_main_bom_factory_staffing.py}
+          - {label: d4242bde, sha: d4242bdef39f73b91dc28059801cb251f0f8d044, script: test_v029_bom.py}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6902c9784346bd69cdd4c32b8d701ea1c8ee6506
+          ref: ${{ matrix.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - name: Verify exact staged repair
+        env:
+          TEST_SHA: ${{ matrix.sha }}
         run: |
-          test "$(git rev-parse HEAD)" = "6902c9784346bd69cdd4c32b8d701ea1c8ee6506"
+          test "$(git rev-parse HEAD)" = "$TEST_SHA"
           git rev-parse HEAD^{tree}
           git status --porcelain
+      - name: Apply the recorded paused-factory browser fixture fix to the two older tests
+        if: matrix.pause_fixture == true
+        shell: bash
+        run: |
+          git show --format= 75ab41305a00a8e6b40be5a080183687c2b212d1 -- tests/test_world_phase6_known_deposits.py | git apply -
+          git diff --exit-code HEAD -- index.html
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
