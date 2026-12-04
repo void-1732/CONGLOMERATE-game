@@ -1,0 +1,27 @@
+name: Exact Chromium customs declaration 606be25f
+on:
+  push:
+    branches: [codex/verify-customs-number-606be25f]
+permissions:
+  contents: read
+jobs:
+  exact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [test_world_phase4_markets.py, test_world_international_partial_receipts.py, test_world_international_partial_succession.py]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 606be25f409305af49971314251afc1ed1f58da7
+          fetch-depth: 0
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "606be25f409305af49971314251afc1ed1f58da7"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright
+      - run: playwright install --with-deps chromium
+      - run: python -u tests/${{ matrix.script }}
