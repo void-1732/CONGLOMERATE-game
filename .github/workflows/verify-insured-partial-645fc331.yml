@@ -1,0 +1,26 @@
+name: Insured partial receipt Chromium
+on:
+  push:
+    branches: ['codex/verify-insured-partial-645fc331']
+permissions:
+  contents: read
+jobs:
+  focused:
+    name: 645fc331 / insurance and domestic credit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TEST_SHA: 645fc3310468e54c5b01b88c74e2c218f87a3a81
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 645fc3310468e54c5b01b88c74e2c218f87a3a81
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$TEST_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - run: python -B tests/test_world_domestic_debt_succession.py
