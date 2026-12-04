@@ -1,5 +1,10 @@
 # 世界経済拡張の作業記録
 
+## 2026-12-04 JST — BOM再加工独立実Chromium 4/4原本合格
+
+- Exact candidate 96e9e1839d94175edde1e5d2ddf41f91734a34b2, run47290323104. Raw originals all checked exact checkout SHA, no error markers: job144896892786 PASS3 including actual BOM opt-in rework, conserved quantity/cost, JSON and corruption rejection; job144896892848 PASS6 including production cash/labor boundaries, same-month idempotence,150 products; job144896892983 PASS1 mixed legacy/BOM lots/transit/assembly/sale provenance; job144896893010 PASS8 including 1900/2020 legacy/world 37 pages, subsidiaries,12-month accounting, HTTP real IndexedDB and startup UI. Independent 4/4,18 PASS lines; not full integrated or formal acceptance. Rework-specific cash/stock/capacity exhaustion and failed second-pass cases still require dedicated real-browser coverage; no claim of full repair/byproducts. Current ae87dc44 integrated originals remain9/12 and0/6000, push/PR and all five endurance jobs still running. Keep current gate unchanged; no restart/cancel; continue substantive candidate implementation while current integrated gate runs. Formal 29/174, pending96, open49, remaining145; main fixed and PR29 Draft unmerged. No new 6000 run until appropriate bundled candidate integration.
+
+
 ## 2026-12-04 JST — BOM再加工候補・統合原本9/12
 
 - Re-read original initial development/master/continuation instructions, 174 confirmed register, detailed designs v0.1/v1.0, 40 markets/155 cities JSON and three progress documents; city numeric ratios remain unapproved. Exact formal 2adbe4c84d3f805d12edbe6c74a7dc15aefd740a: 29/174=16.666667%, pending96, open49, remaining145. No formal promotion.
