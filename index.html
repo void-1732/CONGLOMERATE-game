@@ -17129,6 +17129,11 @@ function worldTransferMiningLand(s,fromId,toId,siteId,liquidation=false){
  worldValidateMiningLand(s);validateWorldResourceDeposits(s);worldValidateExploration(s);
  const deposits=worldMiningLandDepositPlan(s,from,to,siteId);
  if(!deposits)throw Error('鉱床を承継できる同一地域の採掘施設が不足しています');
+ // An ordinary title sale cannot silently assign an agreed supply plan to a new seller.
+ // A withdrawn seller cannot fulfil its plan; liquidation ends only that future schedule.
+ worldValidateLocalSupply(s);
+ const schedules=deposits.map(row=>w.localSupplyPlans?.[row.depositId]).filter(Boolean);
+ if(schedules.length&&!liquidation)throw Error('採掘用地の譲渡前に現物供給計画を解除してください');
  const amount=t.amount;
  if(phase7AvailableCash(s,to)<amount||!Number.isSafeInteger(acc(from,'cash')+amount)
   ||!Number.isSafeInteger(acc(to,'worldMiningLand')+amount))throw Error('採掘用地の譲渡資金または帳簿残高が不正です');
@@ -17138,6 +17143,15 @@ function worldTransferMiningLand(s,fromId,toId,siteId,liquidation=false){
  const sellerJournal=s.seq;
  post(from,{cash:amount},{worldMiningLand:amount},(liquidation?'倒産採掘用地の簿価譲渡・':'採掘用地のグループ内簿価譲渡・')+siteId,'investing',s);
  const transfer={id:'MLX-'+s.seq++,from:fromId,to:toId,month:ym(s.year,s.month),amount,buyerJournal,sellerJournal,deposits,...(liquidation?{kind:'liquidation'}:{})};
+ // Retain the original receipt and its deposit/month identity before removing
+ // a withdrawn seller's future plan. Never create a new buyer/seller agreement.
+ for(const p of schedules){
+  if(p.lastDeliveredAt!==null){
+   const receipt=(w.physicalDeliveries??[]).find(r=>r.id===p.receiptId);
+   receipt.supplyDepositId=p.depositId;
+  }
+  delete w.localSupplyPlans[p.depositId];
+ }
  t.originFirmId??=fromId;(t.transfers??=[]).push(transfer);t.firmId=toId;
  for(const row of deposits){
   const d=w.resourceDeposits[row.depositId],p=from.plants.find(p=>p.id===row.fromPlantId);

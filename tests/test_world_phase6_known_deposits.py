@@ -124,6 +124,41 @@ def main():
  worldSetMiningPlan(s,a.id,a.plants[0].id,d.id,2,100);
  const before=JSON.stringify(s),reject=fn=>{try{fn();return false}catch(e){return true}};
  const wrongSite=reject(()=>worldTransferMiningLand(s,a.id,z.id,'JP-ASHIO'))&&before===JSON.stringify(s);
+ // Real game fixtures: a title transfer must not leave the old seller in a live supply plan.
+ const supplyChecks=[];
+ for(const mode of ['voluntary-pending','voluntary-fulfilled','liquidation-pending','liquidation-fulfilled','liquidation-legacy','liquidation-no-cash']){
+  const trial=structuredClone(s),ma=company(a.id,trial),mb=company(b.id,trial),mc=company(c.id,trial),w=trial.worldExpansion,dep=w.resourceDeposits[d.id];
+  worldSetLocalSupplyPlan(trial,dep.id,mb.id,mb.plants[0].id,2,100);
+  const fulfilled=mode.includes('fulfilled')||mode==='liquidation-legacy'||mode==='liquidation-no-cash';
+  if(fulfilled){
+   ma.staff.production=Math.max(20,ma.staff.production);ma.staffTarget.production=ma.staff.production;
+   const mined=worldExtractFromDeposit(trial,ma.id,ma.plants[0].id,dep.id,2,100);
+   if(mined<1)throw Error('supply fixture cannot extract');
+   worldFulfillLocalSupplyPlans(trial);
+   if(w.physicalDeliveries.length!==1)throw Error('supply fixture missing real receipt');
+   if(mode==='liquidation-legacy')delete w.physicalDeliveries[0].supplyDepositId;
+  }
+  const ordinary=mode.startsWith('voluntary');
+  if(!ordinary)ma.lifecycle={phase:'withdrawn',founded:ym(trial.year,trial.month),exited:ym(trial.year,trial.month),history:[]};
+  if(mode==='liquidation-no-cash'){
+   const excess=acc(mc,'cash')-(t.amount-1);
+   if(excess>0)post(mc,{otherExpense:excess},{cash:excess},'検証用現金境界','operating',trial);
+  }
+  const snapshot=JSON.stringify(trial);
+  if(ordinary||mode==='liquidation-no-cash'){
+   const denied=reject(()=>worldTransferMiningLand(trial,ma.id,ordinary?mb.id:mc.id,'JP-ASHIO',!ordinary));
+   supplyChecks.push(denied&&snapshot===JSON.stringify(trial));continue;
+  }
+  const receipts=structuredClone(w.physicalDeliveries);
+  const x=worldTransferMiningLand(trial,ma.id,mc.id,'JP-ASHIO',true);
+  worldValidateLocalSupply(trial);validateWorldPhysicalDeliveries(trial);
+  if(mode==='liquidation-legacy')receipts[0].supplyDepositId=dep.id;
+  const saved=parsePayload(savePayload(trial));
+  supplyChecks.push(x.kind==='liquidation'&&dep.ownerCompanyId===mc.id&&!w.localSupplyPlans[dep.id]
+   &&JSON.stringify(w.physicalDeliveries)===JSON.stringify(receipts)&&!saved.worldExpansion.localSupplyPlans[dep.id]
+   &&!check(saved).length&&!consolidate(saved).errors.length);
+ }
+ if(supplyChecks.length!==6||!supplyChecks.every(Boolean))throw Error('land/supply transfer boundaries '+JSON.stringify(supplyChecks));
  const ac=acc(a,'cash'),bc=acc(b,'cash'),reserve=d.remaining,origin=JSON.stringify(s.worldExpansion.knownDepositClaims);
  const x=worldTransferMiningLand(s,a.id,b.id,'JP-ASHIO');
  worldValidateMiningLand(s);worldValidateExploration(s);validateWorldResourceDeposits(s);
