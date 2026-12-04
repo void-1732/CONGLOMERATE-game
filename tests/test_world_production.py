@@ -388,7 +388,11 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
           const b=S.worldExpansion.powerAllocations[pid],qty=current()._productionByModel[model]??0;
           const resumed=qty>0&&qty<=3&&b.manufacturingDraws.some(d=>d.kind==='LEGACY_VEHICLE')&&b.usedKwh===qty;
           const saved=parsePayload(savePayload(S)),co=consolidate(saved);
-          return {stopped,resumed,clean:!check(saved).length&&!co.errors.length&&co.cf.reconciled};
+          const energy=b.manufacturingDraws.reduce((n,d)=>n+d.cost,0),journals=current().journals.filter(j=>j.when===b.month);
+          const exactCost=energy>0&&b.capitalizedFuelCost===energy&&(b.expensedFuelCost??0)===0
+            &&journals.filter(j=>j.text==='完成車電力払出 '+model).reduce((n,j)=>n+journalAccountFlow(j,'wip'),0)===energy
+            &&journals.reduce((n,j)=>n+journalAccountFlow(j,'wip'),0)===0;
+          return {stopped,resumed,exactCost,clean:!check(saved).length&&!co.errors.length&&co.cf.reconciled};
         }""")
         assert all(vehicle_power.values()),vehicle_power
         print("PASS: registered legacy vehicle factory automatic outage stop and real fuel recovery on monthly close")
@@ -413,17 +417,20 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
             produce(S,[]);
             const stopped=p.lastProduced===0&&stock===JSON.stringify(f.stock)&&seq===S.seq&&journal===f.journals.length;
             buy(f,'PRD-R04',1,19);worldGeneratePower(S,f.id,pid,1);
-            const before=f.stock[output].q,cash=acc(f,'cash'),b=S.worldExpansion.powerAllocations[pid];
+            const before=f.stock[output].q,oldValue=f.stock[output].v,cash=acc(f,'cash'),b=S.worldExpansion.powerAllocations[pid],rawBefore=f.stock.steel.v+f.stock.rubber.v,expenses=acc(f,'otherExpense'),wagesDue=acc(f,'wagesDue');
             produce(S,[]);
             const qty=f.stock[output].q-before;
             const resumed=qty===3&&b.usedKwh===qty&&b.manufacturingDraws.length===1
               &&b.manufacturingDraws[0].kind===kind&&b.manufacturingDraws[0].kwh===qty&&acc(f,'cash')<=cash;
+            const draw=b.manufacturingDraws[0],rawCost=rawBefore-f.stock.steel.v-f.stock.rubber.v,wages=cash-acc(f,'cash')+acc(f,'wagesDue')-wagesDue;
+            const exactCost=draw.cost>0&&draw.capitalizationJournal>0&&b.capitalizedFuelCost===draw.cost&&(b.expensedFuelCost??0)===0
+              &&expenses-acc(f,'otherExpense')===draw.cost&&f.stock[output].v-oldValue===rawCost+wages+draw.cost;
             const loaded=parsePayload(savePayload(S));
             const bad=structuredClone(S);bad.worldExpansion.powerAllocations[pid].manufacturingDraws[0].kwh++;
             let tamper=false;try{parsePayload(savePayload(bad))}catch(e){tamper=true}
             S=loaded;const m=S.monthCommitted;await runMonth();
             const co=consolidate(S);
-            rows.push({kind,stopped,resumed,tamper,closed:S.monthCommitted===m+1,clean:!check(S).length&&!co.errors.length&&co.cf.reconciled});
+            rows.push({kind,stopped,resumed,tamper,exactCost,closed:S.monthCommitted===m+1,clean:!check(S).length&&!co.errors.length&&co.cf.reconciled});
           }
           return rows;
         }""")
@@ -448,7 +455,7 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
           for(const key of SUPPLY_TYPES)buy(ready,key,200,30000);
           // Independent copy of the commissioned 30-unit electronics line. Find a
           // boundary with an actual second rejection under the existing defect model.
-          const retryCase=()=>{
+          const retryCase=(powered=false)=>{
             const s=parsePayload(savePayload(S)),f=company(s.playerId,s),p=f.plants.find(x=>x.id===pid);
             const spec=specs.find(x=>x.family==='electronics'),line=p.componentLines.find(l=>l.specKey===partKey(spec));
             const plan={plantId:pid,lineId:line.lineId,quantity:1,destinationId:null,managedByLineAI:false,reworkPolicy:'once'};
@@ -466,6 +473,11 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
               }
             }
             if(!target)return {target};
+            if(powered){
+              if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');
+              for(const [key,q,v] of [['PRD-E04',1,300],['PRD-R04',2,38]]){post(f,{materials:v},{cash:v},'再加工発電試験仕入','operating',s);const st=f.stock[key]??={q:0,v:0};st.q+=q;st.v+=v;}
+              worldInstallGenerator(s,f.id,pid);worldGeneratePower(s,f.id,pid,2);
+            }
             plan.defectCarry=target.carry;const before=f.journals.length,cash=acc(f,'cash'),materials=acc(f,'materials');
             produceBomParts(s);
             const last=plan.last,entry=f.journals.slice(before).find(x=>x.bomInspection),lot=f.partOperations.inventoryLots.find(l=>l.lotId===entry?.bomInspection?.goodLotId);
@@ -475,14 +487,20 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
             const portion=(value,n,d)=>Number(BigInt(value)*BigInt(n)/BigInt(d));
             const defective=portion(r.initialCost,r.initialRejected,last.attempted),recovered=portion(defective,r.reworked,r.initialRejected);
             const expectedScrap=defective-recovered+portion(recovered+r.reworkCost,r.reworkRejected,r.reworked);
+            const budget=s.worldExpansion.powerAllocations?.[pid],draws=budget?.manufacturingDraws??[],energy=draws.reduce((n,d)=>n+d.cost,0);
+            const exactPower=!powered||(draws.length===2&&draws[0].kind==='BOM_PART'&&draws[1].kind==='BOM_REWORK'
+              &&draws.every(d=>d.cost>0&&d.capitalizationJournal>0)&&budget.capitalizedFuelCost===energy&&(budget.expensedFuelCost??0)===0);
             const cost=row.bookCost+(lot?.initialCost??0)===r.initialCost+r.reworkCost&&row.bookCost===expectedScrap
-              &&r.initialCost+r.reworkCost===cash-acc(f,'cash')+materials-acc(f,'materials');
+              &&r.initialCost+r.reworkCost===cash-acc(f,'cash')+materials-acc(f,'materials')+energy;
             let tamper=false;const bad=structuredClone(s);company(f.id,bad).journals.find(j=>j.id===entry.id).bomInspection.rework.reworkRejected++;
             try{parsePayload(savePayload(bad))}catch(e){tamper=true}
+            let journalTamper=!powered;
+            if(powered){const forged=structuredClone(s);forged.worldExpansion.powerAllocations[pid].manufacturingDraws[0].capitalizationJournal++;
+              try{parsePayload(savePayload(forged))}catch(e){journalTamper=e.message.includes('製造電力')}}
             const once=JSON.stringify(s);produceBomParts(s);
-            return {target,last,qty,cost,tamper,idempotent:once===JSON.stringify(s),clean:!check(saved).length&&!consolidate(saved).errors.length};
+            return {target,last,qty,cost,tamper,exactPower,journalTamper,energy,idempotent:once===JSON.stringify(s),clean:!check(saved).length&&!consolidate(saved).errors.length};
           };
-          const retry=retryCase();
+          const retry=retryCase(),retryPowered=retryCase(true);
           ready.partOperations.productionPlans=plant.componentLines.map(l=>({plantId:pid,lineId:l.lineId,quantity:5,destinationId:null,managedByLineAI:false}));
           ready.factoryOps.staffAssignments[pid]=100;
           produceBomParts(S);
@@ -504,13 +522,21 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
           const resumed=last.built===3&&b.usedKwh===3&&b.manufacturingDraws.some(d=>d.kind==='BOM_VEHICLE'&&d.kwh===3)
             &&batch.initialQty===3&&batch.inputs.length>=5&&batch.initialCost>=bomUseCost(batch.inputs);
           const saved=parsePayload(savePayload(S)),co=consolidate(saved);
-          return {retry,lotCounts,stopped,resumed,reason:m.bomLast,qty:last.built,draw:b.manufacturingDraws,clean:!check(saved).length&&!co.errors.length&&co.cf.reconciled};
+          const energy=b.manufacturingDraws.reduce((n,d)=>n+d.cost,0),journals=current().journals.filter(j=>j.when===b.month);
+          const exactCost=energy>0&&b.capitalizedFuelCost===energy&&(b.expensedFuelCost??0)===0
+            &&journals.filter(j=>j.text==='BOM組立電力払出 '+model).reduce((n,j)=>n+journalAccountFlow(j,'wip'),0)===energy
+            &&batch.initialCost===journals.filter(j=>j.text==='完成品振替 '+last.built+'個').reduce((n,j)=>n+j.amount,0);
+          return {retry,retryPowered,lotCounts,stopped,resumed,exactCost,reason:m.bomLast,qty:last.built,draw:b.manufacturingDraws,clean:!check(saved).length&&!co.errors.length&&co.cf.reconciled};
         }""")
         retry=assembly_retry["retry"]
         assert retry["target"]["retry"]>0 and all(retry[key] for key in ("qty","cost","tamper","idempotent","clean")),assembly_retry
         print("PASS: actual commissioned BOM second-pass rejection, exact quantity/cost, tamper rejection and same-month idempotence")
         assert len(assembly_retry["lotCounts"])==5 and all(q>=3 for q in assembly_retry["lotCounts"].values()) and all(assembly_retry[key] for key in ("stopped","resumed","clean")),assembly_retry
         print("PASS: registered BOM finished vehicle assembly stops before lot consumption and recovers on actual monthly power generation")
+        powered_retry=assembly_retry['retryPowered']
+        assert powered_retry['target']['retry']>0 and powered_retry['energy']>0 and all(powered_retry[key] for key in ('qty','cost','tamper','idempotent','clean','exactPower','journalTamper')),assembly_retry
+        assert assembly_retry['exactCost'],assembly_retry
+        print('PASS: six registered manufacturing paths capitalize self-generated unlayered power exactly, including failed rework and assembly, with journal tamper rejection')
         assert not errors, errors
         browser.close()
     print("PASS: 150 provisional products, copper-wire planning, monthly material/conversion accounting, and save")
