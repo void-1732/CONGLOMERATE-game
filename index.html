@@ -10457,7 +10457,7 @@ function phase8InternationalCargoAccountsAt(t,role,journal=Infinity){
   if(!state.terminal){
    if(role==='seller'){set('worldShipmentStock',lot.bookCost);if(state.funded)set('worldCustomerAdvances',-lot.prepaidSeller);}
    else if(state.funded){set('worldSupplierAdvances',lot.prepaidBuyer);set('worldImportDutyPrepaid',lot.dutyBuyer);}
-  }else if(t.refund&&!Number.isSafeInteger(t.refund.journal)||t.refund&&t.refund.journal>=journal){
+  }else if(t.refund&&(!Number.isSafeInteger(t.refund.journal)||t.refund.journal>=journal)){
    if(role==='seller')set('worldInternationalPayable',-lot.prepaidSeller);
    else set('worldInternationalReceivable',lot.prepaidBuyer);
   }
@@ -10488,11 +10488,13 @@ function phase8InternationalCargoTotals(s,id,journal=Infinity){
  return totals;
 }
 function phase8InternationalCargoMoves(s,from,to=null){
- const w=s.worldExpansion,moves=[];let assets;
+ const w=s.worldExpansion,moves=[];let assets,partialAudited=false;
  for(const t of w.internationalShipments??[]){
   if(!worldInternationalShipmentOutstanding(t))continue;
   for(const role of ['seller','buyer']){
    if(phase8InternationalCargoPartyAt(s,t,role)!==from.id)continue;
+   // Audit the booked receipts and their original journal owners before allowing any partial cargo succession.
+   if(t.acceptances&&!partialAudited){try{worldValidateInternationalLogistics(s);partialAudited=true;}catch{return null;}}
    const other=company(phase8InternationalCargoPartyAt(s,t,role==='seller'?'buyer':'seller'),s);
    const asset=role==='seller'?w.internationalRoutes[t.routeId]:w.internationalWarehouses[t.warehouseId];
    const profileId=w.internationalRoutes[t.routeId]?.profileId,profile=worldInternationalProfileOrNull(profileId,s);
