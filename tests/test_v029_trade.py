@@ -128,8 +128,27 @@ with sync_playwright() as p:
     assert page.evaluate("check(S).length") == 0
     ordered = order(5)
     assert page.evaluate("S.partEconomy.orders.at(-1).state==='ORDERED'")
-    page.locator("#partOrderQty").fill("999")
-    action("partOrderPlace")
+    # On an isolated state, a later order obtains only the unreserved stock.
+    # The actual UI fixture remains available for the original five-part sale.
+    partial = page.evaluate("""([seller,buyer,data])=>{
+        const trial=structuredClone(S),a=company(seller,trial),b=company(buyer,trial);
+        const available=()=>bomPlantLots(a,a.plants[0].id,data.key).reduce((n,l)=>n+l.quantity,0);
+        const initial=available(),first=JSON.stringify(trial.partEconomy.orders.at(-1));
+        if(initial<1||initial>=999)return {fixture:false,initial};
+        const o=placePartOrder(trial,b,a,a.plants[0],b.plants[0],data.key,999,200000);
+        const snapshot=JSON.stringify(trial);
+        let refused=false;try{placePartOrder(trial,b,a,a.plants[0],b.plants[0],data.key,1,200000)}catch{refused=JSON.stringify(trial)===snapshot}
+        const altered=structuredClone(trial);altered.partEconomy.orders.at(-1).unfilledQty++;
+        let tamper=false;try{parsePayload(savePayload(altered))}catch{tamper=true}
+        const exact=o.quantity===initial&&o.requestedQty===999&&o.unfilledQty===999-initial&&available()===0
+            &&JSON.stringify(trial.partEconomy.orders.at(-2))===first&&acc(b,'partPayable')===0;
+        const restored=parsePayload(savePayload(trial));
+        const clean=!check(restored).length&&!consolidate(restored).errors.length;
+        cancelPartOrder(trial,o);
+        return {exact,refused,tamper,clean,cancel:available()===initial&&!check(trial).length};
+    }""", [seller,buyer,data])
+    assert all(v is True for v in partial.values()), partial
+    print("PASS legacy physical part FIFO partial reservation, shortage rejection, restore and cancellation")
     assert page.evaluate("S.partEconomy.orders.length") == 2
     assert page.evaluate("acc(current(),'partPayable')") == 0
     firm(seller)

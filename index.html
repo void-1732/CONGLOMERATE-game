@@ -6986,7 +6986,9 @@ function placePartOrder(s,buyer,seller,from,to,specKey,quantity,unitPrice){
  const issue=lineSpecIssue(s,seller,from,spec);
  // Resale of a legitimately purchased physical lot does not grant design or manufacturing rights.
  const lots=bomPlantLots(seller,from.id,specKey).filter(l=>!issue||l.origin.orderId||l.origin.shipId);
- if(lots.reduce((n,l)=>n+l.quantity,0)<quantity)throw Error('出荷可能な部品在庫が不足しています');
+ const requestedQty=quantity,available=lots.reduce((n,l)=>n+l.quantity,0);
+ quantity=Math.min(requestedQty,available);
+ if(quantity<1)throw Error('出荷可能な部品在庫が不足しています');
  const quote=v21Freight(ensurePlantLocation(seller,from),ensurePlantLocation(buyer,to),quantity,s);
  const freight=localFromBase(quote.base,seller.country,s);
  if(!Number.isSafeInteger(freight+lots.reduce((n,l)=>n+l.cost,0)))throw Error('出荷原価が計算上限を超えています');
@@ -7005,7 +7007,7 @@ function placePartOrder(s,buyer,seller,from,to,specKey,quantity,unitPrice){
  }
  const inputs=takeBomLots(lots,quantity,'lotId');
  const order={orderId:'ORD-'+s.partEconomy.nextSerial++,seller:seller.id,buyer:buyer.id,
-  from:from.id,to:to.id,specKey,quantity,unitPrice,freight,lead:quote.lead,inputs,bookCost:bomUseCost(inputs),
+  from:from.id,to:to.id,specKey,quantity,requestedQty,unfilledQty:requestedQty-quantity,unitPrice,freight,lead:quote.lead,inputs,bookCost:bomUseCost(inputs),
   orderedAt:ym(s.year,s.month),state:'ORDERED',external,dispatchedAt:null,arrivalDue:null,eventId:null,returnedLot:null,cancelledAt:null};
  s.partEconomy.orders.push(order);
  return order;
@@ -7238,6 +7240,7 @@ function validatePartTrading(s){
      !partRecord(s,o.specKey)||!Object.hasOwn(PART_ORDER_LABELS,o.state)||
      typeof o.from!=='string'||typeof o.to!=='string'||o.from===o.to||typeof o.external!=='boolean'||
      !int(o.quantity,1)||o.quantity>10000||!int(o.unitPrice,1)||!int(partOrderValue(o),1)||
+     ((Object.hasOwn(o,'requestedQty')||Object.hasOwn(o,'unfilledQty'))&&(!int(o.requestedQty,o.quantity)||o.requestedQty>10000||!int(o.unfilledQty)||o.requestedQty!==o.quantity+o.unfilledQty))||
      !int(o.bookCost)||!int(o.freight)||!int(o.bookCost+o.freight)||![1,2,3].includes(o.lead)||
      !date(o.orderedAt)||!Array.isArray(o.inputs)||!o.inputs.length){
    errors.push('法人間部品注文の参照・価格・数量が不正です');continue;
@@ -7376,7 +7379,7 @@ function partTradePanel(f,edit){
  const field=(id,label,control)=>`<div class="field"><label for="${id}">${label}</label>${control}</div>`;
  const name=id=>esc(company(id,S).name);
  return `<details class="mk-v25-projects" ${PART_TRADE_VIEW===f.id?'open':''}><summary>法人間の部品売買・使用料</summary>
- <p class="hint">同一通貨の別法人から、実在庫の部品と版を指定して購入します。部品を購入すると在庫が引き当てられます。設計への採用・製造の権利は別途必要です。</p>
+ <p class="hint">同一通貨の別法人から、実在庫の部品と版を指定して購入します。部品は注文先着順で実在庫から即時引当し、不足分は不成立になります。設計への採用・製造の権利は別途必要です。</p>
  ${found.length&&targets.length?`<div class="formgrid">
   ${field('partOrderListing','売り手・工場・部品',`<select id="partOrderListing">${found.map(({seller,plant,lot,spec,amount})=>
    bomOption(lot.lotId,seller.name+' ／ '+plant.name+' ／ '+spec.name+' 第'+spec.revision+'版・'+amount+'個・基準提示 '+fnum(f,externalPartUnitPrice(S,seller,spec)))).join('')}</select>`)}
@@ -7387,7 +7390,7 @@ function partTradePanel(f,edit){
  <div class="vlist">${ownOrders.map(o=>{
    const spec=partRecord(S,o.specKey),e=tradeEvents.find(x=>x.eventId===o.eventId);
    const state=e&&!e.settlement&&month>e.due?'支払期限超過':PART_ORDER_LABELS[o.state];
-   return `<div class="vitem"><b>${esc(spec.name)} 第${spec.revision}版 ／ ${o.quantity}個</b> ${tag(state)}
+   return `<div class="vitem"><b>${esc(spec.name)} 第${spec.revision}版 ／ ${o.quantity}個</b> ${tag(state)}${o.unfilledQty?` ${tag('不足不成立 '+o.unfilledQty+'個')}（注文 ${o.requestedQty}個）`:''}
     <div class="small">${esc(o.orderId)} ／ ${name(o.seller)} → ${name(o.buyer)} ／ ${fnum(f,partOrderValue(o))}
     ${o.state==='IN_TRANSIT'?' ／ 到着予定 '+partContractDate(o.arrivalDue):e?' ／ 支払期限 '+partContractDate(e.due):''}</div>
     ${edit&&partOrderOpen(o)?`<div class="row">
