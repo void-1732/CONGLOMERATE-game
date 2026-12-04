@@ -2588,6 +2588,7 @@ function enterpriseSynergy(s,f){
 function processHumanResources(s,events){
  for(const f of s.firms){ensureV09Firm(f,s);const h=f.hr;
   if(f.lifecycle.phase==='withdrawn'||f.reorgStatus==='integrated'){h.strikeActive=false;continue;}
+  if(s.worldExpansion)worldAdjustNpcStaff(s,f,events);
   const training=localFromBase(Math.round(h.trainingBudgetBase),f.country,s);
   h.lastTrainingCost=training;
   if(training)spendExpense(f,'labor',training,'技能教育・研修費','operating',s);
@@ -2633,9 +2634,12 @@ function competitorEvolution(s,events){
   h.growthStreak=f.monthly.profit>0?h.growthStreak+1:Math.max(0,h.growthStreak-1);
   if((s.month===1||s.month===7)&&h.growthStreak>=5&&h.investmentMonth<month-10&&['auto','manufacturing'].includes(f.industry)){
    const indexedCapex=Math.round(120000*eraCostFactor(s.year)),capex=localFromBase(indexedCapex,f.country,s);
-   if(capitalBudgetAvailable(s,f,indexedCapex)&&acc(f,'cash')>capex+localFromBase(Math.round(140000*eraCostFactor(s.year)),f.country,s)&&f.plants?.length){
+   const plant=f.plants.find(p=>!p.construction&&!p.paused&&!p.renovation&&['integrated','assembly'].includes(p.kind)&&(!s.worldExpansion||(p.lastUtilization??0)>=.8));
+   const wage=Math.max(1,localFromBase(s.world[f.country].wage*eraCostFactor(s.year)*(1+(f.hr?.payPremium??0)),f.country,s));
+   const reserve=s.worldExpansion?Math.max(0,-acc(f,'wagesDue'))+Math.max(0,-acc(f,'payable'))+3*(worldLaborHeadcount(f)+5)*wage:0;
+   const funds=s.worldExpansion?phase7AvailableCash(s,f):acc(f,'cash');
+   if(plant&&capitalBudgetAvailable(s,f,indexedCapex)&&funds>capex+Math.max(reserve,localFromBase(Math.round(140000*eraCostFactor(s.year)),f.country,s))&&(!s.worldExpansion||(phase8CrisisFactor(s.world[f.country])>=.85&&worldLaborAvailable(s,f.country)>=5))){
     post(f,{ppe:capex},{cash:capex},'競合企業の設備投資・能力拡大','investing',s);
-    const plant=f.plants.find(p=>!p.construction&&['integrated','assembly'].includes(p.kind));
     if(plant){plant.capacity+=8;f.staff.production+=Math.min(5,worldLaborAvailable(s,f.country));syncPlant(f);h.investmentMonth=month;h.lastAction='設備能力を増強';f.competitive.spentThisYearBase+=indexedCapex;recordRivalAction(s,f,'capex','設備投資で月産能力を8増強');
       events.push(`${f.name}：利益を再投資し月産能力を8増強`);s.competition.history.push({month,company:f.id,type:'growth',text:f.name+'が工場増強'});}
    }
@@ -3876,6 +3880,25 @@ function worldApplyNpcOperatingPlan(s,f){
   f.plans[m.id]=Math.max(0,target-Math.floor(stock));
  }
  f.rnd.budgetBase=Math.max(0,Math.min(Math.floor(f.rnd.budgetBase*crisis),Math.floor(baseFromLocal(discretionary,f.country,s)/100*.15)));
+}
+// Gradual staffing changes, restricted to autonomous manufacturing firms.
+// Avoid reducing personnel assigned to specialist factories or active projects.
+function worldAdjustNpcStaff(s,f,events){
+ if(!s.worldExpansion||!f.auto||f.player||controller(s,f.id)||!isActiveCorporateFirm(f)||!['auto','manufacturing'].includes(f.industry))return;
+ const w=s.world[f.country],crisis=phase8CrisisFactor(w),wage=Math.max(1,localFromBase(w.wage*eraCostFactor(s.year)*(1+(f.hr?.payPremium??0)),f.country,s));
+ const cash=phase7AvailableCash(s,f),arrears=Math.max(0,-acc(f,'wagesDue'))+Math.max(0,-acc(f,'payable'));
+ const runway=Math.max(0,cash-arrears)/Math.max(1,worldLaborHeadcount(f)*wage);
+ const target=Object.values(f.plans??{}).reduce((n,q)=>n+Math.max(0,Number(q)||0),0);
+ const special=f.plants.some(p=>p.worldPlan?.quantity>0||p.wirePlan>0||p.componentLines?.length||p.aiPowerSupplyPlan||!['integrated','assembly'].includes(p.kind))||(f.partOperations?.productionPlans??[]).some(p=>p.quantity>0);
+ const previous=f.staff.production;
+ if(!special&&(crisis<.8||runway<2)&&previous>7&&target<previous*.8){
+  f.staff.production=Math.max(7,previous-Math.max(1,Math.floor(previous*.05)));
+ }else if(!special&&crisis>=.9&&runway>=4&&f.monthly.profit>0&&target>previous&&f.plants.some(p=>!p.paused&&!p.construction&&!p.renovation&&p.lastUtilization>=.8)){
+  f.staff.production+=Math.min(3,target-previous,worldLaborAvailable(s,f.country));
+ }
+ if(f.staff.production!==previous)recordRivalAction(s,f,'staff','生産人員 '+previous+' → '+f.staff.production+'（資金・稼働・景気）');
+ const trainingLimit=Math.floor(baseFromLocal(Math.max(0,cash-arrears-worldLaborHeadcount(f)*wage*2),f.country,s)/100*.02);
+ f.hr.trainingBudgetBase=Math.min(f.hr.trainingBudgetBase,Math.max(0,trainingLimit));
 }
 function procureOld(s,events){const avail={};for(const [c,w] of Object.entries(s.world))avail[c]={steel:w.steelSupply*(w.war?.75:1),rubber:w.rubberSupply*(w.war?.8:1)};for(const typ of ['steel','rubber'])for(const code of Object.keys(s.world)){const buyers=s.firms.filter(f=>f.country===code&&(f.industry==='auto'||f.industry==='manufacturing'));let req=buyers.map(f=>({f,q:Math.max(0,Math.round(f.plant.capacity*1.1)-f.stock[typ].q)}));const total=req.reduce((a,b)=>a+b.q,0);const limit=Math.floor(avail[code][typ]);const ratio=total?Math.min(1,limit/total):1;let assigned=0;for(let i=0;i<req.length;i++){const {f,q}=req[i];let amount=Math.min(q,i===req.length-1?Math.max(0,limit-assigned):Math.floor(q*ratio));if(amount<=0)continue;assigned+=amount;const basePrice=currentMonthPrice(s,code,typ),amountLocal=localFromBase(amount*basePrice,code,s);post(f,{materials:amountLocal},{payable:amountLocal},'原材料受領：'+(typ==='steel'?'鋼材':'ゴム')+' '+amount+'単位','operating',s);f.stock[typ].q+=amount;f.stock[typ].v+=amountLocal;f.payables.push({amount:amountLocal,due:ym(s.year,s.month)+1,note:'材料仕入',account:'payable'});}if(total>limit)events.push(`${NAMES[code]}：${typ==='steel'?'鋼材':'ゴム'}の供給不足 ${total-limit}単位`);}}
 // Keep the existing weighted-average legal cost. Trace each domestic acquisition's
