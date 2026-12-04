@@ -44,7 +44,7 @@ def test_browser_era(browser, era, world=False):
         }""",
         [era, world],
     )
-    assert page.evaluate("check(S)") == []
+    assert page.evaluate("[S.startYear,S.year,S.month,check(S)]") == [era, era, 1, []]
     sections = page.evaluate("SECTIONS")
     assert set(sections) == set(CATEGORIES)
     assert sum(len(x["pages"]) for x in sections.values()) == 37
@@ -204,6 +204,34 @@ def test_real_reload(browser):
         assert not errors, errors
         print("PASS HTTP-origin IndexedDB + immediate rename/reload recovery")
         page.close()
+        modern = browser.new_page(viewport={"width": 1365, "height": 850})
+        errors = []
+        modern.on("pageerror", lambda exc: errors.append(str(exc)))
+        modern.goto(f"http://127.0.0.1:{server.server_port}/index.html")
+        modern.wait_for_function("STORAGE_READY && S===null")
+        modern.locator('input[name="era"][value="2020"]').check()
+        modern.locator('[data-action="wizardNext"]').click()
+        modern.locator('input[name="country"][value="NO"]').check()
+        modern.locator('[data-action="wizardBack"]').click()
+        assert modern.locator('input[name="era"][value="2020"]').is_checked()
+        modern.locator('[data-action="wizardNext"]').click()
+        modern.locator('input[name="country"][value="NO"]').check()
+        for _ in range(3):
+            modern.locator('[data-action="wizardNext"]').click()
+        modern.wait_for_function("S?.startYear===2020 && !SAVE_BUSY && S.autosaveState==='保存成功'", timeout=20000)
+        assert modern.evaluate("""() => S.month===1 && company(S.playerId,S).country==='NO'
+            && S.world.NO.referencePopulationYear===2020 && S.worldExpansion.openMarkets['MKT-11']===ym(1905,11)
+            && Object.keys(S.worldExpansion.openMarkets).length===40 && !check(S).length""")
+        modern.locator('#nextMonthBtn').click()
+        modern.locator('[data-action="runMonth"]').click()
+        modern.wait_for_function("S.month===2 && !MONTH_RUNNING && !SAVE_BUSY && S.autosaveState==='保存成功'", timeout=20000)
+        modern.reload()
+        modern.wait_for_function("STORAGE_READY && SAVE_INDEX.backend==='IndexedDB' && S!==null")
+        assert modern.evaluate("""() => S.startYear===2020 && S.year===2020 && S.month===2
+            && company(S.playerId,S).country==='NO' && !check(S).length && consolidate(S).cf.reconciled""")
+        assert not errors, errors
+        print("PASS 2020 world scenario via actual startup UI, first month and IndexedDB reload")
+        modern.close()
     finally:
         server.shutdown()
 
@@ -219,6 +247,7 @@ if __name__ == "__main__":
             for start_year in (1900, 2020):
                 test_browser_era(browser, start_year)
             test_browser_era(browser, 1900, world=True)
+            test_browser_era(browser, 2020, world=True)
             test_real_reload(browser)
         finally:
             browser.close()

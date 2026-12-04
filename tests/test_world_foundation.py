@@ -271,7 +271,8 @@ def main():
                 context.route("**/*", route_request)
                 page.goto(origin + "/index.html")
                 page.wait_for_function("STORAGE_READY")
-                assert page.locator('input[name="era"]').count() == 1
+                assert page.locator('input[name="era"]').evaluate_all("inputs=>inputs.map(input=>input.value)") == ["1900", "2020"]
+                assert page.locator('input[name="era"][value="1900"]').is_checked()
                 for _ in range(4):
                     assert page.locator('[name="difficulty"]').count() == 0
                     page.get_by_role("button", name="次へ").or_(
