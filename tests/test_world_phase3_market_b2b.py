@@ -174,7 +174,7 @@ def main():
         print("PASS domestic B2B FIFO, 5/3/2 partial fulfillment and historical pending quantities")
         credit = page.evaluate("""async()=>{
           const rows=[];
-          for(const kind of ['post','advance','same-month','immediate','unpaid-refund','paid-refund','arrears','mixed','sixty','monthly','deferred-refund','immediate-deferred']){
+          for(const kind of ['post','advance','same-month','immediate','unpaid-refund','paid-refund','arrears','mixed','sixty','monthly','deferred-refund','immediate-deferred','split-delivery','split-refund','split-deferred']){
           const year=kind==='monthly'?2020:1970,product='PRD-R23';
           S=newWorldGame({country:'JP',name:'Domestic credit lifecycle',era:kind==='monthly'?2020:1900});
           const date=month=>{
@@ -211,7 +211,8 @@ def main():
           const route=worldRegisterDomesticRoute(S,seller.id,'JP-TOK','JP-YOK',29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
 
           const warehouses=buyers.map(buyer=>worldInstallDomesticWarehouse(S,buyer.id,buyer.plants[0].id,'JP-YOKOHAMA-SHINKO'));
-          const days=kind==='immediate'||kind==='immediate-deferred'?0:kind==='advance'||kind==='paid-refund'||kind==='deferred-refund'?30:kind==='same-month'?30:kind==='sixty'?60:90;
+          const split=kind.startsWith('split-');
+          const days=kind==='immediate'||kind==='immediate-deferred'||split?0:kind==='advance'||kind==='paid-refund'||kind==='deferred-refund'?30:kind==='same-month'?30:kind==='sixty'?60:90;
           const day=kind==='advance'||kind==='paid-refund'||kind==='deferred-refund'?1:15;
           const place=(i,term,d)=>worldPlaceDomesticOrder(S,buyers[i].id,{routeId:route.id,warehouseId:warehouses[i].id,productId:product,quantity:5,unitPrice:31,maxFreight:100000,orderDay:d,paymentDays:term});
           const first=place(0,days,day),second=kind==='mixed'?place(1,0,15):null;
@@ -225,6 +226,58 @@ def main():
           const initial=acc(buyer,'cash')===b0-(days?0:amount)&&acc(seller,'cash')===s0+(days?0:amount)&&Boolean(t.credit)===Boolean(days);
           const repeat=fn=>{const before=JSON.stringify(S);fn(S);return before===JSON.stringify(S);};
           const noDispatchReplay=repeat(worldResolveDomesticOrders);
+          if(split){
+            const refuse=(fn)=>{const before=JSON.stringify(S);try{fn();return false}catch{return before===JSON.stringify(S)}};
+            const tid=t.id,read=()=>S.worldExpansion.domesticShipments.find(r=>r.id===tid),clean=()=>{
+              const saved=parsePayload(savePayload(S)),g=consolidate(saved);
+              return !check(saved).length&&!g.errors.length;
+            };
+            const beforeDue=refuse(()=>worldAcceptDomesticShipment(S,buyer.id,tid,1));
+            date(2);
+            const invalid=refuse(()=>worldAcceptDomesticShipment(S,buyer.id,tid,0))&&refuse(()=>worldAcceptDomesticShipment(S,buyer.id,tid,4))
+              &&refuse(()=>worldAcceptDomesticShipment(S,buyers[1].id,tid,1));
+            VIEW_FIRM=buyer.id;
+            const panel=document.createElement('div');
+            panel.innerHTML=worldDomesticLogisticsPanel(buyer,true);
+            document.body.append(panel);
+            const form=panel.querySelector('form[data-world-domestic="receipt"]');
+            form.querySelector('input[name="quantity"]').value='1';form.requestSubmit();panel.remove();
+            const firstAmount=31+Math.round(t.freightCost/3),balance=amount-firstAmount;
+            const firstReceipt=t.acceptances?.[0],refuseMerge=phase8CargoBuyerMoves(S,buyer)===null&&phase8CargoSellerMoves(S,seller)===null;
+            const firstPortion=firstReceipt?.quantity===1&&t.status==='IN_TRANSIT'&&t.accounting.terminal===null
+              &&buyer.stock[product].q===1&&buyer.stock[product].v===firstAmount&&acc(seller,'worldShipmentStock')===20
+              &&acc(buyer,'worldSupplierAdvances')===balance&&acc(seller,'worldCustomerAdvances')===-balance
+              &&worldDomesticWarehouseReservations(S.worldExpansion,t.warehouseId)===2
+              &&consolidate(S).adjustments.domesticAdvanceEliminated===baseFromLocal(balance,buyer.country,S);
+            const partialClean=clean(),bad=structuredClone(S);
+            bad.worldExpansion.domesticShipments[0].acceptances[0].quantity=2;
+            let tamper=false;try{parsePayload(savePayload(bad));}catch{tamper=true;}
+            const observed=worldPhase3B2BMarketSnapshot(S,'MKT-14',ym(year,2)).find(r=>r.productId===product)?.deliveredQty===1
+              &&worldServiceActivity(S,'PRD-S03').some(r=>r.ref===firstReceipt.id&&r.quantity===1);
+            date(3);
+            let completed;
+            if(kind==='split-delivery'){
+              worldReceiveDomesticShipments(S);
+              completed=read().status==='DELIVERED'&&buyer.stock[product].q===3&&buyer.stock[product].v===amount
+                &&read().acceptances.length===2&&read().acceptances.at(-1).quantity===2&&acc(seller,'sales')===rev-amount;
+            }else{
+              if(kind==='split-deferred'){
+                const cash=acc(seller,'cash');post(seller,{otherExpense:cash},{cash},'検証用返金資金不足','operating',S);
+              }
+              worldRefundDomesticShipment(S,tid);
+              const deferred=kind==='split-deferred';
+              const claim=!deferred||read().status==='REFUND_PENDING'&&acc(buyer,'worldDomesticReceivable')===balance&&acc(seller,'worldDomesticPayable')===-balance&&clean();
+              if(deferred){post(seller,{cash:balance},{otherRevenue:balance},'検証用返金資金回復','operating',S);worldSettleDomesticCredit(S);}
+              const refundPair=worldDomesticCreditCashPairs(S).at(-1);
+              completed=claim&&read().status==='REFUNDED'&&buyer.stock[product].q===1&&buyer.stock[product].v===firstAmount
+                &&acc(buyer,'cash')===b0-firstAmount&&acc(seller,'sales')===rev-firstAmount
+                &&refundPair.fromCash===-balance&&refundPair.toCash===balance;
+            }
+            const terminal=acc(seller,'worldShipmentStock')===0&&acc(buyer,'worldSupplierAdvances')===0&&acc(seller,'worldCustomerAdvances')===0
+              &&worldDomesticWarehouseReservations(S.worldExpansion,t.warehouseId)===0;
+            rows.push({kind,dispatch,initial,noDispatchReplay,beforeDue,invalid,refuseMerge,firstPortion,partialClean,tamper,observed,completed,terminal,clean:clean(),noReplay:repeat(worldReceiveDomesticShipments)});
+            continue;
+          }
           // Direct 1970 fixtures deliberately skip years of monthly snapshots.
           // A missing opening balance must not masquerade as a reconciled CF.
           // The separate 2020 monthly case below requires real committed CF.
@@ -317,8 +370,9 @@ def main():
           }
           return {rows,calendar:worldDomesticOrderTerms(ym(1900,1),31,30).dueDate==='1900-03-02'&&worldDomesticOrderTerms(ym(2000,1),31,30).dueDate==='2000-03-01'&&worldDomesticOrderTerms(ym(1900,12),31,90).dueDate==='1901-03-31'};
         }""")
-        assert credit["calendar"] and len(credit["rows"]) == 12 and all(all(v for k,v in row.items() if k!="kind") for row in credit["rows"]),credit
+        assert credit["calendar"] and len(credit["rows"]) == 15 and all(all(v for k,v in row.items() if k!="kind") for row in credit["rows"]),credit
         print("PASS domestic credit: 0/30/60/90 days, mixed FIFO, actual monthly CF, fixed/spot open balance elimination, exact cash legs, overdue, cancellation, deferred refund claims and recovery, calendar and restore")
+        print("PASS domestic physical acceptance: UI 1/3 receipt, remaining title and advances, final delivery, residual refund and deferred refund, tamper and replay")
         landed_cost = page.evaluate("""()=>{
           S=newWorldGame({country:'JP',name:'Landed cost comparison'});
           S.year=1970;S.month=1;S.monthCommitted=ym(1970,1)-1;
