@@ -1568,17 +1568,17 @@ function closeAssemblySites(sites,f){
 function planFactoryOutput(f,capacity,s=S,shared=null){
  if(f.factoryOps?.mode==='detailed')return planFactoryOutputDetailed(f,capacity,s,shared);
  const remaining=shared??factorySiteAllocationV0271(f,capacity,s);
-  const detailed=f.factoryOps?.mode==='detailed',moduleUsed=Object.fromEntries(V21_MODULE_TYPES.map(t=>[t,0]));const byModel={},modelWeights={},powerByModel={};let steel=f.stock.steel.q,rubber=f.stock.rubber.q,components=f.stock.components?.q||0,unassigned=interplantUnassigned(f),steelUsed=0,rubberUsed=0,componentsUsed=0,produced=0;const extrasAvailable=Object.fromEntries(EXTRA_RESOURCES.map(t=>[t,f.stock[t]?.q||0])),extraUsed=Object.fromEntries(EXTRA_RESOURCES.map(t=>[t,0]));
+  const detailed=f.factoryOps?.mode==='detailed',moduleUsed=Object.fromEntries(V21_MODULE_TYPES.map(t=>[t,0]));const byModel={},modelWeights={},powerByModel={},powerLayersByModel={};let steel=f.stock.steel.q,rubber=f.stock.rubber.q,components=f.stock.components?.q||0,unassigned=interplantUnassigned(f),steelUsed=0,rubberUsed=0,componentsUsed=0,produced=0;const extrasAvailable=Object.fromEntries(EXTRA_RESOURCES.map(t=>[t,f.stock[t]?.q||0])),extraUsed=Object.fromEntries(EXTRA_RESOURCES.map(t=>[t,0]));
  for(const m of f.models.filter(x=>x.status==='active'&&x.componentMode!=='detailed')){
   const spec=designAnalysis(m.design||DESIGN_DEFAULT,f.tech,f.research?.levels||{},techBenefits(f)),plan=Math.max(0,Math.floor(f.plans[m.id]||0));
   const reqAll=materialRequirement(m.design,f);let canBuild=Math.min(plan,Math.floor(steel/reqAll.steel),Math.floor(rubber/reqAll.rubber),(detailed?Infinity:Math.floor((f.stock.components?.q||0)/reqAll.components)),...EXTRA_RESOURCES.map(t=>reqAll[t]>0?Math.floor(extrasAvailable[t]/reqAll[t]):Infinity));
   const available=remaining.filter(x=>x.p.focus==='all'||x.p.focus===m.id).sort((x,y)=>(x.p.focus===m.id?-1:0)-(y.p.focus===m.id?-1:0));
   let built=0;
-  for(const {site,quota} of factoryModelQuotasV0271(available,canBuild,spec.complexity)){const req=reqAll.components;const dedicated=f.interplant.siteComponents[site.p.id]||0;const inv=moduleAtV21(f,site.p.id),moduleCap=detailed?Math.min(...V21_MODULE_TYPES.map(t=>inv[t]||0)):Infinity;const qty=Math.min(canBuild-built,quota,Math.floor(site.left/spec.complexity),worldManufacturingPowerLimit(s,site.p),detailed?moduleCap:Math.floor((dedicated+unassigned)/req));if(qty<=0)continue;const energy=worldManufacturingPowerDraw(s,site.p,qty,'LEGACY_VEHICLE');if(energy){post(f,{wip:energy},{materials:energy},'完成車電力払出 '+m.id,'operating',s);powerByModel[m.id]=(powerByModel[m.id]??0)+energy;}if(detailed){for(const t of V21_MODULE_TYPES){inv[t]-=qty;moduleUsed[t]+=qty;}}else{const parts=qty*req,useDedicated=Math.min(dedicated,parts);f.interplant.siteComponents[site.p.id]=(f.interplant.siteComponents[site.p.id]||0)-useDedicated;unassigned-=parts-useDedicated;}site.left-=qty*spec.complexity;site.done+=qty;built+=qty;if(built>=canBuild)break;}
+  for(const {site,quota} of factoryModelQuotasV0271(available,canBuild,spec.complexity)){const req=reqAll.components;const dedicated=f.interplant.siteComponents[site.p.id]||0;const inv=moduleAtV21(f,site.p.id),moduleCap=detailed?Math.min(...V21_MODULE_TYPES.map(t=>inv[t]||0)):Infinity;const qty=Math.min(canBuild-built,quota,Math.floor(site.left/spec.complexity),worldManufacturingPowerLimit(s,site.p),detailed?moduleCap:Math.floor((dedicated+unassigned)/req));if(qty<=0)continue;const energy=worldManufacturingPowerDraw(s,site.p,qty,'LEGACY_VEHICLE',powerLayersByModel[m.id]??={});if(energy){post(f,{wip:energy},{materials:energy},'完成車電力払出 '+m.id,'operating',s);powerByModel[m.id]=(powerByModel[m.id]??0)+energy;}if(detailed){for(const t of V21_MODULE_TYPES){inv[t]-=qty;moduleUsed[t]+=qty;}}else{const parts=qty*req,useDedicated=Math.min(dedicated,parts);f.interplant.siteComponents[site.p.id]=(f.interplant.siteComponents[site.p.id]||0)-useDedicated;unassigned-=parts-useDedicated;}site.left-=qty*spec.complexity;site.done+=qty;built+=qty;if(built>=canBuild)break;}
   byModel[m.id]=built;modelWeights[m.id]=built*(reqAll.steel+reqAll.rubber*.75);steel-=built*reqAll.steel;rubber-=built*reqAll.rubber;components-=built*reqAll.components;steelUsed+=built*reqAll.steel;rubberUsed+=built*reqAll.rubber;componentsUsed+=detailed?0:built*reqAll.components;for(const t of EXTRA_RESOURCES){const q=built*reqAll[t];extrasAvailable[t]-=q;extraUsed[t]+=q;}produced+=built;
  }
  if(!shared)closeAssemblySites(remaining);
- return {produced,steelUsed,rubberUsed,componentsUsed,extraUsed,byModel,modelWeights,moduleUsed,powerByModel};
+ return {produced,steelUsed,rubberUsed,componentsUsed,extraUsed,byModel,modelWeights,moduleUsed,powerByModel,powerLayersByModel};
 }
 
 /* v0.22.1: An integrated car factory is a vertically-integrated plant. In detailed
@@ -1592,7 +1592,7 @@ function planFactoryOutputDetailed(f,capacity,s=S,shared=null){
  const moduleUsed=Object.fromEntries(V21_MODULE_TYPES.map(t=>[t,0])),extraUsed=Object.fromEntries(EXTRA_RESOURCES.map(t=>[t,0]));
  const extrasAvailable=Object.fromEntries(EXTRA_RESOURCES.map(t=>[t,f.stock[t]?.q||0]));
  let steel=f.stock.steel.q,rubber=f.stock.rubber.q,steelUsed=0,rubberUsed=0,produced=0,internalLaborBase=0,internallyAssembled=0;
- const byModel={},modelWeights={},powerByModel={};
+ const byModel={},modelWeights={},powerByModel={},powerLayersByModel={};
  for(const p of f.plants)if(p.kind==='integrated')p.lastInternalModules=0;
  for(const m of f.models.filter(x=>x.status==='active'&&x.componentMode!=='detailed')){
   const spec=designAnalysis(m.design||DESIGN_DEFAULT,f.tech,f.research?.levels||{},techBenefits(f)),req=materialRequirement(m.design,f),plan=Math.max(0,Math.floor(f.plans[m.id]||0));
@@ -1614,7 +1614,7 @@ function planFactoryOutputDetailed(f,capacity,s=S,shared=null){
     qty=low;internal=Math.max(0,qty-fullKits);
    }else qty=Math.min(qty,fullKits);
    if(qty<=0)continue;
-   const energy=worldManufacturingPowerDraw(s,site.p,qty,'LEGACY_VEHICLE');
+   const energy=worldManufacturingPowerDraw(s,site.p,qty,'LEGACY_VEHICLE',powerLayersByModel[m.id]??={});
    if(energy){post(f,{wip:energy},{materials:energy},'完成車電力払出 '+m.id,'operating',s);powerByModel[m.id]=(powerByModel[m.id]??0)+energy;}
    const fromStock=qty-internal;
    for(const t of V21_MODULE_TYPES){inv[t]-=fromStock;moduleUsed[t]+=fromStock;}
@@ -1630,7 +1630,7 @@ function planFactoryOutputDetailed(f,capacity,s=S,shared=null){
   produced+=built;
  }
  if(!shared)closeAssemblySites(remaining);
- return {produced,steelUsed,rubberUsed,componentsUsed:0,extraUsed,byModel,modelWeights,moduleUsed,internalLaborBase,internallyAssembled,powerByModel};
+ return {produced,steelUsed,rubberUsed,componentsUsed:0,extraUsed,byModel,modelWeights,moduleUsed,internalLaborBase,internallyAssembled,powerByModel,powerLayersByModel};
 }
 
 /* GAMEPLAY v0.10 — approved N4=B, G8=B, X1=B and more opt-in automation.
@@ -2522,12 +2522,12 @@ function deliverExports(s,events){
  }
 }
 
-function exportShipment(s,f,key,qty,unitPrice,code,events,segment=null){ensureNetwork(f,s);const {cost,batches}=takeFinishedGoods(f,key,qty);
+function exportShipment(s,f,key,qty,unitPrice,code,events,segment=null){ensureNetwork(f,s);const {cost,batches,provenance}=takeFinishedGoods(f,key,qty);
  post(f,{goodsTransit:cost},{goods:cost},'海外輸送中の完成品へ振替 '+qty+'台','operating',s);
  const channel=exportChannel(f,code,s),mult=channel.channel==='direct'?1.25:channel.channel==='subsidiary'?.84:channel.channel==='distributor'?.94:1.06;
  const transportBase=Math.round(unitPrice*qty*.05*mult+qty*(code==='US'||f.country==='US'?120:60));
  spendExpense(f,'otherExpense',localFromBase(transportBase,f.country,s),'国際輸送・通関・販売チャネル費用','operating',s);
- f.distribution.outbound.push({id:'EXP'+s.seq++,key,qty,country:code,unitPriceBase:unitPrice*(1-.04),bookCost:cost,...(batches?{bomSources:batches}:{}),transportBase,dealerFirmId:channel.dealerId||null,segment,due:ym(s.year,s.month)+(code==='US'||f.country==='US'?2:1)});
+ f.distribution.outbound.push({id:'EXP'+s.seq++,key,qty,country:code,unitPriceBase:unitPrice*(1-.04),bookCost:cost,...(batches?{bomSources:batches}:{}),...provenance,transportBase,dealerFirmId:channel.dealerId||null,segment,due:ym(s.year,s.month)+(code==='US'||f.country==='US'?2:1)});
 }
 
 function recordVehicleProfit(f,key,code,q,gross,cost,s=S){
@@ -2957,11 +2957,11 @@ function issueInterplantShipment(f,fromId,toId,qty,s=S){ensureV11Firm(f);
  const freightBase=v21Freight(fromSite,toSite,qty,s).base;
  const freight=localFromBase(freightBase,f.country,s);
  if(acc(f,'cash')<freight)throw Error('部品運賃を払う現金が不足');
- const bookCost=consume(f,'components',qty);
+ const provenance={},bookCost=consume(f,'components',qty,provenance);
  f.interplant.siteComponents[fromId]-=qty;
  post(f,{materialsTransit:bookCost},{materials:bookCost},'工場間部品発送（輸送中材料）','operating',s);
  post(f,{otherExpense:freight},{cash:freight},'工場間部品輸送・外部運賃','operating',s);
- f.interplant.shipments.push({id:'T'+s.seq++,from:fromId,to:toId,qty,bookCost,due:ym(s.year,s.month)+lead,freight,origin:fromSite.id,destination:toSite.id});
+ f.interplant.shipments.push({id:'T'+s.seq++,from:fromId,to:toId,qty,bookCost,due:ym(s.year,s.month)+lead,freight,origin:fromSite.id,destination:toSite.id,...provenance});
  f.interplant.history.push({month:ym(s.year,s.month),action:'発送',from:fromId,to:toId,qty,bookCost});
  if(f.interplant.history.length>80)f.interplant.history.shift();return lead;
 }
@@ -2971,7 +2971,7 @@ function deliverInterplant(s,events){const now=ym(s.year,s.month);
   for(const tx of f.interplant.shipments){if(tx.due>now){pending.push(tx);continue;}
    if(!f.plants.some(p=>p.id===tx.to))throw Error('到着先の工場が消滅しています');
    post(f,{materials:tx.bookCost},{materialsTransit:tx.bookCost},'工場間部品入荷・輸送中在庫解消','operating',s);
-   f.stock.components.q+=tx.qty;f.stock.components.v+=tx.bookCost;
+   f.stock.components.q+=tx.qty;f.stock.components.v+=tx.bookCost;worldCarryProductionLayers(f.stock.components,tx);
    f.interplant.siteComponents[tx.to]=(f.interplant.siteComponents[tx.to]||0)+tx.qty;
    f.interplant.history.push({month:now,action:'受領',from:tx.from,to:tx.to,qty:tx.qty,bookCost:tx.bookCost});
    events.push(f.name+'：'+tx.qty+'単位の部品が工場に到着');
@@ -2994,11 +2994,11 @@ function produceSupportParts(s,events){for(const f of s.firms){if(f.reorgStatus=
   const powerLimit=worldManufacturingPowerLimit(s,p);
   const possible=Math.floor(Math.min(planned,capacity,f.stock.steel.q,f.stock.rubber.q,powerLimit));p.lastAssignedStaff=assigned;
   if(possible<=0){p.lastProduced=bomOutput.good;p.lastUtilization=bomOutput.attempted/Math.max(1,p.capacity);continue;}
-  const energy=worldManufacturingPowerDraw(s,p,possible,'LEGACY_COMPONENT');
-  const raw=consume(f,'steel',possible)+consume(f,'rubber',possible)+energy,wages=localFromBase(possible*85*eraCostFactor(s.year),f.country,s);
+  const provenance={},energy=worldManufacturingPowerDraw(s,p,possible,'LEGACY_COMPONENT',provenance);
+  const raw=consume(f,'steel',possible,provenance)+consume(f,'rubber',possible,provenance)+energy,wages=localFromBase(possible*85*eraCostFactor(s.year),f.country,s);
   const paid=Math.min(wages,Math.max(0,acc(f,'cash'))),due=wages-paid;
   post(f,{materials:raw+wages},{materials:raw,...(paid?{cash:paid}:{}),...(due?{wagesDue:due}:{})},'部品工場の材料加工・製造人件費','operating',s);
-  f.stock.components.q+=possible;f.stock.components.v+=raw+wages;
+  f.stock.components.q+=possible;f.stock.components.v+=raw+wages;worldCarryProductionLayers(f.stock.components,provenance);
   f.interplant.siteComponents[p.id]=(f.interplant.siteComponents[p.id]||0)+possible;
   p.lastProduced=possible+bomOutput.good;p.lastUtilization=(possible+bomOutput.attempted)/Math.max(1,p.capacity);
   p.condition=clamp(p.condition-.1-1.2*Math.min(1,p.lastUtilization),20,100);
@@ -3387,7 +3387,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  to.models.push(...from.models);from.models=[];
  for(const [key,g] of Object.entries(from.goods)){
   if(!from.models.some(m=>m.id===key)&&to.goods[key]){
-   to.goods[key].q+=g.q;to.goods[key].v+=g.v;
+   to.goods[key].q+=g.q;to.goods[key].v+=g.v;worldCarryProductionLayers(to.goods[key],g);
   }else to.goods[key]={...g};
  }
  from.goods={};
@@ -3888,6 +3888,10 @@ function worldMergeInternationalLayers(target,layers,via=null){
  }
  if(!Object.keys(dest).length)delete target.internationalCostLayers;
 }
+function worldCarryProductionLayers(target,source){
+ worldMergeCostLayers(target,source.domesticCostLayers);
+ worldMergeInternationalLayers(target,source.internationalCostLayers);
+}
 function worldMoveInternationalLayers(source,target,part,total){
  const layers=source.internationalCostLayers;
  if(!layers||part<=0||total<=0)return;
@@ -3924,8 +3928,8 @@ function laborAndPlant(s,events,industry=null){for(const f of s.firms){if(indust
  const capInfo=factoryCapacity(f,s);let prodPossible=0;
  if(['auto','manufacturing','resource'].includes(f.industry)){prodPossible=f.industry==='resource'?Math.max(0,Math.floor(f.plant.capacity*f.plant.condition/100*Math.min(1,f.staff.production/40))):capInfo.possible;if(f.distress.stage>=3)prodPossible=Math.floor(prodPossible*.5);prodPossible=Math.floor(prodPossible*clamp(1+((f.hr?.skill??50)-50)*.004,.78,1.18)*(f.hr?.strikeActive?.4:1));}
  const intended=['auto','manufacturing'].includes(f.industry)?Object.values(f.plans).reduce((a,b)=>a+b,0):f.industry==='resource'?prodPossible:0;
- let produced=0,steelUsed=0,rubberUsed=0,componentsUsed=0,extraUsed={},byModel={},modelWeights={},moduleUsed={},internalLaborBase=0,internallyAssembled=0,bomBatches={},powerByModel={};
- if(['auto','manufacturing'].includes(f.industry))({produced,steelUsed,rubberUsed,componentsUsed,extraUsed,byModel,modelWeights,moduleUsed={},internalLaborBase=0,internallyAssembled=0,bomBatches={},powerByModel={}}=combinedFactoryOutput(f,prodPossible,s));
+ let produced=0,steelUsed=0,rubberUsed=0,componentsUsed=0,extraUsed={},byModel={},modelWeights={},moduleUsed={},internalLaborBase=0,internallyAssembled=0,bomBatches={},powerByModel={},powerLayersByModel={};
+ if(['auto','manufacturing'].includes(f.industry))({produced,steelUsed,rubberUsed,componentsUsed,extraUsed,byModel,modelWeights,moduleUsed={},internalLaborBase=0,internallyAssembled=0,bomBatches={},powerByModel={},powerLayersByModel={}}=combinedFactoryOutput(f,prodPossible,s));
  if(internallyAssembled&&controller(s,f.id))events.push(f.name+'：総合完成車工場で'+internallyAssembled+'台分のエンジン・車体・電子部品を内製し、当月の車両組立に投入');
  else if(f.industry==='resource')produced=(s.worldExpansion&&(f.plants.some(p=>p.worldMiningPlan?.quantity>0||p.worldExplorationFacility===true)||Object.values(s.worldExpansion.resourceDeposits??{}).some(d=>d.ownerCompanyId===f.id&&['MODEL_DISCOVERED','MODEL_KNOWN'].includes(d.status))))?0:Math.min(prodPossible,f.reserveUnits);
  const usedRatio=prodPossible?produced/prodPossible:0;
@@ -3941,12 +3945,15 @@ function laborAndPlant(s,events,industry=null){for(const f of s.firms){if(indust
    if(due)f.payables.push({amount:due,due:ym(s.year,s.month)+1,note:'完成車品質検査',account:'payable'});
    totalCost+=qc;}
  }
- if(['auto','manufacturing'].includes(f.industry)){const matCost=consume(f,'steel',steelUsed)+consume(f,'rubber',rubberUsed)+consume(f,'components',componentsUsed)+V21_MODULE_TYPES.reduce((sum,type)=>sum+consume(f,type,(moduleUsed||{})[type]||0),0)+EXTRA_RESOURCES.reduce((sum,t)=>sum+consume(f,t,extraUsed[t]||0),0);if(matCost)post(f,{wip:matCost},{materials:matCost},'当月製造・材料払出','operating',s);totalCost+=matCost;
+ if(['auto','manufacturing'].includes(f.industry)){const materialLayers={},matCost=consume(f,'steel',steelUsed,materialLayers)+consume(f,'rubber',rubberUsed,materialLayers)+consume(f,'components',componentsUsed,materialLayers)+V21_MODULE_TYPES.reduce((sum,type)=>sum+consume(f,type,(moduleUsed||{})[type]||0,materialLayers),0)+EXTRA_RESOURCES.reduce((sum,t)=>sum+consume(f,t,extraUsed[t]||0,materialLayers),0);if(matCost)post(f,{wip:matCost},{materials:matCost},'当月製造・材料払出','operating',s);totalCost+=matCost;
   const routeCharge=localFromBase(siteLogisticsExpenseBase(f),f.country,s);if(routeCharge){const paid=Math.min(routeCharge,Math.max(0,acc(f,'cash'))),outstanding=routeCharge-paid;post(f,{wip:routeCharge},{...(paid?{cash:paid}:{}),...(outstanding?{payable:outstanding}:{})},'工場立地・資材搬送費','operating',s);if(outstanding)f.payables.push({amount:outstanding,due:ym(s.year,s.month)+1,note:'工場物流費',account:'payable'});totalCost+=routeCharge;}
    const active=f.models.filter(m=>m.status==='active'),totalWeight=Object.values(modelWeights).reduce((a,b)=>a+b,0);
-  let allocated=0;const filled=active.filter(m=>(byModel[m.id]||0)>0);for(let i=0;i<filled.length;i++){const m=filled[i],q=byModel[m.id];const val=i===filled.length-1?totalCost-allocated:Math.round(totalCost*modelWeights[m.id]/Math.max(1,totalWeight));allocated+=val;
+  let allocated=0;const filled=active.filter(m=>(byModel[m.id]||0)>0);for(let i=0;i<filled.length;i++){const m=filled[i],q=byModel[m.id];const val=i===filled.length-1?totalCost-allocated:Math.round(totalCost*modelWeights[m.id]/Math.max(1,totalWeight));const remainingBasis=totalCost-allocated;allocated+=val;
    const batch=bomBatches[m.id],bookValue=val+(batch?.inputCost??0)+(powerByModel[m.id]??0);
    f.goods[m.id]??={q:0,v:0};f.goods[m.id].q+=q;f.goods[m.id].v+=bookValue;
+   worldMoveCostLayers(materialLayers,f.goods[m.id],val,remainingBasis);
+   worldMoveInternationalLayers(materialLayers,f.goods[m.id],val,remainingBasis);
+   if(powerLayersByModel[m.id])worldCarryProductionLayers(f.goods[m.id],powerLayersByModel[m.id]);
    if(batch)recordBomFinished(s,f,m,batch,bookValue);
   }
   const fullCost=totalCost+Object.values(bomBatches).reduce((sum,x)=>sum+x.inputCost,0)+Object.values(powerByModel).reduce((sum,x)=>sum+x,0);
@@ -6692,9 +6699,10 @@ function takeFinishedGoods(f,key,q){
  }
  const batches=expected?takeBomLots(lots,q,'batchId'):null;
  const cost=batches?bomUseCost(batches):q===item.q?item.v:Math.round(item.v*q/item.q);
+ const provenance={};worldMoveCostLayers(item,provenance,q,item.q);worldMoveInternationalLayers(item,provenance,q,item.q);
  item.q-=q;
  item.v-=cost;
- return {cost,batches};
+ return {cost,batches,provenance};
 }
 
 function postFinishedCost(s,f,cost,account,text,batches){
@@ -8766,11 +8774,12 @@ function groupSale(){try{
  // same legal transfer is all-or-nothing; rollback on unexpected accounting error.
  const before=structuredClone(S);
  try{const txId='IT'+S.seq++,stockKey='IT'+txId;
+ const provenance={};worldMoveCostLayers(source,provenance,qty,source.q);worldMoveInternationalLayers(source,provenance,qty,source.q);
  source.q-=qty;source.v-=oldCost;
  post(seller,{cash:sellerPrice},{sales:sellerPrice},'グループ内商品販売：'+txId,'operating');const js=seller.journals.at(-1).id;
  post(seller,{cogs:oldCost},{goods:oldCost},'グループ内売上原価：'+txId,'operating');
  post(buyer,{goods:buyerValue},{cash:buyerValue},'グループ内商品仕入：'+txId,'operating');const jb=buyer.journals.at(-1).id;
- buyer.goods[stockKey]={q:qty,v:buyerValue,externalPriceBase:Math.round((baseFromLocal(buyerValue,buyer.country)/qty)/100*1.35),fromGroup:txId};
+ buyer.goods[stockKey]={q:qty,v:buyerValue,externalPriceBase:Math.round((baseFromLocal(buyerValue,buyer.country)/qty)/100*1.35),fromGroup:txId,...provenance};
  const saleBase=baseFromLocal(sellerPrice,seller.country),costBase=baseFromLocal(oldCost,seller.country);
  registerInterco(S,{kind:'goods',seller:seller.id,buyer:buyer.id,yearMonth:ym(S.year,S.month),fromJournal:js,toJournal:jb,q:qty,stockKey,saleBase,costBase,marginBase:saleBase-costBase});
  const errs=check(S),conso=consolidate(S,S.playerId);if(errs.length||conso.errors.length)throw Error([...errs,...conso.errors].join(' / '));
@@ -12732,12 +12741,12 @@ function produceModulesV21(s,events){for(const f of s.firms){ensureFactoryV21(f)
   const capacity=Math.max(0,staffedProductionCapacity(f,supportOutputCapacityV035(p),staff*2)-bomPlantLoad(f,p));
   const q=Math.min(planned,capacity,Math.floor(f.stock.steel.q/spec.steel),Math.floor(f.stock.rubber.q/spec.rubber),worldManufacturingPowerLimit(s,p));
   p.lastAssignedStaff=staff;const bomOutput=bomMonthlyFactoryOutputV0263(s,f,p);if(q<=0){p.lastProduced=bomOutput.good;p.lastUtilization=bomOutput.attempted/Math.max(1,p.capacity);continue;}
-  const energy=worldManufacturingPowerDraw(s,p,q,'SPECIALIZED_MODULE');
-  const raw=consume(f,'steel',q*spec.steel)+consume(f,'rubber',q*spec.rubber)+energy;
+  const provenance={},energy=worldManufacturingPowerDraw(s,p,q,'SPECIALIZED_MODULE',provenance);
+  const raw=consume(f,'steel',q*spec.steel,provenance)+consume(f,'rubber',q*spec.rubber,provenance)+energy;
   const wage=localFromBase(q*(typ==='moduleElectronics'?110:typ==='moduleEngine'?125:95)*eraCostFactor(s.year),f.country,s);
   const paid=Math.min(wage,Math.max(0,acc(f,'cash'))),due=wage-paid;
   post(f,{materials:raw+wage},{materials:raw,...(paid?{cash:paid}:{}),...(due?{wagesDue:due}:{})},'専門部品製造：'+spec.name,'operating',s);
-  f.stock[typ].q+=q;f.stock[typ].v+=raw+wage;moduleAtV21(f,p.id)[typ]+=q;
+  f.stock[typ].q+=q;f.stock[typ].v+=raw+wage;worldCarryProductionLayers(f.stock[typ],provenance);moduleAtV21(f,p.id)[typ]+=q;
   p.lastProduced=q+bomOutput.good;p.lastUtilization=(q+bomOutput.attempted)/Math.max(1,p.capacity);p.condition=clamp(p.condition-.1-1.2*p.lastUtilization,20,100);
   events.push(f.name+'：'+p.name+'で'+spec.name+' '+q+'個を製造');
  }
@@ -12748,17 +12757,17 @@ function issueModuleShipmentV21(f,fromId,toId,qty,s=S,automated=false){ensureFac
  if(!Number.isSafeInteger(qty)||qty<=0||qty>(moduleAtV21(f,fromId)[typ]||0))throw Error('発送可能な部品在庫が不足しています');
  const freight=v21Freight(ensurePlantLocation(f,from),ensurePlantLocation(f,to),qty,s);const cash=localFromBase(freight.base,f.country,s);
  if(acc(f,'cash')<cash)throw Error('輸送費用の現金が不足しています');
- const value=consume(f,typ,qty);moduleAtV21(f,fromId)[typ]-=qty;
+ const provenance={},value=consume(f,typ,qty,provenance);moduleAtV21(f,fromId)[typ]-=qty;
  post(f,{materialsTransit:value},{materials:value},'専門部品発送・輸送中振替','operating',s);
  post(f,{otherExpense:cash},{cash},'工場間輸送費 '+freight.tier,'operating',s);
- const tx={id:'FM'+s.seq++,from:fromId,to:toId,typ,qty,bookCost:value,freight:cash,tier:freight.tier,due:ym(s.year,s.month)+freight.lead,automated};
+ const tx={id:'FM'+s.seq++,from:fromId,to:toId,typ,qty,bookCost:value,freight:cash,tier:freight.tier,due:ym(s.year,s.month)+freight.lead,automated,...provenance};
  f.factoryOps.shipments.push(tx);f.factoryOps.history.push({month:ym(s.year,s.month),action:automated?'自動発送':'発送',...tx});if(f.factoryOps.history.length>100)f.factoryOps.history.shift();return freight;
 }
 function deliverModulesV21(s,events){const now=ym(s.year,s.month);for(const f of s.firms){ensureFactoryV21(f);const remaining=[];
  for(const tx of f.factoryOps.shipments){if(tx.due>now){remaining.push(tx);continue;}
   if(!f.plants.some(p=>p.id===tx.to))throw Error('専門部品の到着先工場が存在しません');
   post(f,{materials:tx.bookCost},{materialsTransit:tx.bookCost},'専門部品到着・輸送中在庫振替','operating',s);
-  f.stock[tx.typ].q+=tx.qty;f.stock[tx.typ].v+=tx.bookCost;moduleAtV21(f,tx.to)[tx.typ]+=tx.qty;
+  f.stock[tx.typ].q+=tx.qty;f.stock[tx.typ].v+=tx.bookCost;worldCarryProductionLayers(f.stock[tx.typ],tx);moduleAtV21(f,tx.to)[tx.typ]+=tx.qty;
   f.factoryOps.history.push({month:now,action:'到着',...tx});events.push(f.name+'：'+tx.qty+'個の'+V21_MODULE_INFO[tx.typ].name+'が'+f.plants.find(p=>p.id===tx.to).name+'へ到着');
  }
  f.factoryOps.shipments=remaining;if(f.factoryOps.history.length>100)f.factoryOps.history.splice(0,f.factoryOps.history.length-100);
@@ -18992,7 +19001,7 @@ function worldManufacturingPowerLimit(s,p){
  const b=w.powerAllocations?.[p.id];
  return b&&b.source!=='TEST_FIXTURE'?worldPowerAvailable(s,p.id):0;
 }
-function worldManufacturingPowerDraw(s,p,quantity,kind){
+function worldManufacturingPowerDraw(s,p,quantity,kind,provenance=null){
  if(!quantity||worldManufacturingPowerLimit(s,p)===Infinity)return 0;
  const b=s.worldExpansion.powerAllocations?.[p.id];
  if(!b||worldManufacturingPowerLimit(s,p)<quantity)throw Error('製造用実電力不足');
@@ -19000,8 +19009,8 @@ function worldManufacturingPowerDraw(s,p,quantity,kind){
  // Unlayered self-generation and internal grid transfers can enter the
  // legacy/BOM stock without losing intercompany profit provenance.
  const transfer=b.source==='FUEL_TRANSFERRED'?s.worldExpansion.powerTransfers.find(t=>t.id===b.receiptId):null;
- const capitalize=(b.source==='FUEL_GENERATED'||(transfer&&!transfer.contractId))&&!Object.keys(b.domesticCostLayers??{}).length&&!Object.keys(b.internationalCostLayers??{}).length;
- const journal=s.seq,cost=worldConsumePower(s,p.id,quantity,null,!capitalize,'製造用実電力の原価振替');
+ const capitalize=provenance!==null||((b.source==='FUEL_GENERATED'||(transfer&&!transfer.contractId))&&!Object.keys(b.domesticCostLayers??{}).length&&!Object.keys(b.internationalCostLayers??{}).length);
+ const journal=s.seq,cost=worldConsumePower(s,p.id,quantity,provenance,!capitalize,'製造用実電力の原価振替');
  (b.manufacturingDraws??=[]).push({kind,start,kwh:quantity,cost,...(capitalize&&cost?{capitalizationJournal:journal}:{})});
  return capitalize?cost:0;
 }
@@ -23572,8 +23581,10 @@ function worldInternationalRefundShipment(s,shipmentId){
 // currency; foreign/domestic onward cargo retains the complete shipment path.
 function worldInternationalCostHoldings(s){
  const w=s.worldExpansion,out=[];
- for(const f of s.firms)for(const item of Object.values(f.stock??{}))
-  if(item.internationalCostLayers)out.push({owner:f.id,layers:item.internationalCostLayers,quantity:item.q});
+ for(const f of s.firms){
+  for(const item of [...Object.values(f.stock??{}),...Object.values(f.goods??{})])if(item.internationalCostLayers)out.push({owner:f.id,layers:item.internationalCostLayers,quantity:item.q});
+  for(const tx of [...(f.interplant?.shipments??[]),...(f.factoryOps?.shipments??[]),...(f.distribution?.outbound??[])])if(tx.internationalCostLayers)out.push({owner:f.id,layers:tx.internationalCostLayers,quantity:tx.qty});
+ }
  for(const t of w?.domesticShipments??[]){
   if(t.status!=='IN_TRANSIT')continue;
   const lot=worldDomesticRemainingCargo(t);
@@ -24568,9 +24579,10 @@ function worldDomesticCostEdges(s){
 function* worldDomesticCostHoldings(s){
  const w=s.worldExpansion;
  for(const firm of s.firms){
-  for(const item of Object.values(firm.stock??{})){
+  for(const item of [...Object.values(firm.stock??{}),...Object.values(firm.goods??{})]){
    if(item.domesticCostLayers)yield {owner:firm.id,layers:item.domesticCostLayers,remaining:item.q};
   }
+  for(const tx of [...(firm.interplant?.shipments??[]),...(firm.factoryOps?.shipments??[]),...(firm.distribution?.outbound??[])])if(tx.domesticCostLayers)yield {owner:firm.id,layers:tx.domesticCostLayers,remaining:tx.qty};
  }
  for(const t of w.domesticShipments??[]){
   if(t.status!=='IN_TRANSIT')continue;
@@ -25022,7 +25034,7 @@ function worldValidateTelephoneCalls(s){
    const a=ranges.get(b.receiptId)??[];a.push([d.start,d.start+d.kwh]);ranges.set(b.receiptId,a);
    if(d.capitalizationJournal!==undefined){
     const owner=company(power.ownerCompanyId,s);
-    if(!(b.source==='FUEL_GENERATED'||(b.source==='FUEL_TRANSFERRED'&&!power.contractId))||!owner||d.cost<=0||!matches(owner,d.capitalizationJournal,b.month,d.cost,'materials','otherExpense','operating','製造用実電力の原価振替'))
+    if(!owner||d.cost<=0||!matches(owner,d.capitalizationJournal,b.month,d.cost,'materials','otherExpense','operating','製造用実電力の原価振替'))
      throw Error('製造電力原価振替仕訳が不正です');
     capitalizedManufacturing+=d.cost;
    }else fuelCostByReceipt.set(b.receiptId,(fuelCostByReceipt.get(b.receiptId)??0)+d.cost);
