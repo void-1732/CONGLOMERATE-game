@@ -175,6 +175,46 @@ return {ui:panel.includes(sid+'|'+g.id+'|'+pid),pending,unauthorized,installed,l
 }""")
         assert len(commitments)==7 and all(commitments.values()),commitments
         print("PASS Phase 6 public/private generation commitments: 7/7")
+        large_basis=page.evaluate("""()=>{
+          const s=newWorldGame({country:'JP',name:'Grid cost precision'});
+          s.year=1950;s.month=1;s.monthCommitted=ym(1950,1)-1;
+          const f=company(s.playerId,s),a=f.plants[0];
+          const b={...structuredClone(a),id:'P-GRID-BASIS',name:'受電工場',siteId:'JP-NGO'};
+          f.plants.push(b);syncPlant(f);applyWorldHistory(s);syncWorldIdentities(s);
+          for(const id of ['energy-1','production-1'])if(!f.research.tree.done.includes(id))f.research.tree.done.push(id);
+          const cost=1250000000000000;
+          post(f,{cash:cost},{capital:cost},'検証用の追加資本','financing',s);
+          for(const [id,q,v] of [['PRD-E04',1,300],['PRD-M06',6,120],['PRD-E29',1,150],['PRD-R04',5,cost],
+            ['PRD-M03',4,400],['PRD-M20',2,200]]){
+            post(f,{materials:v},{cash:v},'検証用の現物仕入','operating',s);f.stock[id]={q,v};
+          }
+          worldInstallGenerator(s,f.id,a.id);
+          worldInstallPowerLine(s,f.id,a.id,b.id);
+          const generation=worldGeneratePower(s,f.id,a.id,5);
+          const localState=structuredClone(s);
+          const expected=Number(41n*BigInt(cost)/BigInt(generation.deliveredKwh));
+          const local=worldConsumePower(localState,a.id,41,null,true);
+          const transfer=worldTransferPower(s,f.id,a.id,b.id,41);
+          const finish=state=>{
+            const restored=parsePayload(savePayload(state));
+            const firm=company(f.id,restored),plant=firm.plants[0];
+            worldPlanSave(firm,plant,'PRD-E09',1);produceWorldSupplemental(restored,[]);
+            const closed=restored.worldExpansion.powerAllocations[a.id];
+            return {clean:!check(restored).length&&!consolidate(restored).errors.length&&!!parsePayload(savePayload(restored)),
+              remainder:closed.capitalizedFuelCost,produced:firm.stock['PRD-E09']?.q===1,
+              total:closed.usedKwh===45&&worldCommittedFuelCost(closed)===cost};
+          };
+          const {clean,remainder,produced,total}=finish(s),legacy=structuredClone(s);
+          legacy.worldExpansion.powerTransfers[0].fuelBookCost=expected+1;
+          legacy.worldExpansion.powerAllocations[a.id].transferredFuelCost=expected+1;
+          const previous=finish(legacy);
+          return {generation:generation.deliveredKwh===45,local,direct:transfer.fuelBookCost,expected,clean,
+            localExact:local===expected,transferExact:transfer.fuelBookCost===expected,sent:transfer.sentKwh===41,
+            remainder:remainder===cost-expected&&produced,total,
+            legacy:previous.clean&&previous.produced&&previous.total&&previous.remainder===cost-expected-1};
+        }""")
+        assert all(large_basis[key] for key in ("generation", "clean", "localExact", "transferExact", "sent", "remainder", "total", "legacy")),large_basis
+        print("PASS: consumption and physical transfers share exact fuel basis across a mid-month restore")
         assert not errors,errors
         print("PASS Phase 6 private and public power: 20 checks; 11 hospital, public, lower-priority, actual treatment, metering and save checks")
         browser.close()

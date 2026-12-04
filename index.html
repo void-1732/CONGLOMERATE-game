@@ -17915,6 +17915,15 @@ function worldInstallGenerator(s,firmId,plantId,kind='coal'){
 function worldCommittedFuelCost(budget){
  return (budget.capitalizedFuelCost??0)+(budget.transferredFuelCost??0)+(budget.expensedFuelCost??0);
 }
+function worldFuelCostForDraw(budget,costPool,kwh){
+ if(!costPool)return 0;
+ const used=budget.usedKwh+kwh,product=used*costPool;
+ const cumulative=Number.isSafeInteger(product)?Math.floor(product/budget.capacityKwh):
+  Number(BigInt(used)*BigInt(costPool)/BigInt(budget.capacityKwh));
+ // An older save may have rounded a prior draw up. Keep its posted basis and
+ // let later draws absorb the difference without generating a negative cost.
+ return Math.max(0,cumulative-worldCommittedFuelCost(budget));
+}
 function validateWorldPowerAllocations(state){
  const world=state.worldExpansion;if(!world)return true;
  const allocations=world.powerAllocations===undefined?{}:world.powerAllocations;
@@ -18024,13 +18033,13 @@ function worldConsumePower(state,plantId,kwh,provenance=null,asOperatingExpense=
  if(kwh===0)return 0;
  if(!Number.isSafeInteger(kwh)||kwh<0||worldPowerAvailable(state,plantId)<kwh)
   throw Error('確認された電力供給枠が不足しています：'+plantId);
- const budget=state.worldExpansion.powerAllocations[plantId],from=budget.usedKwh,to=from+kwh;
+ const budget=state.worldExpansion.powerAllocations[plantId];
  let costPool=0;
  if(budget.source==='FUEL_GENERATED')
   costPool=state.worldExpansion.energyReceipts.find(x=>x.id===budget.receiptId)?.fuelBookCost??0;
  if(budget.source==='FUEL_TRANSFERRED')
   {const t=state.worldExpansion.powerTransfers.find(x=>x.id===budget.receiptId);costPool=t?.amount??t?.fuelBookCost??0;}
- const amount=costPool?Math.floor(to*costPool/budget.capacityKwh)-Math.floor(from*costPool/budget.capacityKwh):0;
+ const amount=worldFuelCostForDraw(budget,costPool,kwh);
  if(amount){
   worldMoveCostLayers(budget,provenance,amount,costPool-worldCommittedFuelCost(budget));
   worldMoveInternationalLayers(budget,provenance,amount,costPool-worldCommittedFuelCost(budget));
@@ -18041,7 +18050,7 @@ function worldConsumePower(state,plantId,kwh,provenance=null,asOperatingExpense=
   const field=asOperatingExpense?'expensedFuelCost':'capitalizedFuelCost';
   budget[field]=(budget[field]??0)+amount;
  }
- budget.usedKwh=to;
+ budget.usedKwh+=kwh;
  return amount;
 }
 
@@ -18213,8 +18222,7 @@ function worldRetirePublicPowerLine(s,firmId,id){
  line.retirementJournal=retirementJournal;line.retiredAt=ym(s.year,s.month);
 }
 function worldDrawGridPower(s,source,receipt,sentKwh){
- const fuelCost=Math.floor((source.usedKwh+sentKwh)*receipt.fuelBookCost/source.capacityKwh)
-  -Math.floor(source.usedKwh*receipt.fuelBookCost/source.capacityKwh);
+ const fuelCost=worldFuelCostForDraw(source,receipt.fuelBookCost,sentKwh);
  const provenance={},uncommitted=receipt.fuelBookCost-worldCommittedFuelCost(source);
  worldMoveCostLayers(source,provenance,fuelCost,uncommitted);
  worldMoveInternationalLayers(source,provenance,fuelCost,uncommitted);
