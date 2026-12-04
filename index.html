@@ -7696,6 +7696,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.freightRateFromSeq??=s.seq;
   s.worldExpansion.customsDeclarationFromSeq??=s.seq;
   s.worldExpansion.customsHistoricalBoundaryFromSeq??=s.seq;
+  s.worldExpansion.customsPhilippineBoundaryFromSeq??=s.seq;
   s.worldExpansion.medicalSuccessionFromSeq??=s.seq;
   s.worldExpansion.corporateTaxFromSeq??=s.seq;
   s.worldExpansion.corporateTaxJPFromSeq??=s.seq;
@@ -16611,6 +16612,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.freightRateFromSeq=1;
  state.worldExpansion.customsDeclarationFromSeq=1;
  state.worldExpansion.customsHistoricalBoundaryFromSeq=1;
+ state.worldExpansion.customsPhilippineBoundaryFromSeq=1;
  state.worldExpansion.medicalSuccessionFromSeq=1;
  // Existing saves keep their booked exchange-rate histories. New games share the EUR rate.
  state.worldExpansion.euroFxUnified=true;
@@ -16746,6 +16748,7 @@ function validateWorldExpansion(s){
   ||world.freightRateFromSeq<1||world.freightRateFromSeq>s.seq))throw Error('方式別運賃の適用開始が不正');
  if(Object.hasOwn(world,'medicalSuccessionFromSeq')&&(!Number.isSafeInteger(world.medicalSuccessionFromSeq)||world.medicalSuccessionFromSeq<1||world.medicalSuccessionFromSeq>s.seq))throw Error('医療契約承継の適用開始が不正');
  if(Object.hasOwn(world,'customsHistoricalBoundaryFromSeq')&&(!Number.isSafeInteger(world.customsHistoricalBoundaryFromSeq)||world.customsHistoricalBoundaryFromSeq<1||world.customsHistoricalBoundaryFromSeq>s.seq))throw Error('通関史料の年代境界の適用開始が不正');
+ if(Object.hasOwn(world,'customsPhilippineBoundaryFromSeq')&&(!Number.isSafeInteger(world.customsPhilippineBoundaryFromSeq)||world.customsPhilippineBoundaryFromSeq<1||world.customsPhilippineBoundaryFromSeq>s.seq))throw Error('フィリピン砂糖の通関史料境界の適用開始が不正');
  if(Object.hasOwn(world,'customsDeclarationFromSeq')&&(!Number.isSafeInteger(world.customsDeclarationFromSeq)||world.customsDeclarationFromSeq<1||world.customsDeclarationFromSeq>s.seq))throw Error('個別通関申告番号の適用開始が不正');
  if(Object.hasOwn(world,'routeDistanceVersion')&&![1,2].includes(world.routeDistanceVersion))throw Error('路線距離の版が不正');
  if(Object.hasOwn(world,'modernCurrencyVersion')&&world.modernCurrencyVersion!==1)throw Error('現代通貨制度の版が不正');
@@ -23132,8 +23135,19 @@ function worldInternationalCustomsAtArrival(rule,month){
  return later&&worldInternationalCustomsMonthAllowed(later,month)?later:null;
 }
 function worldInternationalCustomsRule(s,profileId,productId,importMonth,dispatchSequence){
- const base=WORLD_INTERNATIONAL_CUSTOMS[profileId];
+ let base=WORLD_INTERNATIONAL_CUSTOMS[profileId];
  if(!base||base.productId!==productId)return null;
+ // Philippine sugar: 1909 Act and section IV-C of the 1913 Act.
+ // Partial transition months are deliberately not asserted in this monthly
+ // engine. End the documented regime at the end of 1933, without claiming
+ // that January 1934 was the legal effective date of its successor.
+ // The approved uniform country duty remains unchanged. Prior declarations
+ // retain exactly the rule available when they were originally dispatched.
+ if(profileId==='PH-US-MANILA-SUGAR'&&dispatchSequence>=(s.worldExpansion.customsPhilippineBoundaryFromSeq??Infinity)){
+  base={...base,fromImportMonth:ym(1909,9),untilImportMonth:ym(1913,10),
+   laterImportDuty:{id:'CUSTOMS-US-SFO-PH1913',fromImportMonth:ym(1913,11),untilImportMonth:ym(1934,1),tariffBps:0,
+    tariffSource:'https://fraser.stlouisfed.org/title/tariff-1913-underwood-tariff-5897/fulltext'}};
+ }
  const historicalBoundary=dispatchSequence>=(s.worldExpansion.customsHistoricalBoundaryFromSeq??Infinity);
  const uniform=dispatchSequence>=s.worldExpansion.uniformDutyFromSeq;
  let rule=base;
