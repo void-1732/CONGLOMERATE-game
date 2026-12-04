@@ -17708,6 +17708,21 @@ function worldSetLocalSupplyPlan(s,depositId,buyerId,buyerPlantId,quantity,price
  };
  else delete s.worldExpansion.localSupplyPlans?.[depositId];
 }
+function worldCancelLocalSupplyPlan(s,firmId,depositId){
+ const w=s.worldExpansion,plan=w?.localSupplyPlans?.[depositId],deposit=w?.resourceDeposits?.[depositId];
+ if(!plan||!deposit||plan.sellerId!==firmId||deposit.ownerCompanyId!==firmId
+  ||!isActiveCorporateFirm(company(firmId,s))||!controller(s,firmId))
+  throw Error('所有する現物供給計画だけ解除できます');
+ worldValidateLocalSupply(s);
+ validateWorldPhysicalDeliveries(s);
+ if(plan.lastDeliveredAt!==null){
+  const receipt=w.physicalDeliveries.find(r=>r.id===plan.receiptId);
+  if(w.physicalDeliveries.some(r=>r!==receipt&&r.supplyDepositId===depositId&&r.month===receipt.month))
+   throw Error('有限鉱床の月次供給検収が重複しています');
+  receipt.supplyDepositId=depositId;
+ }
+ delete w.localSupplyPlans[depositId];
+}
 function worldValidateLocalSupply(s){
  const plans=s.worldExpansion?.localSupplyPlans;
  if(plans===undefined)return true;
@@ -23870,6 +23885,9 @@ function worldResourceAndPowerPanel(firm,editable){
    ?'<small>所有者 '+esc(owner.name)+'</small>'+transfer
    :'<button class="btn sm" data-world-land-buy="'+esc(site.id)+'" '+(editable&&phase7AvailableCash(S,firm)>=price?'':'disabled')+'>所有権を取得 '+fnum(firm,price)+'</button>')+'</div>';
  }).join(''):'';
+ const supplyRows=Object.values(world.localSupplyPlans??{}).filter(p=>p.sellerId===firm.id).map(p=>
+  '<div class="row"><small>現物供給計画：'+esc(p.depositId)+' → '+esc(company(p.buyerId,S)?.name??p.buyerId)+' / '+nfmt(p.quantity)+' / '+fnum(firm,p.unitPrice)+'</small>'
+  +(editable?'<button class="btn sm" data-world-supply-cancel="'+esc(p.depositId)+'">将来の現物供給計画を解除</button>':'')+'</div>').join('');
  const mineRows=firm.industry==='resource'?facilities.map((p,i)=>{
   const dep=Object.values(world.resourceDeposits||{}).filter(d=>
    d.ownerCompanyId===firm.id&&d.plantId===p.id&&d.status!=='PROVISIONAL');
@@ -23923,7 +23941,7 @@ function worldResourceAndPowerPanel(firm,editable){
  return '<section class="panel"><h3>有限資源採掘・探鉱・実燃料発電・有線送電</h3>'
   +'<p>探鉱と既知鉱床の新規取得には、採掘用地の所有権と稼働中の採掘施設が必要です。発電方式ごとに設備在庫と対応する燃料在庫を消費し、発電・送電損失を記録。'
   +'燃料/kWhと送電容量・損失は暫定。実使用電力の燃料原価だけを製品原価へ配賦します。国内の広域送電と優先給電、承諾済み法人間契約の実受電量による決済に対応。</p>'
-  +landRows+(mineRows||'<p>この企業の稼働可能な有限鉱床は登録されていません。</p>')
+  +landRows+supplyRows+(mineRows||'<p>この企業の稼働可能な有限鉱床は登録されていません。</p>')
   +genRows+worldPowerContractPanel(firm,editable)+worldPublicPowerPanel(firm,editable)+'</section>';
 }
 document.addEventListener('click',event=>{
@@ -23931,6 +23949,7 @@ document.addEventListener('click',event=>{
  const explore=event.target.closest('[data-world-explore]');
  const known=event.target.closest('[data-world-known-plant]');
  const land=event.target.closest('[data-world-land-buy]'),landTransfer=event.target.closest('[data-world-land-transfer]');
+ const supplyCancel=event.target.closest('[data-world-supply-cancel]');
  const install=event.target.closest('[data-world-generator-install]');
  const generate=event.target.closest('[data-world-generate]');
  const lineInstall=event.target.closest('[data-world-line-install]');
@@ -23938,7 +23957,7 @@ document.addEventListener('click',event=>{
  const gridPlan=event.target.closest('[data-world-grid-plan]');
  const powerOffer=event.target.closest('[data-world-power-offer]'),powerAccept=event.target.closest('[data-world-power-accept]'),powerCancel=event.target.closest('[data-world-power-cancel]');
  const publicInstall=event.target.closest('[data-world-public-power-install]'),publicRetire=event.target.closest('[data-world-public-power-retire]');
- if(!mine&&!explore&&!known&&!land&&!landTransfer&&!install&&!generate&&!lineInstall&&!transfer&&!gridPlan&&!powerOffer&&!powerAccept&&!powerCancel&&!publicInstall&&!publicRetire||!S?.worldExpansion||MONTH_RUNNING||!canEdit(current()))return;
+ if(!mine&&!explore&&!known&&!land&&!landTransfer&&!supplyCancel&&!install&&!generate&&!lineInstall&&!transfer&&!gridPlan&&!powerOffer&&!powerAccept&&!powerCancel&&!publicInstall&&!publicRetire||!S?.worldExpansion||MONTH_RUNNING||!canEdit(current()))return;
  try{
   const firm=current();
   if(powerOffer){
@@ -23950,6 +23969,7 @@ document.addEventListener('click',event=>{
   }else if(publicRetire)worldRetirePublicPowerLine(S,firm.id,publicRetire.dataset.worldPublicPowerRetire);
   else if(powerAccept)worldAcceptPowerSupply(S,firm.id,powerAccept.dataset.worldPowerAccept);
   else if(powerCancel)worldCancelPowerOffer(S,firm.id,powerCancel.dataset.worldPowerCancel);
+  else if(supplyCancel)worldCancelLocalSupplyPlan(S,firm.id,supplyCancel.dataset.worldSupplyCancel);
   else if(landTransfer){const site=landTransfer.dataset.worldLandTransfer;worldTransferMiningLand(S,firm.id,inputValue('world-land-to-'+site),site);}
   else if(land)worldPurchaseMiningLand(S,firm.id,land.dataset.worldLandBuy);
   else if(gridPlan){

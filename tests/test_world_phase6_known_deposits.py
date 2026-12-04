@@ -138,6 +138,10 @@ def main():
    if(w.physicalDeliveries.length!==1)throw Error('supply fixture missing real receipt');
    if(mode==='liquidation-legacy')delete w.physicalDeliveries[0].supplyDepositId;
   }
+  if(mode==='liquidation-legacy'){
+   window.supplyCancellationFixture=structuredClone(trial);
+   window.supplyCancellationIds={seller:ma.id,buyer:mb.id,deposit:dep.id};
+  }
   const ordinary=mode.startsWith('voluntary');
   if(!ordinary)ma.lifecycle={phase:'withdrawn',founded:ym(trial.year,trial.month),exited:ym(trial.year,trial.month),history:[]};
   if(mode==='liquidation-no-cash'){
@@ -179,6 +183,30 @@ def main():
 }""")
         assert len(succession)==9 and all(succession.values()),succession
         print("PASS Phase 6 mining land/deposit succession: 9 checks, bankruptcy and conservation")
+        cancellation=page.evaluate("""()=>{
+ const s=window.supplyCancellationFixture,ids=window.supplyCancellationIds;
+ const denied=(trial,actor)=>{const before=JSON.stringify(trial);try{worldCancelLocalSupplyPlan(trial,actor,ids.deposit);return false}catch{return before===JSON.stringify(trial)}};
+ const wrong=denied(structuredClone(s),ids.buyer);
+ const malformed=structuredClone(s);malformed.worldExpansion.physicalDeliveries[0].unitPrice++;
+ const corrupt=denied(malformed,ids.seller);
+ const stale=structuredClone(s);stale.month++;
+ const old=stale.worldExpansion.physicalDeliveries[0];
+ worldCancelLocalSupplyPlan(stale,ids.seller,ids.deposit);
+ const history=old.supplyDepositId===ids.deposit&&!stale.worldExpansion.localSupplyPlans[ids.deposit];
+ S=structuredClone(s);company(ids.buyer,S).plants[0].paused=true;
+ VIEW_FIRM=ids.seller;VIEW_COUNTRY='JP';PAGE='facilityProduction';saveAuto=async()=>true;render();
+ return {wrong,corrupt,history,ids};
+}""")
+        assert all(cancellation[k] for k in ("wrong","corrupt","history")),cancellation
+        page.locator('[data-world-supply-cancel="'+cancellation["ids"]["deposit"]+'"]').click()
+        page.wait_for_function("!SAVE_BUSY")
+        cancelled=page.evaluate("""({seller,buyer,deposit})=>{
+ const w=S.worldExpansion,r=w.physicalDeliveries[0],saved=parsePayload(savePayload(S));
+ return !w.localSupplyPlans[deposit]&&r.supplyDepositId===deposit&&r.sellerId===seller&&r.buyerId===buyer
+  &&!saved.worldExpansion.localSupplyPlans[deposit]&&!check(saved).length&&!consolidate(saved).errors.length;
+}""",cancellation["ids"])
+        assert cancelled, "actual cancellation UI must work even when buyer facility is paused"
+        print("PASS mining supply cancellation: owner authorization, corrupt refusal, legacy history, actual paused-buyer UI and restore")
         assert not errors,errors
         print("PASS Phase 6 known deposits: 19 checks, 18 minerals, 10 countries, independent titles, UI, extraction and restore")
         browser.close()
