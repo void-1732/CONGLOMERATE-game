@@ -429,6 +429,88 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
         }""")
         assert len(support_power)==2 and all(all(v for k,v in row.items() if k!='kind') for row in support_power),support_power
         print("PASS: registered legacy components and specialized modules stop without power and resume with actual fuel; metering, tamper, save and month close")
+        assembly_retry=page.evaluate("""async()=>{
+          S=newWorldGame({era:2020,country:'JP',name:'BOM組立実電力'});VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';saveAuto=async()=>true;render=()=>{};
+          const f=current(),pid=f.plants[0].id,model=f.models[0].id;f.auto=false;f.delegate.mode='manual';
+          f.staff.production=f.staffTarget.production=172;f.staff.designEngineers=12;
+          for(const m of f.models)f.plans[m.id]=0;
+          for(const family of ['engine','transmission','chassis','body','electronics']){
+            submitPartProject(S,f,{family,name:PART_FAMILIES[family].label,values:{...PART_FAMILIES[family].defaults},parent:null,output:null});
+            const project=f.partOperations.engineering.projects.at(-1);project.status='APPROVED';project.budget=project.estimate;
+          }
+          const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+          await close();await close();
+          const c=current(),p=c.plants.find(x=>x.id===pid),specs=S.partEconomy.specs.filter(x=>x.ownerFirmId===c.id);
+          for(const spec of specs)approveLineJob(S,c,proposeLineJob(S,c,p,'ADD_LINE','',partKey(spec),spec.family==='electronics'?30:6));
+          for(let i=0;i<4;i++)await close();
+          const ready=current(),plant=ready.plants.find(x=>x.id===pid);
+          const buy=(firm,key,q,v)=>{post(firm,{materials:v},{cash:v},'BOM組立試験仕入','operating',S);const st=firm.stock[key]??={q:0,v:0};st.q+=q;st.v+=v;};
+          for(const key of SUPPLY_TYPES)buy(ready,key,200,30000);
+          // Independent copy of the commissioned 30-unit electronics line. Find a
+          // boundary with an actual second rejection under the existing defect model.
+          const retryCase=()=>{
+            const s=parsePayload(savePayload(S)),f=company(s.playerId,s),p=f.plants.find(x=>x.id===pid);
+            const spec=specs.find(x=>x.family==='electronics'),line=p.componentLines.find(l=>l.specKey===partKey(spec));
+            const plan={plantId:pid,lineId:line.lineId,quantity:1,destinationId:null,managedByLineAI:false,reworkPolicy:'once'};
+            f.partOperations.productionPlans=[plan];f.factoryOps.staffAssignments[pid]=100;
+            let target=null;
+            search:for(let condition=40;condition<=100;condition++)for(let q=1;q<=30;q++){
+              p.condition=condition;plan.quantity=q;
+              const info=lineOutputPlan(s,f,p).find(x=>x.line.lineId===line.lineId);
+              const rate=Math.max(0,Math.min(18,Math.floor((200-p.condition-spec.values.durability)/9))-info.tech.defect);
+              if(q>info.possible)continue;
+              for(let carry=0;carry<100;carry++){
+                const initialRejected=Math.floor((carry+q*rate)/100),reworked=Math.min(initialRejected,info.possible-q);
+                const remainder=(carry+q*rate)%100,retry=Math.floor((remainder+reworked*rate)/100);
+                if(reworked>0&&retry>0){target={condition,q,carry,rate,capacity:info.possible,initialRejected,reworked,retry};break search;}
+              }
+            }
+            if(!target)return {target};
+            plan.defectCarry=target.carry;const before=f.journals.length,cash=acc(f,'cash'),materials=acc(f,'materials');
+            produceBomParts(s);
+            const last=plan.last,entry=f.journals.slice(before).find(x=>x.bomInspection),lot=f.partOperations.inventoryLots.find(l=>l.lotId===entry?.bomInspection?.goodLotId);
+            const row=entry.bomInspection,r=row.rework,saved=parsePayload(savePayload(s));
+            const qty=last.attempted===target.q&&last.rejected===target.initialRejected-target.reworked+target.retry
+              &&last.good+last.rejected===last.attempted&&r.reworkRejected===target.retry&&r.reworked===target.reworked;
+            const portion=(value,n,d)=>Number(BigInt(value)*BigInt(n)/BigInt(d));
+            const defective=portion(r.initialCost,r.initialRejected,last.attempted),recovered=portion(defective,r.reworked,r.initialRejected);
+            const expectedScrap=defective-recovered+portion(recovered+r.reworkCost,r.reworkRejected,r.reworked);
+            const cost=row.bookCost+(lot?.initialCost??0)===r.initialCost+r.reworkCost&&row.bookCost===expectedScrap
+              &&r.initialCost+r.reworkCost===cash-acc(f,'cash')+materials-acc(f,'materials');
+            let tamper=false;const bad=structuredClone(s);company(f.id,bad).journals.find(j=>j.id===entry.id).bomInspection.rework.reworkRejected++;
+            try{parsePayload(savePayload(bad))}catch(e){tamper=true}
+            const once=JSON.stringify(s);produceBomParts(s);
+            return {target,last,qty,cost,tamper,idempotent:once===JSON.stringify(s),clean:!check(saved).length&&!consolidate(saved).errors.length};
+          };
+          const retry=retryCase();
+          ready.partOperations.productionPlans=plant.componentLines.map(l=>({plantId:pid,lineId:l.lineId,quantity:5,destinationId:null,managedByLineAI:false}));
+          ready.factoryOps.staffAssignments[pid]=100;
+          produceBomParts(S);
+          const lotCounts=Object.fromEntries(specs.map(spec=>[spec.family,bomPlantLots(ready,pid,partKey(spec)).reduce((n,l)=>n+l.quantity,0)]));
+          if(Object.values(lotCounts).some(q=>q<3))return {retry,lotCounts};
+          ready.partOperations.productionPlans=[];
+          const lines=Object.fromEntries(specs.map(spec=>[spec.family,partKey(spec)]));
+          const bom={id:'BOM-'+S.partEconomy.nextSerial++,name:'組立電力検証',lines,approvedAt:ym(S.year,S.month)};
+          ready.partOperations.designBoms=[bom];ready.partOperations.approvedModels=[{modelId:model,bomId:bom.id,plantId:pid}];
+          ready.models.find(m=>m.id===model).componentMode='detailed';ready.plans[model]=3;
+          if(!ready.research.tree.done.includes('energy-1'))ready.research.tree.done.push('energy-1');
+          buy(ready,'PRD-E04',1,300);worldInstallGenerator(S,ready.id,pid);worldSetGridPlan(S,ready.id,pid,'fuel',1);
+          const lots=JSON.stringify(ready.partOperations.inventoryLots);
+          await close();
+          const m=current().models.find(x=>x.id===model),stopped=m.bomLast.built===0&&m.bomLast.reason.includes('実電力')&&lots===JSON.stringify(current().partOperations.inventoryLots);
+          buy(current(),'PRD-R04',1,19);await close();
+          const last=current().models.find(x=>x.id===model).bomLast,b=S.worldExpansion.powerAllocations[pid];
+          const batch=current().partOperations.vehicleLots.find(x=>x.modelId===model);
+          const resumed=last.built===3&&b.usedKwh===3&&b.manufacturingDraws.some(d=>d.kind==='BOM_VEHICLE'&&d.kwh===3)
+            &&batch.initialQty===3&&batch.inputs.length>=5&&batch.initialCost>=bomUseCost(batch.inputs);
+          const saved=parsePayload(savePayload(S)),co=consolidate(saved);
+          return {retry,lotCounts,stopped,resumed,reason:m.bomLast,qty:last.built,draw:b.manufacturingDraws,clean:!check(saved).length&&!co.errors.length&&co.cf.reconciled};
+        }""")
+        retry=assembly_retry["retry"]
+        assert retry["target"]["retry"]>0 and all(retry[key] for key in ("qty","cost","tamper","idempotent","clean")),assembly_retry
+        print("PASS: actual commissioned BOM second-pass rejection, exact quantity/cost, tamper rejection and same-month idempotence")
+        assert len(assembly_retry["lotCounts"])==5 and all(q>=3 for q in assembly_retry["lotCounts"].values()) and all(assembly_retry[key] for key in ("stopped","resumed","clean")),assembly_retry
+        print("PASS: registered BOM finished vehicle assembly stops before lot consumption and recovers on actual monthly power generation")
         assert not errors, errors
         browser.close()
     print("PASS: 150 provisional products, copper-wire planning, monthly material/conversion accounting, and save")
