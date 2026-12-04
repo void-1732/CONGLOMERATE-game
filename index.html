@@ -19126,15 +19126,23 @@ function worldConstructionWage(s,f,workers){
 function worldConstructionEstimate(s,c){
  const t=worldConstructionTerms(s,c.kind,c.profileId),f=company(phase8ConstructionSellerAt(s,c),s);
  if(!t||!f)return null;
- const all=new Map();
- for(let i=0;i<t.months;i++)for(const x of worldConstructionRequirements(t,i===t.months-1))
-  all.set(x.productId,(all.get(x.productId)??0)+x.quantity);
- let materials=0;
- for(const [id,q] of all){
-  const st=f.stock[id];if(!st||st.q<q||st.v<=0)return null;
-  materials+=Math.round(st.v*q/st.q);
+ const remaining=new Map();let materials=0;
+ // Match the actual monthly withdrawal order without mutating any live lot.
+ for(let i=0;i<t.months;i++)for(const {productId,quantity} of worldConstructionRequirements(t,i===t.months-1)){
+  if(!remaining.has(productId)){
+   const stock=f.stock[productId];
+   if(!stock||!Number.isSafeInteger(stock.q)||!Number.isSafeInteger(stock.v))return null;
+   remaining.set(productId,{q:stock.q,v:stock.v});
+  }
+  const lot=remaining.get(productId);
+  if(lot.q<quantity||lot.v<=0)return null;
+  const cost=worldStockBookPortion(lot,quantity);
+  if(!Number.isSafeInteger(cost)||cost<1||cost>lot.v)return null;
+  lot.q-=quantity;lot.v-=cost;materials+=cost;
+  if(!Number.isSafeInteger(materials))return null;
  }
- return materials+t.months*worldConstructionWage(s,f,t.workers);
+ const total=materials+t.months*worldConstructionWage(s,f,t.workers);
+ return Number.isSafeInteger(total)?total:null;
 }
 const WORLD_INFRASTRUCTURE_POLICIES=Object.freeze({
  JP:{opens:ym(1999,7),grantBps:2500,source:'https://www8.cao.go.jp/pfi/en/history/history.html'},

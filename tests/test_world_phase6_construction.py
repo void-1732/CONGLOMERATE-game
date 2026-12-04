@@ -77,6 +77,38 @@ def main():
         }""")
         page.locator("#worldConstructionMachinePlant").select_option(ids["sp"])
         page.locator('[data-world-build-contract="machine"]').click()
+        quote_basis=page.evaluate("""({bid,sid,bp,sp})=>{
+ const results=[];
+ for(const [q,v,expected] of [[6,2,2],[6,5,4],[7,8,4],[8,5,2],[4,1,null],[5,1,null],[7,2,null],[3,100,null],[4,100,100],[6,600,400],[4,0,null]]){
+  const s=structuredClone(S),f=company(sid,s);
+  const c={kind:'DR',profileId:'JP-SHIMBASHI-YOKOHAMA',buyerId:bid,sellerId:sid,buyerPlantId:bp,sellerPlantId:sp};
+  const t=worldConstructionTerms(s,c.kind,c.profileId),needed=new Map();
+  for(let i=0;i<t.months;i++)for(const x of worldConstructionRequirements(t,i===t.months-1))needed.set(x.productId,(needed.get(x.productId)??0)+x.quantity);
+  if(t.months!==2||needed.get('PRD-M03')!==4)throw Error('construction fixture changed');
+  let other=0;
+  for(const [id,count] of needed){
+   const st=f.stock[id];if(st?.q){const cost=consume(f,id,st.q);if(cost)post(f,{cogs:cost},{materials:cost},'検証用既存在庫払出','operating',s);}
+   const quantity=id==='PRD-M03'?q:count,value=id==='PRD-M03'?v:count*100;
+   if(value)post(f,{materials:value},{cash:value},'検証用有償資材','operating',s);
+   f.stock[id]={q:quantity,v:value};if(id!=='PRD-M03')other+=value;
+  }
+  const wages=t.months*worldConstructionWage(s,f,t.workers),before=JSON.stringify(s);
+  const quote=worldConstructionEstimate(s,c),want=expected===null?null:other+expected+wages;
+  const immutable=before===JSON.stringify(s);let actual=0,possible=true;
+  const trial=structuredClone(s),seller=company(sid,trial);
+  outer:for(let i=0;i<t.months;i++)for(const x of worldConstructionRequirements(t,i===t.months-1)){
+   const lot=seller.stock[x.productId];
+   if(!lot||lot.q<x.quantity||lot.v<=0){possible=false;break outer;}
+   const paid=consume(seller,x.productId,x.quantity);
+   if(paid<1){possible=false;break outer;}
+   post(seller,{cogs:paid},{materials:paid},'検証用月別実払出','operating',trial);actual+=paid;
+  }
+  results.push({q,v,quote,want,pass:immutable&&quote===want&&quote===(possible?actual+wages:null)});
+ }
+ return results;
+}""",ids)
+        assert len(quote_basis)==11 and all(r["pass"] for r in quote_basis),quote_basis
+        print("PASS construction estimate monthly stock basis: 11 exact quote, sequential withdrawal and refusal boundaries")
         reserved_construction=page.evaluate("""({bid,sid,bp,sp})=>{
           const s=structuredClone(S),buyer=company(bid,s);
           const target=s.firms.find(f=>f.id!==bid&&f.id!==sid&&f.country==='JP'&&f.owners.every(o=>o.id==='PUBLIC'));
