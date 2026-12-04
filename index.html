@@ -1225,7 +1225,8 @@ function autoSelectTech(f,s){ensureResearchTree(f);if(!f.staff.research||!f.rnd.
  const selectedEffects=TECH_FOCUS_EFFECTS[f.research.focus]||[];
  while(act.length<limit){
   let best=null,score=Infinity;
-  const goal=f.research.roadmap?.auto?f.research.roadmap.targets.find(id=>!doneSet.has(id)):null;
+  const powerGoal=s.worldExpansion&&f.auto&&!f.player&&!controller(s,f.id)&&['auto','manufacturing'].includes(f.industry)&&!doneSet.has('energy-1')&&f.plants.some(p=>worldDomesticSiteActive(p,p.siteId)&&!s.worldExpansion.powerGenerators?.[p.id]&&!s.worldExpansion.powerLines?.[p.id]);
+  const goal=powerGoal?'energy-1':f.research.roadmap?.auto?f.research.roadmap.targets.find(id=>!doneSet.has(id)):null;
   const path=goal?new Set(techPathOrder(goal)):null;
   for(const n of TECH_NODES){if(doneSet.has(n.id)||activeSet.has(n.id)||!n.prereq.every(id=>doneSet.has(id)))continue;
    if(path&&!path.has(n.id))continue;
@@ -18887,10 +18888,8 @@ function worldEnrollManufacturingPower(s,firmId,plantId){
 }
 function worldManufacturingPowerLimit(s,p){
  const w=s.worldExpansion;
- // The existing mandatory transition remains 1915. Earlier documented
- // steam dynamos can be made and installed using actual pre-transition stock.
- // Sites that have installed a generator must draw its real output even earlier.
- const mandatory=s.year>=1915&&(['integrated','assembly'].includes(p.kind)||!!v21ModuleType(p));
+ // Every manufacturing period from the 1900 start uses metered electricity.
+ const mandatory=['integrated','assembly'].includes(p.kind)||!!v21ModuleType(p);
  if(!w||(!mandatory&&!p.worldPowerRequired&&!w.powerGenerators?.[p.id]&&!w.powerLines?.[p.id]))return Infinity;
  const b=w.powerAllocations?.[p.id];
  return b&&b.source!=='TEST_FIXTURE'?worldPowerAvailable(s,p.id):0;
@@ -19308,8 +19307,6 @@ function worldAiManufacturingPowerDemand(s,f,p){
  const plan=p.worldPlan,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
  const catalog=recipe&&worldRecipeUnlocked(f,recipe,s.year)&&(!recipe.plantKind||recipe.plantKind===p.kind)
   ?Math.min(p.capacity,plan.quantity)*(recipe.powerKwh||1):0;
- const explicit=!!recipe?.powerKwh&&catalog>0;
- if(s.year<1915&&!explicit&&!p.worldPowerRequired&&!s.worldExpansion.powerGenerators?.[p.id])return 0;
  const vehicle=['integrated','assembly'].includes(p.kind)?Object.values(f.plans??{}).reduce((n,q)=>n+Math.max(0,Number(q)||0),0):0;
  const parts=Math.max(0,f.interplant?.partPlans?.[p.id]??0);
  const modules=Math.max(0,f.factoryOps?.plans?.[p.id]?.quantity??0,typeof f.factoryOps?.plans?.[p.id]==='number'?f.factoryOps.plans[p.id]:0);
@@ -19344,9 +19341,10 @@ function worldAiPowerProcureLocal(s,f,p,id,quantity,budget){
  // The historically sourced regional allotment is finite across the save.
  // Never buy from a different site or manufacture missing fuel by fiat.
  if(remaining>0&&budget>spent){
-  const month=ym(s.year,s.month),offers=Object.entries(WORLD_REGIONAL_SUPPLY).filter(([key,o])=>o.productId===id&&o.siteId===p.siteId&&worldRegionalSupplyOpen(o,month))
+  const month=ym(s.year,s.month),offers=(WORLD_REGIONAL_SUPPLY_BY_SITE_PRODUCT.get(p.siteId+'|'+id)??[]).filter(([key,o])=>worldRegionalSupplyOpen(o,month))
    .map(([key,o])=>({key,o,price:worldRegionalSupplyPrice(o,s.year,f.country,s)})).sort((a,b)=>a.price-b.price||a.key.localeCompare(b.key));
   for(const {key,o,price} of offers){
+   if(findSite(o.siteId)?.country!==f.country)continue;
    const q=Math.min(remaining,o.quantity-(worldRegionalSupplyUsage(s.worldExpansion).get(key)??0),Math.floor(Math.min(budget-spent,phase7AvailableCash(s,f))/price));
    if(q<1)continue;
    const r=worldBuyRegionalSupply(s,f.id,p.id,key,q,true);
@@ -19726,7 +19724,20 @@ const WORLD_ANTWERP_STEAM_SOURCE='https://newspaperarchive.com/new-york-times-ap
 const WORLD_LISBON_COAL_SOURCE='https://www.govinfo.gov/content/pkg/SERIALSET-07240_00_00-035-2112-0000/pdf/SERIALSET-07240_00_00-035-2112-0000.pdf';
 const WORLD_LISBON_STEAM_SOURCE='https://files.diariodarepublica.pt/gratuitos/1s/1912/07/15600.pdf';
 const WORLD_IRISH_SEA_SOURCE='https://lmssociety.org.uk/topics/LMSinIFS1.php';
+// Finite scenario allocations; NOT a reconstruction of local historic stock.
+// Technology feasibility is documented; location coverage, price and quantity
+// remain provisional. Neither free allocation nor monthly replenishment.
+const WORLD_BOOTSTRAP_POWER_SUPPLY=Object.freeze(Object.fromEntries(SITE_CATALOG.flatMap(site=>{
+ const first=Math.max(1900,site.firstYear??1900),capital=site.id===homeSite(site.country).id;
+ const generatorSource=site.country==='JP'?'https://www.ndl.go.jp/exposition/e/s3/index2.html':'https://americanhistory.si.edu/collections/object/nmah_712587';
+ const fuelSource=site.country==='JP'?'https://www.enecho.meti.go.jp/about/whitepaper/2018html/1-1-1.html':generatorSource;
+ return [
+  ['BOOTSTRAP-'+site.id+'-GEN',Object.freeze({...worldSupplyOffer(site.id,'PRD-E04','初期産業機械市場・発電機（暫定モデル）',first,capital?64:16,1400,generatorSource),provisionalBootstrap:true})],
+  ['BOOTSTRAP-'+site.id+'-COAL',Object.freeze({...worldSupplyOffer(site.id,'PRD-R04','初期産業燃料市場・石炭（暫定有限枠）',first,capital?200000:20000,24,fuelSource),provisionalBootstrap:true})]
+ ];
+})));
 const WORLD_REGIONAL_SUPPLY=Object.freeze({
+ ...WORLD_BOOTSTRAP_POWER_SUPPLY,
  'LU-LUX-LU-CARGO':worldSupplyOffer('LU-LUX','PRD-R01','鉄鉱石（史料付き地域仕入・モデル枠）',1913,100,12,'https://pubs.usgs.gov/bul/0703/report.pdf',1913),
  'LU-LUX-BUNKER-COAL':worldSupplyOffer('LU-LUX','PRD-R04','輸送燃料用石炭（モデル仕入枠）',1913,100,17,'https://legilux.public.lu/eli/etat/leg/loi/1873/10/25/n1/jo',1913),
  'YU-ZAG-YU-CARGO':worldSupplyOffer('YU-ZAG','PRD-R19','木材（史料付き地域仕入・モデル枠）',1922,100,12,'https://www.academia.edu/40973919/Goran_Latinovic_Yugoslav_Italian_Economic_Relations_1918_1941_',1922),
@@ -19964,7 +19975,13 @@ const WORLD_REGIONAL_SUPPLY=Object.freeze({
   'https://www.lsuagcenter.com/topics/crops/sugarcane/history')
 });
 const WORLD_SOURCED_RESOURCE_IDS=new Set(Object.values(WORLD_REGIONAL_SUPPLY)
- .map(offer=>offer.productId).filter(id=>WORLD_PRODUCT_BY_ID.get(id)?.category==='resource'));
+ .filter(offer=>!offer.provisionalBootstrap).map(offer=>offer.productId).filter(id=>WORLD_PRODUCT_BY_ID.get(id)?.category==='resource'));
+const WORLD_REGIONAL_SUPPLY_BY_SITE_PRODUCT=new Map();
+for(const [key,offer] of Object.entries(WORLD_REGIONAL_SUPPLY)){
+ const id=offer.siteId+'|'+offer.productId;
+ if(!WORLD_REGIONAL_SUPPLY_BY_SITE_PRODUCT.has(id))WORLD_REGIONAL_SUPPLY_BY_SITE_PRODUCT.set(id,[]);
+ WORLD_REGIONAL_SUPPLY_BY_SITE_PRODUCT.get(id).push([key,offer]);
+}
 const worldDomesticProfile=(catalog,id)=>Object.hasOwn(catalog,id)?catalog[id]:null;
 const worldDomesticSiteActive=(plant,site)=>!!plant&&plant.siteId===site
  &&!plant.construction&&!plant.paused&&!plant.renovation;
@@ -19981,7 +19998,7 @@ function worldBuyRegionalSupply(s,actorId,plantId,supplyId,quantity,ai=false){
  const w=s.worldExpansion,offer=worldDomesticProfile(WORLD_REGIONAL_SUPPLY,supplyId),
   buyer=company(actorId,s),plant=buyer?.plants.find(p=>p.id===plantId),month=ym(s.year,s.month);
  if(!w||!offer||!worldRegionalSupplyOpen(offer,month))throw Error('この仕入枠の取扱期間外です');
- if(!isActiveCorporateFirm(buyer)||!(ai?worldAiPowerEligible(s,buyer,plant):controller(s,actorId))||buyer.country!==findSite(offer.siteId)?.country
+ if(!isActiveCorporateFirm(buyer)||!(ai?worldAiPowerEligible(s,buyer,plant):controller(s,actorId))||!siteVisibleInGame(findSite(offer.siteId),s)||buyer.country!==findSite(offer.siteId)?.country
   ||!worldDomesticSiteActive(plant,offer.siteId))
   throw Error('仕入地点に稼働中の所有施設が必要です');
  if(!Number.isSafeInteger(quantity)||quantity<1)throw Error('仕入数量が不正です');
@@ -25363,14 +25380,14 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
    +'<button class="btn sm" type="submit">'+label+'</button></form>';
  const month=ym(S.year,S.month),usage=worldRegionalSupplyUsage(w);
  const supplies=Object.entries(WORLD_REGIONAL_SUPPLY).flatMap(([id,offer])=>{
-  if(!worldRegionalSupplyOpen(offer,month)||firm.country!==findSite(offer.siteId)?.country)return [];
+  if(!worldRegionalSupplyOpen(offer,month)||!siteVisibleInGame(findSite(offer.siteId),S)||firm.country!==findSite(offer.siteId)?.country)return [];
   const remaining=offer.quantity-(usage.get(id)??0);
   const unit=WORLD_AUXILIARY_INPUTS[offer.productId]?.unit??worldProductUnit(offer.productId);
   const rows=firm.plants.filter(p=>worldDomesticSiteActive(p,offer.siteId)).map(plant=>{
    const limit=Math.min(remaining,Math.floor(plant.capacity*10)-(firm.stock[offer.productId]?.q??0));
    const price=fnum(firm,worldRegionalSupplyPrice(offer,S.year,firm.country));
    const details='<small>'+esc(offer.name)+' / '+esc(plant.name)+' / 残り '+nfmt(remaining)+' '+unit
-    +' / '+price+' / '+unit+' <a href="'+offer.source+'" target="_blank" rel="noopener noreferrer">史料</a></small>';
+    +' / '+price+' / '+unit+' <a href="'+offer.source+'" target="_blank" rel="noopener noreferrer">'+(offer.provisionalBootstrap?'技術史（供給量は暫定）':'史料')+'</a></small>';
    return limit>0?form('supply','現物を仕入れる',details
     +'<input type="hidden" name="offer" value="'+esc(id+'|'+plant.id)+'">'
     +number('quantity','数量（'+unit+'）',limit)):'<div>'+details+'</div>';
