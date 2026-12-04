@@ -2504,13 +2504,14 @@ function deliverExports(s,events){
    }else{
     let partCost,partSources,remainingSources;
     if(shipment.bomSources?.length){
-     const lots=shipment.bomSources.map(x=>({...x}));
+     const lots=structuredClone(shipment.bomSources);
      partSources=takeBomLots(lots,qty,'id');
      remainingSources=lots.filter(x=>x.quantity>0);
      partCost=bomUseCost(partSources);
      if(partCost>shipment.bookCost)throw Error('輸送中BOM原価が不正です');
     }else partCost=Math.round(shipment.bookCost*qty/shipment.qty);
-    const provenance={};worldMoveCostLayers(shipment,provenance,qty,shipment.qty);worldMoveInternationalLayers(shipment,provenance,qty,shipment.qty);
+    const provenance=partSources?worldTakeFinishedLayerPortion(shipment,remainingSources,partSources,qty,shipment.qty):{};
+    if(!partSources){worldMoveCostLayers(shipment,provenance,qty,shipment.qty);worldMoveInternationalLayers(shipment,provenance,qty,shipment.qty);}
     recordExportDelivery(s,f,{...shipment,...provenance,qty,bookCost:partCost,...(partSources?{bomSources:partSources}:{})},events);
     pending.push({...shipment,qty:shipment.qty-qty,bookCost:shipment.bookCost-partCost,
      ...(partSources?{bomSources:remainingSources}:{}),due:month+1});
@@ -3974,10 +3975,12 @@ function laborAndPlant(s,events,industry=null){for(const f of s.firms){if(indust
   let allocated=0;const filled=active.filter(m=>(byModel[m.id]||0)>0);for(let i=0;i<filled.length;i++){const m=filled[i],q=byModel[m.id];const val=i===filled.length-1?totalCost-allocated:Math.round(totalCost*modelWeights[m.id]/Math.max(1,totalWeight));const remainingBasis=totalCost-allocated;allocated+=val;
    const batch=bomBatches[m.id],bookValue=val+(batch?.inputCost??0)+(powerByModel[m.id]??0);
    f.goods[m.id]??={q:0,v:0};f.goods[m.id].q+=q;f.goods[m.id].v+=bookValue;
-   worldMoveCostLayers(materialLayers,f.goods[m.id],val,remainingBasis);
-   worldMoveInternationalLayers(materialLayers,f.goods[m.id],val,remainingBasis);
-   if(powerLayersByModel[m.id])worldCarryProductionLayers(f.goods[m.id],powerLayersByModel[m.id]);
-   if(batch){worldCarryProductionLayers(f.goods[m.id],batch);recordBomFinished(s,f,m,batch,bookValue);}
+   const producedLayers={};worldMoveCostLayers(materialLayers,producedLayers,val,remainingBasis);
+   worldMoveInternationalLayers(materialLayers,producedLayers,val,remainingBasis);
+   if(powerLayersByModel[m.id])worldCarryProductionLayers(producedLayers,powerLayersByModel[m.id]);
+   if(batch)worldCarryProductionLayers(producedLayers,batch);
+   worldCarryProductionLayers(f.goods[m.id],producedLayers);
+   if(batch)recordBomFinished(s,f,m,batch,bookValue,producedLayers);
   }
   const fullCost=totalCost+Object.values(bomBatches).reduce((sum,x)=>sum+x.inputCost,0)+Object.values(powerByModel).reduce((sum,x)=>sum+x,0);
   if(fullCost)post(f,{goods:fullCost},{wip:fullCost},'完成品振替 '+produced+'個','operating',s);
@@ -6479,7 +6482,7 @@ function takeBomLots(lots,quantity,idField){
   lot.quantity-=amount;
   lot.cost-=value;
   quantity-=amount;
-  uses.push({id:lot[idField],quantity:amount,cost:value,...provenance});
+  uses.push({id:lot[idField],quantity:amount,cost:value,...(lot.exactCostLayers===true?{exactCostLayers:true}:{}),...provenance});
  }
  return uses;
 }
@@ -6712,10 +6715,11 @@ function combinedFactoryOutput(f,capacity,s){
  closeAssemblySites(sites,f);
  return result;
 }
-function recordBomFinished(s,f,m,batch,cost){
+function recordBomFinished(s,f,m,batch,cost,provenance={}){
  const lot={batchId:batch.batchId,modelId:m.id,plantId:batch.plantId,
   bomId:batch.bomId,inputs:batch.inputs,createdAt:ym(s.year,s.month),quantity:batch.quantity,cost,
-  initialQty:batch.quantity,initialCost:cost};
+  initialQty:batch.quantity,initialCost:cost,exactCostLayers:true};
+ worldCarryProductionLayers(lot,provenance);
  (f.partOperations.vehicleLots??=[]).push(lot);
 }
 function takeFinishedGoods(f,key,q){
@@ -6727,12 +6731,35 @@ function takeFinishedGoods(f,key,q){
  }
  const batches=expected?takeBomLots(lots,q,'batchId'):null;
  const cost=batches?bomUseCost(batches):q===item.q?item.v:Math.round(item.v*q/item.q);
- const provenance={};worldMoveCostLayers(item,provenance,q,item.q);worldMoveInternationalLayers(item,provenance,q,item.q);
+ const provenance=batches?worldTakeFinishedLayerPortion(item,lots,batches,q,item.q):{};
+ if(!batches){worldMoveCostLayers(item,provenance,q,item.q);worldMoveInternationalLayers(item,provenance,q,item.q);}
  item.q-=q;
  item.v-=cost;
  return {cost,batches,provenance};
 }
 
+// Aggregate goods/transit layers remain the consolidation holding; exact BOM
+// lots are subsidiary detail, not an additional balance. Legacy pooled layers
+// are allocated only among the unmarked lots, preserving old save semantics.
+function worldTakeFinishedLayerPortion(holder,remaining,taken,q,total){
+ const result={},oldTaken=taken.filter(x=>x.exactCostLayers!==true).reduce((n,x)=>n+x.quantity,0);
+ const oldRemaining=remaining.filter(x=>x.exactCostLayers!==true).reduce((n,x)=>n+x.quantity,0);
+ for(const [field,move] of [['domesticCostLayers',worldMoveCostLayers],['internationalCostLayers',worldMoveInternationalLayers]]){
+  const residue={...(holder[field]??{})},exactLeft={},exactOut={};
+  const collect=(map,rows)=>{for(const x of rows)if(x.exactCostLayers===true)for(const [k,v] of Object.entries(x[field]??{}))map[k]=(map[k]??0)+v;};
+  collect(exactLeft,remaining);collect(exactOut,taken);
+  for(const map of [exactLeft,exactOut])for(const [k,v] of Object.entries(map))residue[k]=(residue[k]??0)-v;
+  for(const k of Object.keys(residue))if(!residue[k])delete residue[k];
+  if(!oldTaken&&!oldRemaining&&Object.keys(residue).length)throw Error('BOM完成品の由来層合計がロットと不一致');
+  const pooled={};if(Object.keys(residue).length)pooled[field]=residue;
+  move(pooled,result,oldTaken,oldTaken+oldRemaining);
+  const combine=(a,b)=>{const out={...a};for(const [k,v] of Object.entries(b??{})){out[k]=(out[k]??0)+v;if(!out[k])delete out[k];}return out;};
+  const left=combine(exactLeft,pooled[field]),out=combine(exactOut,result[field]);
+  if(Object.keys(left).length)holder[field]=left;else delete holder[field];
+  if(Object.keys(out).length)result[field]=out;else delete result[field];
+ }
+ return result;
+}
 function postFinishedCost(s,f,cost,account,text,batches){
  if(!cost)return;
  post(f,{cogs:cost},{[account]:cost},text,'operating',s);
