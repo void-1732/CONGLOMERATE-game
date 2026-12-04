@@ -867,7 +867,7 @@ const COUNTRIES={
  SA:{currency:'SAR',fx:49,pop:anchorPopulation('SA',1932),wealth:.72,wage:123,demand:14,
   steel:482,rubber:329,steelSupply:105,rubberSupply:85}
 };
-const ACCTYPE={cash:'asset',materials:'asset',materialsTransit:'asset',componentStock:'asset',componentTransit:'asset',wip:'asset',goods:'asset',goodsTransit:'asset',constructionAssets:'asset',ppe:'asset',accdep:'contra',investment:'asset',ar:'asset',loanrec:'asset',bankLoanAllowance:'contra',resourceRights:'asset',worldMiningLand:'asset',worldShipmentStock:'asset',worldImportDutyPrepaid:'asset',worldInternationalReceivable:'asset',worldDomesticReceivable:'asset',worldStoredStock:'asset',worldConstructionWip:'asset',worldInsuranceReserve:'asset',worldInsurancePrepaid:'asset',worldTravelAdvance:'asset',worldBankDeposits:'asset',worldBankRemittance:'asset',worldBankReserve:'asset',worldSupplierAdvances:'asset',partReceivable:'asset',partPayable:'liability',worldCustomerAdvances:'liability',worldInternationalPayable:'liability',worldDomesticPayable:'liability',worldInternationalDutyPayable:'liability',worldInsuranceUnearned:'liability',worldDemandDeposits:'liability',payable:'liability',wagesDue:'liability',debt:'liability',interestDue:'liability',taxDue:'liability',capital:'equity',treasuryStock:'contraEquity',dividendsPaid:'contraEquity',sales:'revenue',serviceRevenue:'revenue',otherRevenue:'revenue',cogs:'expense',labor:'expense',rndExpense:'expense',advert:'expense',maintenance:'expense',interestExpense:'expense',depreciation:'expense',taxExpense:'expense',fxLoss:'expense',otherExpense:'expense'};
+const ACCTYPE={cash:'asset',materials:'asset',materialsTransit:'asset',componentStock:'asset',componentTransit:'asset',wip:'asset',goods:'asset',goodsTransit:'asset',constructionAssets:'asset',ppe:'asset',accdep:'contra',investment:'asset',ar:'asset',loanrec:'asset',bankLoanAllowance:'contra',resourceRights:'asset',worldMiningLand:'asset',worldShipmentStock:'asset',worldImportDutyPrepaid:'asset',worldInternationalReceivable:'asset',worldDomesticReceivable:'asset',worldStoredStock:'asset',worldConstructionWip:'asset',worldInsuranceReserve:'asset',worldInsurancePrepaid:'asset',worldTravelAdvance:'asset',worldBankDeposits:'asset',worldBankRemittance:'asset',worldBankReserve:'asset',worldSupplierAdvances:'asset',partReceivable:'asset',partSupplierAdvances:'asset',partPayable:'liability',partCustomerAdvances:'liability',worldCustomerAdvances:'liability',worldInternationalPayable:'liability',worldDomesticPayable:'liability',worldInternationalDutyPayable:'liability',worldInsuranceUnearned:'liability',worldDemandDeposits:'liability',payable:'liability',wagesDue:'liability',debt:'liability',interestDue:'liability',taxDue:'liability',capital:'equity',treasuryStock:'contraEquity',dividendsPaid:'contraEquity',sales:'revenue',serviceRevenue:'revenue',otherRevenue:'revenue',cogs:'expense',labor:'expense',rndExpense:'expense',advert:'expense',maintenance:'expense',interestExpense:'expense',depreciation:'expense',taxExpense:'expense',fxLoss:'expense',otherExpense:'expense'};
 const PAGES={dashboard:'経営概況',marketOwn:'自社グループ市場分析',market:'世界市場分析',product:'製品・開発',factory:'工場・調達',people:'研究・人事',finance:'財務・資金',group:'企業グループ',consolidated:'連結財務三表',reports:'月次レポート',save:'保存・設定'};
 /* STEP 2: navigation only. Every tab points to a current, fully functional PAGE.
    New specialized pages are created in STEP 3+, not silently replaced with placeholders.
@@ -6967,7 +6967,7 @@ const PART_ORDER_LABELS={ORDERED:'引当済み',IN_TRANSIT:'輸送中',ACCEPTED:
 const partOrderOpen=o=>o.state==='ORDERED'||o.state==='IN_TRANSIT';
 const partOrderValue=o=>o.unitPrice*o.quantity;
 
-function placePartOrder(s,buyer,seller,from,to,specKey,quantity,unitPrice){
+function placePartOrder(s,buyer,seller,from,to,specKey,quantity,unitPrice,payment=undefined){
  if(!buyer||!seller||buyer===seller||buyer.country!==seller.country||!controller(s,buyer.id)||
     !engineeringEligible(buyer)||!engineeringEligible(seller)||!seller.plants.includes(from)||!buyer.plants.includes(to)||
     from.construction||to.construction||!['assembly','integrated'].includes(to.kind)){
@@ -7005,12 +7005,40 @@ function placePartOrder(s,buyer,seller,from,to,specKey,quantity,unitPrice){
   }
   if(unitPrice*quantity<cost)throw Error('独立企業の提示単価が当該ロットの原価を下回ります');
  }
+ const terms=payment===undefined?null:worldDomesticOrderTerms(ym(s.year,s.month),payment.orderDay,payment.paymentDays);
+ if(terms?.paymentDays===0&&!partAdvanceAffordable(s,buyer,seller,quantity*unitPrice))throw Error('即時決済に必要な未予約現金が不足しています');
  const inputs=takeBomLots(lots,quantity,'lotId');
  const order={orderId:'ORD-'+s.partEconomy.nextSerial++,seller:seller.id,buyer:buyer.id,
   from:from.id,to:to.id,specKey,quantity,requestedQty,unfilledQty:requestedQty-quantity,unitPrice,freight,lead:quote.lead,inputs,bookCost:bomUseCost(inputs),
   orderedAt:ym(s.year,s.month),state:'ORDERED',external,dispatchedAt:null,arrivalDue:null,eventId:null,returnedLot:null,cancelledAt:null};
+ if(terms){order.paymentTerms=terms;order.advance=null;order.refund=null;if(terms.paymentDays===0)payPartOrderAdvance(s,order);}
  s.partEconomy.orders.push(order);
  return order;
+}
+function partAdvanceAffordable(s,buyer,seller,amount){
+ return Number.isSafeInteger(amount)&&amount>0&&phase7AvailableCash(s,buyer)>=amount
+  &&Number.isSafeInteger(acc(buyer,'partSupplierAdvances')+amount)&&Number.isSafeInteger(acc(seller,'cash')+amount)
+  &&Number.isSafeInteger(acc(seller,'partCustomerAdvances')-amount);
+}
+function payPartOrderAdvance(s,o){
+ if(!o.paymentTerms||o.advance||!partOrderOpen(o)||ym(s.year,s.month)<o.paymentTerms.dueMonth)return false;
+ const buyer=company(o.buyer,s),seller=company(o.seller,s),amount=partOrderValue(o),month=ym(s.year,s.month);
+ if(!partAdvanceAffordable(s,buyer,seller,amount))return false;
+ const buyerJournal=s.seq;
+ post(buyer,{partSupplierAdvances:amount},{cash:amount},'部品前払 '+o.orderId,'operating',s);
+ post(seller,{cash:amount},{partCustomerAdvances:amount},'部品前受 '+o.orderId,'operating',s);
+ o.advance={month,buyerJournal,sellerJournal:buyerJournal+1};
+ return true;
+}
+function settlePartOrderRefund(s,o){
+ const q=o.refund;if(!q||q.paidAt!==null)return false;
+ const buyer=company(o.buyer,s),seller=company(o.seller,s),amount=partOrderValue(o);
+ if(phase7AvailableCash(s,seller)<amount||!Number.isSafeInteger(acc(buyer,'cash')+amount))return false;
+ q.paySellerJournal=s.seq;
+ post(seller,{partPayable:amount},{cash:amount},'部品返金債務の決済 '+o.orderId,'operating',s);
+ post(buyer,{cash:amount},{partReceivable:amount},'部品返金債権の回収 '+o.orderId,'operating',s);
+ q.payBuyerJournal=q.paySellerJournal+1;q.paidAt=ym(s.year,s.month);
+ return true;
 }
 function externalPartUnitPrice(s,f,spec){
  return Math.max(1,localFromBase(Math.ceil(spec.values.cost*eraCostFactor(s.year)*1.2),f.country,s));
@@ -7037,15 +7065,24 @@ function cancelPartOrder(s,o){
  o.returnedLot=lot.lotId;
  o.cancelledAt=ym(s.year,s.month);
  o.state='CANCELLED';
+ if(o.advance){
+  const buyer=company(o.buyer,s),amount=partOrderValue(o),sellerJournal=s.seq;
+  post(seller,{partCustomerAdvances:amount},{partPayable:amount},'部品返金債務の確定 '+o.orderId,'operating',s);
+  post(buyer,{partReceivable:amount},{partSupplierAdvances:amount},'部品返金債権の確定 '+o.orderId,'operating',s);
+  o.refund={month:o.cancelledAt,sellerJournal,buyerJournal:sellerJournal+1,paidAt:null,paySellerJournal:null,payBuyerJournal:null};
+  settlePartOrderRefund(s,o);
+ }
 }
-function accruePartClaim(s,buyer,seller,amount,account,revenue,details){
+function accruePartClaim(s,buyer,seller,amount,account,revenue,details,order=null){
  const eventId='EVT-'+s.partEconomy.nextSerial++,month=ym(s.year,s.month);
  const sellerJournal=s.seq;
- post(seller,{partReceivable:amount},{[revenue]:amount},'部品取引債権 '+eventId,'operating',s);
+ const advance=order?.advance;
+ post(seller,{[advance?'partCustomerAdvances':'partReceivable']:amount},{[revenue]:amount},'部品取引債権 '+eventId,'operating',s);
  const buyerJournal=s.seq;
- post(buyer,{[account]:amount},{partPayable:amount},'部品取引債務 '+eventId,'operating',s);
- const event={...details,eventId,seller:seller.id,buyer:buyer.id,amount,recognizedAt:month,due:month+1,
-  fxAt:balanceFxRate(s,seller),sellerJournal,buyerJournal,settlement:null};
+ post(buyer,{[account]:amount},{[advance?'partSupplierAdvances':'partPayable']:amount},'部品取引債務 '+eventId,'operating',s);
+ const event={...details,eventId,seller:seller.id,buyer:buyer.id,amount,recognizedAt:month,due:order?.paymentTerms?.dueMonth??month+1,
+  ...(order?.paymentTerms?{dueDate:order.paymentTerms.dueDate}:{}),fxAt:balanceFxRate(s,seller),sellerJournal,buyerJournal,settlement:null};
+ if(advance){event.prepaid=true;event.settlement={settlementId:eventId+'-PAY',month:advance.month,fromJournal:advance.buyerJournal,toJournal:advance.sellerJournal};}
  s.partEconomy.tradeEvents.push(event);
  return event;
 }
@@ -7054,12 +7091,12 @@ function acceptPartOrders(s){
  for(const o of s.partEconomy?.orders??[]){
   if(o.state!=='IN_TRANSIT'||o.arrivalDue>month)continue;
   const buyer=company(o.buyer,s),seller=company(o.seller,s),cost=o.bookCost+o.freight;
-  const event=accruePartClaim(s,buyer,seller,partOrderValue(o),'componentStock','sales',{kind:'component',orderId:o.orderId,cost});
+  const event=accruePartClaim(s,buyer,seller,partOrderValue(o),'componentStock','sales',{kind:'component',orderId:o.orderId,cost},o);
   event.costJournal=cost?s.seq:null;
   if(cost)post(seller,{cogs:cost},{componentTransit:cost},'法人間部品売上原価 '+o.orderId,'operating',s);
   o.eventId=event.eventId;
   o.lotId=newBomPartLot(s,buyer,o.to,o.specKey,o.quantity,event.amount,{orderId:o.orderId}).lotId;
-  o.state='ACCEPTED';
+  o.state=event.settlement?'SETTLED':'ACCEPTED';
  }
 }
 function dispatchExternalPartOrders(s){
@@ -7071,10 +7108,14 @@ function dispatchExternalPartOrders(s){
 }
 function settlePartClaims(s){
  const month=ym(s.year,s.month);
+ for(const o of s.partEconomy?.orders??[]){
+  if(o.refund)settlePartOrderRefund(s,o);
+  else if(partOrderOpen(o)&&o.paymentTerms&&!o.advance&&o.paymentTerms.dueMonth<=month)payPartOrderAdvance(s,o);
+ }
  for(const e of s.partEconomy?.tradeEvents??[]){
   if(e.settlement||e.due>month)continue;
   const buyer=company(e.buyer,s),seller=company(e.seller,s);
-  if(acc(buyer,'cash')<e.amount)continue;
+  if(phase7AvailableCash(s,buyer)<e.amount||!Number.isSafeInteger(acc(seller,'cash')+e.amount))continue;
   const settlementId=e.eventId+'-PAY',fromJournal=s.seq;
   post(buyer,{partPayable:e.amount},{cash:e.amount},'部品取引支払 '+settlementId,'operating',s);
   const toJournal=s.seq;
@@ -7084,10 +7125,17 @@ function settlePartClaims(s){
  }
 }
 function partCashPairs(s){
- return (s.partEconomy?.tradeEvents??[]).filter(e=>e.settlement?.month===s.monthCommitted).map(e=>({
+ const pairs=(s.partEconomy?.tradeEvents??[]).filter(e=>!e.prepaid&&e.settlement?.month===s.monthCommitted).map(e=>({
   kind:'partTradeCash',seller:e.buyer,buyer:e.seller,yearMonth:e.settlement.month,
   fromJournal:e.settlement.fromJournal,toJournal:e.settlement.toJournal
  }));
+ for(const o of s.partEconomy?.orders??[]){
+  if(o.advance?.month===s.monthCommitted)pairs.push({kind:'partTradeCash',seller:o.buyer,buyer:o.seller,yearMonth:o.advance.month,
+   fromJournal:o.advance.buyerJournal,toJournal:o.advance.sellerJournal});
+  if(o.refund?.paidAt===s.monthCommitted)pairs.push({kind:'partTradeCash',seller:o.seller,buyer:o.buyer,yearMonth:o.refund.paidAt,
+   fromJournal:o.refund.paySellerJournal,toJournal:o.refund.payBuyerJournal});
+ }
+ return pairs;
 }
 
 function accrueAssemblyRoyalties(s,f,bom,quantity,batchId){
@@ -7112,10 +7160,16 @@ function accrueAssemblyRoyalties(s,f,bom,quantity,batchId){
 /* Retain the internal increment as units move through transfers, assembly and exports. */
 function partConsolidation(s,members,links,opens,period,shares,scopeEntries=null){
  const events=s.partEconomy?.tradeEvents??[];
- const result={claims:0,spotClaims:0,sales:0,periodSales:0,deferred:0,spotDeferred:0,goods:0,
+ const result={claims:0,spotClaims:0,advances:0,spotAdvances:0,sales:0,periodSales:0,deferred:0,spotDeferred:0,goods:0,
   nci:0,spotNci:0,periodNci:0,periodDeferral:0,byEvent:{},localByEvent:{}};
- if(!events.length)return result;
  const ids=new Set(members.map(f=>f.id));
+ for(const o of s.partEconomy?.orders??[]){
+  if(!ids.has(o.seller)||!ids.has(o.buyer))continue;
+  const seller=company(o.seller,s),amount=partOrderValue(o),base=baseFromLocal(amount,seller.country,s),spot=Math.round(amount*balanceFxRate(s,seller));
+  if(o.advance&&partOrderOpen(o)){result.advances+=base;result.spotAdvances+=spot;}
+  if(o.refund&&o.refund.paidAt===null){result.claims+=base;result.spotClaims+=spot;}
+ }
+ if(!events.length)return result;
  const records=new Map(),componentEvents=new Map(),batchEvents=new Map();
  const starts=scopeEntries?new Map(Object.entries(scopeEntries).map(([id,e])=>[id,e.buyerJournal])):new Map(links.filter(l=>l.month===opens[l.childId]).slice()
   .sort((a,b)=>b.buyerJournal-a.buyerJournal).map(l=>[l.childId,l.buyerJournal]));
@@ -7219,7 +7273,7 @@ function validatePartTrading(s){
  if(!Array.isArray(economy.orders)||!Array.isArray(economy.tradeEvents))return [];
  const errors=[],month=ym(s.year,s.month),firms=new Map(s.firms.map(f=>[f.id,f]));
  const ids=new Set(),orders=new Map(),eventByOrder=new Map(),charged=new Set(),journals=new Set();
- const dues=new Map(),claims=new Map(),journalIndex=new Map();
+ const dues=new Map(),claims=new Map(),advanceAssets=new Map(),advanceLiab=new Map(),journalIndex=new Map();
  const int=(q,min=0)=>Number.isSafeInteger(q)&&q>=min;
  const date=(q,min=0)=>int(q,min)&&q<=month;
  const id=(value,prefix)=>typeof value==='string'&&value.startsWith(prefix)&&
@@ -7246,6 +7300,35 @@ function validatePartTrading(s){
    errors.push('法人間部品注文の参照・価格・数量が不正です');continue;
   }
   ids.add(o.orderId);orders.set(o.orderId,o);
+  const terms=o.paymentTerms,advance=o.advance,refund=o.refund,amount=partOrderValue(o);
+  let validTerms=true;
+  if(terms){
+   try{const expected=worldDomesticOrderTerms(o.orderedAt,terms.orderDay,terms.paymentDays);
+    validTerms=Object.keys(terms).length===Object.keys(expected).length&&Object.keys(expected).every(k=>expected[k]===terms[k]);}catch{validTerms=false;}
+   if(!Object.hasOwn(o,'advance')||!Object.hasOwn(o,'refund')||(terms.paymentDays===0&&!advance))validTerms=false;
+  }else if(Object.hasOwn(o,'paymentTerms')||Object.hasOwn(o,'advance')||Object.hasOwn(o,'refund'))validTerms=false;
+  if(!validTerms)errors.push('部品注文の原発注日・支払条件が不正です');
+  if(advance){
+   if(!terms||!date(advance.month,terms.dueMonth)||advance.sellerJournal!==advance.buyerJournal+1
+    ||!journal(buyer,advance.buyerJournal,advance.month,'部品前払 '+o.orderId,'partSupplierAdvances','cash',amount)
+    ||!journal(seller,advance.sellerJournal,advance.month,'部品前受 '+o.orderId,'cash','partCustomerAdvances',amount))
+    errors.push('部品注文の前払・前受仕訳が不正です');
+   if(partOrderOpen(o)){advanceAssets.set(buyer.id,(advanceAssets.get(buyer.id)??0)+amount);advanceLiab.set(seller.id,(advanceLiab.get(seller.id)??0)+amount);}
+  }
+  if(refund){
+   if(!advance||o.state!=='CANCELLED'||refund.month!==o.cancelledAt||refund.month<advance.month||refund.sellerJournal<=advance.sellerJournal
+    ||refund.buyerJournal!==refund.sellerJournal+1
+    ||!journal(seller,refund.sellerJournal,refund.month,'部品返金債務の確定 '+o.orderId,'partCustomerAdvances','partPayable',amount)
+    ||!journal(buyer,refund.buyerJournal,refund.month,'部品返金債権の確定 '+o.orderId,'partReceivable','partSupplierAdvances',amount))
+    errors.push('部品注文の返金債務が不正です');
+   if(refund.paidAt===null){
+    if(refund.paySellerJournal!==null||refund.payBuyerJournal!==null)errors.push('部品未払返金に決済があります');
+    claims.set(buyer.id,(claims.get(buyer.id)??0)+amount);dues.set(seller.id,(dues.get(seller.id)??0)+amount);
+   }else if(!date(refund.paidAt,refund.month)||refund.paySellerJournal<=refund.buyerJournal||refund.payBuyerJournal!==refund.paySellerJournal+1
+    ||!journal(seller,refund.paySellerJournal,refund.paidAt,'部品返金債務の決済 '+o.orderId,'partPayable','cash',amount)
+    ||!journal(buyer,refund.payBuyerJournal,refund.paidAt,'部品返金債権の回収 '+o.orderId,'cash','partReceivable',amount))
+    errors.push('部品返金の決済仕訳が不正です');
+  }else if(advance&&o.state==='CANCELLED')errors.push('前払済み取消注文に返金台帳がありません');
   const dispatched=o.dispatchedAt!==null;
   if((dispatched&&(!date(o.dispatchedAt,o.orderedAt)||o.arrivalDue!==o.dispatchedAt+o.lead))||
      (!dispatched&&o.arrivalDue!==null)||
@@ -7263,13 +7346,14 @@ function validatePartTrading(s){
   const buyer=firms.get(e?.buyer),seller=firms.get(e?.seller);
   if(!e||!id(e.eventId,'EVT-')||!buyer||!seller||buyer===seller||buyer.country!==seller.country||
      !['component','royalty'].includes(e.kind)||!int(e.amount,1)||!date(e.recognizedAt)||
-     e.due!==e.recognizedAt+1||!Number.isFinite(e.fxAt)||e.fxAt<=0){
+     !Number.isSafeInteger(e.due)||!Number.isFinite(e.fxAt)||e.fxAt<=0){
    errors.push('部品取引・使用料の債権債務が不正です');continue;
   }
   ids.add(e.eventId);
-  const component=e.kind==='component';
+  const component=e.kind==='component',o=component?orders.get(e.orderId):null,terms=o?.paymentTerms,advance=o?.advance;
+  if(e.due!==(terms?.dueMonth??e.recognizedAt+1)||(terms?e.dueDate!==terms.dueDate:Object.hasOwn(e,'dueDate'))
+   ||(advance?e.prepaid!==true:Object.hasOwn(e,'prepaid')))errors.push('部品取引の原期限・前払区分が不正です');
   if(component){
-   const o=orders.get(e.orderId);
    if(!o||o.eventId!==e.eventId||eventByOrder.has(e.orderId)||o.buyer!==e.buyer||o.seller!==e.seller||
       (e.settlement?o.state!=='SETTLED':o.state!=='ACCEPTED')||
       e.recognizedAt<o.arrivalDue||e.amount!==partOrderValue(o)||e.cost!==o.bookCost+o.freight||
@@ -7292,17 +7376,21 @@ function validatePartTrading(s){
    charged.add(key);
   }
   if(!journal(seller,e.sellerJournal,e.recognizedAt,'部品取引債権 '+e.eventId,
-      'partReceivable',component?'sales':'otherRevenue',e.amount)||
+      advance?'partCustomerAdvances':'partReceivable',component?'sales':'otherRevenue',e.amount)||
      !journal(buyer,e.buyerJournal,e.recognizedAt,'部品取引債務 '+e.eventId,
-      component?'componentStock':'wip','partPayable',e.amount)){
+      component?'componentStock':'wip',advance?'partSupplierAdvances':'partPayable',e.amount)){
    errors.push('部品取引の認識仕訳が台帳と一致しません');
   }
-  if(e.settlement===null){
+  if(advance){
+   const pay=e.settlement;
+   if(!pay||pay.settlementId!==e.eventId+'-PAY'||pay.month!==advance.month||pay.fromJournal!==advance.buyerJournal||pay.toJournal!==advance.sellerJournal
+    ||advance.month>e.recognizedAt||advance.sellerJournal>=e.sellerJournal)errors.push('部品の前払消込履歴が不正です');
+  }else if(e.settlement===null){
    claims.set(seller.id,(claims.get(seller.id)??0)+e.amount);
    dues.set(buyer.id,(dues.get(buyer.id)??0)+e.amount);
   }else{
    const pay=e.settlement;
-   if(!pay||pay.settlementId!==e.eventId+'-PAY'||!date(pay.month,e.due)||
+   if(!pay||pay.settlementId!==e.eventId+'-PAY'||!date(pay.month,Math.max(e.due,e.recognizedAt))||
       !journal(buyer,pay.fromJournal,pay.month,'部品取引支払 '+pay.settlementId,'partPayable','cash',e.amount)||
       !journal(seller,pay.toJournal,pay.month,'部品取引入金 '+pay.settlementId,'cash','partReceivable',e.amount)){
     errors.push('部品取引の決済が不正または重複しています');
@@ -7311,7 +7399,8 @@ function validatePartTrading(s){
  }
  for(const o of orders.values())if(o.eventId&&!eventByOrder.has(o.orderId))errors.push('検収された注文の取引がありません');
  for(const f of s.firms){
-  if(acc(f,'partReceivable')!==(claims.get(f.id)??0)||-acc(f,'partPayable')!==(dues.get(f.id)??0)){
+  if(acc(f,'partReceivable')!==(claims.get(f.id)??0)||-acc(f,'partPayable')!==(dues.get(f.id)??0)
+   ||acc(f,'partSupplierAdvances')!==(advanceAssets.get(f.id)??0)||-acc(f,'partCustomerAdvances')!==(advanceLiab.get(f.id)??0)){
    errors.push(f.id+'：部品の売掛・買掛残高が取引台帳と一致しません');
   }
  }
@@ -7331,7 +7420,7 @@ function partTradeAction(action,id){
    const amount=aiNumber('partOrderQty',1,10000);
    const quote=aiNumber('partOrderPrice',0,10000000);
    const price=quote?localFromBase(quote,f.country):externalPartUnitPrice(S,lot.seller,partRecord(S,lot.lot.specKey));
-   placePartOrder(S,f,lot.seller,lot.plant,to,lot.lot.specKey,amount,price);
+   placePartOrder(S,f,lot.seller,lot.plant,to,lot.lot.specKey,amount,price,S.worldExpansion?{orderDay:Number(inputValue('partOrderDay')),paymentDays:Number(inputValue('partPaymentDays'))}:undefined);
   }else{
    const order=S.partEconomy.orders.find(o=>o.orderId===id);
    if(!order)throw Error('注文が存在しません');
@@ -7386,13 +7475,14 @@ function partTradePanel(f,edit){
   ${field('partOrderDest','買い手側の受入工場',`<select id="partOrderDest">${targets.map(p=>bomOption(p.id,p.name)).join('')}</select>`)}
   ${field('partOrderQty','注文数量','<input id="partOrderQty" type="number" min="1" max="10000" value="1">')}
   ${field('partOrderPrice','単価（円相当、0で提示額）','<input id="partOrderPrice" type="number" min="0" max="10000000" value="0">')}
+  ${S.worldExpansion?field('partOrderDay','受注日（当月）','<input id="partOrderDay" type="number" min="1" max="'+new Date(Date.UTC(S.year,S.month,0)).getUTCDate()+'" value="1">')+field('partPaymentDays','支払条件','<select id="partPaymentDays"><option value="0">即時</option>'+[30,60,90].map(d=>'<option value="'+d+'">'+d+'日掛け</option>').join('')+'</select>'):''}
   <button class="btn" data-action="partOrderPlace">部品を注文して引き当てる</button></div>`:edit?'<p class="hint">現在注文できる部品、または受入工場がありません。</p>':''}
  <div class="vlist">${ownOrders.map(o=>{
    const spec=partRecord(S,o.specKey),e=tradeEvents.find(x=>x.eventId===o.eventId);
-   const state=e&&!e.settlement&&month>e.due?'支払期限超過':PART_ORDER_LABELS[o.state];
+   const state=o.refund&&o.refund.paidAt===null?'返金未払':e&&!e.settlement&&month>e.due?'支払期限超過':PART_ORDER_LABELS[o.state];
    return `<div class="vitem"><b>${esc(spec.name)} 第${spec.revision}版 ／ ${o.quantity}個</b> ${tag(state)}${o.unfilledQty?` ${tag('不足不成立 '+o.unfilledQty+'個')}（注文 ${o.requestedQty}個）`:''}
     <div class="small">${esc(o.orderId)} ／ ${name(o.seller)} → ${name(o.buyer)} ／ ${fnum(f,partOrderValue(o))}
-    ${o.state==='IN_TRANSIT'?' ／ 到着予定 '+partContractDate(o.arrivalDue):e?' ／ 支払期限 '+partContractDate(e.due):''}</div>
+    ${o.state==='IN_TRANSIT'?' ／ 到着予定 '+partContractDate(o.arrivalDue):e&&!o.paymentTerms?' ／ 支払期限 '+partContractDate(e.due):''}${o.paymentTerms?' ／ 受注 '+esc(o.paymentTerms.placedDate)+' ／ 原期限 '+esc(o.paymentTerms.dueDate)+(o.advance?' ／ 前払済':''):''}</div>
     ${edit&&partOrderOpen(o)?`<div class="row">
      ${o.state==='ORDERED'&&o.seller===f.id?button('partOrderDispatch',o,'引当分を発送'):''}
      ${o.seller===f.id||o.state==='ORDERED'?button('partOrderCancel',o,'検収前の注文を取り消す'):''}</div>`:''}</div>`;
@@ -8034,7 +8124,7 @@ function consolidate(s,rootId=s.playerId){
   internalSales+=tx.saleBase;internalSellerCost+=Math.round(tx.costBase*ratio);internalCostSold+=Math.round(tx.saleBase*(1-ratio));
   if(it&&it.q>tx.q)notes.push('内部在庫の記録量が元取引数量を超過：'+tx.stockKey);
  }
- bs.goods-=inventoryProfit+parts.goods;bs.assets-=inventoryProfit+parts.deferred+parts.claims+domesticCost.retained+internationalCost.retained;bs.liab-=parts.claims;
+ bs.goods-=inventoryProfit+parts.goods;bs.assets-=inventoryProfit+parts.deferred+parts.claims+parts.advances+domesticCost.retained+internationalCost.retained;bs.liab-=parts.claims+parts.advances;
  // Match accrued intercompany loan interest; parent revenue & child expense are eliminated.
  const accrued=(s.intercompanyTx||[]).filter(t=>t.kind==='interest'&&ids.has(t.seller)&&ids.has(t.buyer)&&insidePeriod(t));
  const interestRev=accrued.reduce((a,t)=>a+t.revenueBase,0),interestExp=accrued.reduce((a,t)=>a+t.expenseBase,0);
@@ -8461,8 +8551,8 @@ function accountingFxReview(s,rootId,g){
  }
  const internalDeposits=worldInternalBankDeposits(s,ids,f=>balanceFxRate(s,f));
  const bankLoss=phase7BankLossAdjustments(s,ids,within,g.shares,(n,f,e)=>Math.round(n*(e?.rate??balanceFxRate(s,f))),period);
- const a=grossAssets-investment+goodwill-inventoryProfit-loanReceivable-interestReceivable-parts.spotClaims-parts.spotDeferred-internalDeposits-international.spotRetained-internationalOpenAsset-domesticOpen.advanceAsset-domesticOpen.creditAsset+bankLoss.asset;
- const l=grossLiabilities-loanPayable-interestPayable-parts.spotClaims-internalDeposits-internationalOpenLiability-domesticOpen.advanceLiability-domesticOpen.creditLiability;
+ const a=grossAssets-investment+goodwill-inventoryProfit-loanReceivable-interestReceivable-parts.spotClaims-parts.spotAdvances-parts.spotDeferred-internalDeposits-international.spotRetained-internationalOpenAsset-domesticOpen.advanceAsset-domesticOpen.creditAsset+bankLoss.asset;
+ const l=grossLiabilities-loanPayable-interestPayable-parts.spotClaims-parts.spotAdvances-internalDeposits-internationalOpenLiability-domesticOpen.advanceLiability-domesticOpen.creditLiability;
  const totalEquity=a-l;
  const heldInvestment={};for(const x of historical){const f=company(x.parentId,s);
   heldInvestment[f.id]=(heldInvestment[f.id]||0)+Math.round((x.considerationLocal||0)*balanceFxRate(s,f));}
@@ -8620,7 +8710,7 @@ function consolidatedPage(){const g=consolidate(S,S.playerId),b=g.bs,p=g.pl,c=g.
  </div>`;
 }
 
-function finTable(f){const x=financials(f);return `<div class="scroll"><table><thead><tr><th>単体貸借対照表（累計）</th><th class="num">現地通貨</th></tr></thead><tbody>${[['現金',acc(f,'cash')],['材料在庫',acc(f,'materials')],['BOM部品在庫',acc(f,'componentStock')],['輸送中のBOM部品',acc(f,'componentTransit')],['部品取引・使用料売掛',acc(f,'partReceivable')],['部品取引・使用料買掛',-acc(f,'partPayable')],['仕掛品',acc(f,'wip')],['完成品・商品在庫',acc(f,'goods')],['輸送中の完成品',acc(f,'goodsTransit')],['事業設備（純額）',acc(f,'ppe')+acc(f,'accdep')],['ライン建設仮勘定',acc(f,'constructionAssets')],['投資有価証券・子会社株式',acc(f,'investment')],['売掛金・貸付金',acc(f,'ar')+acc(f,'loanrec')],['採取権',acc(f,'resourceRights')],...(S.worldExpansion?[
+function finTable(f){const x=financials(f);return `<div class="scroll"><table><thead><tr><th>単体貸借対照表（累計）</th><th class="num">現地通貨</th></tr></thead><tbody>${[['現金',acc(f,'cash')],['材料在庫',acc(f,'materials')],['BOM部品在庫',acc(f,'componentStock')],['輸送中のBOM部品',acc(f,'componentTransit')],['部品取引・使用料売掛',acc(f,'partReceivable')],['部品取引・使用料買掛',-acc(f,'partPayable')],['部品注文前払',acc(f,'partSupplierAdvances')],['部品注文前受',-acc(f,'partCustomerAdvances')],['仕掛品',acc(f,'wip')],['完成品・商品在庫',acc(f,'goods')],['輸送中の完成品',acc(f,'goodsTransit')],['事業設備（純額）',acc(f,'ppe')+acc(f,'accdep')],['ライン建設仮勘定',acc(f,'constructionAssets')],['投資有価証券・子会社株式',acc(f,'investment')],['売掛金・貸付金',acc(f,'ar')+acc(f,'loanrec')],['採取権',acc(f,'resourceRights')],...(S.worldExpansion?[
  ['採掘用地',acc(f,'worldMiningLand')],
  ['国内取引の売掛金',acc(f,'worldDomesticReceivable')],['国内取引の買掛金',-acc(f,'worldDomesticPayable')],
  ['銀行預金',acc(f,'worldBankDeposits')],['外部銀行への送金預け金',acc(f,'worldBankRemittance')],
