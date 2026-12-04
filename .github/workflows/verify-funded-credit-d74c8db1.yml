@@ -1,0 +1,26 @@
+name: Funded credit partial receipt Chromium
+on:
+  push:
+    branches: ['codex/verify-funded-credit-d74c8db1']
+permissions:
+  contents: read
+jobs:
+  focused:
+    name: d74c8db1 / domestic debt succession
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TEST_SHA: d74c8db11b2d465707d5097802e0842bd4ea4fd9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d74c8db11b2d465707d5097802e0842bd4ea4fd9
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$TEST_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - run: python -B tests/test_world_domestic_debt_succession.py
