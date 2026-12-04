@@ -6852,9 +6852,9 @@ function bomFactoryAction(action,id){
     const to=f.plants.find(p=>p.id===destinationId);
     if(destinationId!==null&&(!to||to===from||!['assembly','integrated'].includes(to.kind)))throw Error('送り先工場を確認してください');
     const prior=ops.productionPlans.find(x=>x.lineId===line.lineId);
-    ops.productionPlans=ops.productionPlans.filter(x=>x.lineId!==line.lineId);
     const reworkPolicy=inputValue('bomLineRework')||prior?.reworkPolicy||'discard';
     if(!['discard','once'].includes(reworkPolicy))throw Error('不良処理方針が不正です');
+    ops.productionPlans=ops.productionPlans.filter(x=>x.lineId!==line.lineId);
     if(quantity)ops.productionPlans.push({...prior,plantId:id,lineId:line.lineId,quantity,destinationId,reworkPolicy,managedByLineAI:false});
    }else{
     const to=f.plants.find(p=>p.id===inputValue('bomShipmentDest'));
@@ -19253,6 +19253,20 @@ function worldRetireManufacturingTool(s,firmId,toolId){
   '世界製造専用設備の除却','investing',s);
  tool.retiredAt=ym(s.year,s.month);
 }
+// Atomic physical replacement: no write-off if the replacement cannot be installed.
+function worldReplaceManufacturingTool(s,firmId,toolId){
+ const prior=s.worldExpansion?.manufacturingTools?.[toolId];
+ if(!prior||prior.ownerCompanyId!==firmId||prior.retiredAt!=null||!controller(s,firmId))
+  throw Error('所有する稼働中の製造専用設備のみ更新できます');
+ const trial=structuredClone(s);
+ worldRetireManufacturingTool(trial,firmId,toolId);
+ const next=worldInstallManufacturingTool(trial,firmId,prior.plantId,prior.productId);
+ validateWorldExpansion(trial);
+ const errors=check(trial);
+ if(errors.length)throw Error(errors[0]);
+ Object.assign(s,trial);
+ return next;
+}
 function worldValidateManufacturingTools(s){
  const tools=s.worldExpansion?.manufacturingTools;
  if(tools===undefined)return;
@@ -23703,7 +23717,11 @@ function produceWorldSupplemental(state,events){
    const people=labor[plant.id]?.assigned??0;
    const conversion=Math.max(1,localFromBase(recipe.cost*eraCostFactor(state.year),firm.country,state));
    let quantity=Math.min(plan.quantity,staffedProductionCapacity(firm,capacity,people),Math.floor(phase7AvailableCash(state,firm)/conversion));
-   if(recipe.powerKwh)quantity=Math.min(quantity,Math.floor(worldPowerAvailable(state,plant.id)/recipe.powerKwh));
+   // Explicit recipe coefficients take precedence; registered factories without
+   // one reuse the provisional one-kWh manufacturing model.
+   const registered=worldManufacturingPowerLimit(state,plant)!==Infinity;
+   const powerPerUnit=recipe.powerKwh||(registered?1:0);
+   if(powerPerUnit)quantity=Math.min(quantity,Math.floor((registered?worldManufacturingPowerLimit(state,plant):worldPowerAvailable(state,plant.id))/powerPerUnit));
    for(const [input,amount] of recipe.inputs){
     quantity=Math.min(quantity,Math.floor((firm.stock[input]?.q??0)/amount));
    }
@@ -23714,7 +23732,7 @@ function produceWorldSupplemental(state,events){
    const processingCost=quantity*conversion;
    post(firm,{materials:processingCost},{cash:processingCost},
     '世界商品加工費・'+WORLD_PRODUCT_BY_ID.get(recipe.id).name,'operating',state);
-   const energyCost=recipe.powerKwh?worldConsumePower(state,plant.id,quantity*recipe.powerKwh,provenance):0;
+   const energyCost=powerPerUnit?worldConsumePower(state,plant.id,quantity*powerPerUnit,provenance):0;
    const output=firm.stock[recipe.id]??={q:0,v:0};
    output.q+=quantity;output.v+=inputCost+processingCost+energyCost;
    worldMergeCostLayers(output,provenance.domesticCostLayers);
@@ -23814,6 +23832,9 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
    .map(id=>option(plant.id+'|'+id,plant.name+' / '+WORLD_PRODUCT_BY_ID.get(id).name))).join('');
  if(installations)actions.push(form('tool-install','専用設備を設置',select('tool','工場と専用設備',installations)));
  const installed=Object.values(w.manufacturingTools??{}).filter(t=>t.ownerCompanyId===firm.id&&t.retiredAt==null);
+ const replacements=installed.filter(t=>firm.stock[t.productId]?.q>0&&firm.stock[t.productId]?.v>0);
+ if(replacements.length)actions.push(form('tool-replace','現物予備設備で更新',select('tool','更新する設備',
+  replacements.map(t=>option(t.id,WORLD_PRODUCT_BY_ID.get(t.productId).name+' / 状態 '+t.condition+'%')).join(''))));
  if(installed.length)actions.push(form('tool-retire','専用設備を除却',select('tool','設置済み設備',
   installed.map(t=>option(t.id,(firm.plants.find(p=>p.id===t.plantId)?.name??t.plantId)
    +' / '+WORLD_PRODUCT_BY_ID.get(t.productId).name)).join(''))));
@@ -24002,6 +24023,9 @@ document.addEventListener('submit',event=>{
    }
    case 'tool-retire':
     worldRetireManufacturingTool(S,firm.id,values.get('tool'));
+    break;
+   case 'tool-replace':
+    worldReplaceManufacturingTool(S,firm.id,values.get('tool'));
     break;
    case 'storage':{
     const [plantId,warehouseId,productId]=values.get('storage').split('|');

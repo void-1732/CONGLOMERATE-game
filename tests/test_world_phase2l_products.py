@@ -140,6 +140,46 @@ def main():
  rows.push({kind,rejected,atomic:before===JSON.stringify(S),active:tool.retiredAt===null});}return rows;}""")
         assert len(refusal)==5 and all(x["rejected"] and x["atomic"] and x["active"] for x in refusal),refusal
         print("PASS equipment retirement rejects five corrupted asset and book balance cases before mutation")
+        replacement=page.evaluate("""()=>{const rows=[];
+ for(const kind of ['normal','no-spare','zero-basis','unauthorized','corrupt']){
+  const s=newWorldGame({era:2020,country:'JP',name:'Physical equipment replacement'}),f=company(s.playerId,s),p=f.plants[0],id=[...WORLD_MANUFACTURING_TOOL_IDS][0],recipe=WORLD_SUPPLEMENTAL_BY_ID.get(id);
+  if(!f.research.tree.done.includes(recipe.tech))f.research.tree.done.push(recipe.tech);
+  const buy=v=>{if(v)post(f,{materials:v},{cash:v},'検証用予備設備','operating',s);const st=f.stock[id]??={q:0,v:0};st.q++;st.v+=v;};
+  buy(1200);const old=worldInstallManufacturingTool(s,f.id,p.id,id);
+  worldDepreciateAsset(s,old,f,ym(s.year,s.month),'検証用設備償却');old.condition=40;
+  if(kind!=='no-spare')buy(kind==='zero-basis'?0:900);
+  if(kind==='corrupt')old.accumulatedDepreciation=1201;
+  const before=JSON.stringify(s),ppe=acc(f,'ppe'),dep=acc(f,'accdep'),mat=acc(f,'materials'),cash=acc(f,'cash'),priorDep=old.accumulatedDepreciation;
+  try{
+   const next=worldReplaceManufacturingTool(s,kind==='unauthorized'?'missing':f.id,old.id),loaded=company(f.id,s),retired=s.worldExpansion.manufacturingTools[old.id];
+   rows.push({kind,ok:kind==='normal'&&retired.retiredAt===ym(s.year,s.month)&&next.condition===100&&next.assetValue===900&&next.accumulatedDepreciation===0
+    &&loaded.stock[id].q===0&&acc(loaded,'ppe')===ppe-1200+900&&acc(loaded,'accdep')===dep+priorDep&&acc(loaded,'materials')===mat-900&&acc(loaded,'cash')===cash
+    &&!check(parsePayload(savePayload(s))).length&&!consolidate(s).errors.length});
+  }catch(e){rows.push({kind,ok:kind!=='normal'&&before===JSON.stringify(s),error:e.message});}
+ }return rows;}""")
+        assert len(replacement)==5 and all(row["ok"] for row in replacement),replacement
+        print("PASS physical manufacturing equipment replacement: stock basis, wear recovery, atomic refusals and restore")
+        registered=page.evaluate("""()=>{const rows=[];
+ for(const explicit of [false,true]){
+  const s=newWorldGame({era:2020,country:'JP',name:'Registered catalog electricity'}),f=company(s.playerId,s),p=f.plants[0];
+  const recipe=WORLD_SUPPLEMENTAL_RECIPES.find(x=>!!x.powerKwh===explicit&&!x.equipment&&!x.inputs.some(([id])=>id===x.id||id==='PRD-R04'));
+  p.kind=recipe.plantKind??'integrated';p.lastProduced=0;p.componentLines=[];p.wirePlan=0;f.staff.production=300;syncPlant(f);
+  for(const key of [recipe.tech,'energy-1'])if(!f.research.tree.done.includes(key))f.research.tree.done.push(key);
+  const put=(id,q,v)=>{post(f,{materials:v},{cash:v},'検証用実物仕入','operating',s);const st=f.stock[id]??={q:0,v:0};st.q+=q;st.v+=v;};
+  for(const [id,q] of recipe.inputs)put(id,q*2,q*200);
+  put('PRD-E04',1,300);worldInstallGenerator(s,f.id,p.id);worldPlanSave(f,p,recipe.id,1);
+  const before=JSON.stringify(s);produceWorldSupplemental(s,[]);
+  const stopped=before===JSON.stringify(s);
+  put('PRD-R04',10,100);worldGeneratePower(s,f.id,p.id,10);
+  const budget=s.worldExpansion.powerAllocations[p.id],used=budget.usedKwh,stock=f.stock[recipe.id]?.q??0,inputs=recipe.inputs.reduce((n,[id,q])=>n+worldStockBookPortion(f.stock[id],q),0);
+  const conversion=Math.max(1,localFromBase(recipe.cost*eraCostFactor(s.year),f.country,s)),cost=f.stock[recipe.id]?.v??0;
+  produceWorldSupplemental(s,[]);
+  const q=f.stock[recipe.id]?.q??0,v=f.stock[recipe.id]?.v??0,energy=budget.capitalizedFuelCost??0,once=JSON.stringify(s);
+  produceWorldSupplemental(s,[]);
+  rows.push({explicit,stopped,produced:q===stock+1,energy:budget.usedKwh-used===(recipe.powerKwh||1)&&v-cost===inputs+conversion+energy,once:once===JSON.stringify(s),clean:!check(parsePayload(savePayload(s))).length});
+ }return rows;}""")
+        assert len(registered)==2 and all(all(v for k,v in row.items() if k!="explicit") for row in registered),registered
+        print("PASS registered catalog production: real outage, recovery, exact energy cost, replay and restore")
         cost_oracle=page.evaluate("""()=>{const expected=(v,q,t)=>Number((2n*BigInt(v)*BigInt(t)+BigInt(q))/(2n*BigInt(q)));let n=0,failures=[];
  for(const q of [1,2,3,5,6,7,8,9,10,17,19,101,1000,9007199254740991])
  for(const v of [0,1,2,10,100,1000000,4503599627370493,4503599627370494,4503599627370496,9007199254740990,9007199254740991])
