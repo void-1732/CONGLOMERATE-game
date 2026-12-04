@@ -130,7 +130,11 @@ def main(observe_receipts=None):
             const before=JSON.stringify(trial);worldResolvePhysicalOrders(trial);
             const replay=before===JSON.stringify(trial);
             const tamper=!explicit||rejects(()=>{const copy=structuredClone(trial);copy.worldExpansion.internationalOrders[0].paymentTerms.dueDate='1920-04-01';parsePayload(savePayload(copy));});
-            fifo.push({firstKind,explicit,exact,terms,clean,replay,tamper});
+            fifo.push({firstKind,explicit,exact,terms,clean,replay,tamper,diagnostic:{
+              firstQty:first.acceptedQty,secondQty:second.acceptedQty,firstStatus:first.status,secondStatus:second.status,
+              firstSequence:first.closedSequence,secondSequence:second.closedSequence,stock:producer.stock['PRD-M14'],
+              shipmentStock:acc(producer,'worldShipmentStock'),sales:acc(producer,'sales'),
+              domesticCash:acc(local,'cash'),domesticQuantity:dt?.quantity,foreignQuantity:it?.quantity}});
           }
           if(!fifo.every(x=>x.exact&&x.terms&&x.clean&&x.replay&&x.tamper))throw Error('Cross-channel FIFO '+JSON.stringify(fifo));
           // Phase 4 regression: a damaged transfer depot must cap new
