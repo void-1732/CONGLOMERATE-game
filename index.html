@@ -5199,8 +5199,9 @@ function validatePartDesign(s){
        const spec=seen.get(key);
        if(!spec||phase8PartOwnedAtApproval(s,f,spec,bom))return false;
        if(bom.approvedAt===null)return !Array.isArray(s.partEconomy.licenses)||!s.partEconomy.licenses.some(l=>l?.specKey===key&&l.grant==='designUse'&&phase8PartLicenseeAt(s,l)===f.id&&l.approvedAt!==null);
-       return !historicalPartUse(s,f,spec,bom.useLicenses?.[family],bom.approvedAt);
+       return !historicalPartUse(s,f,spec,bom.useLicenses?.[family],bom.approvedAt,bom.approvedSequence??Infinity);
       })||
+      (bom.approvedSequence!==undefined&&(!Number.isSafeInteger(bom.approvedSequence)||bom.approvedSequence<1||bom.approvedSequence>=s.seq||bom.approvedAt===null))||
       !(bom.approvedAt===null||(Number.isSafeInteger(bom.approvedAt)&&bom.approvedAt>=0&&bom.approvedAt<=month))){
     errors.push(f.id+'：設計構成の参照が不正です');
    }else if(bom.approvedAt!==null&&inspectPartBom(s,f,bom.lines,bom).status!=='OK'){
@@ -5219,7 +5220,7 @@ function inspectPartBom(s,f,lines,approved=null){
  for(const [family,key] of Object.entries(lines)){
   const spec=partRecord(s,key);
   const permitted=spec&&(phase8PartOwnedAtApproval(s,f,spec,approved)||(approved
-   ?historicalPartUse(s,f,spec,approved.useLicenses?.[family],approved.approvedAt)
+   ?historicalPartUse(s,f,spec,approved.useLicenses?.[family],approved.approvedAt,approved.approvedSequence??Infinity)
    :matchingPartLicense(s,f,spec,'designUse')));
   if(!permitted||spec.family!==family){
    issue('INFEASIBLE',PART_FAMILIES[family].label+'の部品版・有効な利用権を確認してください');
@@ -5520,7 +5521,7 @@ function matchingPartLicense(s,f,spec,grant,plantId=null){
 function historicalPartUse(s,f,spec,licenseId,month,journal=Infinity){
  const l=Array.isArray(s.partEconomy.licenses)?s.partEconomy.licenses.find(x=>x?.licenseId===licenseId):null;
  return !!l&&l.grant==='designUse'&&l.specKey===partKey(spec)&&phase8PartLicensorAt(s,l,journal,month)===phase8PartSpecOwnerAt(s,spec,journal,month)&&(phase8PartLicenseeAt(s,l,journal,month)===f.id||(journal===Infinity&&phase8PartLicenseeAt(s,l,Infinity,month-1)===f.id))&&
-  l.approvedAt!==null&&l.approvedAt<=month&&month<=contractEndMonth(l)&&(l.endedAt===null||month<=l.endedAt);
+  l.approvedAt!==null&&l.approvedAt<=month&&(!Number.isSafeInteger(l.approvedSequence)||l.approvedSequence<journal)&&month<=contractEndMonth(l)&&(l.endedAt===null||month<l.endedAt||month===l.endedAt&&(!Number.isSafeInteger(l.endedSequence)||journal<=l.endedSequence||journal===Infinity));
 }
 
 function developmentCosts(amount,agreement,s=null,journal=Infinity){
@@ -18301,12 +18302,14 @@ function worldServiceActivity(s,productId){
  if(!w)return [];
  if(productId==='PRD-S01'||productId==='PRD-S02')return (w.passengerTrips??[])
   .filter(t=>t.status==='ARRIVED'&&WORLD_PASSENGER_ROUTES[t.routeId]?.productId===productId)
-  .map(t=>({ref:t.id,providerId:null,customerId:phase8PassengerFirmAt(s,t,t.finishJournal),month:t.month,quantity:t.passengers,amount:t.fare}));
- if(productId==='PRD-S03')return (w.domesticShipments??[]).filter(t=>WORLD_DOMESTIC_CORRIDORS[w.domesticRoutes?.[t.routeId]?.profileId])
-  .flatMap(t=>worldDomesticReceiptLots(s,t).map(lot=>({ref:lot.id,providerId:lot.sellerId,customerId:lot.buyerId,month:lot.receivedAt,quantity:lot.quantity,amount:lot.freightCost})));
+  .map(t=>({ref:t.id,providerId:null,customerId:phase8PassengerFirmAt(s,t,t.finishJournal),month:t.month,quantity:t.passengers,amount:t.fare,action:'TRAVEL_COMPLETED',journal:t.finishJournal}));
+ if(productId==='PRD-S03')return [
+  ...(w.domesticShipments??[]).flatMap(t=>worldDomesticReceiptLots(s,t).map(lot=>({ref:lot.id,contractId:t.orderId??t.id,shipmentId:t.id,action:'DOMESTIC_DELIVERY',providerId:lot.sellerId,customerId:lot.buyerId,month:lot.receivedAt,quantity:lot.quantity,amount:lot.freightCost,journal:lot.costReceipt?.sellerJournal??t.accounting?.terminal??null}))),
+  ...(w.internationalShipments??[]).flatMap(t=>worldInternationalReceiptLots(s,t).map(lot=>({ref:lot.id,contractId:t.orderId??t.id,shipmentId:t.id,action:'INTERNATIONAL_DELIVERY',providerId:lot.sellerId,customerId:lot.buyerId,month:lot.receivedAt,quantity:lot.loadKg??lot.quantity,amount:lot.freightSeller??lot.fuelCost,journal:lot.journals.terminal})))
+ ];
  if(productId==='PRD-S04')return (w.storageServices??[]).filter(t=>t.closedAt!==null).map(t=>({
   ref:t.id,providerId:phase8StorageProviderAt(s,t,t.closeJournal),customerId:phase8StorageClientAt(s,t,t.closeJournal),month:t.closedAt,quantity:t.quantity*t.months,
-  amount:t.quantity*t.months*t.unitFee
+  amount:t.quantity*t.months*t.unitFee,action:'STORAGE_RETURN',journal:t.closeJournal+2
  }));
  if(productId==='PRD-S05')return (w.bankDeposits??[]).flatMap(t=>{
   const deposit={ref:t.id,contractId:t.id,action:'DEPOSIT',providerId:t.bankId,customerId:t.clientId,month:t.month,quantity:1,amount:0,principal:t.principal,journal:t.journal};
@@ -18320,10 +18323,10 @@ function worldServiceActivity(s,productId){
   amount:p.kind==='interest'?p.amount:0,...(p.kind==='principal'?{principal:p.amount}:{}),journal:p.bankJournal
  }))])];
  if(productId==='PRD-S08')return (w.medicalTreatments??[]).map(t=>({
-  ref:t.id,providerId:t.providerId,customerId:t.clientId,month:t.month,quantity:t.quantity,amount:t.fee
+  ref:t.id,providerId:t.providerId,customerId:t.clientId,month:t.month,quantity:t.quantity,amount:t.fee,action:'TREATMENT_COMPLETED',journal:t.journal
  }));
  if(productId==='PRD-S10')return (w.telephoneCalls??[]).map(t=>({
-  ref:t.id,providerId:t.providerId,customerId:t.clientId,month:t.month,quantity:1,amount:t.fee
+  ref:t.id,providerId:t.providerId,customerId:t.clientId,month:t.month,quantity:1,amount:t.fee,action:'CALL_CONNECTED',journal:t.journal+1
  }));
  if(productId==='PRD-S11')return [...(w.constructionReceipts??[]).map(t=>({ref:t.id,providerId:t.sellerId,customerId:t.buyerId,month:t.month,quantity:1,amount:t.amount})),...(s.partEconomy?.aiInvestmentPlans??[]).filter(t=>
   t.state==='COMPLETE'&&t.paymentJournal!==null&&t.closeJournal!==null).map(t=>({
@@ -18331,7 +18334,7 @@ function worldServiceActivity(s,productId){
   }))];
  if(productId==='PRD-S07')return (w.cargoInsurance??[]).filter(t=>t.closedAt!==null).map(t=>({
   ref:t.id,providerId:phase8InsuranceProviderAt(s,t,t.closeJournal),customerId:phase8InsuranceClientAt(s,t,t.closeJournal),month:t.closedAt,quantity:1,
-  amount:t.premium,payout:t.payout
+  amount:t.premium,payout:t.payout,action:'INSURANCE_CLOSED',journal:t.closeJournal+1
  }));
  if(productId==='PRD-S09')return (w.trainingServiceReceipts??[]).map(t=>({
   ref:t.id,providerId:null,customerId:t.firmId,month:t.month,quantity:t.trainees,amount:t.amount
@@ -18339,15 +18342,17 @@ function worldServiceActivity(s,productId){
  if(productId==='PRD-S13')return (w.agencyServiceReceipts??[]).map(t=>({...t,ref:t.id,amount:t.fee}));
  if(productId==='PRD-S12'||productId==='PRD-S14')return (w.propertyContracts??[])
   .filter(t=>t.productId===productId&&t.status==='FULFILLED').map(t=>({
-   ref:t.id,providerId:phase8PropertyPartyAt(s,t,'provider',t.journal),customerId:phase8PropertyPartyAt(s,t,'client',t.journal),month:t.month,quantity:t.quantity,amount:t.amount
+   ref:t.id,providerId:phase8PropertyPartyAt(s,t,'provider',t.journal),customerId:phase8PropertyPartyAt(s,t,'client',t.journal),month:t.month,quantity:t.quantity,amount:t.amount,action:productId==='PRD-S12'?'LEASE_USED':'STAY_COMPLETED',journal:t.journal
   }));
  if(productId==='PRD-S15')return (s.partEconomy?.developmentAgreements??[]).flatMap(a=>{
-  const project=company(a.rightOwnerFirmId,s)?.partOperations?.engineering.projects.find(p=>p.id===a.projectId);
-  if(a.approvedAt===null||project?.status!=='COMPLETED')return [];
-  const payments=a.settlements.flatMap(t=>t.payments);
-  if(!payments.length)return [];
-  return [{ref:a.agreementId,providerId:a.rightOwnerFirmId,customerId:null,month:project.lastAppliedMonth,
-   quantity:1,amount:payments.reduce((sum,t)=>sum+t.amount,0)}];
+  // Only posted contributions, not the nominal commitment or an invented fee
+  // at completion. Keep the actual payer, owner and accounting period.
+  if(a.approvedAt===null)return [];
+  return a.settlements.flatMap(t=>t.payments.map(p=>({
+   ref:t.settlementId+':'+p.payerJournal,contractId:a.agreementId,action:'DEVELOPMENT_CONTRIBUTION',
+   providerId:a.rightOwnerFirmId,customerId:p.firmId,month:t.month,quantity:1,amount:p.amount,
+   journal:p.ownerJournal,payerJournal:p.payerJournal
+  })));
  });
  return [];
 }
@@ -25444,9 +25449,9 @@ function worldServiceHistory(s,firm){
   .sort((a,b)=>b.month-a.month).slice(0,12);
  if(!rows.length)return '';
  return '<details><summary>サービスの履行・精算</summary><ul>'+rows.map(t=>
-  '<li>'+esc(WORLD_PRODUCT_BY_ID.get(t.id).name)+ ' / '+esc(t.ref)+(t.action?' / '+esc(({DEPOSIT:'預入',WITHDRAWAL:'払戻',DISBURSEMENT:'融資実行',PRINCIPAL_REPAYMENT:'元本返済',INTEREST_PAYMENT:'利息支払'})[t.action]??t.action):'')+' / '+nfmt(t.quantity)+' '+t.unit
+  '<li>'+esc(WORLD_PRODUCT_BY_ID.get(t.id).name)+ ' / '+esc(t.ref)+(t.action?' / '+esc(({DEPOSIT:'預入',WITHDRAWAL:'払戻',DISBURSEMENT:'融資実行',PRINCIPAL_REPAYMENT:'元本返済',INTEREST_PAYMENT:'利息支払',DOMESTIC_DELIVERY:'国内貨物検収',INTERNATIONAL_DELIVERY:'国際貨物検収',DEVELOPMENT_CONTRIBUTION:'実開発費分担',TRAVEL_COMPLETED:'出張完了',STORAGE_RETURN:'倉庫返却',TREATMENT_COMPLETED:'診療実施',CALL_CONNECTED:'電話接続',INSURANCE_CLOSED:'保険履行',LEASE_USED:'賃貸利用',STAY_COMPLETED:'宿泊完了'})[t.action]??t.action):'')+' / '+nfmt(t.quantity)+' '+t.unit
    +' / '+(t.principal?'元本 '+fnum(company(t.customerId,s),t.principal):
-    fnum(company(t.providerId??t.customerId,s),t.amount))+'</li>').join('')+'</ul></details>';
+    fnum(company(t.providerId??t.customerId,s),t.amount))+(Number.isSafeInteger(t.journal)?' / 仕訳 #'+t.journal:'')+'</li>').join('')+'</ul></details>';
 }
 function worldDomesticLogisticsPanel(firm,editable){
  const w=S.worldExpansion,owned=Object.values(w.domesticRoutes??{}).filter(r=>r.ownerCompanyId===firm.id&&r.retiredAt==null),
