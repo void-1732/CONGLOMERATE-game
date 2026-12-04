@@ -1,0 +1,27 @@
+name: Independent STEP1 exact Chromium 3873613e
+on:
+  push:
+    branches: [codex/verify-batch-independent-3873613e]
+permissions:
+  contents: read
+jobs:
+  exact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [test_world_domestic_debt_succession.py, test_world_phase3_market_b2b.py, test_world_phase3_demand.py, test_world_phase9_replay.py, test_world_phase4_transshipment.py, test_world_phase2h.py, test_world_phase6_power_contracts.py, test_world_phase2l_products.py, test_world_phase8_competitive_bids.py, test_world_phase7_control.py, test_world_production.py, test_world_phase4_markets.py, test_world_phase4_credit.py, audit_world_freight_coverage.py, test_step10_37_pages.py, test_main_bom_factory_staffing.py, test_v029_trade.py, test_world_international_partial_receipts.py, test_world_phase4_international.py, test_world_international_partial_succession.py, test_world_legacy_power_enrollment.py, test_world_phase2l_services.py, test_world_phase2_property_services.py, test_world_property_succession.py, test_world_passenger_succession.py, test_world_part_license_succession.py, test_world_medical_contract_succession.py, test_world_development_succession.py, test_world_bank_service_activity.py, test_world_part_order_succession.py, test_world_early_power_bootstrap.py]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3873613ec331862c5835e0b0a24838cffe299b23
+          fetch-depth: 0
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "3873613ec331862c5835e0b0a24838cffe299b23"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright
+      - run: playwright install --with-deps chromium
+      - run: python -u tests/${{ matrix.script }}
