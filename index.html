@@ -25942,12 +25942,22 @@ function worldResourceAndPowerPanel(firm,editable){
    +' data-world-mine-qty="world-mine-'+i+'" data-world-mine-cost="world-mcost-'+i+'" '
    +(editable&&dep.length?'':'disabled')+'>有限鉱床の計画を保存</button></div>'+known+exploration;
  }).join(''):'';
- const genRows=facilities.filter(canPlanWireProduction).map((p,i)=>{
+ const bootstrapUsed=worldRegionalSupplyUsage(world);
+ const genRows=facilities.filter(p=>canPlanWireProduction(p)||v21ModuleType(p)).map((p,i)=>{
   const g=world.powerGenerators?.[p.id],remaining=worldPowerAvailable(S,p.id);
   const line=world.powerLines?.[p.id];
   const sourceOptions=line?.sourceFirmId?(company(phase8PowerLineSellerAt(S,line),S)?.plants??[]).filter(x=>x.id===line.sourcePlantId):facilities.filter(x=>worldGridLineTerms(x,p)&&world.powerGenerators?.[x.id]);
   const choices=sourceOptions.map(x=>'<option value="'+esc(x.id)+'" '+(line?.sourcePlantId===x.id?'selected':'')+'>'+esc(x.name)+'</option>').join('');
-  return '<div class="row between"><strong>'+esc(p.name)+'</strong>'
+  const bootstrapRows=['GEN','COAL'].map(kind=>{
+   const id='BOOTSTRAP-'+p.siteId+'-'+kind,offer=WORLD_BOOTSTRAP_POWER_SUPPLY[id];
+   if(!offer||!worldRegionalSupplyOpen(offer,ym(S.year,S.month)))return '';
+   const remaining=Math.max(0,offer.quantity-(bootstrapUsed.get(id)??0));
+   const price=worldRegionalSupplyPrice(offer,S.year,firm.country,S);
+   const max=Math.max(0,Math.min(remaining,Math.floor(p.capacity*10)-(firm.stock[offer.productId]?.q??0),Math.floor(phase7AvailableCash(S,firm)/price)));
+   const input='world-bootstrap-'+i+'-'+kind,enabled=editable&&worldDomesticSiteActive(p,offer.siteId)&&max>0;
+   return '<label>'+esc(kind==='GEN'?'発電機購入':'石炭購入')+'（暫定市場・残 '+nfmt(remaining)+'・単価 '+nfmt(price)+'）<input type="number" id="'+input+'" min="1" max="'+Math.max(1,max)+'" value="1"></label><button class="btn sm" data-world-power-bootstrap="'+esc(p.id)+'" data-world-power-bootstrap-offer="'+esc(id)+'" data-world-power-bootstrap-input="'+input+'" '+(enabled?'':'disabled')+'>有償仕入</button>';
+  }).join('');
+  return '<div class="row between"><strong>'+esc(p.name)+'</strong>'+bootstrapRows
    +'<small>発電機 '+(g?worldGeneratorProfile(g.generationKind??'coal').label:'未設置')+' / 当月利用可能 '+nfmt(remaining)+' kWh</small>'
    +(!g?'<label>発電方式<select id="world-generator-kind-'+i+'">'+Object.entries(WORLD_GENERATOR_PROFILES).filter(([k,v])=>S.year>=v.year||k==='coal').map(([k,v])=>'<option value="'+k+'">'+v.label+'</option>').join('')+'</select></label>':'')
    +'<button class="btn sm" data-world-generator-install="'+esc(p.id)+'" data-world-generator-kind="world-generator-kind-'+i+'" '
@@ -25976,6 +25986,7 @@ document.addEventListener('click',event=>{
  const known=event.target.closest('[data-world-known-plant]');
  const land=event.target.closest('[data-world-land-buy]'),landTransfer=event.target.closest('[data-world-land-transfer]');
  const supplyCancel=event.target.closest('[data-world-supply-cancel]');
+ const bootstrap=event.target.closest('[data-world-power-bootstrap]');
  const enroll=event.target.closest('[data-world-power-enroll]');
  const install=event.target.closest('[data-world-generator-install]');
  const generate=event.target.closest('[data-world-generate]');
@@ -25984,7 +25995,7 @@ document.addEventListener('click',event=>{
  const gridPlan=event.target.closest('[data-world-grid-plan]');
  const powerOffer=event.target.closest('[data-world-power-offer]'),powerAccept=event.target.closest('[data-world-power-accept]'),powerCancel=event.target.closest('[data-world-power-cancel]');
  const publicInstall=event.target.closest('[data-world-public-power-install]'),publicRetire=event.target.closest('[data-world-public-power-retire]');
- if(!mine&&!explore&&!known&&!land&&!landTransfer&&!supplyCancel&&!enroll&&!install&&!generate&&!lineInstall&&!transfer&&!gridPlan&&!powerOffer&&!powerAccept&&!powerCancel&&!publicInstall&&!publicRetire||!S?.worldExpansion||MONTH_RUNNING||!canEdit(current()))return;
+ if(!mine&&!explore&&!known&&!land&&!landTransfer&&!supplyCancel&&!bootstrap&&!enroll&&!install&&!generate&&!lineInstall&&!transfer&&!gridPlan&&!powerOffer&&!powerAccept&&!powerCancel&&!publicInstall&&!publicRetire||!S?.worldExpansion||MONTH_RUNNING||!canEdit(current()))return;
  try{
   const firm=current();
   if(powerOffer){
@@ -26015,7 +26026,8 @@ document.addEventListener('click',event=>{
    const unitCost=Number(document.getElementById(mine.dataset.worldMineCost)?.value);
    if(!p||!depositId)throw Error('有限鉱床を選択してください');
    worldSetMiningPlan(S,firm.id,p.id,depositId,quantity,unitCost);
-  }else if(enroll)worldEnrollManufacturingPower(S,firm.id,enroll.dataset.worldPowerEnroll);
+  }else if(bootstrap){worldBuyRegionalSupply(S,firm.id,bootstrap.dataset.worldPowerBootstrap,bootstrap.dataset.worldPowerBootstrapOffer,Number(document.getElementById(bootstrap.dataset.worldPowerBootstrapInput)?.value));}
+  else if(enroll)worldEnrollManufacturingPower(S,firm.id,enroll.dataset.worldPowerEnroll);
   else if(install)worldInstallGenerator(S,firm.id,install.dataset.worldGeneratorInstall,document.getElementById(install.dataset.worldGeneratorKind)?.value||'coal');
   else if(lineInstall){
    const source=document.getElementById(lineInstall.dataset.worldSource)?.value;
