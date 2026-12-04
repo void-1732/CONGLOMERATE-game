@@ -135,7 +135,7 @@ def main():
  if(kind===\'future-depreciation\')tool.lastDepreciatedAt=ym(S.year,S.month)+1;
  if(kind===\'future-install\')tool.installedAt=ym(S.year,S.month)+1;
  if(kind===\'missing-book-asset\')post(f,{otherExpense:acc(f,\'ppe\')},{ppe:acc(f,\'ppe\')},\'異常固定資産\',\'investing\',S);
- if(kind===\'missing-book-depreciation\')post(f,{accdep:acc(f,\'accdep\')},{otherExpense:acc(f,\'accdep\')},\'異常償却残高\',\'operating\',S);
+ if(kind===\'missing-book-depreciation\')post(f,{accdep:-acc(f,\'accdep\')},{otherExpense:-acc(f,\'accdep\')},\'異常償却残高\',\'operating\',S);
  const before=JSON.stringify(S);let rejected=false;try{worldRetireManufacturingTool(S,f.id,tool.id)}catch(e){rejected=true}
  rows.push({kind,rejected,atomic:before===JSON.stringify(S),active:tool.retiredAt===null});}return rows;}""")
         assert len(refusal)==5 and all(x["rejected"] and x["atomic"] and x["active"] for x in refusal),refusal

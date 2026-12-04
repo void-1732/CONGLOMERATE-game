@@ -19247,7 +19247,7 @@ function worldRetireManufacturingTool(s,firmId,toolId){
  // Refuse invalid acquisition/depreciation history or unavailable book balances before posting.
  worldValidateManufacturingTools(s);
  const accumulated=tool.accumulatedDepreciation??0;
- if(acc(firm,'ppe')<tool.assetValue||acc(firm,'accdep')<accumulated)
+ if(acc(firm,'ppe')<tool.assetValue||-acc(firm,'accdep')<accumulated)
   throw Error('製造専用設備の除却に必要な固定資産・減価償却累計額が不足しています');
  post(firm,{accdep:accumulated,otherExpense:tool.assetValue-accumulated},{ppe:tool.assetValue},
   '世界製造専用設備の除却','investing',s);
