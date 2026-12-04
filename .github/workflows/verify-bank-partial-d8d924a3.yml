@@ -1,0 +1,27 @@
+name: Exact Chromium bank partial receipt d8d924a3
+on:
+  push:
+    branches: [codex/verify-bank-partial-d8d924a3]
+permissions:
+  contents: read
+jobs:
+  exact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [test_world_phase4_credit.py, test_world_phase4_markets.py, test_world_international_partial_receipts.py, test_world_international_partial_succession.py, test_world_phase4_transshipment.py, test_v029_trade.py]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d8d924a3849ee9cc691b9fa4aa365324920b2194
+          fetch-depth: 0
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "d8d924a3849ee9cc691b9fa4aa365324920b2194"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright
+      - run: playwright install --with-deps chromium
+      - run: python -u tests/${{ matrix.script }}
