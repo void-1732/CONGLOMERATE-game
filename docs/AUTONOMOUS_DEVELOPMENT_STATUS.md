@@ -1,5 +1,9 @@
 # CONGLOMERATE STEP 1 — autonomous development status and standing instructions
 
+## 2026-12-04 JST — 候補独立7/7・39PASS、耐久4800/6000
+
+- Entry 49f583f5718d19385dac30fd9c1b5f5ab60145b2; exact 574100b157fd14a4f8c4d6bd2382ff94beb2696b run47302747311 final jobs144938083124(8),144938083495(5) original verified, all7/39 PASS, no error markers. Exact a6a28f02cb130639ff5ce486ae389a753b1174ab endurance run47297377895/job144920153493 2020 baseline1200 months, all12 checkpoints clean, CF reconciled, four saves consistent, final106370047 bytes, max10-month25.99s. Total4800/6000, integrated11/12, remaining144920153325 in progress. No earlier SHA credit or new formal acceptance; formal30/174, pending95/open49. No healthy restart.
+
 ## 2026-12-04 JST — BOM廃棄原価の整数配賦・検査ロット相互参照候補
 
 - Exact 574100b1 run47302747311 originals 5/7, 26 PASS, 144938083416(13)/144938083430(1)/144938083471(4)/144938083517(3)/144938083533(5); no error markers. Production144938083416 actual Chromium13 PASS including new powered/unpowered simultaneous inspection+boundary removal, wrong link, integer allocation assertions; no prior assertion removed. Remaining 144938083124/144938083495. No new formal certification or old SHA transfer.
