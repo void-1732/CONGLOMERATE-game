@@ -90,6 +90,49 @@ def main(observe_receipts=None):
             &&route.assetValue===9000&&route.capacityKg===10;
           const options={routeId:route.id,warehouseId:warehouse.id,productId:'PRD-M14',
             quantity:9,cargoLitres:36,unitPriceSeller:1200,maxPaymentBuyer:100000,paymentDays:60};
+          // Shared seller inventory: domestic and foreign orders must consume
+          // the same stock in global receipt order, regardless of channel.
+          const fifo=[];
+          for(const firstKind of ['international','domestic'])for(const explicit of [false,true]){
+            const trial=structuredClone(S),producer=company(seller.id,trial);
+            const capital=localFromBase(100000,'JP',trial),payer=trial.seq;
+            post(producer,{investment:capital},{cash:capital},'検証用の国内法人設立','investing',trial);
+            const {seedBase}=worldFoundationCapital(trial,producer,'JP',capital);
+            const local=initFirm(trial,{name:'FIFO domestic importer',country:'JP',industry:'manufacturing',seedBase,publicOwnership:false});
+            local.owners=[{id:producer.id,econ:1,vote:1}];
+            registerEquityLink(trial,{parentId:producer.id,childId:local.id,ratio:1,kind:'foundation',considerationLocal:capital,buyerJournal:payer,
+              childJournal:local.journals.find(j=>j.text==='創業資本').id,bookEquityBase:baseFromLocal(capital,'JP',trial),
+              cashAcquiredBase:baseFromLocal(acc(local,'cash'),'JP',trial)});
+            local.plants[0].siteId='JP-YOK';local.auto=false;
+            local.research.tree.done=[...new Set([...local.research.tree.done,'production-1'])];
+            syncPlant(local);syncWorldIdentities(trial);
+            for(const [firm,id,q,value] of [[producer,'PRD-E16',1,4200],[producer,'PRD-E17',1,1200],[local,'PRD-E20',1,700]]){
+              post(firm,{materials:value},{cash:value},'検証用国内物流設備','operating',trial);
+              firm.stock[id]={q,v:value};
+            }
+            const dr=worldRegisterDomesticRoute(trial,producer.id,'JP-TOK','JP-YOK',29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
+            const dw=worldInstallDomesticWarehouse(trial,local.id,local.plants[0].id,'JP-YOKOHAMA-SHINKO');
+            const intl=()=>worldInternationalPlaceOrder(trial,buyer.id,{...options,quantity:7,cargoLitres:14,paymentDays:60,...(explicit?{orderDay:31}:{})});
+            const domestic=()=>worldPlaceDomesticOrder(trial,local.id,{routeId:dr.id,warehouseId:dw.id,productId:'PRD-M14',
+              quantity:7,unitPrice:1200,maxFreight:100000,...(explicit?{orderDay:31,paymentDays:60}:{})});
+            const first=firstKind==='international'?intl():domestic(),second=firstKind==='international'?domestic():intl();
+            const approve=o=>o.id.startsWith('DO-')?worldActOnDomesticOrder(trial,producer.id,o.id,'approve'):worldInternationalActOrder(trial,producer.id,o.id,'approve');
+            approve(second);approve(first);
+            if(!explicit){trial.month=2;trial.monthCommitted=ym(1920,2)-1;}
+            worldResolvePhysicalOrders(trial);
+            const dt=trial.worldExpansion.domesticShipments[0],it=trial.worldExpansion.internationalShipments[0];
+            const exact=first.acceptedQty===7&&second.acceptedQty===3&&first.closedSequence<second.closedSequence
+              &&producer.stock['PRD-M14'].q===0&&dt.quantity+it.quantity===10
+              &&acc(producer,'worldShipmentStock')===1000&&acc(producer,'sales')===0;
+            const terms=!explicit||it.credit.dueDate==='1920-03-31'&&dt.credit.dueDate==='1920-03-31'
+              &&it.dispatchedAt===ym(1920,1)&&dt.dispatchedAt===ym(1920,1);
+            const clean=!check(parsePayload(savePayload(trial))).length&&!consolidate(trial).errors.length;
+            const before=JSON.stringify(trial);worldResolvePhysicalOrders(trial);
+            const replay=before===JSON.stringify(trial);
+            const tamper=!explicit||rejects(()=>{const copy=structuredClone(trial);copy.worldExpansion.internationalOrders[0].paymentTerms.dueDate='1920-04-01';parsePayload(savePayload(copy));});
+            fifo.push({firstKind,explicit,exact,terms,clean,replay,tamper});
+          }
+          if(!fifo.every(x=>x.exact&&x.terms&&x.clean&&x.replay&&x.tamper))throw Error('Cross-channel FIFO '+JSON.stringify(fifo));
           // Phase 4 regression: a damaged transfer depot must cap new
           // international allocation, not merely the unchanged route capacity.
           const damaged=structuredClone(S),d=damaged.worldExpansion.domesticWarehouses[depot.id];
@@ -155,6 +198,7 @@ def main(observe_receipts=None):
         assert all(result.values()), result
         assert not errors, errors
         browser.close()
+    print("PASS cross-channel domestic/international FIFO: four real shared-stock and order-date cases, original terms, no replay, save and tamper rejection")
     print("PASS Phase 4 Tokyo–Yokohama–Seattle: rail, finite transfer warehouse, steamship, title, journals and save")
 
 
