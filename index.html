@@ -11044,17 +11044,17 @@ function phase8ValidateSuccession(s,p){
    ||phase8MedicalClientAt(s,r,a.sourceJournal)!==from.id||phase8MedicalClientAt(s,r,a.targetJournal+1)!==to.id)throw fail();
   medicalIds.add(m.id);
  }
- const medicalProviders=a.medicalProviderMoves??[],providerIds=new Set();
+ const medicalProviders=a.medicalProviderMoves??[],medicalProviderIds=new Set();
  if(!Array.isArray(medicalProviders)||(fj&&JSON.stringify(fj.mergerMedicalProviderRequests??[])!==JSON.stringify(medicalProviders))||(tj&&JSON.stringify(tj.mergerMedicalProviderRequests??[])!==JSON.stringify(medicalProviders)))throw fail();
  for(const m of medicalProviders){
   const r=(s.worldExpansion.medicalRequests??[]).find(r=>r.id===m?.id);
   const performed=(s.worldExpansion.medicalTreatments??[]).filter(t=>t.requestId===r?.id&&t.journal<a.sourceJournal).reduce((n,t)=>n+t.quantity,0);
-  if(!r||r.successionVersion!==2||Object.keys(m).length!==3||providerIds.has(m.id)||Number(r.id.slice(4))>=a.sourceJournal
+  if(!r||r.successionVersion!==2||Object.keys(m).length!==3||medicalProviderIds.has(m.id)||Number(r.id.slice(4))>=a.sourceJournal
    ||JSON.stringify(m.terms)!==JSON.stringify(phase8MedicalTerms(r))||m.remaining!==r.quantity-performed||m.remaining<1
    ||(r.status==='CANCELLED'&&(!Number.isSafeInteger(r.cancelledSequence)||r.cancelledSequence<=a.targetJournal))
    ||phase8MedicalProviderAt(s,r,a.sourceJournal)!==from.id||phase8MedicalProviderAt(s,r,a.targetJournal+1)!==to.id
    ||[from.id,to.id].includes(phase8MedicalClientAt(s,r,a.sourceJournal))||!a.infrastructureMoves?.some(x=>x.id===r.clinicId&&x.directMedical===true))throw fail();
-  providerIds.add(m.id);
+  medicalProviderIds.add(m.id);
  }
  for(const r of s.worldExpansion.medicalRequests??[]){
   if(Number(r.id.slice(4))>=a.sourceJournal)continue;
@@ -11062,7 +11062,7 @@ function phase8ValidateSuccession(s,p){
   if(performed>=r.quantity||(r.status==='CANCELLED'&&(r.cancelledSequence!==undefined?r.cancelledSequence<a.sourceJournal:r.cancelledAt<=p.finishedMonth)))continue;
   const provider=phase8MedicalProviderAt(s,r,a.sourceJournal),client=phase8MedicalClientAt(s,r,a.sourceJournal);
   if(client===from.id&&!medicalIds.has(r.id))throw fail();
-  if(provider===from.id&&(client===to.id||(r.successionVersion===2&&!providerIds.has(r.id))))throw fail();
+  if(provider===from.id&&(client===to.id||(r.successionVersion===2&&!medicalProviderIds.has(r.id))))throw fail();
  }
  const dm=a.depositMoves??[];
  if(!Array.isArray(dm))throw fail();
