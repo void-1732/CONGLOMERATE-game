@@ -1,5 +1,9 @@
 # 世界経済拡張の作業記録
 
+## 2026-12-04 JST — 独立7/7・39PASS、統合11/12・耐久3600/6000
+
+- Entry b1cea1713b1cc1657d35e458b55f7d101a93a7e7; exact staged 4d0e6d0129d541b3cfa64846703c2ca2c7f72ac4 run47301046461 all7 originals,39 PASS, last144932377180(8)/144932377234(5), no error markers. Exact integrated a6a28f02cb130639ff5ce486ae389a753b1174ab endurance run47297377895 additional jobs144920153236/144920153511 both1200 months, 15/12 checkpoints respectively (world cargo adds 130/170/250), zero state/conso issues and duplicate IDs, CF reconciled, saves consistent at 300/600/900/1200. World40 and three DELIVERED cargos; final saves106066039/112132952 bytes. Totals3600/6000, integrated11/12; remaining144920153325/144920153493. No prior SHA transfer or new formal acceptance (30/174, pending95/open49/remaining144); no healthy job restart. Continue substantive repair/byproduct/equipment/services/domestic credit, SPEC094/102/109, exact batch gate.
+
 ## 2026-12-04 JST — BOM検査履歴欠落拒否候補・統合11/12、耐久1200/6000
 
 - Additional exact staged staffing/BOM original144932377249: 3 PASS, including actual reject UI/JSON, rework conservation and corruption rejection, capacity and procurement; exact4d0e6d01 independent5/7,26 PASS total, remaining144932377180/144932377234. Integrated a6a28f02 still11/12,1200/6000; no new formal acceptance.
