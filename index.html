@@ -3234,6 +3234,7 @@ function siblingMergerEligibility(s,parent,from,to,actor='player'){
  if(s.worldExpansion&&phase8PartDebtMoves(s,from,to)===null)throw Error('部品債権債務の承継残高または自己取引が不正');
  if(s.worldExpansion&&(phase8PartOrderBuyerMoves(s,from,to)===null||phase8PartOrderSellerMoves(s,from,to)===null))throw Error('未検収BOM発注の承継条件が不正・未対応');
  if(s.worldExpansion&&phase8DevelopmentMoves(s,from,to)===null)throw Error('共同開発費分担契約の承継条件が不正・未対応');
+ if(s.worldExpansion&&phase8PartSpecMoves(s,from,to)===null)throw Error('部品設計権の承継条件が不正');
  if(s.worldExpansion&&phase8PartLicenseMoves(s,from,to)===null)throw Error('部品利用許諾の承継条件が不正・未対応');
  if(s.worldExpansion&&phase8PassengerMoves(s,from,to)===null)throw Error('鉄道出張前払の承継が不正');
  if(s.worldExpansion&&phase8PropertyMoves(s,from,to)===null)throw Error('賃貸・宿泊契約の承継または自己取引が不正');
@@ -3246,7 +3247,7 @@ function siblingMergerEligibility(s,parent,from,to,actor='player'){
   throw Error('電力供給契約が自己取引になるため合併を保留');
  mergerHeldShares(s,from,to);
  if(from.plants.some(p=>p.construction||p.renovation||lineSiteJobs(s,p).some(lineUnderConstruction)))throw Error('統合元の工場工事を完了してください');
- if(from.projects?.length||from.partOperations?.engineering?.projects?.length)throw Error('統合元の開発・研究案件を完了してください');
+ if(from.projects?.length||from.partOperations?.engineering?.projects?.some(p=>!engineeringFinished(p)))throw Error('統合元の開発・研究案件を完了してください');
  if((s.worldExpansion?phase8PartLotMoves(s,from,to)===null:from.partOperations?.inventoryLots?.length)||from.partOperations?.productionPlans?.length||from.partOperations?.approvedModels?.length||from.models.some(m=>m.componentMode==='detailed'))throw Error('BOM・部品の取引や在庫を解消してください');
  if(from.factoryOps?.mode!==to.factoryOps?.mode)throw Error('製造方式をそろえてください');
  if(from.distribution?.outbound?.length||from.supply?.inbound?.length||from.interplant?.shipments?.length||from.factoryOps?.shipments?.length)throw Error('未到着の輸送・調達を検収してください');
@@ -3301,6 +3302,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const medicalClientMoves=s.worldExpansion?phase8MedicalClientMoves(s,from,to):[];
  const medicalProviderMoves=s.worldExpansion?phase8MedicalProviderMoves(s,from,to):[];
  const partLicenseMoves=s.worldExpansion?phase8PartLicenseMoves(s,from,to):[];
+ const partSpecMoves=s.worldExpansion?phase8PartSpecMoves(s,from,to):[];
  const developmentMoves=s.worldExpansion?phase8DevelopmentMoves(s,from,to):[];
  const partOrderBuyerMoves=s.worldExpansion?phase8PartOrderBuyerMoves(s,from,to):[];
  const partLotMoves=s.worldExpansion?phase8PartLotMoves(s,from,to):[];
@@ -3360,6 +3362,8 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
   if(partOrderSellerMoves.length){succession.partOrderSellerMoves=structuredClone(partOrderSellerMoves);from.journals.at(-1).mergerPartSaleOrders=structuredClone(partOrderSellerMoves);to.journals.at(-1).mergerPartSaleOrders=structuredClone(partOrderSellerMoves);}
   if(partOrderBuyerMoves.length){succession.partOrderBuyerMoves=structuredClone(partOrderBuyerMoves);from.journals.at(-1).mergerPartOrders=structuredClone(partOrderBuyerMoves);to.journals.at(-1).mergerPartOrders=structuredClone(partOrderBuyerMoves);}
   if(developmentMoves.length){succession.developmentMoves=structuredClone(developmentMoves);from.journals.at(-1).mergerDevelopmentContracts=structuredClone(developmentMoves);to.journals.at(-1).mergerDevelopmentContracts=structuredClone(developmentMoves);}
+  s.worldExpansion.partSpecSuccessionFromSeq??=sourceJournal;
+  if(partSpecMoves.length){succession.partSpecMoves=structuredClone(partSpecMoves);from.journals.at(-1).mergerPartSpecs=structuredClone(partSpecMoves);to.journals.at(-1).mergerPartSpecs=structuredClone(partSpecMoves);}
   if(partLicenseMoves.length){succession.partLicenseMoves=structuredClone(partLicenseMoves);from.journals.at(-1).mergerPartLicenses=structuredClone(partLicenseMoves);to.journals.at(-1).mergerPartLicenses=structuredClone(partLicenseMoves);}
   if(passengerMoves.length){succession.passengerMoves=structuredClone(passengerMoves);from.journals.at(-1).mergerPassengerTrips=structuredClone(passengerMoves);to.journals.at(-1).mergerPassengerTrips=structuredClone(passengerMoves);}
   if(propertyMoves.length){succession.propertyMoves=structuredClone(propertyMoves);from.journals.at(-1).mergerPropertyContracts=structuredClone(propertyMoves);to.journals.at(-1).mergerPropertyContracts=structuredClone(propertyMoves);}
@@ -5148,12 +5152,12 @@ function validatePartDesign(s){
  const hasValidSerial=(id,prefix)=>typeof id==='string'&&new RegExp('^'+prefix+'-[1-9]\\d*$').test(id)&&Number.isSafeInteger(Number(id.slice(prefix.length+1)))&&Number(id.slice(prefix.length+1))<serial;
  for(const spec of specs){
   if(!spec||!hasValidSerial(spec.specId,'PART')||!Number.isSafeInteger(spec.revision)||!partNameValid(spec.name)||
-     !firms.has(spec.ownerFirmId)||!validPartValues(spec.family,spec.values)||!Number.isSafeInteger(spec.releasedAt)||spec.releasedAt<0||spec.releasedAt>month){
+     !firms.has(spec.ownerFirmId)||(spec.releaseSequence!==undefined&&(!Number.isSafeInteger(spec.releaseSequence)||spec.releaseSequence<1||spec.releaseSequence>=s.seq))||!validPartValues(spec.family,spec.values)||!Number.isSafeInteger(spec.releasedAt)||spec.releasedAt<0||spec.releasedAt>month){
    errors.push('部品の設計・改訂台帳が不正です');
    continue;
   }
   const previous=last.get(spec.specId);
-  if(spec.revision!==(previous?.revision??0)+1||(previous&&(spec.ownerFirmId!==previous.ownerFirmId||spec.family!==previous.family))){
+  if(spec.revision!==(previous?.revision??0)+1||(previous&&(spec.ownerFirmId!==phase8PartSpecOwnerAt(s,previous,spec.releaseSequence??Infinity,spec.releasedAt)||spec.family!==previous.family))){
    errors.push('部品の改訂順または権利者が不正です');
   }
   last.set(spec.specId,spec);
@@ -5167,7 +5171,7 @@ function validatePartDesign(s){
    const parent=seen.get(candidate?.parent);
    const output=seen.get(candidate?.output);
    if(!candidate||!partNameValid(candidate.name)||!validPartValues(candidate.family,candidate.values)||
-      (candidate.parent!==null&&(!parent||parent.ownerFirmId!==f.id||parent.family!==candidate.family))||
+      (candidate.parent!==null&&(!parent||(p.status==='COMPLETED'?phase8PartSpecOwnerAt(s,parent,output?.releaseSequence??Infinity,output?.releasedAt??month)!==f.id:!engineeringFinished(p)&&phase8PartSpecOwnerAt(s,parent)!==f.id)||parent.family!==candidate.family))||
       (p.status==='COMPLETED'
        ? !output||output.ownerFirmId!==f.id||output.family!==candidate.family||output.name!==candidate.name||
          output.releasedAt!==p.lastAppliedMonth||!partFields(candidate.family).every(k=>output.values[k]===candidate.values[k])||
@@ -5187,10 +5191,10 @@ function validatePartDesign(s){
        seen.get(key)?.family!==family)||
       (bom.useLicenses!==undefined&&(!bom.useLicenses||typeof bom.useLicenses!=='object'||Array.isArray(bom.useLicenses)||
        bom.approvedAt===null||Object.keys(bom.useLicenses).some(family=>!Object.hasOwn(bom.lines,family)||
-        seen.get(bom.lines[family])?.ownerFirmId===f.id)))||
+        phase8PartOwnedAtApproval(s,f,seen.get(bom.lines[family]),bom))))||
       Object.entries(bom.lines).some(([family,key])=>{
        const spec=seen.get(key);
-       if(!spec||spec.ownerFirmId===f.id)return false;
+       if(!spec||phase8PartOwnedAtApproval(s,f,spec,bom))return false;
        if(bom.approvedAt===null)return !Array.isArray(s.partEconomy.licenses)||!s.partEconomy.licenses.some(l=>l?.specKey===key&&l.grant==='designUse'&&phase8PartLicenseeAt(s,l)===f.id&&l.approvedAt!==null);
        return !historicalPartUse(s,f,spec,bom.useLicenses?.[family],bom.approvedAt);
       })||
@@ -5211,7 +5215,7 @@ function inspectPartBom(s,f,lines,approved=null){
  const issue=(status,text,repair=null)=>issues.push({status,text,repair});
  for(const [family,key] of Object.entries(lines)){
   const spec=partRecord(s,key);
-  const permitted=spec&&(spec.ownerFirmId===f.id||(approved
+  const permitted=spec&&(phase8PartOwnedAtApproval(s,f,spec,approved)||(approved
    ?historicalPartUse(s,f,spec,approved.useLicenses?.[family],approved.approvedAt)
    :matchingPartLicense(s,f,spec,'designUse')));
   if(!permitted||spec.family!==family){
@@ -5227,7 +5231,7 @@ function inspectPartBom(s,f,lines,approved=null){
   body=parts.body?.values,electronics=parts.electronics?.values,battery=parts.battery?.values;
  const adjust=(family,field,value,text)=>{
   const spec=parts[family],values={...spec.values,[field]:value};
-  if(spec.ownerFirmId!==f.id){issue('INFEASIBLE',text+'。権利者に新版の開発を依頼するか、別の部品を選んでください');return;}
+  if(phase8PartSpecOwnerAt(s,spec)!==f.id){issue('INFEASIBLE',text+'。権利者に新版の開発を依頼するか、別の部品を選んでください');return;}
   values.mass+=Math.ceil(spec.values.mass*.04);
   values.cost+=Math.ceil(spec.values.cost*.08);
   if(!validPartValues(family,values)){issue('INFEASIBLE',text+'。仕様の上限を超えるため部品を選び直してください');return;}
@@ -5304,7 +5308,7 @@ function partProjectQuote(s,f,family,values,parent,repair){
 function submitPartProject(s,f,part,repair=false){
  if(!validPartValues(part.family,part.values)||!partNameValid(part.name))throw Error('部品の入力範囲を確認してください');
  const parent=partRecord(s,part.parent);
- if(part.parent!==null&&(!parent||parent.ownerFirmId!==f.id||parent.family!==part.family))throw Error('改訂元の部品を選び直してください');
+ if(part.parent!==null&&(!parent||phase8PartSpecOwnerAt(s,parent)!==f.id||parent.family!==part.family))throw Error('改訂元の部品を選び直してください');
  const locked=partResearch(s,f,part.family,part.values);
  if(locked.length)throw Error('必要な年代・研究条件：'+locked.join('、'));
  const {work,estimate}=partProjectQuote(s,f,part.family,part.values,part.parent,repair);
@@ -5320,7 +5324,7 @@ function releasePartProject(s,f,p,month){
  const parent=partRecord(s,candidate.parent);
  const specId=parent?.specId??'PART-'+s.partEconomy.nextSerial++;
  const revision=(parent?s.partEconomy.specs.findLast(x=>x.specId===specId).revision:0)+1;
- const spec={specId,revision,family:candidate.family,name:candidate.name,values:{...candidate.values},ownerFirmId:f.id,releasedAt:month};
+ const spec={specId,revision,family:candidate.family,name:candidate.name,values:{...candidate.values},ownerFirmId:f.id,releasedAt:month,...(s.worldExpansion?{releaseSequence:s.seq++}:{})};
  s.partEconomy.specs.push(spec);
  candidate.output=partKey(spec);
 }
@@ -5338,11 +5342,11 @@ function partDesignAction(action,id){
    PART_FORM={...selection,family:id,parent:null,editing:true};
   }else if(action==='partRevise'){
    const old=partRecord(S,id);
-   if(!old||old.ownerFirmId!==f.id)throw Error('改訂できる自社部品がありません');
+   if(!old||phase8PartSpecOwnerAt(S,old)!==f.id)throw Error('改訂できる自社部品がありません');
    PART_FORM={...selection,family:old.family,parent:id,editing:true};
   }else if(action==='partSubmit'){
    const {family}=selection;
-   const parent=partRecord(S,selection.parent)?.ownerFirmId===f.id?selection.parent:null;
+   const parent=phase8PartSpecOwnerAt(S,partRecord(S,selection.parent))===f.id?selection.parent:null;
    const name=inputValue('partName')?.trim();
    const values=Object.fromEntries(partFields(family).map(key=>{
     const [,min,max]=PART_COMMON[key]??PART_FIELDS[key];
@@ -5369,7 +5373,7 @@ function partDesignAction(action,id){
       const key=inputValue('partBom_'+family);
       if(!key)continue;
       const spec=partRecord(S,key);
-      if(!spec||spec.family!==family||(spec.ownerFirmId!==f.id&&!matchingPartLicense(S,f,spec,'designUse'))){
+      if(!spec||spec.family!==family||(phase8PartSpecOwnerAt(S,spec)!==f.id&&!matchingPartLicense(S,f,spec,'designUse'))){
        throw Error('選択した部品の有効な利用権を確認してください');
       }
       lines[family]=key;
@@ -5380,10 +5384,10 @@ function partDesignAction(action,id){
      const useLicenses={};
      for(const [family,key] of Object.entries(bom.lines)){
       const spec=partRecord(S,key);
-      if(spec.ownerFirmId!==f.id)useLicenses[family]=matchingPartLicense(S,f,spec,'designUse').licenseId;
+      if(phase8PartSpecOwnerAt(S,spec)!==f.id)useLicenses[family]=matchingPartLicense(S,f,spec,'designUse').licenseId;
      }
      if(Object.keys(useLicenses).length)bom.useLicenses=useLicenses;
-     bom.approvedAt=ym(S.year,S.month);
+     bom.approvedAt=ym(S.year,S.month);if(S.worldExpansion)bom.approvedSequence=S.seq++;
     }else throw Error('設計操作が不正です');
    }
   }
@@ -5410,8 +5414,8 @@ function partRepairAction(id,index){
 function partDesignPanel(f,edit){
  if(!engineeringEligible(f))return '';
  const selection=partSelection(f),{family,parent}=selection;
- const specs=S.partEconomy.specs.filter(p=>p.ownerFirmId===f.id);
- const shared=S.partEconomy.specs.filter(p=>p.ownerFirmId!==f.id&&
+ const specs=S.partEconomy.specs.filter(p=>phase8PartSpecOwnerAt(S,p)===f.id);
+ const shared=S.partEconomy.specs.filter(p=>phase8PartSpecOwnerAt(S,p)!==f.id&&
   (matchingPartLicense(S,f,p,'read')||matchingPartLicense(S,f,p,'designUse')));
  const source=specs.find(p=>partKey(p)===parent);
  const values=source?.values??PART_FAMILIES[family].defaults;
@@ -5430,8 +5434,8 @@ function partDesignPanel(f,edit){
  }).join('');
  const library=[...specs,...shared].reverse().map(p=>`<div class="vitem"><div class="row between">
   <b>${esc(p.name)}（${PART_FAMILIES[p.family].label}・第${p.revision}版）</b>
-  ${p.ownerFirmId===f.id?button('partRevise','この版から改訂',partKey(p)):
-   tag(company(p.ownerFirmId,S).name+'から共有')}</div>
+  ${phase8PartSpecOwnerAt(S,p)===f.id?button('partRevise','この版から改訂',partKey(p)):
+   tag(company(phase8PartSpecOwnerAt(S,p),S).name+'から共有')}</div>
   <span class="small">${esc(partKey(p))} ／ ${partFields(p.family).map(k=>`${(PART_COMMON[k]??PART_FIELDS[k])[0]} ${esc(p.values[k])}`).join(' ／ ')}</span>
  </div>`).join('');
  return `<section class="panel span12 product-pane ${PRODUCT_VIEW==='design'?'current':''}" data-product-pane="design">
@@ -5463,7 +5467,7 @@ function partBomPanel(f,bom,specs,edit,button,box){
  const fields=Object.entries(PART_FAMILIES).map(([family,def])=>{
   const id='partBom_'+family;
   const pinned=partRecord(S,bom.lines[family]);
-  const choices=specs.filter(p=>p.family===family&&(p.ownerFirmId===f.id||matchingPartLicense(S,f,p,'designUse'))).reverse();
+  const choices=specs.filter(p=>p.family===family&&(phase8PartSpecOwnerAt(S,p)===f.id||matchingPartLicense(S,f,p,'designUse'))).reverse();
   if(pinned&&!choices.includes(pinned))choices.unshift(pinned);
   return box(id,def.label,`<select id="${id}" ${edit&&draft?'':'disabled'}><option value="">未選択</option>
   ${choices.map(p=>`<option value="${esc(partKey(p))}" ${bom.lines[family]===partKey(p)?'selected':''}>${esc(p.name)} 第${p.revision}版（${esc(p.specId)}）</option>`).join('')}</select>`);
@@ -5506,13 +5510,13 @@ function contractInForce(c,month){
 function matchingPartLicense(s,f,spec,grant,plantId=null){
  if(grant==='manufacture'&&plantId!==null&&!f.plants.some(p=>p.id===plantId))return undefined;
  const month=ym(s.year,s.month);
- return s.partEconomy.licenses.find(l=>l.specKey===partKey(spec)&&l.licensorFirmId===spec.ownerFirmId&&phase8PartLicenseeAt(s,l)===f.id&&
+ return s.partEconomy.licenses.find(l=>l.specKey===partKey(spec)&&phase8PartLicensorAt(s,l)===phase8PartSpecOwnerAt(s,spec)&&phase8PartLicenseeAt(s,l)===f.id&&
   l.grant===grant&&(grant!=='manufacture'||l.plantId===null||l.plantId===plantId)&&
-  contractInForce(l,month)&&partContractScope(s,l.groupId,[l.licensorFirmId,phase8PartLicenseeAt(s,l)]));
+  contractInForce(l,month)&&partContractScope(s,l.groupId,[phase8PartLicensorAt(s,l),phase8PartLicenseeAt(s,l)]));
 }
 function historicalPartUse(s,f,spec,licenseId,month,journal=Infinity){
  const l=Array.isArray(s.partEconomy.licenses)?s.partEconomy.licenses.find(x=>x?.licenseId===licenseId):null;
- return !!l&&l.grant==='designUse'&&l.specKey===partKey(spec)&&l.licensorFirmId===spec.ownerFirmId&&(phase8PartLicenseeAt(s,l,journal,month)===f.id||(journal===Infinity&&phase8PartLicenseeAt(s,l,Infinity,month-1)===f.id))&&
+ return !!l&&l.grant==='designUse'&&l.specKey===partKey(spec)&&phase8PartLicensorAt(s,l,journal,month)===phase8PartSpecOwnerAt(s,spec,journal,month)&&(phase8PartLicenseeAt(s,l,journal,month)===f.id||(journal===Infinity&&phase8PartLicenseeAt(s,l,Infinity,month-1)===f.id))&&
   l.approvedAt!==null&&l.approvedAt<=month&&month<=contractEndMonth(l)&&(l.endedAt===null||month<=l.endedAt);
 }
 
@@ -5572,7 +5576,7 @@ function refreshPartContracts(s){
  for(const l of s.partEconomy?.licenses??[]){
   if(l.endedAt!==null)continue;
   if(l.approvedAt!==null&&month>contractEndMonth(l))endPartLicense(s,l,contractEndMonth(l),'expired');
-  else if(!partContractScope(s,l.groupId,[l.licensorFirmId,phase8PartLicenseeAt(s,l)])||
+  else if(!partContractScope(s,l.groupId,[phase8PartLicensorAt(s,l),phase8PartLicenseeAt(s,l)])||
      (l.plantId!==null&&!company(phase8PartLicenseeAt(s,l),s).plants.some(p=>p.id===l.plantId))){
    endPartLicense(s,l,month,'scope');
   }
@@ -5600,7 +5604,7 @@ function validatePartContracts(s){
   (c.endedAt===null?c.endReason===null:Object.hasOwn(PART_CONTRACT_END,c.endReason));
  for(const l of licenses){
   const spec=partRecord(s,l?.specKey);
-  if(!contract(l,l?.licenseId,'LIC-')||!spec||spec.ownerFirmId!==l.licensorFirmId||l.proposedAt<spec.releasedAt||
+  if(!contract(l,l?.licenseId,'LIC-')||!spec||phase8PartSpecOwnerAt(s,spec,l.proposedSequence??Infinity,l.proposedAt)!==l.licensorFirmId&&!(l.proposedSequence===undefined&&phase8PartSpecOwnerAt(s,spec,Infinity,l.proposedAt-1)===l.licensorFirmId)||l.proposedAt<spec.releasedAt||
      l.licensorFirmId===l.licenseeFirmId||!firms.has(l.licenseeFirmId)||!Object.hasOwn(PART_GRANTS,l.grant)||
      (l.successionVersion!==undefined&&(l.successionVersion!==1||!int(l.proposedSequence,1,s.seq-1)||(l.approvedAt===null?l.approvedSequence!==null:!int(l.approvedSequence,l.proposedSequence+1,s.seq-1))||(l.endedAt===null?l.endedSequence!==null:!int(l.endedSequence,(l.approvedSequence??l.proposedSequence)+1,s.seq-1))))||
      (l.unitRateLocal!==undefined&&(!int(l.unitRateLocal,0,1000000000)||(l.unitRateLocal>0&&
@@ -5686,7 +5690,7 @@ function partContractsAction(action,id){
    const key=inputValue('partLicenseSpec'),spec=partRecord(S,key),to=company(inputValue('partLicenseFirm'),S);
    const grant=inputValue('partLicenseGrant'),plantId=grant==='manufacture'?((inputValue('partLicensePlant')??'').trim()||null):null;
    const months=aiNumber('partLicenseMonths',1,120);
-   if(!spec||spec.ownerFirmId!==f.id||!to||to.id===f.id||!Object.hasOwn(PART_GRANTS,grant)||
+   if(!spec||phase8PartSpecOwnerAt(S,spec)!==f.id||!to||to.id===f.id||!Object.hasOwn(PART_GRANTS,grant)||
       !partContractScope(S,groupId,[f.id,to.id])||(plantId!==null&&!to.plants.some(p=>p.id===plantId))){
     throw Error('自社部品、許可先、権利の種類、対象工場を確認してください');
    }
@@ -5705,7 +5709,7 @@ function partContractsAction(action,id){
   }else if(action==='partLicenseApprove'||action==='partLicenseEnd'){
    const l=licenses.find(x=>x.licenseId===id&&x.endedAt===null);
    if(!l)throw Error('操作できる許諾がありません');
-   const parties=[l.licensorFirmId,phase8PartLicenseeAt(S,l)];
+   const parties=[phase8PartLicensorAt(S,l),phase8PartLicenseeAt(S,l)];
    if(action==='partLicenseApprove'){
     if(f.id!==parties[1]||l.approvedAt!==null||!partContractScope(S,l.groupId,parties)||
        (l.plantId!==null&&!f.plants.some(p=>p.id===l.plantId)))throw Error('許可先法人・対象工場・承認状態を確認してください');
@@ -5764,8 +5768,8 @@ function partContractsPanel(f,edit,specs,button,box){
  const term=id=>box(id,'契約期間（月）',`<input id="${id}" type="number" min="1" max="120" value="12">`);
  const option=(value,label)=>`<option value="${esc(value)}">${esc(label)}</option>`;
  const companyOptions=peers.map(x=>option(x.id,x.name)).join('');
- const licenseRows=licenses.filter(l=>l.licensorFirmId===f.id||phase8PartLicenseeAt(S,l)===f.id).slice().reverse().map(l=>{
-  const spec=partRecord(S,l.specKey),parties=[l.licensorFirmId,phase8PartLicenseeAt(S,l)];
+ const licenseRows=licenses.filter(l=>phase8PartLicensorAt(S,l)===f.id||phase8PartLicenseeAt(S,l)===f.id).slice().reverse().map(l=>{
+  const spec=partRecord(S,l.specKey),parties=[phase8PartLicensorAt(S,l),phase8PartLicenseeAt(S,l)];
   const licensee=company(parties[1],S);
   const plant=licensee.plants.find(p=>p.id===l.plantId);
   const scope=partContractScope(S,l.groupId,parties)&&(l.plantId===null||!!plant);
@@ -5773,8 +5777,8 @@ function partContractsPanel(f,edit,specs,button,box){
   const plantName=l.plantId===null?'許可先の全工場':plant?.name??'対象工場は許可先に存在しません';
   return `<div class="vitem">
    <div class="row between"><b>${esc(spec.name)} 第${spec.revision}版 · ${esc(PART_GRANTS[l.grant])}</b>${tag(state)}</div>
-   <div class="small">${esc(l.licenseId)} ／ ${name(l.licensorFirmId)} → ${name(parties[1])}${l.grant==='manufacture'?' ／ '+esc(plantName):''}</div>
-   ${l.grant==='designUse'?`<div class="small">実投入1個につき ${fnum(company(l.licensorFirmId,S),l.unitRateLocal??0)}${l.royaltyPaymentDays!==undefined?' ／ 月末実投入日起算 '+l.royaltyPaymentDays+'日':''}</div>`:''}
+   <div class="small">${esc(l.licenseId)} ／ ${name(parties[0])} → ${name(parties[1])}${l.grant==='manufacture'?' ／ '+esc(plantName):''}</div>
+   ${l.grant==='designUse'?`<div class="small">実投入1個につき ${fnum(company(parties[0],S),l.unitRateLocal??0)}${l.royaltyPaymentDays!==undefined?' ／ 月末実投入日起算 '+l.royaltyPaymentDays+'日':''}</div>`:''}
    ${l.approvedAt!==null?`<div class="small">${partContractDate(l.approvedAt)}〜${partContractDate(contractEndMonth(l))}</div>`:''}
    ${l.endedAt===null?`<div class="row">
     ${scope&&l.approvedAt===null&&f.id===parties[1]?button('partLicenseApprove','許諾を承認',l.licenseId):''}
@@ -5861,7 +5865,7 @@ function lineTechTier(spec){
 }
 function lineSpecIssue(s,f,p,spec){
  if(!spec||!LINE_FAMILIES[p.kind]?.includes(spec.family))return 'この工場の用途では指定の部品を製造できません';
- if(spec.ownerFirmId!==f.id&&!matchingPartLicense(s,f,spec,'manufacture',p.id))return 'この工場で製造できる許諾がありません';
+ if(phase8PartSpecOwnerAt(s,spec)!==f.id&&!matchingPartLicense(s,f,spec,'manufacture',p.id))return 'この工場で製造できる許諾がありません';
  if(partResearch(s,f,spec.family,spec.values).length)return '部品の技術・年代条件を満たしていません';
  if(p.equipmentTier<lineTechTier(spec))return '部品規格に対応する設備世代が必要です';
  return '';
@@ -6331,7 +6335,7 @@ function componentLinesPanel(f,p,edit){
  const plans=S.partEconomy.aiInvestmentPlans.filter(j=>j.plantId===p.id&&j.firmId===f.id).slice().reverse();
  const lines=lineOutputPlan(S,f,p);
  const options=S.partEconomy.specs.filter(spec=>LINE_FAMILIES[p.kind].includes(spec.family)&&
-  (spec.ownerFirmId===f.id||matchingPartLicense(S,f,spec,'manufacture',p.id)));
+  (phase8PartSpecOwnerAt(S,spec)===f.id||matchingPartLicense(S,f,spec,'manufacture',p.id)));
  const idle=lineSpace(S,p);
  const button=(action,id,label)=>`<button class="btn sm" data-action="${action}" data-id="${esc(id)}">${label}</button>`;
  const partLabel=key=>{
@@ -7192,13 +7196,13 @@ function accrueAssemblyRoyalties(s,f,bom,quantity,batchId){
  let cost=0;
  for(const [family,key] of Object.entries(bom.lines)){
   const spec=partRecord(s,key);
-  if(spec.ownerFirmId===f.id)continue;
+  if(phase8PartSpecOwnerAt(s,spec)===f.id)continue;
   const license=matchingPartLicense(s,f,spec,'designUse'),rate=license?.unitRateLocal??0;
   if(!rate)continue;
   if(s.partEconomy.tradeEvents.some(e=>e.kind==='royalty'&&e.batchId===batchId&&e.family===family)){
    throw Error('同じ組立ロットの使用料は計上済みです');
   }
-  const seller=company(license.licensorFirmId,s);
+  const seller=company(phase8PartLicensorAt(s,license),s);
   const amount=quantity*rate;
   accruePartClaim(s,f,seller,amount,'wip','otherRevenue',{kind:'royalty',licenseId:license.licenseId,
    batchId,bomId:bom.id,family,specKey:key,quantity,rate},null,partRoyaltyPaymentTerms(license,ym(s.year,s.month)));
@@ -7424,7 +7428,7 @@ function validatePartTrading(s){
    const b=buyer.partOperations.designBoms?.find(x=>x?.id===e.bomId);
    const license=economy.licenses.find(x=>x?.licenseId===e.licenseId);
    const key=e.batchId+'|'+e.family;
-   if(!p||p.ownerFirmId!==e.seller||!batch||batch.bomId!==e.bomId||batch.createdAt!==e.recognizedAt||
+   if(!p||phase8PartSpecOwnerAt(s,p,e.sellerJournal,e.recognizedAt)!==e.seller||!batch||batch.bomId!==e.bomId||batch.createdAt!==e.recognizedAt||
       b?.lines[e.family]!==e.specKey||e.quantity!==batch.initialQty||!int(e.rate,1)||
       license?.unitRateLocal!==e.rate||!historicalPartUse(s,buyer,p,e.licenseId,e.recognizedAt,e.buyerJournal)||
       e.amount!==e.quantity*e.rate||charged.has(key)){
@@ -10917,6 +10921,39 @@ function phase8ValidateDevelopmentSuccession(s,p,from,to,fj,tj,fail){
   if(d.shares.some(x=>phase8DevelopmentParticipantAt(s,d,x.firmId,a.sourceJournal)===from.id)&&!seen.has(d.agreementId))throw fail();
  }
 }
+// A released revision is immutable; the legal owner changes only through a
+// completed merger receipt. The originating developer remains auditable.
+function phase8PartSpecOwnerAt(s,spec,journal=Infinity,month=Infinity){
+ if(!spec)return null;
+ let id=spec.ownerFirmId;
+ const steps=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.targetJournal<journal&&p.finishedMonth<=month&&p.succession.partSpecMoves?.some(m=>m.key===partKey(spec))).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
+ for(const p of steps){if(p.fromId!==id)throw Error('部品設計権の承継経路が不正：'+partKey(spec));id=p.toId;}
+ return id;
+}
+function phase8PartSpecTerms(spec){return {key:partKey(spec),origin:spec.ownerFirmId,family:spec.family,name:spec.name,values:structuredClone(spec.values),releasedAt:spec.releasedAt,releaseSequence:spec.releaseSequence??null};}
+function phase8PartSpecMoves(s,from,to,journal=Infinity,month=ym(s.year,s.month)){
+ if(!['auto','manufacturing'].includes(from.industry))return [];
+ if(from.industry!==to.industry||from.country!==to.country)return null;
+ const specs=(s.partEconomy?.specs??[]).filter(spec=>phase8PartSpecOwnerAt(s,spec,journal,month)===from.id&&(journal===Infinity||spec.releasedAt<month||spec.releasedAt===month&&spec.releaseSequence<journal&&spec.releaseSequence!==undefined));
+ if(journal===Infinity&&specs.some(spec=>spec.releasedAt===month&&spec.releaseSequence===undefined))return null;
+ return specs.map(phase8PartSpecTerms);
+}
+function phase8ValidatePartSpecSuccession(s,p,from,to,fj,tj,fail){
+ const a=p.succession,rows=a.partSpecMoves??[],cutoff=s.worldExpansion.partSpecSuccessionFromSeq??s.seq;
+ if(!Number.isSafeInteger(cutoff)||cutoff<1||cutoff>s.seq)throw fail();
+ if(a.sourceJournal<cutoff&&!rows.length&&!fj?.mergerPartSpecs&&!tj?.mergerPartSpecs)return;
+ const expected=phase8PartSpecMoves(s,from,to,a.sourceJournal,p.finishedMonth);
+ if(!Array.isArray(rows)||!expected||JSON.stringify(rows)!==JSON.stringify(expected)||(fj&&JSON.stringify(fj.mergerPartSpecs??[])!==JSON.stringify(rows))||(tj&&JSON.stringify(tj.mergerPartSpecs??[])!==JSON.stringify(rows)))throw fail();
+ for(const m of rows){const spec=partRecord(s,m.key);if(!spec||phase8PartSpecOwnerAt(s,spec,a.targetJournal+1,p.finishedMonth)!==to.id)throw fail();}
+}
+function phase8PartLicensorAt(s,l,journal=Infinity,month=Infinity){
+ return phase8PartSpecOwnerAt(s,partRecord(s,l.specKey),journal,month)??l.licensorFirmId;
+}
+function phase8PartOwnedAtApproval(s,f,spec,bom){
+ if(!bom||bom.approvedAt===null)return phase8PartSpecOwnerAt(s,spec)===f.id;
+ if(bom.approvedSequence!==undefined)return phase8PartSpecOwnerAt(s,spec,bom.approvedSequence,bom.approvedAt)===f.id;
+ return phase8PartSpecOwnerAt(s,spec,Infinity,bom.approvedAt)===f.id||phase8PartSpecOwnerAt(s,spec,Infinity,bom.approvedAt-1)===f.id;
+}
 function phase8PartLicenseeAt(s,l,journal=Infinity,month=Infinity){
  let id=l.licenseeFirmId;
  const plans=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.targetJournal<journal&&p.finishedMonth<=month&&p.succession.partLicenseMoves?.some(m=>m.id===l.licenseId)).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
@@ -10932,11 +10969,10 @@ function phase8PartLicenseMoves(s,from,to){
  for(const l of s.partEconomy?.licenses??[]){
   if(l.endedAt!==null||(l.approvedAt!==null&&month>contractEndMonth(l)))continue;
   const licensee=phase8PartLicenseeAt(s,l);
-  // Rights-owner succession and pre-sequence licences remain unsupported.
-  // Never silently close or rewrite an outstanding legal right at merger.
-  if(l.licensorFirmId===from.id)return null;
+  const licensor=phase8PartLicensorAt(s,l);
+  if(licensor===from.id){if(licensee===to.id||!partContractScope(s,l.groupId,[from.id,to.id,licensee]))return null;continue;}
   if(licensee!==from.id)continue;
-  if(l.successionVersion!==1||!Number.isSafeInteger(l.proposedSequence)||l.licensorFirmId===to.id||!partContractScope(s,l.groupId,[l.licensorFirmId,from.id,to.id])
+  if(l.successionVersion!==1||!Number.isSafeInteger(l.proposedSequence)||licensor===to.id||!partContractScope(s,l.groupId,[licensor,from.id,to.id])
    ||(l.plantId!==null&&!from.plants.some(p=>p.id===l.plantId)))return null;
   moves.push(phase8PartLicenseTerms(l));
  }
@@ -10948,7 +10984,7 @@ function phase8ValidatePartLicenseSuccession(s,p,from,to,fj,tj,fail){
  if(!Array.isArray(rows)||(fj&&JSON.stringify(fj.mergerPartLicenses??[])!==JSON.stringify(rows))||(tj&&JSON.stringify(tj.mergerPartLicenses??[])!==JSON.stringify(rows)))throw fail();
  for(const m of rows){
   const l=licenses.find(x=>x.licenseId===m?.id);
-  if(!l||l.successionVersion!==1||seen.has(m.id)||l.proposedSequence>=a.sourceJournal||l.licensorFirmId===to.id||l.licensorFirmId===from.id
+  if(!l||l.successionVersion!==1||seen.has(m.id)||l.proposedSequence>=a.sourceJournal||[to.id,from.id].includes(phase8PartLicensorAt(s,l,a.sourceJournal,p.finishedMonth))
    ||(l.endedSequence!==null&&l.endedSequence<=a.targetJournal)||JSON.stringify(m)!==JSON.stringify(phase8PartLicenseTerms(l,a.sourceJournal))
    ||phase8PartLicenseeAt(s,l,a.sourceJournal)!==from.id||phase8PartLicenseeAt(s,l,a.targetJournal+1)!==to.id)throw fail();
   seen.add(m.id);
@@ -10957,7 +10993,7 @@ function phase8ValidatePartLicenseSuccession(s,p,from,to,fj,tj,fail){
   if(l.successionVersion!==1||l.proposedSequence>=a.sourceJournal||(l.endedSequence!==null&&l.endedSequence<a.sourceJournal))continue;
   if(l.approvedSequence!==null&&l.approvedSequence<a.sourceJournal&&p.finishedMonth>contractEndMonth(l))continue;
   if(phase8PartLicenseeAt(s,l,a.sourceJournal)===from.id&&!seen.has(l.licenseId))throw fail();
-  if(l.licensorFirmId===from.id)throw fail();
+  if(phase8PartLicensorAt(s,l,a.sourceJournal,p.finishedMonth)===from.id&&phase8PartLicenseeAt(s,l,a.sourceJournal,p.finishedMonth)===to.id)throw fail();
  }
 }
 function phase8PassengerFirmAt(s,t,journal=Infinity){
@@ -11110,6 +11146,7 @@ function phase8ValidateSuccession(s,p){
    ||(fj&&JSON.stringify(fj.mergerStaff)!==JSON.stringify(staff))||(tj&&JSON.stringify(tj.mergerStaff)!==JSON.stringify(staff)))
    throw Error('合併承継の人員証憑が不正');
  }
+ phase8ValidatePartSpecSuccession(s,p,from,to,fj,tj,fail);
  phase8ValidatePartLicenseSuccession(s,p,from,to,fj,tj,fail);
  phase8ValidateDevelopmentSuccession(s,p,from,to,fj,tj,fail);
  phase8ValidatePartOrderSuccession(s,p,from,to,fj,tj,fail);
