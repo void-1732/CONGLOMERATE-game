@@ -139,6 +139,13 @@ def test_australia(page):
         &&cargo.customs.authorityId==='CUSTOMS-JP-YOK-1911'&&acc(seller,'worldShipmentStock')===cargo.bookCost
         &&!buyer.stock['PRD-R21']?.q&&worldInternationalTradePanel(buyer,true).includes('保税・通関審査中')
         &&parsePayload(savePayload(S)).worldExpansion.internationalShipments[0].customs.arrivalAt===ym(1913,9);
+      const declarationNumber=cargo.customs.declarationNumber;
+      const rejectsNumber=mutate=>{const bad=structuredClone(S),t=bad.worldExpansion.internationalShipments[0];mutate(bad,t);try{parsePayload(savePayload(bad));return false}catch{return true}};
+      const declarationIdentity=declarationNumber==='ICD-'+cargo.id.slice(3)&&seller.journals.find(j=>j.id===cargo.journals.dispatch).customsDeclarationNumber===declarationNumber&&worldInternationalTradePanel(buyer,true).includes(declarationNumber)
+       &&rejectsNumber((s,t)=>delete t.customs.declarationNumber)&&rejectsNumber((s,t)=>t.customs.declarationNumber='ICD-0')
+       &&rejectsNumber((s,t)=>delete company(t.sellerId,s).journals.find(j=>j.id===t.journals.dispatch).customsDeclarationNumber);
+      const old=structuredClone(S),oldCargo=old.worldExpansion.internationalShipments[0];delete old.worldExpansion.customsDeclarationFromSeq;delete oldCargo.customs.declarationNumber;delete company(oldCargo.sellerId,old).journals.find(j=>j.id===oldCargo.journals.dispatch).customsDeclarationNumber;
+      const migratedOld=parsePayload(savePayload(old)),legacyNumber=!Object.hasOwn(migratedOld.worldExpansion.internationalShipments[0].customs,'declarationNumber')&&!check(migratedOld).length;
       const beforeMap=JSON.stringify(S);
       PAGE='worldMap';render();
       document.querySelector('[data-world-map-select-route="'+profile+'"]').click();
@@ -168,11 +175,14 @@ def test_australia(page):
        &&!check(parsePayload(savePayload(staged))).length&&!consolidate(staged).errors.length;
       const forgedRelease=structuredClone(staged);forgedRelease.worldExpansion.internationalShipments[0].customsReleases[0].duty++;
       let rejectRelease=false;try{parsePayload(savePayload(forgedRelease));}catch{rejectRelease=true;}
+      const forgedNumber=structuredClone(staged);forgedNumber.worldExpansion.internationalShipments[0].customsReleases[0].declarationNumber='ICD-0';
+      let rejectReleaseNumber=false;try{parsePayload(savePayload(forgedNumber));}catch{rejectReleaseNumber=true;}
       staged.month=11;staged.monthCommitted=ym(1913,11)-1;applyWorldHistory(staged);syncWorldIdentities(staged);
       worldInternationalReleaseCustoms(staged,buyer.id,st.id,st.quantity-3);worldInternationalReceiveShipments(staged);
       const releases=st.customsReleases,finalClear=st.status==='DELIVERED'&&st.customs.releasedAt===ym(1913,11)
        &&releases.reduce((n,x)=>n+x.quantity,0)===st.quantity&&releases.reduce((n,x)=>n+x.duty,0)===st.dutyBuyer
        &&releases.reduce((n,x)=>n+x.dutiableValue,0)===st.customs.dutiableValue&&sb.stock[st.productId].q===st.quantity
+       &&releases.every(x=>x.declarationNumber===declarationNumber)&&new Set(releases.map(x=>x.id)).size===2&&st.customs.declarationNumber===declarationNumber
        &&!check(parsePayload(savePayload(staged))).length&&!consolidate(staged).errors.length;
       const stagedCustoms=earlyRelease&&releaseUI&&wrongRelease&&overReceipt&&firstClear&&rejectRelease&&finalClear;
       const split=structuredClone(S),splitCargo=split.worldExpansion.internationalShipments[0],receiver=company(buyer.id,split);
@@ -202,7 +212,7 @@ def test_australia(page):
         &&reopened.worldExpansion.internationalShipments[0].receivedAt===ym(1913,10)
         &&reopened.worldExpansion.internationalShipments[0].customs.releasedAt===ym(1913,10)
         &&!check(reopened).length&&!consolidate(reopened).errors.length;
-      return {migration,malformedRejected,initiallyClosed,opened,identities,dispatch,prepaid,held,bondedMap,prematureRejected,settle,splitCustoms,stagedCustoms};
+      return {migration,malformedRejected,initiallyClosed,opened,identities,dispatch,prepaid,held,bondedMap,prematureRejected,settle,splitCustoms,stagedCustoms,declarationIdentity,legacyNumber,rejectReleaseNumber};
     }""", raw)
     assert all(result.values()), result
 
