@@ -159,6 +159,43 @@ def main():
  }return rows;}""")
         assert len(replacement)==5 and all(row["ok"] for row in replacement),replacement
         print("PASS physical manufacturing equipment replacement: stock basis, wear recovery, atomic refusals and restore")
+        servicing=page.evaluate("""()=>{
+ S=newWorldGame({era:2020,country:'JP',name:'Equipment maintenance service'});VIEW_FIRM=S.playerId;
+ const f=current(),p=f.plants[0],id=[...WORLD_MANUFACTURING_TOOL_IDS][0],recipe=WORLD_SUPPLEMENTAL_BY_ID.get(id);
+ if(!f.research.tree.done.includes(recipe.tech))f.research.tree.done.push(recipe.tech);
+ const provider=initFirm(S,{name:'Equipment service provider',country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const pp=provider.plants[0];pp.siteId=p.siteId;syncPlant(provider);syncWorldIdentities(S);
+ ensureMAState(S);post(f,{cash:50000000000},{capital:50000000000},'検証用資本','financing',S);
+ executeMADeal(S,f.id,provider.id,100,2.5);
+ post(f,{materials:1200},{cash:1200},'検証用設備取得','operating',S);f.stock[id]={q:1,v:1200};
+ const tool=worldInstallManufacturingTool(S,f.id,p.id,id),input=worldToolServiceInput(tool);
+ worldDepreciateAsset(S,tool,f,ym(S.year,S.month),'検証用設備償却');
+ const refuse=fn=>{const snapshot=JSON.stringify(S);try{fn();return false;}catch{return snapshot===JSON.stringify(S);}};
+ const service=(fee=300)=>worldServiceManufacturingTool(S,f.id,tool.id,provider.id,pp.id,fee);
+ const missing=refuse(service),originalStaff=provider.staff.production;
+ post(provider,{materials:201},{cash:201},'検証用設備保守部材','operating',S);
+ const stock=provider.stock[input]??={q:0,v:0};stock.q+=1;stock.v+=201;
+ provider.staff.production=0;const staff=refuse(service);provider.staff.production=originalStaff;
+ const invalid=refuse(()=>service(0))&&refuse(()=>service(acc(f,'cash')+1))
+  &&refuse(()=>worldServiceManufacturingTool(S,f.id,tool.id,provider.id,'missing',300));
+ const q=stock.q,v=stock.v,partCost=Math.round(v/q),before=tool.condition,
+  cash=acc(f,'cash'),providerCash=acc(provider,'cash'),ppe=acc(f,'ppe'),dep=acc(f,'accdep'),maintenance=acc(f,'maintenance');
+ const panel=document.createElement('div');panel.innerHTML=worldDomesticLogisticsPanel(f,true);document.body.append(panel);
+ const form=panel.querySelector('form[data-world-domestic="tool-service"]');
+ form.querySelector('input[name="fee"]').value='300';form.requestSubmit();panel.remove();
+ const t=S.worldExpansion.toolServiceReceipts[0],pair=worldToolServiceCashPairs(S)[0],saved=parsePayload(savePayload(S));
+ const built=tool.condition===100&&t.conditionBefore===before&&t.cost===partCost&&stock.q===q-1&&stock.v===v-partCost
+  &&acc(f,'cash')===cash-300&&acc(provider,'cash')===providerCash+300&&acc(f,'maintenance')===maintenance+300
+  &&acc(f,'ppe')===ppe&&acc(f,'accdep')===dep&&pair.fromJournal===t.journal+1&&pair.toJournal===t.journal;
+ const duplicate=refuse(service),audit=!check(saved).length&&!consolidate(saved).errors.length
+  &&consolidate(saved).adjustments.internalSales===baseFromLocal(300,'JP',saved);
+ const corrupted=structuredClone(S);corrupted.worldExpansion.toolServiceReceipts[0].conditionBefore--;
+ const orphan=structuredClone(S);delete orphan.worldExpansion.toolServiceReceipts;
+ const rejected=state=>{try{parsePayload(savePayload(state));return false;}catch{return true;}};
+ return {missing,staff,invalid,built,duplicate,audit,tamper:rejected(corrupted)&&rejected(orphan)};
+}""")
+        assert all(servicing.values()), servicing
+        print("PASS paid manufacturing equipment maintenance: UI, real service input and expense, capacity, tamper and restore")
         registered=page.evaluate("""()=>{const rows=[];
  for(const explicit of [false,true]){
   const s=newWorldGame({era:2020,country:'JP',name:'Registered catalog electricity'}),f=company(s.playerId,s),p=f.plants[0];
@@ -180,6 +217,32 @@ def main():
  }return rows;}""")
         assert len(registered)==2 and all(all(v for k,v in row.items() if k!="explicit") for row in registered),registered
         print("PASS registered catalog production: real outage, recovery, exact energy cost, replay and restore")
+        refinery=page.evaluate("""()=>{
+ S=newWorldGame({era:2020,country:'JP',name:'Joint refinery production'});VIEW_FIRM=S.playerId;
+ const f=current(),p=f.plants[0],recipe=WORLD_SUPPLEMENTAL_BY_ID.get('PRD-M15');
+ p.kind='integrated';p.lastProduced=0;p.componentLines=[];f.staff.production=300;syncPlant(f);
+ for(const key of [recipe.tech,'energy-1'])if(!f.research.tree.done.includes(key))f.research.tree.done.push(key);
+ const put=(id,q,v)=>{post(f,{materials:v},{cash:v},'検証用の現物仕入','operating',S);f.stock[id]={q,v};};
+ put('PRD-R05',6,601);put('PRD-E04',1,300);worldInstallGenerator(S,f.id,p.id);
+ worldPlanSave(f,p,recipe.id,2,true);
+ const before=JSON.stringify(S);produceWorldSupplemental(S,[]);
+ const outage=before===JSON.stringify(S);
+ put('PRD-R04',2,200);worldGeneratePower(S,f.id,p.id,2);
+ const cash=acc(f,'cash'),budget=S.worldExpansion.powerAllocations[p.id];
+ produceWorldSupplemental(S,[]);
+ const gasoline=f.stock['PRD-M15'],fuel=f.stock['PRD-M17'],t=S.worldExpansion.refineryBatches[0];
+ const exact=f.stock['PRD-R05'].q===0&&budget.usedKwh===6&&gasoline.q===2&&fuel.q===2
+  &&gasoline.v+fuel.v===601+cash-acc(f,'cash')+budget.capitalizedFuelCost
+  &&fuel.v===Math.floor((gasoline.v+fuel.v)/2)&&t.byproductCost===fuel.v;
+ const valid=parsePayload(savePayload(S)),snapshot=JSON.stringify(S);produceWorldSupplemental(S,[]);
+ const rejected=state=>{try{parsePayload(savePayload(state));return false;}catch{return true;}};
+ const bad=structuredClone(S);bad.worldExpansion.refineryBatches[0].quantity++;
+ const orphan=structuredClone(S);delete orphan.worldExpansion.refineryBatches;
+ const tamper=rejected(bad)&&rejected(orphan);
+ return {outage,exact,once:JSON.stringify(S)===snapshot,tamper,clean:!check(valid).length&&!consolidate(valid).errors.length};
+}""")
+        assert all(refinery.values()), refinery
+        print("PASS optional refinery byproduct: actual feedstock and metered energy, exact joint cost, outage, replay and restore")
         cost_oracle=page.evaluate("""()=>{const expected=(v,q,t)=>Number((2n*BigInt(v)*BigInt(t)+BigInt(q))/(2n*BigInt(q)));let n=0,failures=[];
  for(const q of [1,2,3,5,6,7,8,9,10,17,19,101,1000,9007199254740991])
  for(const v of [0,1,2,10,100,1000000,4503599627370493,4503599627370494,4503599627370496,9007199254740990,9007199254740991])

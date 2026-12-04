@@ -270,6 +270,32 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
             reworkCases.push({kind,attempted:last.attempted,rejected:last.rejected,reworked:last.rework?.reworked??0,
               valid:last.attempted===1&&last.rejected===1&&!last.rework&&!check(s).length&&!check(loaded).length&&consolidate(s).cf.reconciled});
           }
+          const repairCases=[];
+          for(const policy of ['once','repair']){
+            const s=parsePayload(savePayload(S)),f=company(s.playerId,s),plan=f.partOperations.productionPlans[0];
+            const p=f.plants.find(p=>p.id===plan.plantId);
+            p.condition=80;plan.quantity=1;plan.defectCarry=99;plan.reworkPolicy=policy;f.factoryOps.staffAssignments[p.id]=20;
+            const info=lineOutputPlan(s,f,p)[0],spec=partRecord(s,info.line.specKey);
+            const recipe=bomPartRecipe(spec,info.tech),unit=bomOperationCost(s,f,spec,info.tech);
+            const remaining=f.stock.chemicals.q-recipe.chemicals,cost=consume(f,'chemicals',remaining);
+            post(f,{otherExpense:cost},{materials:cost},'試験用補助材の在庫制限','operating',s);
+            const copper=f.stock.copper.q,cash=acc(f,'cash'),materials=acc(f,'materials');
+            produceBomParts(s);
+            const repaired=policy==='repair',last=plan.last,j=f.journals.at(-1),row=j.bomInspection;
+            const saved=parsePayload(savePayload(s));
+            const result=last.attempted===1&&last.good===Number(repaired)&&last.rejected===Number(!repaired)
+              &&(last.rework?.repairInput??null)===(repaired?'copper':null)
+              &&Math.abs(copper-f.stock.copper.q-recipe.copper*(repaired?2:1))<1e-6&&f.stock.chemicals.q===0
+              &&cash-acc(f,'cash')===unit*(repaired?2:1)&&j.amount===materials-acc(f,'materials')+cash-acc(f,'cash')
+              &&row.bookCost+(f.partOperations.inventoryLots.find(x=>x.lotId===row.goodLotId)?.initialCost??0)===j.amount
+              &&!check(saved).length&&!consolidate(saved).errors.length;
+            let rejectsTamper=true;
+            if(repaired){
+              const bad=structuredClone(s);company(f.id,bad).journals.at(-1).bomInspection.rework.repairInput='chemicals';
+              try{parsePayload(savePayload(bad));rejectsTamper=false;}catch{}
+            }
+            repairCases.push({policy,result,rejectsTamper,last});
+          }
           // The actual finite generation receipt is shared by initial BOM manufacture
           // and rework; a registered but unpowered factory cannot consume materials.
           const powered=[];
@@ -321,10 +347,12 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
             powered.push({fuel,attempted:last.attempted,used:b?.usedKwh??0,physical,tamper,preErrors,preGroup,postErrors,postGroup:co.errors,cf:co.cf.reconciled,
               valid:physical&&tamper&&!preErrors.length&&!preGroup.length&&!postErrors.length&&!co.errors.length&&co.cf.reconciled});
           }
-          return {results,reworkCases,powered};
+          return {results,reworkCases,repairCases,powered};
         }""")
         assert len(bom_cash["reworkCases"])==3 and all(row["valid"] for row in bom_cash["reworkCases"]),bom_cash
         print("PASS: three real BOM rework refusal boundaries (capacity, cash, materials)")
+        assert len(bom_cash["repairCases"])==2 and all(row["result"] and row["rejectsTamper"] for row in bom_cash["repairCases"]),bom_cash
+        print("PASS: BOM single-material repair, repeat inspection, actual stock and cash, scrap and restored cost")
         assert len(bom_cash["powered"])==2 and all(row["valid"] for row in bom_cash["powered"]),bom_cash
         print("PASS: registered BOM factory real generation, zero-power stop, metering and restore")
         bom_cash=bom_cash["results"]
