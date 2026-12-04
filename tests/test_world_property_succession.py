@@ -42,11 +42,17 @@ def main():
  out.selfGuard=phase8PropertyMoves(S,f(provider.id),f(client.id))===null&&phase8PropertyMoves(S,f(client.id),f(provider.id))===null;
  const tampered=structuredClone(S);tampered.worldExpansion.propertyContracts[0].quantity=0;
  out.preGuard=phase8PropertyMoves(tampered,company(provider.id,tampered),company(pn.id,tampered))===null;
+ // Explicit pre-merger funding: 20 million JPY in minor units, sufficient for
+ // wages and the service charges; avoid relying on pre-close seed balances.
+ post(f(client.id),{cash:2000000000},{capital:2000000000},'試験用決済資本','financing',S);
+ const cashBefore=acc(f(client.id),'cash')+acc(f(cn.id),'cash');
  const old=JSON.stringify(rows().map(t=>[t.clientId,t.providerId,t.plantId,t.quantity,t.unitFee,t.accepted]));
  processGroupMergers(S,[]);
  const done=[p1,p2].map(p=>groupMergerPlans(S).find(q=>q.id===p.id));
  if(done.some(p=>p.status!=='completed'))throw Error('merge '+JSON.stringify(done.map(p=>p.issue)));
+ out.cashSuccession=acc(f(cn.id),'cash')===cashBefore&&acc(f(client.id),'cash')===0&&phase7AvailableCash(S,f(cn.id))>100000000;
  out.moves=done.every(p=>p.succession.propertyMoves.length===4&&!p.succession.propertyMoves.some(m=>m.id===historical.id));
+ out.termSnapshots=done.every(p=>p.succession.propertyMoves.every(m=>m.terms?.quantity===rows().find(t=>t.id===m.id).quantity&&m.terms?.unitFee===rows().find(t=>t.id===m.id).unitFee&&m.terms.accepted===(m.id===accepted.id||m.id===unpaid.id?rows().find(t=>t.id===m.id).accepted:null)));
  out.terms=JSON.stringify(rows().map(t=>[t.clientId,t.providerId,t.plantId,t.quantity,t.unitFee,t.accepted]))===old;
  out.parties=rows().filter(t=>t.status!=='CANCELLED').every(t=>phase8PropertyPartyAt(S,t,'provider')===pn.id&&phase8PropertyPartyAt(S,t,'client')===cn.id);
  out.historical=phase8PropertyPartyAt(S,rows()[3],'provider',rows()[3].terminalSequence)===provider.id;
@@ -54,6 +60,11 @@ def main():
  out.oldDenied=deny(()=>worldActOnPropertyService(S,provider.id,pending.id,'accept'))&&deny(()=>worldActOnPropertyService(S,client.id,cancelled.id,'cancel'))&&snapshot===JSON.stringify(S);
  worldActOnPropertyService(S,pn.id,pending.id,'accept');
  worldActOnPropertyService(S,cn.id,cancelled.id,'cancel');
+ out.authority=rows()[0].acceptedBy===provider.id&&rows()[1].acceptedBy===pn.id&&rows()[2].cancelledBy===cn.id&&rows()[3].cancelledBy===client.id;
+ const badTerms=structuredClone(S);badTerms.worldExpansion.propertyContracts.find(t=>t.id===pending.id).unitFee++;
+ out.changedTermsDenied=deny(()=>parsePayload(savePayload(badTerms)));
+ const badActor=structuredClone(S);badActor.worldExpansion.propertyContracts.find(t=>t.id===pending.id).acceptedBy=provider.id;
+ out.changedActorDenied=deny(()=>parsePayload(savePayload(badActor)));
  const bad=structuredClone(S),plan=groupMergerPlans(bad).find(p=>p.id===p1.id);
  plan.succession.propertyMoves.pop();
  for(const [id,seq] of [[provider.id,plan.succession.sourceJournal],[pn.id,plan.succession.targetJournal]])company(id,bad).journals.find(j=>j.id===seq).mergerPropertyContracts.pop();
@@ -66,10 +77,10 @@ def main():
  if(S.monthCommitted!==month+1)throw Error('close '+JSON.stringify(LAST_MONTH_DIAGNOSTIC));
  const [a,b,c,h,u]=rows();
  out.settle=a.status==='FULFILLED'&&b.status==='FULFILLED'&&c.status==='CANCELLED'&&h.status==='CANCELLED'&&u.status==='UNFULFILLED';
- out.journals=[a,b].every(t=>f(cn.id).journals.some(j=>j.id===t.journal)&&f(pn.id).journals.some(j=>j.id===t.journal+1)&&!f(client.id).journals.some(j=>j.id===t.journal));
+ out.journals=[a,b].every(t=>Number.isSafeInteger(t.journal)&&t.amount===t.quantity*t.unitFee&&f(cn.id).journals.some(j=>j.id===t.journal)&&f(pn.id).journals.some(j=>j.id===t.journal+1)&&!f(client.id).journals.some(j=>j.id===t.journal));
  out.nonPhysical=[a,b].every(t=>S.firms.every(f=>!f.stock[t.productId]&&!f.goods[t.productId]));
  const pairs=worldPropertyCashPairs(S).filter(t=>[a.journal,b.journal].includes(t.toJournal));
- out.cashPairs=pairs.length===2&&pairs.every(t=>t.seller===pn.id&&t.buyer===cn.id);
+ out.cashPairs=pairs.length===2&&pairs.every(t=>t.seller===pn.id&&t.buyer===cn.id)&&pairs.reduce((sum,t)=>sum+t.fee,0)===300;
  out.clean=!check(S).length&&!consolidate(S).errors.length&&consolidate(S).cf.reconciled;
  const final=JSON.stringify(S);worldSettlePropertyServices(S,[]);out.replay=final===JSON.stringify(S);
  out.diagnostic={before,after:{rows:rows().map(t=>({status:t.status,journal:t.journal,amount:t.amount,month:t.month})),staff:f(pn.id).staff.sales,plant:f(pn.id).plants.find(p=>p.id===plant.id),cash:phase7AvailableCash(S,f(cn.id)),errors:check(S),consoErrors:consolidate(S).errors,cf:consolidate(S).cf,events:S.lastReport?.events}};
