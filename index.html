@@ -10702,6 +10702,10 @@ function phase8PropertyPartyAt(s,t,role,journal=Infinity){
  for(const p of steps){if(p.fromId!==id)throw Error('賃貸・宿泊契約の承継経路が不正：'+t.id);id=p.toId;}
  return id;
 }
+// Version 2 preserves the terms and acceptance state as they were at each legal transfer.
+function worldPropertyTransferTerms(t,journal=Infinity){
+ return {clientId:t.clientId,providerId:t.providerId,plantId:t.plantId,siteId:t.siteId,productId:t.productId,month:t.month,quantity:t.quantity,unitFee:t.unitFee,accepted:t.accepted!==null&&t.accepted<journal?t.accepted:null};
+}
 function phase8PropertyMoves(s,from,to=null){
  const moves=[];
  for(const t of s.worldExpansion?.propertyContracts??[]){
@@ -10709,9 +10713,9 @@ function phase8PropertyMoves(s,from,to=null){
   const client=company(phase8PropertyPartyAt(s,t,'client'),s),provider=company(phase8PropertyPartyAt(s,t,'provider'),s);
   const role=client===from?'client':provider===from?'provider':null;
   if(!role)continue;
-  if(t.successionVersion!==1||!isActiveCorporateFirm(client)||!isActiveCorporateFirm(provider)||client===provider
+  if(![1,2].includes(t.successionVersion)||!isActiveCorporateFirm(client)||!isActiveCorporateFirm(provider)||client===provider
    ||client===to||provider===to||!provider.plants.some(p=>p.id===t.plantId&&p.siteId===t.siteId))return null;
-  moves.push({id:t.id,role});
+  moves.push({id:t.id,role,...(t.successionVersion===2?{terms:worldPropertyTransferTerms(t)}:{})});
  }
  if(moves.length){try{worldValidatePropertyServices(s);}catch{return null;}}
  return moves;
@@ -10912,14 +10916,15 @@ function phase8ValidateSuccession(s,p){
  if(!Array.isArray(property)||(fj&&JSON.stringify(fj.mergerPropertyContracts??[])!==JSON.stringify(property))||(tj&&JSON.stringify(tj.mergerPropertyContracts??[])!==JSON.stringify(property)))throw fail();
  for(const m of property){
   const t=(s.worldExpansion.propertyContracts??[]).find(t=>t.id===m?.id),role=m?.role,other=role==='client'?'provider':'client';
-  if(!t||t.successionVersion!==1||!['client','provider'].includes(role)||Object.keys(m).length!==2||propertyIds.has(m.id)
+  if(!t||![1,2].includes(t.successionVersion)||!['client','provider'].includes(role)||Object.keys(m).length!==(t.successionVersion===2?3:2)||propertyIds.has(m.id)
+   ||(t.successionVersion===2&&JSON.stringify(m.terms)!==JSON.stringify(worldPropertyTransferTerms(t,a.sourceJournal)))
    ||Number(t.id.slice(4))>=a.sourceJournal||t.month!==p.finishedMonth||(t.terminalSequence!=null&&t.terminalSequence<=a.targetJournal)
    ||phase8PropertyPartyAt(s,t,role,a.sourceJournal)!==from.id||phase8PropertyPartyAt(s,t,role,a.targetJournal+1)!==to.id
    ||[from.id,to.id].includes(phase8PropertyPartyAt(s,t,other,a.sourceJournal)))throw fail();
   propertyIds.add(m.id);
  }
  for(const t of s.worldExpansion.propertyContracts??[]){
-  if(t.successionVersion!==1||Number(t.id.slice(4))>=a.sourceJournal||t.month!==p.finishedMonth||(t.terminalSequence!=null&&t.terminalSequence<a.sourceJournal))continue;
+  if(![1,2].includes(t.successionVersion)||Number(t.id.slice(4))>=a.sourceJournal||t.month!==p.finishedMonth||(t.terminalSequence!=null&&t.terminalSequence<a.sourceJournal))continue;
   if(['client','provider'].some(role=>phase8PropertyPartyAt(s,t,role,a.sourceJournal)===from.id)&&!propertyIds.has(t.id))throw fail();
  }
  const medical=a.medicalClientMoves??[],medicalIds=new Set();
@@ -17950,7 +17955,7 @@ function worldOfferPropertyService(s,clientId,providerId,plantId,productId,quant
  const terms={clientId,providerId,plantId,siteId:plant?.siteId,productId,quantity,unitFee,month};
  if(worldPropertyUsage(terms)>worldPropertyCapacity(s,provider,plant))
   throw Error('稼働施設の賃貸・宿泊容量を超えています');
- const contract={...terms,id:'WPS-'+s.seq++,status:'OFFERED',accepted:null,journal:null,amount:0,successionVersion:1,terminalSequence:null};
+ const contract={...terms,id:'WPS-'+s.seq++,status:'OFFERED',accepted:null,journal:null,amount:0,successionVersion:2,terminalSequence:null,acceptedBy:null,cancelledBy:null};
  (ledger.propertyContracts??=[]).push(contract);
  return contract;
 }
@@ -17961,7 +17966,8 @@ function worldActOnPropertyService(s,actorId,id,action){
   throw Error('現在の契約を操作する権限がありません');
  const clientId=phase8PropertyPartyAt(s,contract,'client'),providerId=phase8PropertyPartyAt(s,contract,'provider');
  if(action==='cancel'&&clientId===actorId&&contract.status==='OFFERED'){
-  contract.status='CANCELLED';if(contract.successionVersion===1)contract.terminalSequence=s.seq++;
+  contract.status='CANCELLED';if(contract.successionVersion!==undefined)contract.terminalSequence=s.seq++;
+  if(contract.successionVersion===2)contract.cancelledBy=actorId;
   return;
  }
  if(action!=='accept'||providerId!==actorId||contract.status!=='OFFERED'||!isActiveCorporateFirm(company(clientId,s))||clientId===providerId)
@@ -17975,12 +17981,13 @@ function worldActOnPropertyService(s,actorId,id,action){
   ||staffUsed+requested>provider.staff.sales*worldPropertyDays(month))
   throw Error('予約できる賃貸・宿泊容量が不足しています');
  contract.accepted=s.seq++;
+ if(contract.successionVersion===2)contract.acceptedBy=actorId;
  contract.status='ACCEPTED';
 }
 function worldSettlePropertyServices(s,events){
  const month=ym(s.year,s.month),contracts=s.worldExpansion?.propertyContracts??[];
  const usage=new Map(),staffUsage=new Map();
- for(const t of contracts.filter(t=>t.status==='OFFERED'&&t.month===month)){t.status='EXPIRED';if(t.successionVersion===1)t.terminalSequence=s.seq++;}
+ for(const t of contracts.filter(t=>t.status==='OFFERED'&&t.month===month)){t.status='EXPIRED';if(t.successionVersion!==undefined)t.terminalSequence=s.seq++;}
  for(const t of contracts.filter(t=>t.status==='ACCEPTED'&&t.month===month).sort((a,b)=>a.accepted-b.accepted)){
   const provider=company(phase8PropertyPartyAt(s,t,'provider'),s),client=company(phase8PropertyPartyAt(s,t,'client'),s),plant=provider?.plants.find(p=>p.id===t.plantId);
   const needed=worldPropertyUsage(t),amount=t.quantity*t.unitFee;
@@ -17988,7 +17995,7 @@ function worldSettlePropertyServices(s,events){
   if(!isActiveCorporateFirm(client)||plant?.siteId!==t.siteId||next>worldPropertyCapacity(s,provider,plant)
    ||staffNext>provider.staff.sales*worldPropertyDays(month)
    ||phase7AvailableCash(s,client)<amount){
-   t.status='UNFULFILLED';if(t.successionVersion===1)t.terminalSequence=s.seq++;
+   t.status='UNFULFILLED';if(t.successionVersion!==undefined)t.terminalSequence=s.seq++;
    events.push('賃貸・宿泊サービス '+t.id+'：未履行・請求なし');
    continue;
   }
@@ -17996,7 +18003,7 @@ function worldSettlePropertyServices(s,events){
   const memo=worldPropertyJournalMemo(t);
   post(client,{otherExpense:amount},{cash:amount},memo,'operating',s);
   post(provider,{cash:amount},{serviceRevenue:amount},memo,'operating',s);
-  Object.assign(t,{status:'FULFILLED',amount,journal});if(t.successionVersion===1)t.terminalSequence=journal;
+  Object.assign(t,{status:'FULFILLED',amount,journal});if(t.successionVersion!==undefined)t.terminalSequence=journal;
   provider._salesNow=(provider._salesNow??0)+amount;
   provider._unitsNow=(provider._unitsNow??0)+t.quantity;
   usage.set(t.plantId,next);
@@ -18031,10 +18038,14 @@ function worldValidatePropertyServices(s){
   previous=seq;
   if(t.successionVersion!==undefined){
    const live=['OFFERED','ACCEPTED'].includes(t.status),terminal=t.terminalSequence;
-   if(t.successionVersion!==1||(live?terminal!==null:(!Number.isSafeInteger(terminal)||terminal<=seq||terminal>=s.seq||(t.accepted!==null&&terminal<=t.accepted)||(t.status==='FULFILLED'&&terminal!==t.journal))))throw Error('賃貸・宿泊契約の終了順序が不正：'+t.id);
+   if(![1,2].includes(t.successionVersion)||(live?terminal!==null:(!Number.isSafeInteger(terminal)||terminal<=seq||terminal>=s.seq||(t.accepted!==null&&terminal<=t.accepted)||(t.status==='FULFILLED'&&terminal!==t.journal))))throw Error('賃貸・宿泊契約の終了順序が不正：'+t.id);
    const at=live?Infinity:terminal,cp=company(phase8PropertyPartyAt(s,t,'client',at),s),pp=company(phase8PropertyPartyAt(s,t,'provider',at),s);
    if(!cp||!pp||cp===pp||cp.country!==pp.country||pp.industry!=='service'||(live&&(!isActiveCorporateFirm(cp)||!isActiveCorporateFirm(pp)||!pp.plants.some(p=>p.id===t.plantId&&p.siteId===t.siteId))))throw Error('賃貸・宿泊契約の承継先が不正：'+t.id);
-  }else if(t.terminalSequence!==undefined)throw Error('賃貸・宿泊契約の承継形式が不正：'+t.id);
+   if(t.successionVersion===2){
+    if(t.acceptedBy!==(t.accepted===null?null:phase8PropertyPartyAt(s,t,'provider',t.accepted))
+     ||t.cancelledBy!==(t.status==='CANCELLED'?phase8PropertyPartyAt(s,t,'client',terminal):null))throw Error('賃貸・宿泊契約の承諾・取消権限証跡が不正：'+t.id);
+   }else if(t.acceptedBy!==undefined||t.cancelledBy!==undefined)throw Error('賃貸・宿泊契約の承継形式が不正：'+t.id);
+  }else if(t.terminalSequence!==undefined||t.acceptedBy!==undefined||t.cancelledBy!==undefined)throw Error('賃貸・宿泊契約の承継形式が不正：'+t.id);
   if(['ACCEPTED','UNFULFILLED','FULFILLED'].includes(t.status)){
    if(!Number.isSafeInteger(t.accepted)||t.accepted<=seq||t.accepted>=s.seq||acceptances.has(t.accepted))
     throw Error('賃貸・宿泊契約の承諾が不正です：'+t.id);
