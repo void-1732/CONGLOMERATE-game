@@ -248,8 +248,59 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
               noPhantom:expected!==0||(stock===JSON.stringify(f.stock)&&seq===s.seq&&beforeLots===f.partOperations.inventoryLots.length),
               restored:JSON.stringify(saved.partOperations.inventoryLots)===JSON.stringify(f.partOperations.inventoryLots)}});
           }
-          return results;
+          const reworkCases=[];
+          for(const kind of ['capacity','cash','stock']){
+            const s=parsePayload(savePayload(S)),f=company(s.playerId,s),plan=f.partOperations.productionPlans[0],
+              p=f.plants.find(p=>p.id===plan.plantId);
+            p.condition=80;plan.quantity=1;plan.defectCarry=99;plan.reworkPolicy='once';
+            f.factoryOps.staffAssignments[p.id]=kind==='capacity'?1:20;
+            const info=lineOutputPlan(s,f,p)[0],spec=partRecord(s,info.line.specKey),unit=bomOperationCost(s,f,spec,info.tech);
+            if(kind==='cash'){
+              const spend=acc(f,'cash')-unit;
+              post(f,{otherExpense:spend},{cash:spend},'試験用再加工資金制限','operating',s);
+            }
+            if(kind==='stock'){
+              const [key,n]=Object.entries(bomPartRecipe(spec,info.tech))[0];
+              const q=f.stock[key].q-n,cost=consume(f,key,q);
+              if(cost)post(f,{otherExpense:cost},{materials:cost},'試験用再加工材料制限','operating',s);
+              f.stock[key].q=n;
+            }
+            produceBomParts(s);
+            const last=plan.last,loaded=parsePayload(savePayload(s));
+            reworkCases.push({kind,attempted:last.attempted,rejected:last.rejected,reworked:last.rework?.reworked??0,
+              valid:last.attempted===1&&last.rejected===1&&!last.rework&&!check(s).length&&!check(loaded).length&&consolidate(s).cf.reconciled});
+          }
+          // The actual finite generation receipt is shared by initial BOM manufacture
+          // and rework; a registered but unpowered factory cannot consume materials.
+          const powered=[];
+          for(const fuel of [0,1]){
+            const s=parsePayload(savePayload(S)),f=company(s.playerId,s),plan=f.partOperations.productionPlans[0],
+              p=f.plants.find(p=>p.id===plan.plantId);
+            s.year=1950;s.month=4;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);syncWorldIdentities(s);
+            p.condition=100;f.factoryOps.staffAssignments[p.id]=20;plan.quantity=10;plan.defectCarry=99;plan.reworkPolicy='once';
+            if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');
+            const buy=(key,q,v)=>{post(f,{materials:v},{cash:v},'電力試験実物購入','operating',s);const st=f.stock[key]??={q:0,v:0};st.q+=q;st.v+=v};
+            buy('PRD-E04',1,300);worldInstallGenerator(s,f.id,p.id);
+            if(fuel){buy('PRD-R04',fuel,19);worldGeneratePower(s,f.id,p.id,fuel);}
+            const before=JSON.stringify(f.stock),seq=s.seq;
+            produceBomParts(s);
+            const b=s.worldExpansion.powerAllocations?.[p.id],last=plan.last;
+            const loaded=parsePayload(savePayload(s));
+            let tamper=true;
+            if(b){const bad=structuredClone(s);bad.worldExpansion.powerAllocations[p.id].manufacturingDraws[0].cost++;
+              try{parsePayload(savePayload(bad));tamper=false}catch(e){tamper=e.message.includes('製造電力')}}
+            powered.push({fuel,attempted:last.attempted,used:b?.usedKwh??0,
+              valid:(fuel?last.attempted>0&&b.usedKwh===last.attempted+(last.rework?.reworked??0)&&b.usedKwh<=b.capacityKwh&&b.manufacturingDraws.length>0:
+                last.attempted===0&&last.reason.includes('実電力')&&before===JSON.stringify(f.stock)&&seq===s.seq)
+                &&tamper&&!check(loaded).length&&!consolidate(loaded).errors.length&&consolidate(loaded).cf.reconciled});
+          }
+          return {results,reworkCases,powered};
         }""")
+        assert len(bom_cash["reworkCases"])==3 and all(row["valid"] for row in bom_cash["reworkCases"]),bom_cash
+        print("PASS: three real BOM rework refusal boundaries (capacity, cash, materials)")
+        assert len(bom_cash["powered"])==2 and all(row["valid"] for row in bom_cash["powered"]),bom_cash
+        print("PASS: registered BOM factory real generation, zero-power stop, metering and restore")
+        bom_cash=bom_cash["results"]
         assert len(bom_cash) == 5 and all(all(row["checks"].values()) for row in bom_cash), bom_cash
         print("PASS: five actual BOM manufacturing cash-reservation boundaries and inventory conservation")
         strikes = page.evaluate("""() => {
@@ -293,6 +344,27 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
         }""")
         assert len(strikes) == 8 and all(all(row["checks"].values()) for row in strikes), strikes
         print("PASS: eight labor stoppage and reduced-capacity boundaries in legacy parts, modules, wire and catalog production")
+        vehicle_power=page.evaluate("""async()=>{
+          S=newWorldGame({era:2020,country:'JP',name:'実電力完成車試験'});VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';saveAuto=async()=>true;render=()=>{};
+          const f=current(),p=f.plants[0],pid=p.id,model=f.models[0].id;
+          f.auto=false;f.delegate.mode='manual';f.staff.production=f.staffTarget.production=100;
+          f.factoryOps.mode='legacy';for(const m of f.models)f.plans[m.id]=m.id===model?3:0;
+          if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');
+          const buy=(firm,key,q,v)=>{post(firm,{materials:v},{cash:v},'完成車電力試験仕入','operating',S);const st=firm.stock[key]??={q:0,v:0};st.q+=q;st.v+=v;};
+          for(const key of SUPPLY_TYPES)buy(f,key,100,1000);
+          buy(f,'PRD-E04',1,300);worldInstallGenerator(S,f.id,pid);worldSetGridPlan(S,f.id,pid,'fuel',1);
+          const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC))};
+          await close();
+          const stopped=current()._productionByModel[model]===0||!current()._productionByModel[model];
+          buy(current(),'PRD-R04',1,19);
+          await close();
+          const b=S.worldExpansion.powerAllocations[pid],qty=current()._productionByModel[model]??0;
+          const resumed=qty>0&&qty<=3&&b.manufacturingDraws.some(d=>d.kind==='LEGACY_VEHICLE')&&b.usedKwh===qty;
+          const saved=parsePayload(savePayload(S)),co=consolidate(saved);
+          return {stopped,resumed,clean:!check(saved).length&&!co.errors.length&&co.cf.reconciled};
+        }""")
+        assert all(vehicle_power.values()),vehicle_power
+        print("PASS: registered legacy vehicle factory automatic outage stop and real fuel recovery on monthly close")
         assert not errors, errors
         browser.close()
     print("PASS: 150 provisional products, copper-wire planning, monthly material/conversion accounting, and save")
