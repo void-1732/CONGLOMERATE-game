@@ -209,6 +209,48 @@ def main():
         }""")
         assert len(reserved_supply)==10 and all(all(row["checks"].values()) for row in reserved_supply),reserved_supply
         print("PASS: 10 local supply reserved cash boundaries, atomic refusal, partial receipt, accounting and JSON restore")
+        receipt_atomic=page.evaluate("""()=>{
+          S=newWorldGame({country:'JP',name:'Physical delivery posting month'});
+          S.month=3;S.monthCommitted=ym(S.year,S.month)-1;
+          const buyer=company(S.playerId,S),bp=buyer.plants[0];
+          const seller=S.firms.find(f=>f.country===buyer.country&&f.industry==='resource'&&
+            f.plants.some(p=>factoryLaborPlanV026(f).byId[p.id]?.assigned>0));
+          const sp=seller.plants.find(p=>factoryLaborPlanV026(seller).byId[p.id]?.assigned>0);
+          bp.siteId=sp.siteId;syncWorldIdentities(S);
+          const id='DEP-DELIVERY-DATES';
+          S.worldExpansion.resourceDeposits[id]={id,productId:'PRD-R04',status:'TEST_FIXTURE',
+            ownerCompanyId:seller.id,plantId:sp.id,locationId:'LOC-'+sp.siteId,
+            initialReserve:12,remaining:12,extracted:0,availableFromYear:1900,
+            requiredTech:null,lastExtractedAt:null};
+          if(worldExtractFromDeposit(S,seller.id,sp.id,id,5,19,[])!==5)throw Error('fixture extraction failed');
+
+ const original=structuredClone(S),limit=Number.MAX_SAFE_INTEGER,rows=[];
+ for(const mode of ['normal','zero-cost','destination-value-limit','destination-value-overflow','seller-cash-limit','seller-cash-overflow','seller-sales-overflow','seller-cogs-overflow','buyer-materials-overflow','seller-materials-short','fractional-source','negative-source-value','fractional-destination']){
+  const s=structuredClone(original),f=company(seller.id,s),b=company(buyer.id,s),product='PRD-R04',q=2,price=31,total=q*price;
+  const stock=f.stock[product],dest=b.stock[product]??={q:0,v:0},cost=worldStockBookPortion(stock,q);
+  // Direct ledger adjustments intentionally model boundary or corrupt in-memory states.
+  // Normal and zero-cost receipts also verify the actual restored state and consolidation.
+  if(mode==='zero-cost'){post(f,{cogs:stock.v},{materials:stock.v},'検証用全額評価減','operating',s);stock.v=0;}
+  if(mode==='destination-value-limit'||mode==='destination-value-overflow'){dest.q=1;dest.v=limit-total+(mode.endsWith('overflow')?1:0);}
+  if(mode==='seller-cash-limit'||mode==='seller-cash-overflow')f.ledger.cash=limit-total+(mode.endsWith('overflow')?1:0);
+  if(mode==='seller-sales-overflow')f.ledger.sales=-limit+total-1;
+  if(mode==='seller-cogs-overflow')f.ledger.cogs=limit-cost+1;
+  if(mode==='buyer-materials-overflow')b.ledger.materials=limit-total+1;
+  if(mode==='seller-materials-short')f.ledger.materials=cost-1;
+  if(mode==='fractional-source')stock.q+=0.5;
+  if(mode==='negative-source-value')stock.v=-stock.q;
+  if(mode==='fractional-destination')dest.q=0.5;
+  const before=JSON.stringify(s),expected=['normal','zero-cost','destination-value-limit','seller-cash-limit'].includes(mode);
+  let receipt,error=null;try{receipt=worldLocalPhysicalDelivery(s,f.id,sp.id,b.id,bp.id,product,q,price)}catch(e){error=e.message}
+  const noMutation=before===JSON.stringify(s);
+  let ok=expected?!!receipt&&!error&&Number.isSafeInteger(b.stock[product].v)&&Number.isSafeInteger(acc(f,'cash'))&&receipt.bookCost===(mode==='zero-cost'?0:cost):!!error&&noMutation;
+  if(expected&&['normal','zero-cost'].includes(mode)){try{const restored=parsePayload(savePayload(s));ok=ok&&!check(restored).length&&!consolidate(restored).errors.length&&restored.worldExpansion.physicalDeliveries.length===1}catch(e){ok=false;error=String(e)}}
+  rows.push({mode,ok,error,mutated:!noMutation});
+ }
+ return rows;
+}""")
+        assert len(receipt_atomic)==13 and all(row["ok"] for row in receipt_atomic),receipt_atomic
+        print("PASS local receipt atomic preflight: 13 normal, zero cost, integer limit and corrupt balance cases")
         delivery_dates=page.evaluate("""()=>{
           S=newWorldGame({country:'JP',name:'Physical delivery posting month'});
           S.month=3;S.monthCommitted=ym(S.year,S.month)-1;
