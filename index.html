@@ -6399,9 +6399,11 @@ function bomLineQuantity(s,f,plan,spec){
  const {units,stock}=independentLineMarket(s,f,spec);
  return Math.min(plan.quantity,Math.max(0,units-stock));
 }
+// Exact integer cost allocation for both direct scrap and full-recipe rework.
+function bomCostPortion(value,quantity,total){return Number(BigInt(value)*BigInt(quantity)/BigInt(total));}
 // Provisional opt-in full-recipe rework; reuse the existing defect-rate model.
 function bomReworkScrap(initialCost,attempted,initialRejected,reworked,reworkCost,reworkRejected){
- const portion=(v,n,d)=>Number(BigInt(v)*BigInt(n)/BigInt(d));
+ const portion=bomCostPortion;
  const defective=portion(initialCost,initialRejected,attempted);
  if(!reworked)return defective;
  const recovered=portion(defective,reworked,initialRejected);
@@ -6480,7 +6482,7 @@ function produceBomParts(s){
    const materials=initialMaterials+reworkMaterials,processing=unitCost*(attempted+reworked),actual=materials+processing;
    const reworkCost=reworkMaterials+unitCost*reworked;
    const rework=reworked?{initialRejected,reworked,reworkRejected,initialCost,reworkCost}:undefined;
-   const scrap=reworked?bomReworkScrap(initialCost,attempted,initialRejected,reworked,reworkCost,reworkRejected):Math.floor(actual*rejected/attempted),value=actual-scrap;
+   const scrap=reworked?bomReworkScrap(initialCost,attempted,initialRejected,reworked,reworkCost,reworkRejected):bomCostPortion(actual,rejected,attempted),value=actual-scrap;
    post(f,{componentStock:value,otherExpense:scrap},{materials,cash:processing},
     'BOM部品製造 '+plan.lineId+' 良品'+good+' 廃棄'+rejected,'operating',s);
    const specKey=partKey(spec);
@@ -6488,6 +6490,7 @@ function produceBomParts(s){
    if(rejected||rework){
     const journal=f.journals.at(-1);
     f.partOperations.bomInspectionFrom??=journal.id;
+    if(lot)lot.origin.inspectionJournal=journal.id;
     journal.bomInspection={plantId:p.id,lineId:plan.lineId,specKey,attempted,rejected,
      bookCost:scrap,goodLotId:lot?.lotId??null,...(rework?{rework}:{})};
    }
@@ -6696,16 +6699,19 @@ function validateBomOperations(s){
     ||!s.partEconomy.aiInvestmentPlans.some(j=>j?.lineId===row.lineId&&j.plantId===row.plantId
      &&j.state==='COMPLETE'&&j.specKey===row.specKey&&j.finishedAt<=journal.when)
     ||journal.text!=='BOM部品製造 '+row.lineId+' 良品'+good+' 廃棄'+row.rejected
-    ||row.bookCost!==(row.rework?bomReworkScrap(row.rework.initialCost,row.attempted,row.rework.initialRejected,row.rework.reworked,row.rework.reworkCost,row.rework.reworkRejected):Math.floor(journal.amount*row.rejected/row.attempted))
+    ||row.bookCost!==(row.rework?bomReworkScrap(row.rework.initialCost,row.attempted,row.rework.initialRejected,row.rework.reworked,row.rework.reworkCost,row.rework.reworkRejected):bomCostPortion(journal.amount,row.rejected,row.attempted))
     ||journalAccountFlow(journal,'otherExpense')!==row.bookCost
     ||journalAccountFlow(journal,'componentStock')!==journal.amount-row.bookCost
     ||(good===0?row.goodLotId!==null:!lot||inspectedLots.has(lot.lotId)||lot.plantId!==row.plantId
       ||lot.specKey!==row.specKey||lot.origin.lineId!==row.lineId||lot.createdAt!==journal.when
-      ||lot.initialQty!==good||lot.initialCost!==journal.amount-row.bookCost)){
+      ||lot.initialQty!==good||lot.initialCost!==journal.amount-row.bookCost
+      ||(lot.origin.inspectionJournal!==undefined&&lot.origin.inspectionJournal!==journal.id))){
     errors.push(f.id+'：BOM部品の不良検査・廃棄仕訳が不一致です');continue;
    }
    if(lot)inspectedLots.add(lot.lotId);
   }
+  for(const lot of lots.values())if(lot.origin.inspectionJournal!==undefined&&(!int(lot.origin.inspectionJournal,1)||!inspectedLots.has(lot.lotId)))
+   errors.push(f.id+'：BOM部品の不良検査ロット参照が不正です');
   for(const tx of s.partEconomy.shipments.filter(x=>x?.firmId===f.id)){
    if(!id(tx.shipId,'SHIP-')||!partRecord(s,tx.specKey)||!int(tx.quantity,1)||!int(tx.freight)||!int(tx.value)||
       typeof tx.from!=='string'||typeof tx.to!=='string'||tx.from===tx.to||!date(tx.departedAt)||

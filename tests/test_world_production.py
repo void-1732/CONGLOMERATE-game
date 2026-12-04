@@ -498,11 +498,16 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
             let missingInspection=false;try{parsePayload(savePayload(missing))}catch(e){missingInspection=e.message.includes('不良検査')}
             const unmarked=structuredClone(s);delete company(f.id,unmarked).partOperations.bomInspectionFrom;
             let missingBoundary=false;try{parsePayload(savePayload(unmarked))}catch(e){missingBoundary=e.message.includes('不良検査')}
+            const both=structuredClone(s),bf=company(f.id,both);delete bf.partOperations.bomInspectionFrom;delete bf.journals.find(j=>j.id===entry.id).bomInspection;
+            let bothMissing=false;try{parsePayload(savePayload(both))}catch(e){bothMissing=e.message.includes('不良検査')}
+            const badLink=structuredClone(s);company(f.id,badLink).partOperations.inventoryLots.find(l=>l.lotId===lot.lotId).origin.inspectionJournal++;
+            let wrongLink=false;try{parsePayload(savePayload(badLink))}catch(e){wrongLink=e.message.includes('不良検査')}
+            const exactInteger=bomCostPortion(Number.MAX_SAFE_INTEGER,2,3)===Number(BigInt(Number.MAX_SAFE_INTEGER)*2n/3n);
             let journalTamper=!powered;
             if(powered){const forged=structuredClone(s);forged.worldExpansion.powerAllocations[pid].manufacturingDraws[0].capitalizationJournal++;
               try{parsePayload(savePayload(forged))}catch(e){journalTamper=e.message.includes('製造電力')}}
             const once=JSON.stringify(s);produceBomParts(s);
-            return {target,last,qty,cost,tamper,missingInspection,missingBoundary,exactPower,journalTamper,energy,idempotent:once===JSON.stringify(s),clean:!check(saved).length&&!consolidate(saved).errors.length};
+            return {target,last,qty,cost,tamper,missingInspection,missingBoundary,bothMissing,wrongLink,exactInteger,exactPower,journalTamper,energy,idempotent:once===JSON.stringify(s),clean:!check(saved).length&&!consolidate(saved).errors.length};
           };
           const retry=retryCase(),retryPowered=retryCase(true);
           ready.partOperations.productionPlans=plant.componentLines.map(l=>({plantId:pid,lineId:l.lineId,quantity:5,destinationId:null,managedByLineAI:false}));
@@ -533,12 +538,12 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
           return {retry,retryPowered,lotCounts,stopped,resumed,exactCost,reason:m.bomLast,qty:last.built,draw:b.manufacturingDraws,clean:!check(saved).length&&!co.errors.length&&co.cf.reconciled};
         }""")
         retry=assembly_retry["retry"]
-        assert retry["target"]["retry"]>0 and all(retry[key] for key in ("qty","cost","tamper","missingInspection","missingBoundary","idempotent","clean")),assembly_retry
+        assert retry["target"]["retry"]>0 and all(retry[key] for key in ("qty","cost","tamper","missingInspection","missingBoundary","bothMissing","wrongLink","exactInteger","idempotent","clean")),assembly_retry
         print("PASS: actual commissioned BOM second-pass rejection, exact quantity/cost, tamper rejection and same-month idempotence")
         assert len(assembly_retry["lotCounts"])==5 and all(q>=3 for q in assembly_retry["lotCounts"].values()) and all(assembly_retry[key] for key in ("stopped","resumed","clean")),assembly_retry
         print("PASS: registered BOM finished vehicle assembly stops before lot consumption and recovers on actual monthly power generation")
         powered_retry=assembly_retry['retryPowered']
-        assert powered_retry['target']['retry']>0 and powered_retry['energy']>0 and all(powered_retry[key] for key in ('qty','cost','tamper','missingInspection','missingBoundary','idempotent','clean','exactPower','journalTamper')),assembly_retry
+        assert powered_retry['target']['retry']>0 and powered_retry['energy']>0 and all(powered_retry[key] for key in ('qty','cost','tamper','missingInspection','missingBoundary','bothMissing','wrongLink','exactInteger','idempotent','clean','exactPower','journalTamper')),assembly_retry
         assert assembly_retry['exactCost'],assembly_retry
         print('PASS: six registered manufacturing paths capitalize self-generated unlayered power exactly, including failed rework and assembly, with journal tamper rejection')
         assert not errors, errors
