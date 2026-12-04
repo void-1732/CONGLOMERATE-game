@@ -17209,19 +17209,20 @@ const WORLD_SUPPLEMENTAL_BY_ID=new Map(WORLD_SUPPLEMENTAL_RECIPES.map(r=>[r.id,r
 const WORLD_MANUFACTURING_TOOL_IDS=new Set(WORLD_SUPPLEMENTAL_RECIPES.flatMap(r=>r.equipment?[r.equipment]:[]));
 // The opt-in refinery batch produces one liter of each modeled output.
 // Both outputs carry their share of joint cost by volume.
-const WORLD_REFINERY_JOINT_RECIPE='PRD-M15',WORLD_REFINERY_BYPRODUCT='PRD-M17';
+const WORLD_REFINERY_JOINT_RECIPE='PRD-M15',WORLD_REFINERY_BYPRODUCT='PRD-M17',WORLD_REFINERY_DIESEL='PRD-M16';
 function worldRecipeUnlocked(firm,recipe,year){
  const tech=TECH_BY_ID[recipe.tech];
  return Number.isSafeInteger(year) && year>=recipe.year
   && !!tech && year>=tech.year
   && !!firm.research?.tree?.done?.includes(recipe.tech);
 }
-function worldPlanSave(firm,plant,productId,quantity,collectByproduct=false){
+function worldPlanSave(firm,plant,productId,quantity,collectByproduct=false,jointRefining=false){
  if(!firm.plants.includes(plant)||!canPlanWireProduction(plant)
   ||!WORLD_SUPPLEMENTAL_BY_ID.has(productId)||!Number.isSafeInteger(quantity)
-  ||quantity<0||quantity>100000||typeof collectByproduct!=='boolean'||(collectByproduct&&productId!==WORLD_REFINERY_JOINT_RECIPE))
+  ||quantity<0||quantity>100000||typeof collectByproduct!=='boolean'||typeof jointRefining!=='boolean'||(collectByproduct&&jointRefining)
+  ||((collectByproduct||jointRefining)&&productId!==WORLD_REFINERY_JOINT_RECIPE))
   throw Error('商品生産計画の参照・数量が不正です');
- plant.worldPlan={productId,quantity,...(collectByproduct?{collectByproduct:true}:{})};
+ plant.worldPlan={productId,quantity,...(collectByproduct?{collectByproduct:true}:jointRefining?{jointRefining:true}:{})};
 }
 function validateWorldRecipeGraph(){
  if(WORLD_SUPPLEMENTAL_RECIPES.length!==WORLD_SUPPLEMENTAL_BY_ID.size)
@@ -24109,17 +24110,18 @@ function validateWorldSupplemental(state){
   }
   for(const plant of firm.plants){
    if(plant.worldPlan){
-    const {productId,quantity,collectByproduct}=plant.worldPlan;
+    const {productId,quantity,collectByproduct,jointRefining}=plant.worldPlan;
     if(!canPlanWireProduction(plant)||!WORLD_SUPPLEMENTAL_BY_ID.has(productId)
      ||!Number.isSafeInteger(quantity)||quantity<0||quantity>100000
-     ||(collectByproduct!==undefined&&(collectByproduct!==true||productId!==WORLD_REFINERY_JOINT_RECIPE)))
+     ||(collectByproduct!==undefined&&(collectByproduct!==true||productId!==WORLD_REFINERY_JOINT_RECIPE))
+     ||(jointRefining!==undefined&&(jointRefining!==true||productId!==WORLD_REFINERY_JOINT_RECIPE||collectByproduct!==undefined)))
      throw Error('商品生産計画不整合:'+plant.id);
    }
   }
  }
 }
 function worldRefineryMemo(t){
- return '共同精製の加工費 '+t.plantId+' / ガソリン '+t.quantity+' L・重油 '+t.quantity+' L / 原料 '+t.inputCost+'・電力 '+t.energyCost+'・副産物原価 '+t.byproductCost;
+ return '共同精製の加工費 '+t.plantId+' / ガソリン '+t.quantity+' L・重油 '+t.quantity+' L'+(t.dieselCost===undefined?'':'・軽油 '+t.quantity+' L')+' / 原料 '+t.inputCost+'・電力 '+t.energyCost+'・副産物原価 '+t.byproductCost+(t.dieselCost===undefined?'':'・軽油原価 '+t.dieselCost);
 }
 function worldValidateRefineryBatches(s){
  const rows=s.worldExpansion.refineryBatches??[];
@@ -24132,7 +24134,8 @@ function worldValidateRefineryBatches(s){
    ||!Number.isSafeInteger(t.quantity)||t.quantity<1||t.quantity>100000
    ||![t.inputCost,t.energyCost,t.processingCost,t.byproductCost].every(x=>Number.isSafeInteger(x)&&x>=0)
    ||t.processingCost<t.quantity||!Number.isSafeInteger(t.inputCost+t.energyCost+t.processingCost)
-   ||t.byproductCost!==Math.floor((t.inputCost+t.energyCost+t.processingCost)/2)
+   ||t.byproductCost!==Math.floor((t.inputCost+t.energyCost+t.processingCost)/(t.dieselCost===undefined?2:3))
+   ||(t.dieselCost!==undefined&&(!Number.isSafeInteger(t.dieselCost)||t.dieselCost!==Math.floor((t.inputCost+t.energyCost+t.processingCost-t.byproductCost)/2)))
    ||!match(firm,t.journal,t.month,t.processingCost,'materials','cash','operating',worldRefineryMemo(t)))
    throw Error('共同精製の数量・配賦原価・仕訳が不一致です');
   seen.add(key);prior=t.journal;
@@ -24172,24 +24175,33 @@ function produceWorldSupplemental(state,events){
    const provenance={};
    for(const [input,amount] of recipe.inputs)inputCost+=consume(firm,input,quantity*amount,provenance);
    const processingCost=quantity*conversion;
-   if(!plan.collectByproduct)post(firm,{materials:processingCost},{cash:processingCost},
+   if(!plan.collectByproduct&&!plan.jointRefining)post(firm,{materials:processingCost},{cash:processingCost},
     '世界商品加工費・'+WORLD_PRODUCT_BY_ID.get(recipe.id).name,'operating',state);
    const energyCost=powerPerUnit?worldConsumePower(state,plant.id,quantity*powerPerUnit,provenance):0;
    const jointCost=inputCost+processingCost+energyCost;
-   const batch=plan.collectByproduct?{firmId:firm.id,plantId:plant.id,month,quantity,inputCost,energyCost,
-    processingCost,byproductCost:Math.floor(jointCost/2),journal:state.seq}:null;
+   const batch=plan.collectByproduct||plan.jointRefining?{firmId:firm.id,plantId:plant.id,month,quantity,inputCost,energyCost,
+    processingCost,byproductCost:Math.floor(jointCost/(plan.jointRefining?3:2)),journal:state.seq}:null;
+   if(batch&&plan.jointRefining)batch.dieselCost=Math.floor((jointCost-batch.byproductCost)/2);
    const output=firm.stock[recipe.id]??={q:0,v:0};
    if(batch){
     post(firm,{materials:processingCost},{cash:processingCost},worldRefineryMemo(batch),'operating',state);
     firm.refineryFirstJournal??=batch.journal;
     const byproduct=firm.stock[WORLD_REFINERY_BYPRODUCT]??={q:0,v:0};
     byproduct.q+=quantity;byproduct.v+=batch.byproductCost;
-    worldMoveCostLayers(provenance,byproduct,1,2);
-    worldMoveInternationalLayers(provenance,byproduct,1,2);
+    const outputs=batch.dieselCost===undefined?2:3;
+    worldMoveCostLayers(provenance,byproduct,1,outputs);
+    worldMoveInternationalLayers(provenance,byproduct,1,outputs);
+    if(outputs===3){
+     const diesel=firm.stock[WORLD_REFINERY_DIESEL]??={q:0,v:0};
+     diesel.q+=quantity;diesel.v+=batch.dieselCost;
+     worldMoveCostLayers(provenance,diesel,1,2);
+     worldMoveInternationalLayers(provenance,diesel,1,2);
+     events.push(plant.name+'：精製副産物の軽油を'+quantity+'L回収');
+    }
     (state.worldExpansion.refineryBatches??=[]).push(batch);
     events.push(plant.name+'：精製副産物の重油を'+quantity+'L回収');
    }
-   output.q+=quantity;output.v+=jointCost-(batch?.byproductCost??0);
+   output.q+=quantity;output.v+=jointCost-(batch?.byproductCost??0)-(batch?.dieselCost??0);
    worldMergeCostLayers(output,provenance.domesticCostLayers);
    worldMergeInternationalLayers(output,provenance.internationalCostLayers);
    plant.worldProductionMonth=month;
@@ -24789,7 +24801,7 @@ function worldSupplementalPanel(firm,editable){
   return '<div class="row between" data-world-production="'+esc(plant.id)+'">'
    +'<label for="'+id+'">'+esc(plant.name)+'</label><select id="'+id+'" '+(editable?'':'disabled')+'>'+options+'</select>'
    +'<input type="number" id="'+qty+'" value="'+plan.quantity+'" min="0" max="100000" '+(editable?'':'disabled')+'>'
-   +'<label><input type="checkbox" id="'+qty+'-refinery" '+(plan.collectByproduct?'checked ':'')+(editable?'':'disabled')+'>ガソリン精製時に重油も回収（暫定モデル 各1 L）</label>'
+   +'<label for="'+qty+'-refinery">ガソリン精製（暫定）</label><select id="'+qty+'-refinery" '+(editable?'':'disabled')+'><option value="single" '+(!plan.collectByproduct&&!plan.jointRefining?'selected':'')+'>単一出力</option><option value="heavy" '+(plan.collectByproduct?'selected':'')+'>ガソリン・重油 各1 L</option><option value="joint" '+(plan.jointRefining?'selected':'')+'>ガソリン・重油・軽油 各1 L</option></select>'
    +'<button type="button" class="btn sm" data-world-production-save="'+esc(plant.id)+'" data-world-product-input="'+id+'" data-world-qty-input="'+qty+'" '+(editable?'':'disabled')+'>商品生産計画を保存</button>'
    +'<small>'+(available?'研究・年代条件合格':'研究・年代条件の未達または未設定')+'</small></div>';
  }).join('');
@@ -24807,8 +24819,8 @@ document.addEventListener('click',event=>{
   const product=document.getElementById(button.dataset.worldProductInput)?.value;
   const text=document.getElementById(button.dataset.worldQtyInput)?.value;
   if(!plant||!product||!text?.trim())throw Error('工場と商品数量を指定してください');
-  const collect=product===WORLD_REFINERY_JOINT_RECIPE&&document.getElementById(button.dataset.worldQtyInput+'-refinery')?.checked===true;
-  worldPlanSave(firm,plant,product,Number(text),collect);
+  const mode=product===WORLD_REFINERY_JOINT_RECIPE?document.getElementById(button.dataset.worldQtyInput+'-refinery')?.value:'single';
+  worldPlanSave(firm,plant,product,Number(text),mode==='heavy',mode==='joint');
   requestOperationSaveV037();render();toast('世界商品生産計画を保存しました');
  }catch(error){toast(error.message)}
 });

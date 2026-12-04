@@ -243,6 +243,36 @@ def main():
 }""")
         assert all(refinery.values()), refinery
         print("PASS optional refinery byproduct: actual feedstock and metered energy, exact joint cost, outage, replay and restore")
+        joint=page.evaluate("""()=>{
+ S=newWorldGame({era:2020,country:'JP',name:'Three-output refinery'});VIEW_FIRM=S.playerId;
+ const f=current(),p=f.plants[0],recipe=WORLD_SUPPLEMENTAL_BY_ID.get('PRD-M15');
+ p.kind='integrated';p.lastProduced=0;p.componentLines=[];f.staff.production=300;syncPlant(f);
+ for(const key of [recipe.tech,'energy-1'])if(!f.research.tree.done.includes(key))f.research.tree.done.push(key);
+ const put=(id,q,v)=>{post(f,{materials:v},{cash:v},'検証用の現物仕入','operating',S);f.stock[id]={q,v};};
+ const refuse=fn=>{const before=JSON.stringify(S);try{fn();return false;}catch{return before===JSON.stringify(S);}};
+ const invalid=refuse(()=>worldPlanSave(f,p,recipe.id,2,true,true))&&refuse(()=>worldPlanSave(f,p,'PRD-M16',2,false,true));
+ put('PRD-R05',6,601);put('PRD-E04',1,300);worldInstallGenerator(S,f.id,p.id);
+ worldPlanSave(f,p,recipe.id,2,false,true);
+ const before=JSON.stringify(S);produceWorldSupplemental(S,[]);
+ const outage=before===JSON.stringify(S);
+ put('PRD-R04',2,200);worldGeneratePower(S,f.id,p.id,2);
+ const cash=acc(f,'cash'),budget=S.worldExpansion.powerAllocations[p.id];
+ produceWorldSupplemental(S,[]);
+ const [gasoline,diesel,heavy]=['PRD-M15','PRD-M16','PRD-M17'].map(id=>f.stock[id]),t=S.worldExpansion.refineryBatches[0];
+ const total=601+cash-acc(f,'cash')+budget.capitalizedFuelCost;
+ const exact=f.stock['PRD-R05'].q===0&&budget.usedKwh===6&&[gasoline,diesel,heavy].every(x=>x.q===2)
+  &&gasoline.v+diesel.v+heavy.v===total&&heavy.v===Math.floor(total/3)&&diesel.v===Math.floor((total-heavy.v)/2)
+  &&t.byproductCost===heavy.v&&t.dieselCost===diesel.v;
+ const valid=parsePayload(savePayload(S)),snapshot=JSON.stringify(S);produceWorldSupplemental(S,[]);
+ const rejected=state=>{try{parsePayload(savePayload(state));return false;}catch{return true;}};
+ const bad=structuredClone(S);bad.worldExpansion.refineryBatches[0].dieselCost++;
+ const missing=structuredClone(S);delete missing.worldExpansion.refineryBatches[0].dieselCost;
+ const duplicate=structuredClone(S);duplicate.worldExpansion.refineryBatches.push(structuredClone(t));
+ const tamper=rejected(bad)&&rejected(missing)&&rejected(duplicate);
+ return {invalid,outage,exact,once:JSON.stringify(S)===snapshot,tamper,clean:!check(valid).length&&!consolidate(valid).errors.length};
+}""")
+        assert all(joint.values()), joint
+        print("PASS three-output refinery: one shared journal-backed batch, three physical outputs, exact cost, tamper, outage and restore")
         cost_oracle=page.evaluate("""()=>{const expected=(v,q,t)=>Number((2n*BigInt(v)*BigInt(t)+BigInt(q))/(2n*BigInt(q)));let n=0,failures=[];
  for(const q of [1,2,3,5,6,7,8,9,10,17,19,101,1000,9007199254740991])
  for(const v of [0,1,2,10,100,1000000,4503599627370493,4503599627370494,4503599627370496,9007199254740990,9007199254740991])
