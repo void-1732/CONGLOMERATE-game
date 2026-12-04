@@ -1,0 +1,27 @@
+name: Exact Chromium BOM order succession d05ddd5a
+on:
+  push:
+    branches: [codex/verify-part-order-d05ddd5a]
+permissions:
+  contents: read
+jobs:
+  exact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [test_world_part_order_succession.py, test_v029_trade.py, test_world_development_succession.py]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d05ddd5a76981ccf1112ff67bfbd67cf6fdbb191
+          fetch-depth: 0
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "d05ddd5a76981ccf1112ff67bfbd67cf6fdbb191"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright
+      - run: playwright install --with-deps chromium
+      - run: python -u tests/${{ matrix.script }}
