@@ -7103,7 +7103,7 @@ function dispatchPartOrder(s,o){
  const source=seller.plants.find(p=>p.id===o.from),target=buyer.plants.find(p=>p.id===o.to);
  if(!source||!target||source.construction||target.construction)throw Error('発送元・受入工場が利用できません');
  if(phase7AvailableCash(s,seller)<o.freight)throw Error('売り手の未予約輸送費支払資金が不足しています');
- if(o.successionVersion===1)o.dispatchSequence=s.seq;
+ if(o.successionVersion===1||s.worldExpansion)o.dispatchSequence=s.seq;
  post(seller,{componentTransit:o.bookCost+o.freight},{componentStock:o.bookCost,cash:o.freight},'法人間部品発送 '+o.orderId,'operating',s);
  o.state='IN_TRANSIT';
  o.dispatchedAt=ym(s.year,s.month);
@@ -7119,7 +7119,7 @@ function cancelPartOrder(s,o){
  const lot=newBomPartLot(s,seller,o.from,o.specKey,o.quantity,o.bookCost,{orderId:o.orderId,returned:true});
  o.returnedLot=lot.lotId;
  o.cancelledAt=ym(s.year,s.month);
- if(o.successionVersion===1)o.cancelSequence=s.seq++;
+ if(o.successionVersion===1||s.worldExpansion)o.cancelSequence=s.seq++;
  o.state='CANCELLED';
  if(o.advance){
   const buyer=company(phase8PartOrderBuyerAt(s,o),s),amount=partOrderValue(o),sellerJournal=s.seq;
@@ -7390,6 +7390,7 @@ function validatePartTrading(s){
   }else if(advance&&o.state==='CANCELLED')errors.push('前払済み取消注文に返金台帳がありません');
   const dispatched=o.dispatchedAt!==null;
   if(o.successionVersion!==undefined&&(o.successionVersion!==1||!int(o.orderSequence,1)||o.orderSequence>=s.seq||(dispatched?(!int(o.dispatchSequence,o.orderSequence+1)||o.dispatchSequence>=s.seq):o.dispatchSequence!==null)||(o.state==='CANCELLED'?(!int(o.cancelSequence,(o.dispatchSequence??o.orderSequence)+1)||o.cancelSequence>=s.seq):o.cancelSequence!==null)))errors.push('BOM発注・発送・取消の順序証憑が不正');
+  if(o.successionVersion===undefined&&((o.dispatchSequence!==undefined&&(!dispatched||!int(o.dispatchSequence,1)||o.dispatchSequence>=s.seq))||(o.cancelSequence!==undefined&&(o.state!=='CANCELLED'||!int(o.cancelSequence,1)||o.cancelSequence>=s.seq||Number.isSafeInteger(o.dispatchSequence)&&o.cancelSequence<=o.dispatchSequence))))errors.push('旧BOM注文の追加順序証憑が不正');
   if((dispatched&&(!date(o.dispatchedAt,o.orderedAt)||o.arrivalDue!==o.dispatchedAt+o.lead))||
      (!dispatched&&o.arrivalDue!==null)||
      ((o.state==='IN_TRANSIT'||o.state==='ACCEPTED'||o.state==='SETTLED')&&!dispatched)||
@@ -10811,18 +10812,17 @@ function phase8PartOrderSellerAt(s,o,journal=Infinity){
  for(const p of steps){if(p.fromId!==id)throw Error('BOM販売発注承継経路が不正：'+o.orderId);id=p.toId;}
  return id;
 }
-function phase8PartOrderSellerMovesAt(s,from,to,journal=Infinity){
+function phase8PartOrderSellerMovesAt(s,from,to,journal=Infinity,month=ym(s.year,s.month)){
  const moves=[];
  for(const o of s.partEconomy?.orders??[]){
-  if(journal!==Infinity&&o.successionVersion!==1)continue;
-  const terminal=phase8PartOrderTerminal(s,o);
-  if(journal===Infinity?!partOrderOpen(o):o.orderSequence>=journal||terminal!==null&&terminal<journal)continue;
+  if(journal!==Infinity&&o.successionVersion!==1&&journal<(s.worldExpansion.partSpecSuccessionFromSeq??s.seq))continue;
+  if(!phase8PartOrderOpenAt(s,o,journal,month))continue;
   if(phase8PartOrderSellerAt(s,o,journal)!==from.id)continue;
   const buyer=company(phase8PartOrderBuyerAt(s,o,journal),s);
-  if(o.successionVersion!==1||!buyer||buyer===to||buyer===from||buyer.country!==from.country)return null;
+  if(!buyer||buyer===to||buyer===from||buyer.country!==from.country||(journal===Infinity&&!phase8LegacyPartOrderCanMove(s,o)))return null;
   if(journal===Infinity&&(!engineeringEligible(buyer)||!engineeringEligible(from)||!from.plants.some(p=>p.id===o.from)||!buyer.plants.some(p=>p.id===o.to)))return null;
-  const dispatched=o.dispatchSequence!==null&&o.dispatchSequence<journal;
-  moves.push({id:o.orderId,terms:phase8PartOrderTerms(o,journal),stock:dispatched?0:o.bookCost,transit:dispatched?o.bookCost+o.freight:0,prepaid:o.advance?.sellerJournal<journal?partOrderValue(o):0});
+  const dispatched=phase8PartOrderDispatchedAt(o,journal,month);
+  moves.push({id:o.orderId,terms:phase8PartOrderTerms(o,journal,month),stock:dispatched?0:o.bookCost,transit:dispatched?o.bookCost+o.freight:0,prepaid:o.advance?.sellerJournal<journal?partOrderValue(o):0});
  }
  return moves;
 }
@@ -10833,7 +10833,7 @@ function phase8PartOrderSellerMoves(s,from,to){
  return moves;
 }
 function phase8ValidatePartSellerSuccession(s,p,from,to,fj,tj,fail){
- const a=p.succession,rows=a.partOrderSellerMoves??[],expected=phase8PartOrderSellerMovesAt(s,from,to,a.sourceJournal);
+ const a=p.succession,rows=a.partOrderSellerMoves??[],expected=phase8PartOrderSellerMovesAt(s,from,to,a.sourceJournal,p.finishedMonth);
  if(!Array.isArray(rows)||!expected||JSON.stringify(expected)!==JSON.stringify(rows)||(fj&&JSON.stringify(fj.mergerPartSaleOrders??[])!==JSON.stringify(rows))||(tj&&JSON.stringify(tj.mergerPartSaleOrders??[])!==JSON.stringify(rows)))throw fail();
  for(const [k,v] of [['componentTransit',rows.reduce((n,m)=>n+m.transit,0)],['partCustomerAdvances',-rows.reduce((n,m)=>n+m.prepaid,0)]]){
   if(!Number.isSafeInteger(v)||(fj&&journalAccountFlow(fj,k)!==-v)||(tj&&journalAccountFlow(tj,k)!==v))throw fail();
@@ -10848,9 +10848,27 @@ function phase8PartOrderBuyerAt(s,o,journal=Infinity){
 function phase8PartOrderTerminal(s,o){
  return o.cancelSequence??(o.eventId?(s.partEconomy.tradeEvents??[]).find(e=>e.eventId===o.eventId)?.sellerJournal??null:null);
 }
-function phase8PartOrderTerms(o,journal=Infinity){
- return {seller:o.seller,buyer:o.buyer,from:o.from,to:o.to,specKey:o.specKey,quantity:o.quantity,requestedQty:o.requestedQty,unfilledQty:o.unfilledQty,unitPrice:o.unitPrice,freight:o.freight,lead:o.lead,bookCost:o.bookCost,inputs:structuredClone(o.inputs),orderedAt:o.orderedAt,orderSequence:o.orderSequence,external:o.external,paymentTerms:o.paymentTerms?structuredClone(o.paymentTerms):null,
-  dispatchedAt:o.dispatchSequence!==null&&o.dispatchSequence<journal?o.dispatchedAt:null,dispatchSequence:o.dispatchSequence!==null&&o.dispatchSequence<journal?o.dispatchSequence:null};
+// Old saves recorded real months but not intra-month order sequences.
+function phase8PartOrderDispatchedAt(o,journal=Infinity,month=Infinity){
+ return o.dispatchedAt!==null&&(Number.isSafeInteger(o.dispatchSequence)?o.dispatchSequence<journal:journal===Infinity||o.dispatchedAt<month);
+}
+function phase8PartOrderOpenAt(s,o,journal=Infinity,month=Infinity){
+ if(journal===Infinity)return partOrderOpen(o);
+ const created=Number.isSafeInteger(o.orderSequence)?o.orderSequence<journal:o.orderedAt<month;
+ if(!created)return false;
+ const terminal=phase8PartOrderTerminal(s,o);
+ if(terminal!==null)return terminal>=journal;
+ return o.cancelledAt===null||o.cancelledAt>month;
+}
+function phase8LegacyPartOrderCanMove(s,o){
+ if(o.successionVersion===1)return true;
+ const month=ym(s.year,s.month);
+ return o.orderedAt<month&&(o.dispatchedAt===null||o.dispatchedAt<month||Number.isSafeInteger(o.dispatchSequence));
+}
+function phase8PartOrderTerms(o,journal=Infinity,month=Infinity){
+ const dispatched=phase8PartOrderDispatchedAt(o,journal,month);
+ return {seller:o.seller,buyer:o.buyer,from:o.from,to:o.to,specKey:o.specKey,quantity:o.quantity,requestedQty:o.requestedQty,unfilledQty:o.unfilledQty,unitPrice:o.unitPrice,freight:o.freight,lead:o.lead,bookCost:o.bookCost,inputs:structuredClone(o.inputs),orderedAt:o.orderedAt,orderSequence:o.orderSequence??null,external:o.external,paymentTerms:o.paymentTerms?structuredClone(o.paymentTerms):null,
+  dispatchedAt:dispatched?o.dispatchedAt:null,dispatchSequence:dispatched?(o.dispatchSequence??null):null};
 }
 function phase8PartOrderBuyerMoves(s,from,to){
  const moves=[];
@@ -10858,7 +10876,7 @@ function phase8PartOrderBuyerMoves(s,from,to){
   if(!partOrderOpen(o))continue;
   if(phase8PartOrderBuyerAt(s,o)!==from.id)continue;
   const seller=company(phase8PartOrderSellerAt(s,o),s);
-  if(o.successionVersion!==1||!seller||seller===to||seller===from||!engineeringEligible(seller)||!engineeringEligible(from)||!from.plants.some(p=>p.id===o.to)||!seller.plants.some(p=>p.id===o.from))return null;
+  if(!phase8LegacyPartOrderCanMove(s,o)||!seller||seller===to||seller===from||!engineeringEligible(seller)||!engineeringEligible(from)||!from.plants.some(p=>p.id===o.to)||!seller.plants.some(p=>p.id===o.from))return null;
   moves.push({id:o.orderId,terms:phase8PartOrderTerms(o),prepaid:o.advance?partOrderValue(o):0});
  }
  if(moves.reduce((n,m)=>n+m.prepaid,0)!==acc(from,'partSupplierAdvances'))return null;
@@ -10871,16 +10889,15 @@ function phase8ValidatePartOrderSuccession(s,p,from,to,fj,tj,fail){
  let total=0;
  for(const m of rows){
   const o=orders.find(x=>x.orderId===m?.id),terminal=o&&phase8PartOrderTerminal(s,o);
-  if(!o||o.successionVersion!==1||seen.has(m.id)||Object.keys(m).length!==3||o.orderSequence>=a.sourceJournal||(terminal!==null&&terminal<=a.targetJournal)||[from.id,to.id].includes(phase8PartOrderSellerAt(s,o,a.sourceJournal))
-   ||JSON.stringify(m.terms)!==JSON.stringify(phase8PartOrderTerms(o,a.sourceJournal))||m.prepaid!==(o.advance?.buyerJournal<a.sourceJournal?partOrderValue(o):0)
+  if(!o||seen.has(m.id)||Object.keys(m).length!==3||!phase8PartOrderOpenAt(s,o,a.sourceJournal,p.finishedMonth)||(terminal!==null&&terminal<=a.targetJournal)||[from.id,to.id].includes(phase8PartOrderSellerAt(s,o,a.sourceJournal))
+   ||JSON.stringify(m.terms)!==JSON.stringify(phase8PartOrderTerms(o,a.sourceJournal,p.finishedMonth))||m.prepaid!==(o.advance?.buyerJournal<a.sourceJournal?partOrderValue(o):0)
    ||phase8PartOrderBuyerAt(s,o,a.sourceJournal)!==from.id||phase8PartOrderBuyerAt(s,o,a.targetJournal+1)!==to.id)throw fail();
   seen.add(m.id);total+=m.prepaid;
  }
  if(!Number.isSafeInteger(total)||(fj&&journalAccountFlow(fj,'partSupplierAdvances')!==-total)||(tj&&journalAccountFlow(tj,'partSupplierAdvances')!==total))throw fail();
  for(const o of orders){
-  if(o.successionVersion!==1||o.orderSequence>=a.sourceJournal)continue;
-  const terminal=phase8PartOrderTerminal(s,o);
-  if(terminal!==null&&terminal<a.sourceJournal)continue;
+  if(o.successionVersion!==1&&a.sourceJournal<(s.worldExpansion.partSpecSuccessionFromSeq??s.seq))continue;
+  if(!phase8PartOrderOpenAt(s,o,a.sourceJournal,p.finishedMonth))continue;
   if(phase8PartOrderBuyerAt(s,o,a.sourceJournal)===from.id&&!seen.has(o.orderId))throw fail();
  }
 }
