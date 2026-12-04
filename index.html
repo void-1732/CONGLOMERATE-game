@@ -22680,8 +22680,11 @@ function worldInternationalSettleCredit(s,events=[]){
      '外部銀行の貿易送金勘定に元本を預託','operating',s);
     events.push('外部銀行が貿易送金を受託 '+t.id);
    }
+   // When an already funded shipment is partly cancelled, the bank can
+   // release the unused principal and settle duty from the same clearing entry.
+   const excess=portions?worldInternationalRemittanceDeposit(t)-portions.prepaidBuyer:0;
    if(month<remittance.sentAt+WORLD_INTERNATIONAL_REMITTANCE[profileId].delayMonths
-    ||phase7AvailableCash(s,buyer)<duty)continue;
+    ||phase7AvailableCash(s,buyer)<Math.max(0,duty-excess))continue;
   }else if(phase7AvailableCash(s,buyer)<total)continue;
   const journal=s.seq;
   const sellerAccount=advance?'worldCustomerAdvances':'worldInternationalReceivable';
