@@ -606,6 +606,33 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
         }""")
         assert all(maintenance.values()), maintenance
         print("PASS: physical tool repair consumes actual parts and unreserved cash, preserves PPE, prevents duplicate/invalid repair, and rejects tampered receipts")
+        joint = page.evaluate("""() => {
+          const s=newWorldGame({era:2020,country:'JP',name:'Joint refinery'}),f=company(s.playerId,s),p=f.plants[0];
+          f.auto=false;f.delegate.mode='manual';p.paused=false;p.lastProduced=0;p.componentLines=[];
+          for(const model of f.models)f.plans[model.id]=0;
+          if(!f.research.tree.done.includes('materials-6'))f.research.tree.done.push('materials-6');
+          const buy=(id,q,v)=>{post(f,{materials:v},{cash:v},'実物精製原料購入','operating',s);const x=f.stock[id]??={q:0,v:0};x.q+=q;x.v+=v;};
+          buy('PRD-E04',1,300);worldInstallGenerator(s,f.id,p.id);
+          worldPlanSave(f,p,'PRD-M15',2,true);
+          buy('PRD-R05',6,601);
+          const initial=JSON.stringify(s);produceWorldSupplemental(s,[]);
+          const noPower=JSON.stringify(s)===initial;
+          buy('PRD-R04',1,1001);worldGeneratePower(s,f.id,p.id,1);
+          const before={cash:acc(f,'cash'),materials:acc(f,'materials'),expense:acc(f,'otherExpense'),q:f.stock['PRD-R05'].q,v:f.stock['PRD-R05'].v};
+          produceWorldSupplemental(s,[]);
+          const outputs=WORLD_JOINT_REFINERY_OUTPUTS.map(id=>f.stock[id]),power=s.worldExpansion.powerAllocations[p.id],energy=power.capitalizedFuelCost;
+          const quantity=outputs.every(x=>x?.q===2)&&f.stock['PRD-R05'].q===0&&power.usedKwh===6;
+          const costs=outputs.every(x=>x?.v>=0)&&outputs.reduce((n,x)=>n+x.v,0)===before.v+before.cash-acc(f,'cash')+energy&&acc(f,'materials')-before.materials===before.cash-acc(f,'cash')+energy;
+          const once=JSON.stringify(s);produceWorldSupplemental(s,[]);const replay=once===JSON.stringify(s);
+          const restored=parsePayload(savePayload(s)),o=company(f.id,restored);
+          const saved=o.plants[0].worldPlan.jointRefining===true&&WORLD_JOINT_REFINERY_OUTPUTS.every(id=>JSON.stringify(o.stock[id])===JSON.stringify(f.stock[id]));
+          const bad=structuredClone(restored);company(f.id,bad).plants[0].worldPlan.productId='PRD-M16';let rejects=false;try{parsePayload(savePayload(bad))}catch{rejects=true}
+          const old=JSON.stringify(p.worldPlan);let invalid=false;try{worldPlanSave(f,p,'PRD-M16',1,true)}catch{invalid=JSON.stringify(p.worldPlan)===old}
+          worldPlanSave(f,p,'PRD-M16',1);const legacy=!Object.hasOwn(p.worldPlan,'jointRefining');
+          return {noPower,quantity,costs,replay,saved,rejects,invalid,legacy,clean:!check(restored).length&&!consolidate(restored).errors.length};
+        }""")
+        assert all(joint.values()), joint
+        print("PASS: opt-in joint refinery conserves physical crude feed, three output inventories, actual energy and total cost; replay and invalid plan rejection")
         assert not errors, errors
         browser.close()
     print("PASS: 150 provisional products, copper-wire planning, monthly material/conversion accounting, and save")
