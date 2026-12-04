@@ -18046,12 +18046,17 @@ function worldServiceActivity(s,productId){
   ref:t.id,providerId:phase8StorageProviderAt(s,t,t.closeJournal),customerId:phase8StorageClientAt(s,t,t.closeJournal),month:t.closedAt,quantity:t.quantity*t.months,
   amount:t.quantity*t.months*t.unitFee
  }));
- if(productId==='PRD-S05')return (w.bankDeposits??[]).map(t=>({
-  ref:t.id,providerId:t.bankId,customerId:t.clientId,month:t.month,quantity:1,amount:0,principal:t.principal
- }));
+ if(productId==='PRD-S05')return (w.bankDeposits??[]).flatMap(t=>{
+  const deposit={ref:t.id,contractId:t.id,action:'DEPOSIT',providerId:t.bankId,customerId:t.clientId,month:t.month,quantity:1,amount:0,principal:t.principal,journal:t.journal};
+  return t.returnedAt===null?[deposit]:[deposit,{ref:t.id+':RETURN',contractId:t.id,action:'WITHDRAWAL',providerId:phase8DepositPartyAt(s,t,'bank',t.returnJournal),customerId:phase8DepositPartyAt(s,t,'client',t.returnJournal+1),month:t.returnedAt,quantity:1,amount:0,principal:t.principal,journal:t.returnJournal}];
+ });
  if(productId==='PRD-S06')return [...(w.externalLoanReceipts??[]).map(t=>({
-  ref:t.id,providerId:null,customerId:t.borrowerId,month:t.month,quantity:1,amount:0,principal:t.principal
- })),...(w.bankLoans??[]).map(t=>({ref:t.id,providerId:t.bankId,customerId:t.borrowerId,month:t.month,quantity:1,amount:t.interestPaid,principal:t.principal}))];
+  ref:t.id,contractId:t.id,action:'DISBURSEMENT',providerId:null,customerId:t.borrowerId,month:t.month,quantity:1,amount:0,principal:t.principal
+ })),...(w.bankLoans??[]).flatMap(t=>[{ref:t.id,contractId:t.id,action:'DISBURSEMENT',providerId:t.bankId,customerId:t.borrowerId,month:t.month,quantity:1,amount:0,principal:t.principal,journal:t.fromJournal},...t.payments.map(p=>({
+  ref:t.id+':'+p.bankJournal,contractId:t.id,action:p.kind==='principal'?'PRINCIPAL_REPAYMENT':'INTEREST_PAYMENT',
+  providerId:phase8LoanLenderAt(s,t,p.bankJournal),customerId:phase8LoanBorrowerAt(s,t,p.borrowerJournal),month:p.month,quantity:1,
+  amount:p.kind==='interest'?p.amount:0,...(p.kind==='principal'?{principal:p.amount}:{}),journal:p.bankJournal
+ }))])];
  if(productId==='PRD-S08')return (w.medicalTreatments??[]).map(t=>({
   ref:t.id,providerId:t.providerId,customerId:t.clientId,month:t.month,quantity:t.quantity,amount:t.fee
  }));
@@ -24990,7 +24995,7 @@ function worldServiceHistory(s,firm){
   .sort((a,b)=>b.month-a.month).slice(0,12);
  if(!rows.length)return '';
  return '<details><summary>サービスの履行・精算</summary><ul>'+rows.map(t=>
-  '<li>'+esc(WORLD_PRODUCT_BY_ID.get(t.id).name)+' / '+esc(t.ref)+' / '+nfmt(t.quantity)+' '+t.unit
+  '<li>'+esc(WORLD_PRODUCT_BY_ID.get(t.id).name)+ ' / '+esc(t.ref)+(t.action?' / '+esc(({DEPOSIT:'預入',WITHDRAWAL:'払戻',DISBURSEMENT:'融資実行',PRINCIPAL_REPAYMENT:'元本返済',INTEREST_PAYMENT:'利息支払'})[t.action]??t.action):'')+' / '+nfmt(t.quantity)+' '+t.unit
    +' / '+(t.principal?'元本 '+fnum(company(t.customerId,s),t.principal):
     fnum(company(t.providerId??t.customerId,s),t.amount))+'</li>').join('')+'</ul></details>';
 }
