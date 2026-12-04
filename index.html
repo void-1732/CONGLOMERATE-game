@@ -3230,7 +3230,7 @@ function siblingMergerEligibility(s,parent,from,to,actor='player'){
  if(s.worldExpansion&&phase8InternationalCargoMoves(s,from,to)===null)throw Error('国際貨物・決済の承継残高または設備が不正');
  if(s.worldExpansion&&phase8DomesticDebtMoves(s,from,to)===null)throw Error('国内債権債務の承継残高または自己取引が不正');
  if(s.worldExpansion&&(phase8InsuranceMoves(s,from,to)===null||phase8CargoSellerMoves(s,from,to)===null||phase8CargoBuyerMoves(s,from,to)===null))throw Error('貨物保険の承継残高または自己取引が不正');
- if(s.worldExpansion&&(phase8MedicalClientMoves(s,from,to)===null||phase8MedicalProviderSelfContract(s,from,to)))throw Error('医療依頼の承継または自己取引が不正');
+ if(s.worldExpansion&&(phase8MedicalClientMoves(s,from,to)===null||phase8MedicalProviderMoves(s,from,to)===null))throw Error('医療依頼の承継または自己取引が不正');
  if(s.worldExpansion&&phase8PartLicenseMoves(s,from,to)===null)throw Error('部品利用許諾の承継条件が不正・未対応');
  if(s.worldExpansion&&phase8PassengerMoves(s,from,to)===null)throw Error('鉄道出張前払の承継が不正');
  if(s.worldExpansion&&phase8PropertyMoves(s,from,to)===null)throw Error('賃貸・宿泊契約の承継または自己取引が不正');
@@ -3296,6 +3296,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const storageMoves=s.worldExpansion?phase8StorageMoves(s,from,to):[];
  const storageProviderMoves=s.worldExpansion?phase8StorageProviderMoves(s,from,to):[];
  const medicalClientMoves=s.worldExpansion?phase8MedicalClientMoves(s,from,to):[];
+ const medicalProviderMoves=s.worldExpansion?phase8MedicalProviderMoves(s,from,to):[];
  const partLicenseMoves=s.worldExpansion?phase8PartLicenseMoves(s,from,to):[];
  const passengerMoves=s.worldExpansion?phase8PassengerMoves(s,from,to):[];
  const propertyMoves=s.worldExpansion?phase8PropertyMoves(s,from,to):[];
@@ -3348,7 +3349,8 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
   if(partLicenseMoves.length){succession.partLicenseMoves=structuredClone(partLicenseMoves);from.journals.at(-1).mergerPartLicenses=structuredClone(partLicenseMoves);to.journals.at(-1).mergerPartLicenses=structuredClone(partLicenseMoves);}
   if(passengerMoves.length){succession.passengerMoves=structuredClone(passengerMoves);from.journals.at(-1).mergerPassengerTrips=structuredClone(passengerMoves);to.journals.at(-1).mergerPassengerTrips=structuredClone(passengerMoves);}
   if(propertyMoves.length){succession.propertyMoves=structuredClone(propertyMoves);from.journals.at(-1).mergerPropertyContracts=structuredClone(propertyMoves);to.journals.at(-1).mergerPropertyContracts=structuredClone(propertyMoves);}
-  if(medicalClientMoves.length){succession.medicalClientMoves=medicalClientMoves;to.journals.at(-1).mergerMedicalRequests=medicalClientMoves.map(m=>({...m}));}
+  if(medicalClientMoves.length){succession.medicalClientMoves=structuredClone(medicalClientMoves);to.journals.at(-1).mergerMedicalRequests=structuredClone(medicalClientMoves);if(medicalClientMoves.some(m=>m.terms))from.journals.at(-1).mergerMedicalRequests=structuredClone(medicalClientMoves);}
+  if(medicalProviderMoves.length){succession.medicalProviderMoves=structuredClone(medicalProviderMoves);from.journals.at(-1).mergerMedicalProviderRequests=structuredClone(medicalProviderMoves);to.journals.at(-1).mergerMedicalProviderRequests=structuredClone(medicalProviderMoves);}
   if(storageProviderMoves.length){succession.storageProviderMoves=storageProviderMoves;to.journals.at(-1).mergerStorageProviderContracts=storageProviderMoves.map(m=>({...m}));}
   if(storageMoves.length){succession.storageMoves=storageMoves;to.journals.at(-1).mergerStorageContracts=storageMoves.map(m=>({...m}));}
   if(powerSellerMoves.length){succession.powerSellerMoves=powerSellerMoves;to.journals.at(-1).mergerPowerSellerContracts=powerSellerMoves.map(m=>({...m}));}
@@ -10806,14 +10808,29 @@ function phase8MedicalProviderAt(s,r,journal=Infinity){
 function phase8MedicalProviderSelfContract(s,from,to){
  return (s.worldExpansion?.medicalRequests??[]).some(r=>['OPEN','PARTIAL'].includes(r.status)&&phase8MedicalProviderAt(s,r)===from.id&&phase8MedicalClientAt(s,r)===to.id);
 }
+function phase8MedicalTerms(r){
+ return {clinicId:r.clinicId,providerId:r.providerId,clientId:r.clientId,plantId:r.plantId,month:r.month,quantity:r.quantity,unitFee:r.unitFee};
+}
+function phase8MedicalProviderMoves(s,from,to){
+ const moves=[];
+ for(const r of s.worldExpansion?.medicalRequests??[]){
+  if(!['OPEN','PARTIAL'].includes(r.status)||phase8MedicalProviderAt(s,r)!==from.id)continue;
+  const c=s.worldExpansion.medicalClinics?.[r.clinicId],client=company(phase8MedicalClientAt(s,r),s);
+  if(!client||client===from||client===to||!isActiveCorporateFirm(client)||!c||c.retiredAt!=null||c.ownerCompanyId!==from.id||!phase8InfrastructureMoves(s,from).some(m=>m.id===c.id&&m.directMedical))return null;
+  if(r.successionVersion===2)moves.push({id:r.id,remaining:r.quantity-r.performedQuantity,terms:phase8MedicalTerms(r)});
+ }
+ if(moves.length){try{worldValidateMedicalServices(s);}catch{return null;}}
+ return moves;
+}
 function phase8MedicalClientMoves(s,from,to=null){
  const moves=[],ids=new Set();
  for(const r of s.worldExpansion?.medicalRequests??[]){
   if(!['OPEN','PARTIAL'].includes(r.status)||phase8MedicalClientAt(s,r)!==from.id)continue;
   const provider=company(phase8MedicalProviderAt(s,r),s),clinic=s.worldExpansion.medicalClinics?.[r.clinicId];
   if(!provider||provider===from||provider===to||!clinic||clinic.retiredAt!=null||clinic.ownerCompanyId!==provider.id||provider.country!==from.country||(to&&to.country!==from.country)||!from.plants.some(p=>p.id===r.plantId&&p.siteId===WORLD_MEDICAL_PROFILE.siteId)||ids.has(r.id))return null;
-  ids.add(r.id);moves.push({id:r.id,remaining:r.quantity-r.performedQuantity});
+  ids.add(r.id);moves.push({id:r.id,remaining:r.quantity-r.performedQuantity,...(r.successionVersion===2?{terms:phase8MedicalTerms(r)}:{})});
  }
+ if(moves.some(m=>m.terms)){try{worldValidateMedicalServices(s);}catch{return null;}}
  return moves;
 }
 // SPEC-119/136: each booked transfer must have an equal and opposite entry
@@ -11016,15 +11033,27 @@ function phase8ValidateSuccession(s,p){
   if(['client','provider'].some(role=>phase8PropertyPartyAt(s,t,role,a.sourceJournal)===from.id)&&!propertyIds.has(t.id))throw fail();
  }
  const medical=a.medicalClientMoves??[],medicalIds=new Set();
- if(!Array.isArray(medical)||(tj&&JSON.stringify(tj.mergerMedicalRequests??[])!==JSON.stringify(medical)))throw fail();
+ if(!Array.isArray(medical)||(tj&&JSON.stringify(tj.mergerMedicalRequests??[])!==JSON.stringify(medical))||(fj&&(medical.some(m=>m.terms)||fj.mergerMedicalRequests!==undefined)&&JSON.stringify(fj.mergerMedicalRequests??[])!==JSON.stringify(medical)))throw fail();
  for(const m of medical){
   const r=(s.worldExpansion.medicalRequests??[]).find(r=>r.id===m?.id);
   const performed=(s.worldExpansion.medicalTreatments??[]).filter(t=>t.requestId===r?.id&&t.journal<a.sourceJournal).reduce((n,t)=>n+t.quantity,0);
-  if(!r||Object.keys(m).length!==2||medicalIds.has(m.id)||Number(r.id.slice(4))>=a.sourceJournal||[from.id,to.id].includes(phase8MedicalProviderAt(s,r,a.sourceJournal))
+  if(!r||Object.keys(m).length!==(r.successionVersion===2?3:2)||(r.successionVersion===2&&JSON.stringify(m.terms)!==JSON.stringify(phase8MedicalTerms(r)))||medicalIds.has(m.id)||Number(r.id.slice(4))>=a.sourceJournal||[from.id,to.id].includes(phase8MedicalProviderAt(s,r,a.sourceJournal))
    ||!Number.isSafeInteger(m.remaining)||m.remaining<1||m.remaining!==r.quantity-performed
    ||(r.status==='CANCELLED'&&(!Number.isSafeInteger(r.cancelledSequence)||r.cancelledSequence<=a.targetJournal))
    ||phase8MedicalClientAt(s,r,a.sourceJournal)!==from.id||phase8MedicalClientAt(s,r,a.targetJournal+1)!==to.id)throw fail();
   medicalIds.add(m.id);
+ }
+ const medicalProviders=a.medicalProviderMoves??[],providerIds=new Set();
+ if(!Array.isArray(medicalProviders)||(fj&&JSON.stringify(fj.mergerMedicalProviderRequests??[])!==JSON.stringify(medicalProviders))||(tj&&JSON.stringify(tj.mergerMedicalProviderRequests??[])!==JSON.stringify(medicalProviders)))throw fail();
+ for(const m of medicalProviders){
+  const r=(s.worldExpansion.medicalRequests??[]).find(r=>r.id===m?.id);
+  const performed=(s.worldExpansion.medicalTreatments??[]).filter(t=>t.requestId===r?.id&&t.journal<a.sourceJournal).reduce((n,t)=>n+t.quantity,0);
+  if(!r||r.successionVersion!==2||Object.keys(m).length!==3||providerIds.has(m.id)||Number(r.id.slice(4))>=a.sourceJournal
+   ||JSON.stringify(m.terms)!==JSON.stringify(phase8MedicalTerms(r))||m.remaining!==r.quantity-performed||m.remaining<1
+   ||(r.status==='CANCELLED'&&(!Number.isSafeInteger(r.cancelledSequence)||r.cancelledSequence<=a.targetJournal))
+   ||phase8MedicalProviderAt(s,r,a.sourceJournal)!==from.id||phase8MedicalProviderAt(s,r,a.targetJournal+1)!==to.id
+   ||[from.id,to.id].includes(phase8MedicalClientAt(s,r,a.sourceJournal))||!a.infrastructureMoves?.some(x=>x.id===r.clinicId&&x.directMedical===true))throw fail();
+  providerIds.add(m.id);
  }
  for(const r of s.worldExpansion.medicalRequests??[]){
   if(Number(r.id.slice(4))>=a.sourceJournal)continue;
@@ -11032,7 +11061,7 @@ function phase8ValidateSuccession(s,p){
   if(performed>=r.quantity||(r.status==='CANCELLED'&&(r.cancelledSequence!==undefined?r.cancelledSequence<a.sourceJournal:r.cancelledAt<=p.finishedMonth)))continue;
   const provider=phase8MedicalProviderAt(s,r,a.sourceJournal),client=phase8MedicalClientAt(s,r,a.sourceJournal);
   if(client===from.id&&!medicalIds.has(r.id))throw fail();
-  if(provider===from.id&&client===to.id)throw fail();
+  if(provider===from.id&&(client===to.id||(r.successionVersion===2&&!providerIds.has(r.id))))throw fail();
  }
  const dm=a.depositMoves??[];
  if(!Array.isArray(dm))throw fail();
@@ -21178,7 +21207,7 @@ function worldRequestMedicalService(s,clientId,clinicId,plantId,quantity){
  if(quantity>worldMedicalOpenSlots(s,clinic,true))
   throw Error('医療従事者・医療機器の月間診療枠が不足しています');
  const request={id:'WMR-'+s.seq++,clinicId,providerId:provider.id,clientId,plantId,
-  month,quantity,performedQuantity:0,unitFee:worldMedicalFee(s),status:'OPEN',cancelledAt:null};
+  month,quantity,performedQuantity:0,unitFee:worldMedicalFee(s),status:'OPEN',cancelledAt:null,successionVersion:2};
  (s.worldExpansion.medicalRequests??=[]).push(request);
  return request;
 }
@@ -21261,6 +21290,7 @@ function worldValidateMedicalServices(s){
    ||!siteOwner?.plants.some(p=>p.id===r.plantId&&p.siteId===profile.siteId)
    ||!Number.isSafeInteger(r.month)||r.month<clinic.installedAt||r.month>now
    ||!Number.isSafeInteger(r.quantity)||r.quantity<1
+   ||(r.successionVersion!==undefined&&r.successionVersion!==2)
    ||!Number.isSafeInteger(r.performedQuantity)||r.performedQuantity<0||r.performedQuantity>r.quantity
    ||r.unitFee!==worldMedicalFee({year:Math.floor(r.month/12)})
    ||!['OPEN','PARTIAL','COMPLETE','CANCELLED'].includes(r.status)
