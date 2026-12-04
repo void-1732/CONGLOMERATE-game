@@ -18964,7 +18964,7 @@ function worldInstallGenerator(s,firmId,plantId,kind='coal'){
  if(!assetValue)throw Error('取得原価のない設備は設置できません');
  const acquisitionJournal=s.seq;post(f,{ppe:assetValue},{materials:assetValue},'世界発電設備の設置','investing',s);
  const unit={...worldGeneratorRecord(firmId,plantId,kind),assetValue,acquisitionJournal,installedAt:ym(s.year,s.month),
-  accumulatedDepreciation:0,lastDepreciatedAt:null,condition:100,retiredAt:null,...provenance};
+  accumulatedDepreciation:0,lastDepreciatedAt:null,condition:100,retiredAt:null,internationalBasisVersion:1,...provenance};
  (s.worldExpansion.powerGenerators??={})[plantId]=unit;
  return unit;
 }
@@ -19737,7 +19737,7 @@ function worldCapitalizePowerLine(s,firm,terms,description){
  consume(firm,'PRD-M06',terms.quantity,provenance);
  if(terms.regional)consume(firm,'PRD-E29',1,provenance);
  post(firm,{ppe:assetValue},{materials:assetValue},description,'investing',s);
- return {...provenance,assetValue,wireValue,transformValue,installedAt:ym(s.year,s.month),
+ return {...provenance,assetValue,wireValue,transformValue,internationalBasisVersion:1,installedAt:ym(s.year,s.month),
   accumulatedDepreciation:0,lastDepreciatedAt:null,condition:100,retiredAt:null};
 }
 function worldInstallPowerLine(s,firmId,sourceId,targetId,contract=null){
@@ -19825,6 +19825,7 @@ function worldValidateEnergyAsset(asset,s){
     ||(asset.lastDepreciatedAt!=null&&asset.lastDepreciatedAt>asset.retiredAt))))
   throw Error('電力・物流設備の取得原価・減価償却・閉鎖日不正');
 }
+function worldAssetTracksInternationalBasis(asset){return asset.internationalBasisVersion===1||!!asset.constructionReceiptId||/^(CM|PPL)-/.test(asset.id??'');}
 function worldDepreciateAsset(s,asset,owner,month,desc){
  worldValidateEnergyAsset(asset,s);
  if(asset.retiredAt!=null||asset.lastDepreciatedAt===month
@@ -19833,7 +19834,7 @@ function worldDepreciateAsset(s,asset,owner,month,desc){
  const expense=Math.min(asset.assetValue-old,(asset.monthlyDepreciation??Math.ceil(asset.assetValue/120)));
  if(expense)post(owner,{depreciation:expense},{accdep:expense},desc,'operating',s);
  worldMoveCostLayers(asset,null,expense,asset.assetValue-old);
- if(asset.constructionReceiptId||/^(CM|PPL)-/.test(asset.id??'')||(/^WMT-/.test(asset.id??'')&&asset.internationalBasisVersion===1))worldMoveInternationalLayers(asset,null,expense,asset.assetValue-old);
+ if(worldAssetTracksInternationalBasis(asset))worldMoveInternationalLayers(asset,null,expense,asset.assetValue-old);
  if(asset.constructionReceiptId)spendExpense(owner,'maintenance',asset.constructionMaintenance,'請負建設インフラの固定維持費 '+asset.id,'operating',s);
  asset.accumulatedDepreciation=old+expense;
  asset.lastDepreciatedAt=month;asset.condition=Math.max(10,(asset.condition??100)-1);
@@ -20351,7 +20352,7 @@ function worldCapitalizeDomesticEquipment(s,owner,ids,description){
  const provenance={};
  for(const id of ids)consume(owner,id,1,provenance);
  post(owner,{ppe:value},{materials:value},description,'investing',s);
- return {assetValue:value,installedAt:ym(s.year,s.month),condition:100,
+ return {assetValue:value,installedAt:ym(s.year,s.month),condition:100,internationalBasisVersion:1,
   accumulatedDepreciation:0,lastDepreciatedAt:null,retiredAt:null,...provenance};
 }
 function worldManufacturingTool(s,firmId,plantId,productId){
@@ -22174,7 +22175,7 @@ function worldTransferDomesticAsset(s,{kind,assetId,fromCompanyId,toCompanyId,to
   delete asset.domesticCostLayers;
   worldMergeCostLayers(asset,carried,event.id);
  }
- if(asset.constructionReceiptId&&asset.internationalCostLayers){const layers=asset.internationalCostLayers;delete asset.internationalCostLayers;worldMergeInternationalLayers(asset,layers,event.id)}
+ if(worldAssetTracksInternationalBasis(asset)&&asset.internationalCostLayers){const layers=asset.internationalCostLayers;delete asset.internationalCostLayers;worldMergeInternationalLayers(asset,layers,event.id)}
  (w.domesticAssetTransfers??=[]).push(event);
  return event;
 }
@@ -23704,8 +23705,7 @@ function worldInternationalCostHoldings(s){
  for(const t of w?.storageServices??[])if(t.closedAt===null&&t.internationalCostLayers)
   out.push({owner:phase8StorageClientAt(s,t),layers:t.internationalCostLayers,quantity:t.quantity});
  for(const c of w?.constructionContracts??[])if(c.status==='ACTIVE'&&c.internationalCostLayers)out.push({owner:phase8ConstructionSellerAt(s,c),layers:c.internationalCostLayers,quantity:c.bookCost});
- for(const assets of [w?.domesticRoutes,w?.domesticWarehouses,w?.internationalRoutes,w?.internationalWarehouses,w?.powerGenerators,w?.constructionMachines,w?.publicPowerLines])for(const a of Object.values(assets??{}))if((a.constructionReceiptId||/^(CM|PPL)-/.test(a.id??''))&&a.retiredAt==null&&a.internationalCostLayers)out.push({owner:a.ownerCompanyId,layers:a.internationalCostLayers,quantity:a.assetValue-(a.accumulatedDepreciation??0)});
- for(const a of Object.values(w?.manufacturingTools??{}))if(a.internationalBasisVersion===1&&a.retiredAt==null&&a.internationalCostLayers)out.push({owner:a.ownerCompanyId,layers:a.internationalCostLayers,quantity:a.assetValue-(a.accumulatedDepreciation??0)});
+ for(const assets of [w?.domesticRoutes,w?.domesticWarehouses,w?.internationalRoutes,w?.internationalWarehouses,w?.powerGenerators,w?.powerLines,w?.constructionMachines,w?.publicPowerLines,w?.manufacturingTools,w?.telephoneExchanges,w?.medicalClinics])for(const a of Object.values(assets??{}))if(worldAssetTracksInternationalBasis(a)&&a.retiredAt==null&&a.internationalCostLayers)out.push({owner:a.ownerCompanyId,layers:a.internationalCostLayers,quantity:a.assetValue-(a.accumulatedDepreciation??0)});
  return out;
 }
 function worldValidateInternationalCostLayers(s){
@@ -24714,9 +24714,9 @@ function* worldDomesticCostHoldings(s){
    yield {owner:phase8StorageClientAt(s,t),layers:t.domesticCostLayers,remaining:t.quantity};
  }
  for(const c of w.constructionContracts??[])if(c.status==='ACTIVE'&&c.domesticCostLayers)yield {owner:phase8ConstructionSellerAt(s,c),layers:c.domesticCostLayers,remaining:c.bookCost};
- for(const assets of [w.domesticRoutes,w.domesticWarehouses,w.internationalRoutes,w.internationalWarehouses,w.powerGenerators,w.powerLines,w.publicPowerLines,w.manufacturingTools,w.constructionMachines,w.telephoneExchanges]){
+ for(const assets of [w.domesticRoutes,w.domesticWarehouses,w.internationalRoutes,w.internationalWarehouses,w.powerGenerators,w.powerLines,w.publicPowerLines,w.manufacturingTools,w.constructionMachines,w.telephoneExchanges,w.medicalClinics]){
   for(const a of Object.values(assets??{})){
-   if((assets===w.internationalRoutes||assets===w.internationalWarehouses)&&!a.constructionReceiptId)continue;
+   if((assets===w.internationalRoutes||assets===w.internationalWarehouses||assets===w.medicalClinics)&&!a.constructionReceiptId&&a.internationalBasisVersion!==1)continue;
    if(a.retiredAt==null&&a.domesticCostLayers)
     yield {owner:a.ownerCompanyId,layers:a.domesticCostLayers,remaining:a.assetValue-(a.accumulatedDepreciation??0)};
   }
