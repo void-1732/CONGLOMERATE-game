@@ -68,9 +68,14 @@ const publicTamper=reject(()=>parsePayload(savePayload(falsified)));
 const duplicated=structuredClone(withPublic);
 duplicated.worldExpansion.publicPowerSales[0].sourceDrawIndex=privateReceipt.sourceDrawIndex;
 const duplicateDrawTamper=reject(()=>parsePayload(savePayload(duplicated)));
+const historic=structuredClone(withPublic);
+delete historic.worldExpansion.powerAllocations[g.id];delete historic.worldExpansion.powerAllocations[pid];
+const historicRestores=!reject(()=>parsePayload(savePayload(historic)));
+historic.worldExpansion.publicPowerSales[0].sourceKwhOffset=1000;
+const historicTamper=reject(()=>parsePayload(savePayload(historic)));
 return {ui:panel.includes(sid+'|'+g.id+'|'+pid),pending,unauthorized,installed,limits,metered,product,journal,tamper,clean,shortage,persistent:sav.worldExpansion.powerSupplyContracts[0].status==='ACTIVE',
- publicPanel,foreign,publicAsset,publicOutage,publicBudget,powerBalanced,funded,publicTamper,validCostTrace,costTraceTamper,duplicateDrawTamper};}""")
-        assert len(result)==23 and all(result.values()),result
+ publicPanel,foreign,publicAsset,publicOutage,publicBudget,powerBalanced,funded,publicTamper,validCostTrace,costTraceTamper,duplicateDrawTamper,historicRestores,historicTamper};}""")
+        assert len(result)==25 and all(result.values()),result
         hospital=page.evaluate("""async()=>{
  S=newWorldGame({country:'JP',name:'Hospital priority acceptance'});VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';saveAuto=async()=>true;const root=S.playerId;
  const sub=name=>{VIEW_FIRM=root;PAGE='corporateSubsidiaries';render();document.getElementById('subName').value=name;document.getElementById('subCountry').value='JP';document.getElementById('subIndustry').value='service';document.getElementById('subCapital').value='650000';createSub();syncWorldIdentities(S);return S.firms.find(f=>f.name===name).id;};
