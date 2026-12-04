@@ -234,7 +234,8 @@ def main():
             const advance=st.status==='IN_TRANSIT'&&worldDomesticFunded(st)?st.prepaid:0;
             const debt=(st.status==='DELIVERED'&&!worldDomesticFunded(st)||st.status==='REFUND_PENDING')?st.prepaid:0;
             const pairs=worldDomesticCreditCashPairs(saved);
-            const validPairs=pairs.length===(st.credit&&worldDomesticFunded(st)?st.status==='REFUNDED'?2:1:0)
+            const validPairs=pairs.length===(worldDomesticFunded(st)?st.status==='REFUNDED'?2:1:0)
+              &&(!worldDomesticFunded(st)||pairs[0].toJournal===(st.credit?.journal??st.accounting.dispatch+2))
               &&pairs.every(p=>cashOfJournal(company(p.seller,saved).journals.find(j=>j.id===p.fromJournal))===p.fromCash
                 &&cashOfJournal(company(p.buyer,saved).journals.find(j=>j.id===p.toJournal))===p.toCash&&p.fromCash+p.toCash===0);
             const ok=!issues.length&&!g.errors.length&&validPairs
