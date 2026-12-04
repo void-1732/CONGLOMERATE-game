@@ -183,6 +183,28 @@ def main():
 }""")
         assert len(succession)==9 and all(succession.values()),succession
         print("PASS Phase 6 mining land/deposit succession: 9 checks, bankruptcy and conservation")
+        plan_history=page.evaluate("""()=>{
+ const fixture=window.supplyCancellationFixture,ids=window.supplyCancellationIds,results=[];
+ for(const mode of ['old-replace','old-cancel','current-replace','current-cancel','old-duplicate','current-duplicate','old-corrupt','current-corrupt','pending-replace','pending-cancel','old-tagged-replace','current-tagged-cancel']){
+  const s=structuredClone(fixture),w=s.worldExpansion,p=w.localSupplyPlans[ids.deposit],r=w.physicalDeliveries[0];
+  if(mode.startsWith('old')){if(s.month===12){s.year++;s.month=1}else s.month++}
+  if(mode.includes('duplicate')){const duplicate={...r,id:'WD-'+s.seq++,supplyDepositId:ids.deposit};delete duplicate.costReceipt;w.physicalDeliveries.push(duplicate)}
+  if(mode.includes('corrupt'))r.amount++;
+  if(mode.includes('tagged'))r.supplyDepositId=ids.deposit;
+  if(mode.includes('pending')){p.lastDeliveredAt=null;p.receiptId=null}
+  const before=JSON.stringify(s),cancel=mode.includes('cancel'),bad=mode.includes('duplicate')||mode.includes('corrupt');
+  let rejected=false;try{worldSetLocalSupplyPlan(s,ids.deposit,p.buyerId,p.buyerPlantId,cancel?0:3,110)}catch(e){rejected=true}
+  if(bad){results.push({mode,ok:rejected&&before===JSON.stringify(s)});continue}
+  worldValidateLocalSupply(s);validateWorldPhysicalDeliveries(s);
+  const after=w.localSupplyPlans[ids.deposit];
+  const valid=cancel?!after:after?.quantity===3&&after.unitPrice===110&&after.lastDeliveredAt===null&&after.receiptId===null;
+  let restore=true;if(!mode.startsWith('old')){const saved=parsePayload(savePayload(s));restore=!check(saved).length&&!consolidate(saved).errors.length}
+  results.push({mode,ok:!rejected&&valid&&restore&&(mode.includes('pending')||r.supplyDepositId===ids.deposit)});
+ }
+ return results;
+}""")
+        assert len(plan_history)==12 and all(v["ok"] for v in plan_history),plan_history
+        print("PASS local supply plan replacement/cancellation: 12 legacy, date, duplicate, corrupt and pending boundaries")
         cancellation=page.evaluate("""()=>{
  const s=window.supplyCancellationFixture,ids=window.supplyCancellationIds;
  const denied=(trial,actor)=>{const before=JSON.stringify(trial);try{worldCancelLocalSupplyPlan(trial,actor,ids.deposit);return false}catch{return before===JSON.stringify(trial)}};
