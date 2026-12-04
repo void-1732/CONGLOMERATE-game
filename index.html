@@ -3053,7 +3053,7 @@ function transferPlantBusiness(s,source,target,plantId,{modelId='',moveAllStaff=
  delete source.interplant.partPlans[p.id];
  // If parts at the moved plant have cost, they must follow as book-value paid inventory.
  const allocated=target.interplant.siteComponents[p.id];if(allocated>0){
-  const piece=source.stock.components,amount=allocated===piece.q?piece.v:Math.round(piece.v*allocated/piece.q);
+  const piece=source.stock.components,amount=worldStockBookPortion(piece,allocated);
   if(acc(target,'cash')<amount)throw Error('移管先の工場在庫買取資金が不足');
   const used=consume(source,'components',allocated);
   localAssetTransfer(s,source,target,'materials',allocated,used,'工場付属部品の簿価譲渡');
@@ -3811,7 +3811,7 @@ function worldMoveCostLayers(source,target,part,total){
  const layers=source.domesticCostLayers;
  if(!layers||part<=0||total<=0)return;
  for(const [path,value] of Object.entries(layers)){
-  const moved=part>=total?value:Math.sign(value)*Math.round(Math.abs(value)*part/total);
+  const moved=part>=total?value:Math.sign(value)*worldRoundCostPortion(Math.abs(value),part,total);
   if(!moved)continue;
   if(target)worldMergeCostLayers(target,{[path]:moved});
   layers[path]-=moved;
@@ -3835,7 +3835,7 @@ function worldMoveInternationalLayers(source,target,part,total){
  const layers=source.internationalCostLayers;
  if(!layers||part<=0||total<=0)return;
  for(const [path,value] of Object.entries(layers)){
-  const moved=part>=total?value:Math.sign(value)*Math.round(Math.abs(value)*part/total);
+  const moved=part>=total?value:Math.sign(value)*worldRoundCostPortion(Math.abs(value),part,total);
   if(!moved)continue;
   if(target)worldMergeInternationalLayers(target,{[path]:moved});
   layers[path]-=moved;
@@ -3844,7 +3844,16 @@ function worldMoveInternationalLayers(source,target,part,total){
  if(!Object.keys(layers).length)delete source.internationalCostLayers;
 }
 // Match the actual remaining lot basis without an unnecessary full-lot multiply/divide.
-function worldStockBookPortion(st,q){return q===st.q?st.v:Math.round(st.v*q/st.q);}
+function worldRoundCostPortion(value,part,total){
+ const product=value*part;
+ // Retain the fast number path for ordinary lots; near safe-integer limits,
+ // round the exact positive integer ratio instead of a rounded float quotient.
+ if(product>=4503599627370496&&Number.isSafeInteger(value)&&value>=0
+  &&Number.isSafeInteger(part)&&part>=0&&Number.isSafeInteger(total)&&total>0&&part<=total)
+  return Number((2n*BigInt(value)*BigInt(part)+BigInt(total))/(2n*BigInt(total)));
+ return Math.round(product/total);
+}
+function worldStockBookPortion(st,q){return q===st.q?st.v:worldRoundCostPortion(st.v,q,st.q);}
 function consume(f,key,q,provenance=null){
  const st=f.stock[key];
  if(q<=0)return 0;
@@ -17883,7 +17892,7 @@ function worldInstallGenerator(s,firmId,plantId,kind='coal'){
   throw Error('発電設備の所有、年代または研究条件を満たしません');
  if((s.worldExpansion.constructionContracts??[]).some(c=>c.kind==='PG'&&c.status==='ACTIVE'&&c.buyerPlantId===plantId))
   throw Error('同じ施設で発電設備の請負工事が進行中です');
- if(!f.stock[equipment]||f.stock[equipment].q<1||Math.round(f.stock[equipment].v/f.stock[equipment].q)<1||acc(f,'materials')<Math.round(f.stock[equipment].v/f.stock[equipment].q))throw Error('取得原価を伴う物理的な発電機が在庫にありません');
+ if(!f.stock[equipment]||f.stock[equipment].q<1||worldStockBookPortion(f.stock[equipment],1)<1||acc(f,'materials')<worldStockBookPortion(f.stock[equipment],1))throw Error('取得原価を伴う物理的な発電機が在庫にありません');
  const provenance={};
  const assetValue=consume(f,equipment,1,provenance);
  if(!assetValue)throw Error('取得原価のない設備は設置できません');
@@ -18034,7 +18043,7 @@ function worldPowerContractReady(s,c){
   ||!buyer.research?.tree?.done.includes('energy-1')||!seller.research?.tree?.done.includes('energy-1')
   ||w.powerGenerators?.[a.id]?.ownerCompanyId!==seller.id||w.powerGenerators[a.id].retiredAt!=null||w.powerLines?.[b.id]||w.powerGenerators?.[b.id])return false;
  const copper=buyer.stock['PRD-M06'],transformer=buyer.stock['PRD-E29'];
- return (copper?.q??0)>=t.quantity&&Math.round(copper.v*t.quantity/copper.q)>0&&(!t.regional||((transformer?.q??0)>=1&&Math.round(transformer.v/transformer.q)>0));
+ return (copper?.q??0)>=t.quantity&&worldStockBookPortion(copper,t.quantity)>0&&(!t.regional||((transformer?.q??0)>=1&&worldStockBookPortion(transformer,1)>0));
 }
 function worldOfferPowerSupply(s,buyerId,{sellerId,sourcePlantId,targetPlantId,requestKwh,unitPriceBase}){
  const w=s.worldExpansion,buyer=company(buyerId,s),seller=company(sellerId,s),a=seller?.plants.find(x=>x.id===sourcePlantId),b=buyer?.plants.find(x=>x.id===targetPlantId),t=worldGridLineTerms(a,b);
@@ -18068,7 +18077,7 @@ function worldAiPowerSupplyQuote(s,c){
  while(lo<hi){const mid=lo+Math.floor((hi-lo)/2);if(worldGeneratorNetOutput(g,mid)>=needed)hi=mid;else lo=mid+1;}
  const fuelQty=lo,delivered=requested-Math.ceil(requested*terms.lossBps/10000);
  // Conservative stand-alone margin: no assumed revenue from existing commitments.
- const gross=delivered*c.unitPrice,fuelCost=Math.round(fuel.v*fuelQty/fuel.q),maintenance=g.constructionMaintenance??0;
+ const gross=delivered*c.unitPrice,fuelCost=worldStockBookPortion(fuel,fuelQty),maintenance=g.constructionMaintenance??0;
  if(!Number.isSafeInteger(gross)||!Number.isSafeInteger(fuelCost)||gross<1||fuelCost<1
   ||gross<Math.ceil((fuelCost+maintenance)*1.1))return null;
  return {fuelQty,delivered,gross,fuelCost,maintenance,net:gross-fuelCost-maintenance};
@@ -18306,7 +18315,7 @@ function worldAiPublicPowerQuote(s,f,p,budget){
   ||(w.constructionContracts??[]).some(c=>c.kind==='PG'&&['OFFERED','ACTIVE'].includes(c.status)&&c.buyerPlantId===p.id)
   ||Object.values(w.powerLines??{}).some(l=>l.sourcePlantId===p.id&&l.retiredAt==null)
   ||Object.values(w.publicPowerLines??{}).some(l=>l.retiredAt==null&&(l.cityId===region.city.id||l.plantId===p.id)))return null;
- const unit=(id,q)=>{const st=f.stock[id];return st?.q>=q&&st.v>0?Math.round(st.v*q/st.q):0};
+ const unit=(id,q)=>{const st=f.stock[id];return st?.q>=q&&st.v>0?worldStockBookPortion(st,q):0};
  const generatorCost=g?0:unit('PRD-E04',1),lineCost=unit('PRD-M06',t.quantity);
  if((!g&&!generatorCost)||!lineCost||acc(f,'materials')<generatorCost+lineCost)return null;
  const price=localFromBase(3,f.country,s),limit=Math.min(worldPublicPowerDemand(s,p.siteId),Math.floor(budget/price));
@@ -18320,7 +18329,7 @@ function worldAiPublicPowerQuote(s,f,p,budget){
   let sent=Math.min(worldGeneratorNetOutput(profile,n),capacity);
   while(sent>=2&&sent-Math.ceil(sent*t.lossBps/10000)>limit)sent--;
   if(sent<2)continue;
-  const delivered=sent-Math.ceil(sent*t.lossBps/10000),gross=delivered*price,cost=Math.round(fuel.v*n/fuel.q);
+  const delivered=sent-Math.ceil(sent*t.lossBps/10000),gross=delivered*price,cost=worldStockBookPortion(fuel,n);
   const maintenance=g?.constructionReceiptId?(g.constructionMaintenance??0):0,net=gross-cost-maintenance;
   const capital=generatorCost+lineCost,months=net>0?Math.ceil(capital/net):Infinity;
   if(months<=120&&(!best||months<best.months||(months===best.months&&net>best.net)))
@@ -18351,7 +18360,7 @@ function worldPlanAiPublicPower(s,events=[]){
     let sent=Math.min(worldGeneratorNetOutput(g,n),capacity);
     while(sent>=2&&sent-Math.ceil(sent*l.lossBps/10000)>limit)sent--;
     if(sent<2)continue;
-    const gain=(sent-Math.ceil(sent*l.lossBps/10000))*price-Math.round(fuel.v*n/fuel.q)-(g.constructionMaintenance??0);
+    const gain=(sent-Math.ceil(sent*l.lossBps/10000))*price-worldStockBookPortion(fuel,n)-(g.constructionMaintenance??0);
     if(gain>profit){profit=gain;qty=n;}
    }
    g.monthlyFuelQty=qty;
@@ -19019,9 +19028,9 @@ function worldValidateRegionalSupplies(s){
 function worldCapitalizeDomesticEquipment(s,owner,ids,description){
  const stocks=ids.map(id=>owner.stock?.[id]);
  if(stocks.some(stock=>!stock||!Number.isSafeInteger(stock.q)||stock.q<1
-   ||!Number.isSafeInteger(stock.v)||Math.round(stock.v/stock.q)<1))
+   ||!Number.isSafeInteger(stock.v)||worldStockBookPortion(stock,1)<1))
   throw Error('取得原価のある現物設備が必要です');
- const value=stocks.reduce((total,stock)=>total+Math.round(stock.v/stock.q),0);
+ const value=stocks.reduce((total,stock)=>total+worldStockBookPortion(stock,1),0);
  if(!Number.isSafeInteger(value)||acc(owner,'materials')<value)throw Error('設備材料台帳が不正です');
  const provenance={};
  for(const id of ids)consume(owner,id,1,provenance);
@@ -19606,7 +19615,7 @@ function worldAdvanceConstructionContracts(s,events=[]){
    worldFailConstruction(s,c,'設備・工期・人員・決済条件不足',events);continue;
   }
   const items=worldConstructionRequirements(t,final);
-  if(items.some(x=>{const st=seller.stock[x.productId];return !st||st.q<x.quantity||Math.round(st.v*x.quantity/st.q)<1})){
+  if(items.some(x=>{const st=seller.stock[x.productId];return !st||st.q<x.quantity||worldStockBookPortion(st,x.quantity)<1})){
    worldFailConstruction(s,c,'実資材・設備不足',events);continue;
   }
   const laborCost=worldConstructionWage(s,seller,c.workers),availableLabor=payroll.dr.find(x=>x[0]==='labor')?.[1]??0;
@@ -20531,7 +20540,7 @@ function worldStartStorageService(s,clientId,plantId,warehouseId,productId,quant
  if(quantity+profile.reserved()>worldWarehouseEffectiveCapacity(warehouse,profile.capacity))
   throw Error('倉庫の保管余力が不足しています');
  // Match consume(): a full lot carries its exact remaining book value.
- const stock=client.stock[productId],cost=stock?.q>=quantity?(quantity===stock.q?stock.v:Math.round(stock.v*quantity/stock.q)):0;
+ const stock=client.stock[productId],cost=stock?.q>=quantity?worldStockBookPortion(stock,quantity):0;
  if(!Number.isSafeInteger(cost)||cost<1)throw Error('保管する現物在庫が不足しています');
  const provenance={},journal=s.seq,month=ym(s.year,s.month);
  consume(client,productId,quantity,provenance);
