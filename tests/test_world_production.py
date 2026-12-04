@@ -252,6 +252,47 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
         }""")
         assert len(bom_cash) == 5 and all(all(row["checks"].values()) for row in bom_cash), bom_cash
         print("PASS: five actual BOM manufacturing cash-reservation boundaries and inventory conservation")
+        strikes = page.evaluate("""() => {
+          const cases=[];
+          for(const kind of ['legacyParts','specializedModules','wire','catalog']){
+            for(const workers of [1,5]){
+              const s=newWorldGame({country:'JP',name:'Production labor interruption'}),f=company(s.playerId,s),p=f.plants[0];
+              const support=kind==='legacyParts'||kind==='specializedModules';
+              f.staff.production=workers;f.factoryOps.staffAssignments[p.id]=workers;
+              if(support){p.kind='components';syncPlant(f);}
+              let produce,output;
+              if(kind==='legacyParts'){
+                f.factoryOps.mode='legacy';f.interplant.partPlans[p.id]=10;
+                produce=produceSupportParts;output='components';
+              }else if(kind==='specializedModules'){
+                f.factoryOps.mode='detailed';f.factoryOps.plans[p.id]=10;
+                produce=produceModulesV21;output='moduleElectronics';
+              }else if(kind==='wire'){
+                post(f,{materials:1000},{cash:1000},'検証用の銅購入','operating',s);
+                f.stock.copper.q+=10;f.stock.copper.v+=1000;
+                setWireProductionPlan(f,p,10);produce=produceWorldWire;output='PRD-M06';
+              }else{
+                if(!f.research.tree.done.includes('materials-1'))f.research.tree.done.push('materials-1');
+                worldPlanSave(f,p,'PRD-M03',10);produce=produceWorldSupplemental;output='PRD-M03';
+              }
+              const quantity=()=>f.stock[output]?.q??0;
+              const stock=JSON.stringify(f.stock),ledger=JSON.stringify(f.ledger),seq=s.seq,initial=quantity();
+              const clean=state=>!check(state).length&&!consolidate(state).errors.length;
+              const full=structuredClone(s),fullFirm=company(f.id,full);
+              produce(full,[]);
+              f.hr.strikeActive=true;produce(s,[]);
+              const expected=workers*(support?2:1),blocked=Math.floor(expected*.4);
+              const saved=company(f.id,parsePayload(savePayload(s)));
+              cases.push({kind,workers,checks:{normal:(fullFirm.stock[output]?.q??0)-initial===expected,
+                duringStrike:quantity()-initial===blocked,
+                noPhantom:blocked!==0||seq===s.seq&&stock===JSON.stringify(f.stock)&&ledger===JSON.stringify(f.ledger),
+                accounting:clean(full)&&clean(s),restored:(saved.stock[output]?.q??0)===quantity()}});
+            }
+          }
+          return cases;
+        }""")
+        assert len(strikes) == 8 and all(all(row["checks"].values()) for row in strikes), strikes
+        print("PASS: eight labor stoppage and reduced-capacity boundaries in legacy parts, modules, wire and catalog production")
         assert not errors, errors
         browser.close()
     print("PASS: 150 provisional products, copper-wire planning, monthly material/conversion accounting, and save")

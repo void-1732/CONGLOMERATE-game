@@ -2981,9 +2981,14 @@ function deliverInterplant(s,events){const now=ym(s.year,s.month);
 function supportOutputCapacityV035(p){
  return Math.max(0,Math.floor(p.capacity*(p.condition/100)*.85*(1+.07*((p.equipmentTier||1)-1))));
 }
+function staffedProductionCapacity(f,facilityCapacity,staffCapacity){
+ return Math.floor(Math.min(facilityCapacity,staffCapacity)*(f.hr?.strikeActive ? 0.4 : 1));
+}
 function produceSupportParts(s,events){for(const f of s.firms){if(f.reorgStatus==='integrated'||f.lifecycle?.phase==='withdrawn')continue;ensureV11Firm(f);
  for(const p of supportPartFactories(f)){if(f.factoryOps?.mode==='detailed')continue;let planned=f.interplant.partPlans[p.id]||0;
-  const assigned=factoryLaborPlanV026(f).byId[p.id]?.assigned||0,potential=Math.floor(assigned*2),bomOutput=bomMonthlyFactoryOutputV0263(s,f,p);const possible=Math.floor(Math.min(planned,Math.max(0,supportOutputCapacityV035(p)-bomPlantLoad(f,p)),Math.max(0,potential-bomPlantLoad(f,p)),f.stock.steel.q,f.stock.rubber.q));p.lastAssignedStaff=assigned;
+  const assigned=factoryLaborPlanV026(f).byId[p.id]?.assigned||0,bomOutput=bomMonthlyFactoryOutputV0263(s,f,p);
+  const capacity=Math.max(0,staffedProductionCapacity(f,supportOutputCapacityV035(p),assigned*2)-bomPlantLoad(f,p));
+  const possible=Math.floor(Math.min(planned,capacity,f.stock.steel.q,f.stock.rubber.q));p.lastAssignedStaff=assigned;
   if(possible<=0){p.lastProduced=bomOutput.good;p.lastUtilization=bomOutput.attempted/Math.max(1,p.capacity);continue;}
   const raw=consume(f,'steel',possible)+consume(f,'rubber',possible),wages=localFromBase(possible*85*eraCostFactor(s.year),f.country,s);
   const paid=Math.min(wages,Math.max(0,acc(f,'cash'))),due=wages-paid;
@@ -11894,7 +11899,10 @@ async function startSupportProductionV026(id){try{
  }catch(e){toast(e.message);console.error(e)}}
 function produceModulesV21(s,events){for(const f of s.firms){ensureFactoryV21(f);if(f.factoryOps.mode!=='detailed'||f.lifecycle?.phase==='withdrawn'||f.reorgStatus==='integrated')continue;
  for(const p of supportPartFactories(f)){const typ=v21ModuleType(p),spec=V21_MODULE_INFO[typ];if(!typ)continue;
-  const planned=Math.max(0,Math.floor(f.factoryOps.plans[p.id]||0));const staff=factoryLaborPlanV026(f).byId[p.id]?.assigned||0;let q=Math.min(planned,Math.max(0,supportOutputCapacityV035(p)-bomPlantLoad(f,p)),Math.max(0,Math.floor(staff*2)-bomPlantLoad(f,p)),Math.floor(f.stock.steel.q/spec.steel),Math.floor(f.stock.rubber.q/spec.rubber));p.lastAssignedStaff=staff;const bomOutput=bomMonthlyFactoryOutputV0263(s,f,p);if(q<=0){p.lastProduced=bomOutput.good;p.lastUtilization=bomOutput.attempted/Math.max(1,p.capacity);continue;}
+  const planned=Math.max(0,Math.floor(f.factoryOps.plans[p.id]||0)),staff=factoryLaborPlanV026(f).byId[p.id]?.assigned||0;
+  const capacity=Math.max(0,staffedProductionCapacity(f,supportOutputCapacityV035(p),staff*2)-bomPlantLoad(f,p));
+  const q=Math.min(planned,capacity,Math.floor(f.stock.steel.q/spec.steel),Math.floor(f.stock.rubber.q/spec.rubber));
+  p.lastAssignedStaff=staff;const bomOutput=bomMonthlyFactoryOutputV0263(s,f,p);if(q<=0){p.lastProduced=bomOutput.good;p.lastUtilization=bomOutput.attempted/Math.max(1,p.capacity);continue;}
   const raw=consume(f,'steel',q*spec.steel)+consume(f,'rubber',q*spec.rubber);
   const wage=localFromBase(q*(typ==='moduleElectronics'?110:typ==='moduleEngine'?125:95)*eraCostFactor(s.year),f.country,s);
   const paid=Math.min(wage,Math.max(0,acc(f,'cash'))),due=wage-paid;
@@ -15649,8 +15657,7 @@ function worldCityLocation(s,cityId){
 function newWorldGame(setup,legacyCurrency=false){
  validateWorldCatalog();
  const era=Number(setup.era??1900);
- if(!WORLD_START_YEARS.includes(era)||!worldEngineCountriesAt(ym(era,1)).includes(setup.country))
-  throw Error('開始年に創業できる市場を選択してください');
+ if(!WORLD_START_YEARS.includes(era))throw Error('世界ゲームの開始年が不正です');
  const state=newGame({...setup,era,difficulty:'normal',history:'historical',scenario:'world'},!legacyCurrency);
  state.worldExpansion=makeWorldExpansion();
  state.worldExpansion.uniformDutyFromSeq=1;
@@ -16786,7 +16793,7 @@ function produceWorldWire(s,events){
    const inputKey=plant.wireInputStockKey??recipe.inputStockKey;
    if(![recipe.inputStockKey,recipe.inputProductId].includes(inputKey))throw Error('銅線の原料台帳が不正です');
    const copper=firm.stock[inputKey]?.q??0;
-   const quantity=Math.min(plant.wirePlan,capacity,people,Math.floor(copper/recipe.inputPerUnit),
+   const quantity=Math.min(plant.wirePlan,staffedProductionCapacity(firm,capacity,people),Math.floor(copper/recipe.inputPerUnit),
     Math.floor(phase7AvailableCash(s,firm)/unitCost));
    if(quantity<=0)continue;
    const processingCost=quantity*unitCost;
@@ -23555,7 +23562,7 @@ function produceWorldSupplemental(state,events){
    const capacity=Math.floor(plant.capacity*Math.min(plant.condition,tool?.condition??100)/100);
    const people=labor[plant.id]?.assigned??0;
    const conversion=Math.max(1,localFromBase(recipe.cost*eraCostFactor(state.year),firm.country,state));
-   let quantity=Math.min(plan.quantity,capacity,people,Math.floor(phase7AvailableCash(state,firm)/conversion));
+   let quantity=Math.min(plan.quantity,staffedProductionCapacity(firm,capacity,people),Math.floor(phase7AvailableCash(state,firm)/conversion));
    if(recipe.powerKwh)quantity=Math.min(quantity,Math.floor(worldPowerAvailable(state,plant.id)/recipe.powerKwh));
    for(const [input,amount] of recipe.inputs){
     quantity=Math.min(quantity,Math.floor((firm.stock[input]?.q??0)/amount));
