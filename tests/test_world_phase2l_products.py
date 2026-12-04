@@ -125,8 +125,20 @@ def main():
  rows.push({kind,checks:{direct:direct===expected,restored:restored===expected,clean,atomic:before===JSON.stringify(S),books:acc(f,'ppe')===beforePpe&&acc(f,'accdep')===beforeDep,retired:!worldManufacturingTool(S,f.id,p.id,id)}});}return rows;}""")
         assert len(retirement_dates)==6 and all(all(row["checks"].values()) for row in retirement_dates),retirement_dates
         print("PASS equipment retirement chronology: six actual asset accounting and restore boundaries")
+        cost_oracle=page.evaluate("""()=>{const expected=(v,q,t)=>Number((2n*BigInt(v)*BigInt(t)+BigInt(q))/(2n*BigInt(q)));let n=0,failures=[];
+ for(const q of [1,2,3,5,6,7,8,9,10,17,19,101,1000,9007199254740991])
+ for(const v of [0,1,2,10,100,1000000,4503599627370493,4503599627370494,4503599627370496,9007199254740990,9007199254740991])
+ for(const take of [...new Set([0,1,Math.floor(q/2),q-1,q])].filter(t=>t<=q)){
+  const st={q,v,domesticCostLayers:{pos:v,neg:-v},internationalCostLayers:{pos:v,neg:-v}},f={stock:{test:st}},p={};
+  const e=expected(v,q,take),a=consume(f,'test',take,p);
+  n++;
+  if(a!==e||st.q!==q-take||st.v!==v-e||['domesticCostLayers','internationalCostLayers'].some(k=>(p[k]?.pos??0)!==e||(p[k]?.neg??0)!==-e||(st[k]?.pos??0)!==v-e||(st[k]?.neg??0)!==-(v-e)))failures.push({q,v,take,a,e});
+ }
+ return {n,failures};}""")
+        assert cost_oracle == {"n":704,"failures":[]}, cost_oracle
+        print("PASS exact lot-cost oracle: 704 quantity/value boundaries including signed domestic and international provenance")
         power_basis=page.evaluate("""()=>{const rows=[];
- for(const [qty,value,take,regional,tqty,tvalue] of [[6,4503599627370473,6,true,1,100],[6,4503599627370477,6,true,1,100],[6,4503599627370493,6,true,1,100],[8,800,6,true,2,200],[2,200,2,false,0,0],[6,0,6,true,1,100]]){
+ for(const [qty,value,take,regional,tqty,tvalue] of [[6,4503599627370473,6,true,1,100],[6,4503599627370477,6,true,1,100],[6,4503599627370493,6,true,1,100],[8,800,6,true,2,200],[3,4503599627370494,2,false,0,0],[5,4503599627370496,2,false,0,0],[2,200,2,false,0,0],[6,0,6,true,1,100]]){
   const s=newWorldGame({country:'JP',name:'Power line exact lot cost'}),f=company(s.playerId,s);
   const fund=(id,q,v)=>{
    const old=f.stock[id];if(old?.q){const cost=consume(f,id,old.q);if(cost)post(f,{cogs:cost},{materials:cost},'検証用旧在庫払出','operating',s);}
@@ -136,12 +148,12 @@ def main():
   fund('PRD-M06',qty,value);fund('PRD-E29',tqty,tvalue);
   const before=JSON.stringify(s),mat=acc(f,'materials'),ppe=acc(f,'ppe');
   if(value===0){let rejected=false;try{worldCapitalizePowerLine(s,f,{quantity:take,regional},'検証用送電線')}catch(e){rejected=true}rows.push(rejected&&before===JSON.stringify(s));continue;}
-  const wire=take===qty?value:Math.round(value*take/qty),transform=regional?Math.round(tvalue/tqty):0;
+  const wire=Number((2n*BigInt(value)*BigInt(take)+BigInt(qty))/(2n*BigInt(qty))),transform=regional?Math.round(tvalue/tqty):0;
   const result=worldCapitalizePowerLine(s,f,{quantity:take,regional},'検証用送電線'),lot=f.stock['PRD-M06'],tr=f.stock['PRD-E29'];
   rows.push(result.assetValue===wire+transform&&result.wireValue===wire&&result.transformValue===transform&&lot.q===qty-take&&lot.v===value-wire&&tr.q===tqty-(regional?1:0)&&tr.v===tvalue-transform&&acc(f,'materials')===mat-wire-transform&&acc(f,'ppe')===ppe+wire+transform);
  }return rows;}""")
-        assert power_basis == [True] * 6, power_basis
-        print("PASS power-line exact physical lot capitalization: six cost and atomic refusal boundaries")
+        assert power_basis == [True] * 8, power_basis
+        print("PASS power-line exact physical lot capitalization: eight cost and atomic refusal boundaries")
         assert not errors, errors
         browser.close()
     print("PASS Phase 2-L catalog: 104 production/cost/constraint cases, 30 finite resource receipts")
