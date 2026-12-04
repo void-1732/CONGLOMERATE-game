@@ -1537,7 +1537,7 @@ function factoryCapacity(f,s=S){const x=factorySiteCapacityV0271(f,s);return {no
 /* Given a company-wide cap after strike/distress adjustments, distribute that
    cap only over staffed plants with positive effective machine capacity. */
 function factorySiteAllocationV0271(f,capacity,s=S){
- const records=factorySiteCapacityV0271(f,s).sites;
+ const records=factorySiteCapacityV0271(f,s).sites.filter(x=>!worldDedicatedEquipmentPlant(s,x.p));
  const budget=Math.max(0,Math.min(Math.floor(capacity),records.reduce((n,x)=>n+x.possible,0)));
  const total=records.reduce((n,x)=>n+x.possible,0);
  const out=records.map((x,i)=>({p:x.p,possible:x.possible,left:total?Math.floor(budget*x.possible/total):0,done:0,index:i}));
@@ -4731,7 +4731,7 @@ async function runMonth(){
   step('WORLD',()=>{if(trial.worldExpansion&&trial.worldExpansion.appliedEvents.length<worldHistoryThrough(ym(trial.year,trial.month),trial.worldExpansion.marketRegistryVersion??0).length){applyWorldHistory(trial);syncWorldIdentities(trial);}phase7ExpireMAReservations(trial);maybeWar(trial);ensureV11(trial);ensureV20(trial);if(!trial.worldExpansion)recoverLegacyFormalMergerShares(trial);refreshPartContracts(trial)});
   step('SUPPLY_RISK',()=>advanceSupplierRisks(trial,events));
   step('FACTORY_JOBS',()=>{advanceFactoryJobsV21(trial,events);advanceComponentLines(trial,events)});
-  step('AI_PREPARE',()=>{for(const f of trial.firms){ensureFirmGameplay(f,trial);f.marketThisMonth={};f._profitStart=financials(f).profit;rivalMonthlyStrategy(trial,f,events);planAI(f,trial);autoOperations(trial,f)}});
+  step('AI_PREPARE',()=>{for(const f of trial.firms){ensureFirmGameplay(f,trial);f.marketThisMonth={};f._profitStart=financials(f).profit;rivalMonthlyStrategy(trial,f,events);planAI(f,trial);autoOperations(trial,f)}worldPlanAiEquipmentSupply(trial,events)});
   step('PEOPLE',()=>processHumanResources(trial,events));
   step('WORLD_INFRA_DEPRECIATION',()=>worldDepreciateInfrastructure(trial));
   step('RESOURCE_PRODUCTION',()=>{laborAndPlant(trial,events,'resource');produceWorldDeposits(trial,events);worldFulfillLocalSupplyPlans(trial,events)});
@@ -12600,6 +12600,11 @@ function factoryResourceTargetV026(f,type,s=S){
    demand+=Math.min(bomReworkDemand(plan,bomLineQuantity(s,f,plan,spec)),line.capacity)*(recipe[type]??0);
   }
  }
+ if(s.worldExpansion)for(const p of activeFactories(f)){
+  const plan=p.worldPlan,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
+  if(plan?.quantity>0&&recipe&&worldRecipeUnlocked(f,recipe,s.year))demand+=Math.min(p.capacity,plan.quantity)*(recipe.inputs.find(([id])=>id===type)?.[1]??0);
+  if(p.wirePlan>0&&(p.wireInputStockKey??WIRE_RECIPE.inputStockKey)===type)demand+=Math.min(p.capacity,p.wirePlan)*WIRE_RECIPE.inputPerUnit;
+ }
  const order=resourceOrderPointV034(f,type,s,demand);
  return {demand,buffer,...order};
 }
@@ -17557,6 +17562,7 @@ function setWireProductionPlan(firm,plant,quantity,inputKey=plant?.wireInputStoc
      ||![WIRE_RECIPE.inputStockKey,WIRE_RECIPE.inputProductId].includes(inputKey)){
   throw Error('銅線生産計画の工場・数量または原料台帳が不正です');
  }
+ delete plant.aiPowerSupplyPlan;
  plant.wirePlan=quantity;
  // Existing saves without a selection retain the original copper ledger.
  if(inputKey===WIRE_RECIPE.inputStockKey)delete plant.wireInputStockKey;
@@ -17572,6 +17578,7 @@ function validateWorldProduction(s){
   }
   for(const plant of firm.plants){
    const now=ym(s.year,s.month);
+   if(plant.aiPowerSupplyPlan!==undefined&&(!s.worldExpansion||plant.aiPowerSupplyPlan!==true||!canPlanWireProduction(plant)||!((plant.wirePlan>0&&!plant.worldPlan?.quantity)||(!plant.wirePlan&&['PRD-M31','PRD-E04'].includes(plant.worldPlan?.productId)&&plant.worldPlan.quantity>0))))throw Error('AI発電設備専用生産計画が不正：'+plant.id);
    for(const marker of ['wireProductionMonth','worldProductionMonth']){
     const value=plant[marker];
     if(value!=null&&(!Number.isSafeInteger(value)||value<WORLD_START_MONTH||value>now))
@@ -17623,6 +17630,7 @@ function produceWorldWire(s,events){
    worldMergeCostLayers(output,provenance.domesticCostLayers);
    worldMergeInternationalLayers(output,provenance.internationalCostLayers);
    plant.wireProductionMonth=month;
+   if(worldDedicatedEquipmentPlant(s,plant)){plant.lastProduced=quantity;plant.lastUtilization=quantity/Math.max(1,plant.capacity);plant.condition=clamp(plant.condition-.1-1.2*Math.min(1,plant.lastUtilization),20,100);}
    events.push(plant.name+'：銅線を'+quantity+' kg生産');
   }
  }
@@ -17837,6 +17845,7 @@ function worldPlanSave(firm,plant,productId,quantity,collectByproduct=false,join
   ||quantity<0||quantity>100000||typeof collectByproduct!=='boolean'||typeof jointRefining!=='boolean'||(collectByproduct&&jointRefining)
   ||((collectByproduct||jointRefining)&&productId!==WORLD_REFINERY_JOINT_RECIPE))
   throw Error('商品生産計画の参照・数量が不正です');
+ delete plant.aiPowerSupplyPlan;
  plant.worldPlan={productId,quantity,...(collectByproduct?{collectByproduct:true}:jointRefining?{jointRefining:true}:{})};
 }
 function validateWorldRecipeGraph(){
@@ -19353,12 +19362,59 @@ function worldAiManufacturingPowerDemand(s,f,p){
  const plan=p.worldPlan,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
  const catalog=recipe&&worldRecipeUnlocked(f,recipe,s.year)&&(!recipe.plantKind||recipe.plantKind===p.kind)
   ?Math.min(p.capacity,plan.quantity)*(recipe.powerKwh||1):0;
- const vehicle=['integrated','assembly'].includes(p.kind)?Object.values(f.plans??{}).reduce((n,q)=>n+Math.max(0,Number(q)||0),0):0;
+ const vehicle=['integrated','assembly'].includes(p.kind)&&!worldDedicatedEquipmentPlant(s,p)?Object.values(f.plans??{}).reduce((n,q)=>n+Math.max(0,Number(q)||0),0):0;
  const parts=Math.max(0,f.interplant?.partPlans?.[p.id]??0);
  const modules=Math.max(0,f.factoryOps?.plans?.[p.id]?.quantity??0,typeof f.factoryOps?.plans?.[p.id]==='number'?f.factoryOps.plans[p.id]:0);
  const bom=(f.partOperations?.productionPlans??[]).filter(x=>x.plantId===p.id).reduce((n,x)=>n+Math.max(0,x.quantity??0)*(x.reworkPolicy==='once'||x.reworkPolicy==='repair'?2:1),0);
  const capacity=Math.floor(p.capacity*p.condition/100);
  return Math.max(0,Math.floor(Math.min(capacity,vehicle+parts+modules+bom+(p.wirePlan??0))+Math.min(capacity*Math.max(1,recipe?.powerKwh??1),catalog)));
+}
+// Actual local unserved installations create the equipment demand. A single
+// already-powered manufacturing site may be assigned to the supply chain.
+// The dedicated site is excluded from vehicle allocation, not counted twice.
+function worldDedicatedEquipmentPlant(s,p){return !!s.worldExpansion&&p.aiPowerSupplyPlan===true;}
+function worldAiEquipmentDemand(s){
+ const demand=new Map(),w=s.worldExpansion;
+ if(!w)return demand;
+ for(const f of s.firms){
+  for(const p of f.plants){
+   if(!worldAiPowerEligible(s,f,p)||!worldAiManufacturingPowerDemand(s,f,p)||!worldGeneratorSiteReady(s,f,p)||w.powerLines?.[p.id]||phase7AvailableCash(s,f)<1)continue;
+   if((w.constructionContracts??[]).some(x=>x.kind==='PG'&&['OFFERED','ACTIVE'].includes(x.status)&&x.buyerPlantId===p.id))continue;
+   demand.set(p.siteId,(demand.get(p.siteId)??0)+1);
+  }
+ }
+ for(const f of s.firms){
+  if(!f.auto||f.player||controller(s,f.id)||!isActiveCorporateFirm(f))continue;
+  const plant=f.plants.find(p=>worldDomesticSiteActive(p,p.siteId)&&demand.has(p.siteId));
+  if(plant){const surplus=Math.max(0,(f.stock['PRD-E04']?.q??0)-worldAiPowerSellerReserve(s,f,'PRD-E04'));demand.set(plant.siteId,Math.max(0,demand.get(plant.siteId)-surplus));}
+ }
+ return demand;
+}
+function worldPlanAiEquipmentSupply(s,events=[]){
+ if(!s.worldExpansion)return;
+ const demand=worldAiEquipmentDemand(s),claimed=new Set();
+ for(const f of s.firms){
+  if(!f.auto||f.player||controller(s,f.id)||f.industry!=='manufacturing'||!isActiveCorporateFirm(f))continue;
+  // Release last month's autonomous allocation; never overwrite a human plan.
+  for(const p of f.plants)if(p.aiPowerSupplyPlan===true){delete p.aiPowerSupplyPlan;p.wirePlan=0;delete p.worldPlan;p.lastProduced=0;}
+  const candidates=f.plants.filter(p=>worldAiPowerEligible(s,f,p)&&canPlanWireProduction(p)&&!p.componentLines?.length&&!p.wirePlan&&!p.worldPlan?.quantity
+   &&!(f.partOperations?.approvedModels??[]).some(b=>b.plantId===p.id)&&
+   ((s.worldExpansion.powerGenerators?.[p.id]?.retiredAt===null)||(s.worldExpansion.powerLines?.[p.id]?.retiredAt===null))&&
+   (demand.get(p.siteId)??0)>0&&!claimed.has(p.siteId));
+  const p=candidates.sort((a,b)=>b.capacity-a.capacity||a.id.localeCompare(b.id))[0];
+  if(!p||!worldRecipeUnlocked(f,WORLD_SUPPLEMENTAL_BY_ID.get('PRD-E04'),s.year))continue;
+  const wanted=Math.min(4,demand.get(p.siteId)),machines=f.stock['PRD-E04']?.q??0;
+  if(machines>=wanted+worldAiPowerSellerReserve(s,f,'PRD-E04'))continue;
+  const parts=f.stock['PRD-M31']?.q??0,wire=f.stock['PRD-M06']?.q??0,qty=Math.max(1,Math.min(wanted,Math.floor(p.capacity*p.condition/100)));
+  const labor=factoryLaborPlanV026(f).byId[p.id]?.assigned??0;
+  if(!labor||phase7AvailableCash(s,f)<=0)continue;
+  let target;
+  if(parts>=2){target='PRD-E04';worldPlanSave(f,p,target,Math.min(qty,Math.floor(parts/2)));}
+  else if(wire>=2){target='PRD-M31';worldPlanSave(f,p,target,Math.min(qty*2,Math.floor(wire/2)));}
+  else{target='PRD-M06';setWireProductionPlan(f,p,Math.min(qty*4,Math.floor(p.capacity*p.condition/100)));}
+  p.aiPowerSupplyPlan=true;p.lastProduced=0;claimed.add(p.siteId);
+  events.push('AI発電機供給計画：'+f.name+' '+p.name+' '+WORLD_PRODUCT_BY_ID.get(target).name);
+ }
 }
 function worldAiPowerSellerReserve(s,f,id){
  if(id==='PRD-E04')return f.plants.filter(p=>worldAiPowerEligible(s,f,p)&&worldAiManufacturingPowerDemand(s,f,p)>0&&!s.worldExpansion.powerGenerators?.[p.id]&&!s.worldExpansion.powerLines?.[p.id]).length;
@@ -25370,6 +25426,7 @@ function produceWorldSupplemental(state,events){
    worldMergeCostLayers(output,provenance.domesticCostLayers);
    worldMergeInternationalLayers(output,provenance.internationalCostLayers);
    plant.worldProductionMonth=month;
+   if(worldDedicatedEquipmentPlant(state,plant)){plant.lastProduced=quantity;plant.lastUtilization=quantity/Math.max(1,plant.capacity);plant.condition=clamp(plant.condition-.1-1.2*Math.min(1,plant.lastUtilization),20,100);}
    events.push(plant.name+'：'+WORLD_PRODUCT_BY_ID.get(recipe.id).name+'を'+quantity+recipe.unit+'生産');
   }
  }
