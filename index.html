@@ -17693,14 +17693,18 @@ function worldSetLocalSupplyPlan(s,depositId,buyerId,buyerPlantId,quantity,price
  if(!d||d.status==='PROVISIONAL'||!isActiveCorporateFirm(seller)||!isActiveCorporateFirm(buyer)||!sp||!bp||seller.id===buyer.id||sp.siteId!==bp.siteId
   ||sp.paused||bp.paused||sp.construction||bp.construction||sp.renovation||bp.renovation)throw Error('実鉱床と同一地区検収施設が必要');
  validateWorldResourceDeposits(s);
- // Preserve the fulfilled receipt before editing or cancelling this month's plan.
- // Old saves may have only the plan's receipt reference, not the receipt tag.
- const prior=s.worldExpansion.localSupplyPlans?.[depositId],month=ym(s.year,s.month);
- if(prior?.lastDeliveredAt===month){
+ // Preserve the fulfilled receipt before replacing or cancelling any existing plan.
+ // Old saves may have only the plan's receipt reference, including past months.
+ const prior=s.worldExpansion.localSupplyPlans?.[depositId];
+ if(prior){
   worldValidateLocalSupply(s);
-  const receipt=(s.worldExpansion.physicalDeliveries??[]).find(r=>r.id===prior.receiptId);
-  if(receipt.supplyDepositId!==undefined&&receipt.supplyDepositId!==depositId)throw Error('現物供給鉱床の参照が不正');
-  receipt.supplyDepositId=depositId;
+  validateWorldPhysicalDeliveries(s);
+  if(prior.lastDeliveredAt!==null){
+   const receipt=s.worldExpansion.physicalDeliveries.find(r=>r.id===prior.receiptId);
+   if(s.worldExpansion.physicalDeliveries.some(r=>r!==receipt&&r.supplyDepositId===depositId&&r.month===receipt.month))
+    throw Error('有限鉱床の月次供給検収が重複しています');
+   receipt.supplyDepositId=depositId;
+  }
  }
  if(quantity)(s.worldExpansion.localSupplyPlans??={})[depositId]={
   depositId,sellerId:seller.id,sellerPlantId:sp.id,buyerId,buyerPlantId,productId:d.productId,
