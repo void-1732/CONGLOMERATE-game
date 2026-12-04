@@ -1,0 +1,27 @@
+name: Exact Chromium joint development a944703e
+on:
+  push:
+    branches: [codex/verify-development-a944703e]
+permissions:
+  contents: read
+jobs:
+  exact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [test_world_development_succession.py, test_world_part_license_succession.py, test_world_phase2l_services.py]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a944703ef48b391b64e1e5adfffcfb2ca1baa7b6
+          fetch-depth: 0
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "a944703ef48b391b64e1e5adfffcfb2ca1baa7b6"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright
+      - run: playwright install --with-deps chromium
+      - run: python -u tests/${{ matrix.script }}
