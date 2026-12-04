@@ -195,6 +195,40 @@ def main():
  return {missing,staff,invalid,built,duplicate,audit,tamper:rejected(corrupted)&&rejected(orphan)};
 }""")
         assert all(servicing.values()), servicing
+        own_repair=page.evaluate("""()=>{
+ S=newWorldGame({era:2020,country:'JP',name:'Shared physical maintenance'});VIEW_FIRM=S.playerId;
+ const f=current(),p=f.plants[0],id=[...WORLD_MANUFACTURING_TOOL_IDS][0],recipe=WORLD_SUPPLEMENTAL_BY_ID.get(id);
+ f.auto=false;f.delegate.mode='manual';p.paused=false;p.lastProduced=0;p.componentLines=[];
+ if(!f.research.tree.done.includes(recipe.tech))f.research.tree.done.push(recipe.tech);
+ const provider=initFirm(S,{name:'Shared maintenance provider',country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ provider.plants[0].siteId=p.siteId;syncPlant(provider);syncWorldIdentities(S);ensureMAState(S);
+ post(f,{cash:50000000000},{capital:50000000000},'検証用資本','financing',S);executeMADeal(S,f.id,provider.id,100,2.5);
+ const put=(o,k,q,v)=>{post(o,{materials:v},{cash:v},'修理部品の取得','operating',S);const x=o.stock[k]??={q:0,v:0};x.q+=q;x.v+=v;};
+ put(f,id,1,1200);const tool=worldInstallManufacturingTool(S,f.id,p.id,id),tid=tool.id;
+ worldDepreciateAsset(S,tool,f,ym(S.year,S.month),'検証用設備償却');tool.condition=50;
+ const refused=fn=>{const before=JSON.stringify(S);try{fn();return false}catch{return before===JSON.stringify(S)}};
+ const repair=()=>worldRepairManufacturingTool(S,f.id,tid);
+ const service=()=>worldServiceManufacturingTool(S,f.id,tid,provider.id,provider.plants[0].id,300);
+ const missing=refused(repair);put(f,'PRD-M32',3,900);put(provider,worldToolServiceInput(tool),2,400);
+ const staff=f.staff.production;f.staff.production=0;const noLabor=refused(repair);f.staff.production=staff;
+ const cash=acc(f,'cash'),material=acc(f,'materials'),maintenance=acc(f,'maintenance'),ppe=acc(f,'ppe'),dep=acc(f,'accdep');
+ const rr=repair(),o=company(f.id,S),asset=S.worldExpansion.manufacturingTools[tid];
+ const built=asset.condition===70&&rr.partsCost===300&&o.stock['PRD-M32'].q===2
+  &&acc(o,'cash')===cash-rr.laborCost&&acc(o,'materials')===material-300&&acc(o,'maintenance')===maintenance+300+rr.laborCost&&acc(o,'ppe')===ppe&&acc(o,'accdep')===dep;
+ const duplicate=refused(repair)&&refused(service);
+ const restored=parsePayload(savePayload(S)),audit=!check(restored).length&&!consolidate(restored).errors.length;
+ const rejected=state=>{try{parsePayload(savePayload(state));return false}catch{return true}};
+ const bad=structuredClone(S);bad.worldExpansion.toolRepairReceipts[0].partsCost++;
+ const orphan=structuredClone(S);delete orphan.worldExpansion.toolRepairReceipts;delete orphan.worldExpansion.manufacturingTools[tid].lastRepairId;
+ const tamper=rejected(bad)&&rejected(orphan);
+ S=parsePayload(savePayload(S));S.month++;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ const a=S.worldExpansion.manufacturingTools[tid];worldDepreciateAsset(S,a,company(f.id,S),ym(S.year,S.month),'修理後設備償却');
+ const paid=service(),after=a.condition===100&&paid.conditionBefore===69&&refused(repair);
+ const end=!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;
+ return {missing,noLabor,built,duplicate,audit,tamper,after,end};
+}""")
+        assert all(own_repair.values()), own_repair
+        print("PASS shared in-house repair and corporate maintenance audit, actual parts, labor, duplicate exclusion and tamper rejection")
         print("PASS paid manufacturing equipment maintenance: UI, real service input and expense, capacity, tamper and restore")
         registered=page.evaluate("""()=>{const rows=[];
  for(const explicit of [false,true]){

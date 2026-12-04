@@ -19413,6 +19413,47 @@ function worldValidateManufacturingTools(s){
   if(tool.retiredAt==null)active.add(key);
  }
 }
+// All physical maintenance shares a per-tool/per-month audit, regardless
+// of whether the owner or a separate service corporation performs it.
+function worldToolMaintainedThisMonth(w,toolId,month){
+ return [...(w.toolServiceReceipts??[]),...(w.toolRepairReceipts??[])].some(r=>r.toolId===toolId&&r.month===month);
+}
+function worldToolRepairMemo(t){
+ return '製造専用設備の現物修理 '+t.id+' '+t.toolId+' '+t.siteId+' '+t.conditionBefore+'→'+t.conditionAfter;
+}
+function worldRepairManufacturingTool(s,firmId,toolId){
+ const w=s.worldExpansion,tool=w?.manufacturingTools?.[toolId],firm=company(firmId,s);
+ const plant=firm?.plants.find(p=>p.id===tool?.plantId),month=ym(s.year,s.month);
+ if(!tool||tool.ownerCompanyId!==firmId||tool.retiredAt!=null||!controller(s,firmId)
+  ||!isActiveCorporateFirm(firm)||!worldDomesticSiteActive(plant,plant?.siteId)
+  ||(factoryLaborPlanV026(firm).byId[plant.id]?.assigned??0)<1)
+  throw Error('稼働工場・設備所有権・修理人員が必要です');
+ worldValidateManufacturingTools(s);worldValidateToolServices(s);
+ const before=tool.condition??100;
+ if(before>=100||worldToolMaintainedThisMonth(w,toolId,month))throw Error('修理不要または当月保守済みです');
+ const input='PRD-M32',parts=firm.stock?.[input];
+ if(!parts||!Number.isSafeInteger(parts.q)||parts.q<1||!Number.isSafeInteger(parts.v)||worldStockBookPortion(parts,1)<1)
+  throw Error('取得原価のある現物軸受が必要です');
+ const partsCost=worldStockBookPortion(parts,1),recovery=Math.min(20,100-before),
+  laborCost=Math.max(1,localFromBase(10*recovery*eraCostFactor(s.year),firm.country,s));
+ if(!Number.isSafeInteger(laborCost)||phase7AvailableCash(s,firm)<laborCost||acc(firm,'materials')<partsCost
+  ||!Number.isSafeInteger(acc(firm,'maintenance')+partsCost+laborCost))
+  throw Error('修理費用または材料台帳が不足しています');
+ const trial=structuredClone(s),owner=company(firmId,trial),asset=trial.worldExpansion.manufacturingTools[toolId],journal=trial.seq;
+ const t={id:'WTR-'+(journal+2),journal,toolId,clientId:firmId,plantId:plant.id,siteId:plant.siteId,month,input,
+  conditionBefore:before,conditionAfter:before+recovery,partsCost,laborCost,depreciatedAt:asset.lastDepreciatedAt??null};
+ const memo=worldToolRepairMemo(t);
+ consume(owner,input,1);
+ post(owner,{maintenance:partsCost},{materials:partsCost},memo+' 部品','operating',trial);
+ post(owner,{maintenance:laborCost},{cash:laborCost},memo+' 人件費','operating',trial);
+ trial.seq++;
+ (trial.worldExpansion.toolRepairReceipts??=[]).push(t);
+ asset.condition=t.conditionAfter;asset.lastRepairId=t.id;
+ worldValidateToolServices(trial);
+ const errors=check(trial);if(errors.length)throw Error(errors[0]);
+ Object.assign(s,trial);
+ return t;
+}
 function worldToolServiceInput(tool){return WORLD_SUPPLEMENTAL_BY_ID.get(tool.productId)?.inputs[0]?.[0];}
 function worldToolServiceReady(client,tool,provider,providerPlant){
  const target=client.plants.find(p=>p.id===tool.plantId);
@@ -19432,7 +19473,7 @@ function worldServiceManufacturingTool(s,clientId,toolId,providerId,providerPlan
   throw Error('保守には同じ拠点の管理下のサービス法人と、稼働中の設備が必要です');
  worldValidateManufacturingTools(s);worldValidateToolServices(s);
  const receipts=w.toolServiceReceipts??[],monthly=receipts.filter(r=>r.month===month);
- if(monthly.some(r=>r.toolId===toolId)||monthly.filter(r=>r.providerId===providerId).length>=provider.staff.production)
+ if(worldToolMaintainedThisMonth(w,toolId,month)||monthly.filter(r=>r.providerId===providerId).length>=provider.staff.production)
   throw Error('当月の設備保守済み、またはサービス人員の不足です');
  const input=worldToolServiceInput(tool),stock=provider.stock[input];
  if(!stock||!Number.isFinite(stock.q)||stock.q<1||!Number.isSafeInteger(stock.v)||stock.v<1)
@@ -19442,7 +19483,7 @@ function worldServiceManufacturingTool(s,clientId,toolId,providerId,providerPlan
   ||![[client,'maintenance',fee],[provider,'cash',fee],[provider,'sales',-fee],[provider,'cogs',cost]]
    .every(([firm,key,change])=>Number.isSafeInteger(acc(firm,key)+change)))throw Error('保守費用、現金、または部材原価が不正です');
  const journal=s.seq,t={id:'WTS-'+(journal+3),journal,toolId,clientId,providerId,providerPlantId,
-  siteId:plant.siteId,month,input,conditionBefore:tool.condition,fee,cost};
+  siteId:plant.siteId,month,input,conditionBefore:tool.condition,fee,cost,depreciatedAt:tool.lastDepreciatedAt??null};
  const memo=worldToolServiceMemo(t);
  post(client,{maintenance:fee},{cash:fee},memo,'operating',s);
  post(provider,{cash:fee},{sales:fee},memo,'operating',s);
@@ -19458,9 +19499,9 @@ function worldToolServiceCashPairs(s){
   yearMonth:t.month,fromJournal:t.journal+1,toJournal:t.journal,fee:t.fee}));
 }
 function worldValidateToolServices(s){
- const w=s.worldExpansion,rows=w.toolServiceReceipts??[],tools=w.manufacturingTools??{};
- if(!Array.isArray(rows))throw Error('設備保守台帳が不正です');
- const matches=worldServiceJournalMatcher(s),last=new Map();let prior=0;
+ const w=s.worldExpansion,rows=w.toolServiceReceipts??[],repairs=w.toolRepairReceipts??[],tools=w.manufacturingTools??{};
+ if(!Array.isArray(rows)||!Array.isArray(repairs))throw Error('設備保守台帳が不正です');
+ const matches=worldServiceJournalMatcher(s),last=new Map(),lastRepair=new Map(),history=[],linked=new Set();let prior=0;
  for(const t of rows){
   const invalid=()=>Error('設備保守と仕訳が一致しません：'+t?.id);
   const tool=tools[t?.toolId],client=company(t?.clientId,s),provider=company(t?.providerId,s);
@@ -19475,9 +19516,54 @@ function worldValidateToolServices(s){
   if(!matches(client,t.journal,t.month,t.fee,'maintenance','cash','operating',memo)
    ||!matches(provider,t.journal+1,t.month,t.fee,'cash','sales','operating',memo)
    ||!matches(provider,t.journal+2,t.month,t.cost,'cogs','materials','operating',memo))throw invalid();
-  last.set(tool.id,t);prior=t.journal+3;
+  last.set(tool.id,t);prior=t.journal+3;history.push({...t,conditionAfter:100});
+  linked.add(t.journal);linked.add(t.journal+1);linked.add(t.journal+2);
  }
- for(const tool of Object.values(tools))if(tool.lastServiceId!==last.get(tool.id)?.id)throw Error('製造専用設備の保守履歴が不正です：'+tool.id);
+ prior=0;
+ for(const t of repairs){
+  const invalid=()=>Error('自社修理の現物部品と仕訳が一致しません：'+t?.id);
+  const tool=tools[t?.toolId],owner=company(t?.clientId,s);
+  if(!tool||!owner||tool.ownerCompanyId!==owner.id||t.plantId!==tool.plantId||findSite(t.siteId)?.country!==owner.country
+   ||!Number.isSafeInteger(t.journal)||t.journal<=prior||t.id!=='WTR-'+(t.journal+2)||t.journal+2>=s.seq
+   ||!Number.isSafeInteger(t.month)||t.month<tool.installedAt||t.month>ym(s.year,s.month)||(tool.retiredAt!=null&&t.month>tool.retiredAt)
+   ||(lastRepair.get(tool.id)?.month??-1)>=t.month||t.input!=='PRD-M32'
+   ||!Number.isSafeInteger(t.conditionBefore)||t.conditionBefore<0||t.conditionBefore>=100||t.conditionAfter!==Math.min(100,t.conditionBefore+20)
+   ||!Number.isSafeInteger(t.partsCost)||t.partsCost<1||!Number.isSafeInteger(t.laborCost)||t.laborCost<1
+   ||!Object.hasOwn(t,'depreciatedAt'))throw invalid();
+  const memo=worldToolRepairMemo(t);
+  if(!matches(owner,t.journal,t.month,t.partsCost,'maintenance','materials','operating',memo+' 部品')
+   ||!matches(owner,t.journal+1,t.month,t.laborCost,'maintenance','cash','operating',memo+' 人件費'))throw invalid();
+  lastRepair.set(tool.id,t);prior=t.journal+2;history.push(t);
+  linked.add(t.journal);linked.add(t.journal+1);
+ }
+ const combined=new Map(),owners=new Set();
+ for(const t of history.sort((a,b)=>a.journal-b.journal)){
+  const tool=tools[t.toolId],old=combined.get(t.toolId),dep=t.depreciatedAt,oldDep=old?.depreciatedAt;
+  if((old&&old.month>=t.month)||(dep!==undefined&&dep!==null&&(!Number.isSafeInteger(dep)||dep<tool.installedAt||dep>t.month))
+   ||(old&&dep!==undefined&&oldDep!==undefined&&(
+    (oldDep!==null&&(dep===null||dep<oldDep))||(dep===oldDep&&t.conditionBefore!==old.conditionAfter)
+    ||(dep!==oldDep&&t.conditionBefore>Math.max(10,old.conditionAfter-1)))))
+   throw Error('製造専用設備の共通保守時系列が不正です：'+t.toolId);
+  combined.set(t.toolId,t);
+ }
+ for(const tool of Object.values(tools)){
+  owners.add(tool.ownerCompanyId);
+  if(tool.lastServiceId!==last.get(tool.id)?.id||tool.lastRepairId!==lastRepair.get(tool.id)?.id)
+   throw Error('製造専用設備の保守履歴が不正です：'+tool.id);
+  const t=combined.get(tool.id);if(t&&t.depreciatedAt!==undefined){
+   const dep=tool.lastDepreciatedAt??null;
+   if((t.depreciatedAt!==null&&(dep===null||dep<t.depreciatedAt))
+    ||(dep===t.depreciatedAt&&tool.condition!==t.conditionAfter)
+    ||(dep!==t.depreciatedAt&&tool.condition>Math.max(10,t.conditionAfter-1)))
+    throw Error('製造専用設備の保守後状態が不正です：'+tool.id);
+  }
+ }
+ // A retained journal cannot lose its physical audit receipt even if both
+ // the receipt list and the last-id pointer were deleted from a save.
+ for(const id of owners)for(const j of company(id,s).journals){
+  if((j.text?.startsWith('製造専用設備保守 WTS-')||j.text?.startsWith('製造専用設備の現物修理 WTR-'))&&!linked.has(j.id))
+   throw Error('製造専用設備の保守仕訳に対応する現物履歴がありません：'+j.id);
+ }
 }
 
 /* Phase 6: fixed-term construction contracts for logistics and power assets.
@@ -24336,10 +24422,15 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
  const installed=Object.values(w.manufacturingTools??{}).filter(t=>t.ownerCompanyId===firm.id&&t.retiredAt==null);
  const serviceChoices=installed.flatMap(t=>controlled(S).flatMap(provider=>provider.plants.filter(plant=>
   worldToolServiceReady(firm,t,provider,plant)&&provider.stock[worldToolServiceInput(t)]?.q>=1
-  &&!(w.toolServiceReceipts??[]).some(r=>r.toolId===t.id&&r.month===month))
+  &&!worldToolMaintainedThisMonth(w,t.id,month))
   .map(plant=>option([t.id,provider.id,plant.id].join('|'),WORLD_PRODUCT_BY_ID.get(t.productId).name+' '+t.condition+'% / '+provider.name+' / '+plant.name))));
  if(serviceChoices.length)actions.push(form('tool-service','専用設備の保守を実施',select('service','設備と保守法人',serviceChoices.join(''))
   +number('fee','保守料（通貨最小単位）',100000000)));
+ const repairChoices=installed.filter(t=>t.condition<100&&firm.stock['PRD-M32']?.q>=1&&!worldToolMaintainedThisMonth(w,t.id,month));
+ if(repairChoices.length)actions.push(form('tool-repair','自社の現物軸受で修理',select('tool','設備',
+  repairChoices.map(t=>option(t.id,WORLD_PRODUCT_BY_ID.get(t.productId).name+' / '+t.condition+'%')).join(''))));
+ const lastRepairs=(w.toolRepairReceipts??[]).filter(t=>t.clientId===firm.id).slice(-5);
+ if(lastRepairs.length)actions.push('<h4>自社現物修理履歴</h4><ul>'+lastRepairs.map(t=>'<li>'+esc(t.toolId)+' / '+t.conditionBefore+'% → '+t.conditionAfter+'% / '+fnum(firm,t.partsCost+t.laborCost)+'</li>').join('')+'</ul>');
  const lastServices=(w.toolServiceReceipts??[]).filter(t=>t.clientId===firm.id||t.providerId===firm.id).slice(-5);
  if(lastServices.length)actions.push('<h4>専用設備の保守履歴</h4><ul>'+lastServices.map(t=>'<li>'+esc(t.toolId)
   +' / '+esc(company(t.providerId,S).name)+' / '+t.conditionBefore+'% → 100% / '+fnum(firm,t.fee)+'</li>').join('')+'</ul>');
@@ -24544,6 +24635,9 @@ document.addEventListener('submit',event=>{
     break;
    case 'tool-replace':
     worldReplaceManufacturingTool(S,firm.id,values.get('tool'));
+    break;
+   case 'tool-repair':
+    worldRepairManufacturingTool(S,firm.id,values.get('tool'));
     break;
    case 'tool-service':{
     const [toolId,providerId,plantId]=values.get('service').split('|');
