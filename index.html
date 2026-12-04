@@ -8201,9 +8201,10 @@ function worldDomesticOpenBalances(s,ids,translate){
    const amount=worldDomesticRemainingCargo(t).prepaid;
    result.advanceAsset+=translate(amount,buyer);
    result.advanceLiability+=translate(amount,seller);
-  }else if(t.status==='DELIVERED'&&!worldDomesticFunded(t)){
-   result.creditAsset+=translate(t.prepaid,seller);
-   result.creditLiability+=translate(t.prepaid,buyer);
+  }else if(t.credit&&!worldDomesticFunded(t)&&worldDomesticAcceptedValue(t)>0){
+   const amount=worldDomesticAcceptedValue(t);
+   result.creditAsset+=translate(amount,seller);
+   result.creditLiability+=translate(amount,buyer);
   }else if(t.status==='REFUND_PENDING'){
    const amount=worldDomesticRemainingCargo(t).prepaid;
    result.creditAsset+=translate(amount,buyer);
@@ -8221,9 +8222,9 @@ function worldDomesticCreditCashPairs(s){
   if(!t.credit&&!immediate)return [];
   const payJournal=t.credit?.journal??t.accounting.dispatch+2;
   const payment={kind:'domesticTradeCash',seller:phase8DomesticDebtPartyAt(s,t,'seller',payJournal+1),buyer:phase8DomesticDebtPartyAt(s,t,'buyer',payJournal),
-   yearMonth:t.credit?.paidAt??t.dispatchedAt,fromJournal:payJournal+1,toJournal:payJournal,fromCash:t.prepaid,toCash:-t.prepaid};
+   yearMonth:t.credit?.paidAt??t.dispatchedAt,fromJournal:payJournal+1,toJournal:payJournal,fromCash:worldDomesticCreditDueValue(t,payJournal),toCash:-worldDomesticCreditDueValue(t,payJournal)};
   const refundJournal=t.refund?.journal??t.accounting.terminal;
-  const refund=t.status==='REFUNDED'?worldDomesticRemainingCargo(t).prepaid:0;
+  const refund=t.status==='REFUNDED'&&worldDomesticFundedAt(t,t.accounting.terminal)?worldDomesticRemainingCargo(t).prepaid:0;
   return refund?[payment,{...payment,seller:phase8DomesticDebtPartyAt(s,t,'seller',refundJournal),buyer:phase8DomesticDebtPartyAt(s,t,'buyer',refundJournal+1),yearMonth:t.refundedAt,fromJournal:refundJournal,toJournal:refundJournal+1,fromCash:-refund,toCash:refund}]:[payment];
  });
 }
@@ -10439,7 +10440,7 @@ function phase8CargoBuyerAt(s,t,journal=Infinity){return phase8DomesticCargoPart
 function phase8DomesticDebtAt(t,journal=Infinity){
  const c=t.accounting?.terminal;
  if(!Number.isSafeInteger(c)||c>=journal)return null;
- if(t.status==='DELIVERED'&&t.credit&&(t.credit.journal===null||t.credit.journal>=journal))return 'sale';
+ if((t.status==='DELIVERED'||t.status==='REFUNDED'&&!t.refund)&&t.credit&&worldDomesticAcceptedValue(t,journal)>0&&(t.credit.journal===null||t.credit.journal>=journal))return 'sale';
  if(t.refund&&(t.status==='REFUND_PENDING'||t.status==='REFUNDED')&&(t.refund.journal===null||t.refund.journal>=journal))return 'refund';
  return null;
 }
@@ -10450,7 +10451,7 @@ function phase8DomesticDebtPartyAt(s,t,role,journal=Infinity){
  for(const p of steps){
   const a=p.succession,rows=a.domesticDebtMoves.filter(m=>m.id===t.id&&m.role===role),m=rows[0];
   if(rows.length!==1||p.fromId!==id||seen.has(p.toId)||!Number.isSafeInteger(a.sourceJournal)||a.sourceJournal<=prior||a.targetJournal!==a.sourceJournal+1||
-   m.kind!==phase8DomesticDebtAt(t,a.sourceJournal)||m.amount!==(m.kind==='refund'?worldDomesticRemainingCargo(t).prepaid:t.prepaid))throw Error('国内債権債務の承継経路が不正：'+t.id);
+   m.kind!==phase8DomesticDebtAt(t,a.sourceJournal)||m.amount!==(m.kind==='refund'?worldDomesticRemainingCargo(t).prepaid:worldDomesticAcceptedValue(t,a.sourceJournal)))throw Error('国内債権債務の承継経路が不正：'+t.id);
   prior=a.targetJournal;id=p.toId;seen.add(id);
  }
  return id;
@@ -10464,7 +10465,7 @@ function phase8DomesticDebtMovesAt(s,from,to=null,journal=Infinity){
    if(phase8DomesticDebtPartyAt(s,t,role,journal)!==from.id)continue;
    const other=company(phase8DomesticDebtPartyAt(s,t,role==='seller'?'buyer':'seller',journal),s);
    if(!other||other===from||other===to||other.country!==from.country||!Number.isSafeInteger(t.prepaid)||t.prepaid<1||(to&&to.country!==from.country))return null;
-   moves.push({id:t.id,role,kind,amount:kind==='refund'?worldDomesticRemainingCargo(t).prepaid:t.prepaid});
+   moves.push({id:t.id,role,kind,amount:kind==='refund'?worldDomesticRemainingCargo(t).prepaid:worldDomesticAcceptedValue(t,journal)});
   }
  }
  return moves;
@@ -10475,6 +10476,10 @@ function phase8DomesticDebtTotals(moves){
  return result;
 }
 function phase8DomesticDebtMoves(s,from,to=null){
+ // Until simultaneous physical/financial succession is modeled, reject an
+ // unpaid in-transit acceptance rather than silently moving its debt.
+ if((s.worldExpansion?.domesticShipments??[]).some(t=>t.status==='IN_TRANSIT'&&t.credit&&!worldDomesticFunded(t)&&worldDomesticAcceptedValue(t)>0
+  &&(phase8CargoBuyerAt(s,t)===from.id||phase8CargoSellerAt(s,t)===from.id)))return null;
  const moves=phase8DomesticDebtMovesAt(s,from,to);
  if(!moves)return null;
  const totals=phase8DomesticDebtTotals(moves);
@@ -23028,7 +23033,25 @@ function worldFinishCargoInsurance(s,cargo){
 }
 function worldDomesticFunded(t){return !t.credit||t.credit.paidAt!==null;}
 function worldDomesticFundedAt(t,journal){return !t.credit||(t.credit.journal!==null&&t.credit.journal<journal);}
-function worldDomesticCreditOutstanding(t){return t.status==='REFUND_PENDING'||!!t.credit&&(t.status==='IN_TRANSIT'||(t.status==='DELIVERED'&&!worldDomesticFunded(t)));}
+// Accepted credit and unaccepted cargo are separate obligations.
+function worldDomesticAcceptedValue(t,journal=Infinity){
+ if(t.acceptances)return t.prepaid-worldDomesticRemainingCargo(t,journal).prepaid;
+ return t.status==='DELIVERED'&&(t.accounting?.terminal??Infinity)<journal?t.prepaid:0;
+}
+function worldDomesticCreditDueValue(t,journal=Infinity){
+ return t.status==='REFUNDED'&&t.accounting?.terminal<journal?worldDomesticAcceptedValue(t,journal):t.prepaid;
+}
+function worldDomesticCreditBreakdown(t,journal){
+ const total=worldDomesticCreditDueValue(t,journal),debt=worldDomesticAcceptedValue(t,journal);
+ return {total,debt,advance:total-debt};
+}
+function worldDomesticCreditSide(debt,advance,debtAccount,advanceAccount){
+ return {...(debt?{[debtAccount]:debt}:{}),...(advance?{[advanceAccount]:advance}:{})};
+}
+function worldDomesticCreditOutstanding(t){
+ return t.status==='REFUND_PENDING'||!!t.credit&&!worldDomesticFunded(t)
+  &&(t.status==='IN_TRANSIT'||t.status==='DELIVERED'||(t.status==='REFUNDED'&&worldDomesticAcceptedValue(t)>0));
+}
 function worldSettleDomesticCredit(s,events=[]){
  if(!s.worldExpansion)return;
  const month=ym(s.year,s.month),rows=s.worldExpansion.domesticShipments??[];
@@ -23048,10 +23071,11 @@ function worldSettleDomesticCredit(s,events=[]){
   }
   if(!worldDomesticCreditOutstanding(t)||worldDomesticFunded(t)||t.credit.dueMonth>month)continue;
   const buyer=company(phase8DomesticDebtPartyAt(s,t,'buyer'),s),seller=company(phase8DomesticDebtPartyAt(s,t,'seller'),s);
-  if(!buyer||!seller||phase7AvailableCash(s,buyer)<t.prepaid||!Number.isSafeInteger(acc(seller,'cash')+t.prepaid))continue;
-  const advance=t.status==='IN_TRANSIT',journal=s.seq;
-  post(buyer,{[advance?'worldSupplierAdvances':'worldDomesticPayable']:t.prepaid},{cash:t.prepaid},'国内掛代金の支払い '+t.id,'operating',s);
-  post(seller,{cash:t.prepaid},{[advance?'worldCustomerAdvances':'worldDomesticReceivable']:t.prepaid},'国内掛代金の回収 '+t.id,'operating',s);
+  const journal=s.seq,{total,debt,advance}=worldDomesticCreditBreakdown(t,journal);
+  if(!buyer||!seller||!Number.isSafeInteger(total)||total<1||debt<0||advance<0
+   ||phase7AvailableCash(s,buyer)<total||!Number.isSafeInteger(acc(seller,'cash')+total))continue;
+  post(buyer,worldDomesticCreditSide(debt,advance,'worldDomesticPayable','worldSupplierAdvances'),{cash:total},'国内掛代金の支払い '+t.id,'operating',s);
+  post(seller,{cash:total},worldDomesticCreditSide(debt,advance,'worldDomesticReceivable','worldCustomerAdvances'),'国内掛代金の回収 '+t.id,'operating',s);
   Object.assign(t.credit,{paidAt:month,journal});
   events.push('国内掛代金の決済 '+t.id);
  }
@@ -23066,7 +23090,7 @@ function worldDomesticReceiptParties(s,t){
  return {seller,buyer,space};
 }
 function worldCanPartiallyAcceptDomestic(w,t){
- return !!t.accounting&&t.fuelBookCost!==undefined&&worldDomesticFunded(t)
+ return !!t.accounting&&t.fuelBookCost!==undefined
   &&(w.domesticOrders??[]).some(o=>o.id===t.orderId&&o.settlementVersion===1);
 }
 function worldRecordDomesticReceipt(s,t,parties,quantity,split){
@@ -23107,7 +23131,7 @@ function worldAcceptDomesticShipment(s,buyerId,shipmentId,quantity){
  if(!t||t.status!=='IN_TRANSIT'||ym(s.year,s.month)<t.dueAt||!worldCanPartiallyAcceptDomestic(w,t)
   ||!Number.isSafeInteger(quantity)||quantity<1||quantity>t.quantity-worldDomesticAcceptedQty(t)
   ||phase8CargoBuyerAt(s,t)!==buyerId||!controller(s,buyerId))
-  throw Error('到着済みの決済済貨物を残量の範囲内で検収してください');
+  throw Error('到着済みの貨物を残量の範囲内で検収してください');
  worldValidateDomesticLogistics(s);
  const parties=worldDomesticReceiptParties(s,t);
  if(!parties)throw Error('受入先または輸送設備が停止しています');
@@ -23381,7 +23405,6 @@ function worldValidateDomesticAcceptances(s,t,orders){
  const rows=t.acceptances,now=ym(s.year,s.month);
  const invalid=()=>Error('国内貨物の分割検収履歴が不正：'+t.id);
  if(!Array.isArray(rows)||!rows.length||rows[0]?.quantity>=t.quantity||!t.accounting
-  ||(t.credit&&(!Number.isSafeInteger(t.credit.journal)||t.credit.journal+1>=rows[0]?.costReceipt?.sellerJournal||t.credit.paidAt>rows[0]?.month))
   ||t.fuelBookCost===undefined||t.costReceipt!==undefined||orders.get(t.orderId)?.settlementVersion!==1)throw invalid();
  let received=0,last=Number(t.id.slice(3)),month=t.dueAt;
  for(const row of rows){
@@ -23430,14 +23453,18 @@ function worldValidateDomesticShipmentPostings(s,shipments){
    const q=t.credit,now=ym(s.year,s.month);
    if(!terms||q.dueDate!==terms.dueDate||q.dueMonth!==terms.dueMonth||Object.keys(q).length!==4||
      (q.paidAt===null?q.journal!==null:!Number.isSafeInteger(q.paidAt)||q.paidAt<Math.max(when,q.dueMonth)||q.paidAt>now||!Number.isSafeInteger(q.journal)||q.journal<=sequence||q.journal+1>=s.seq)||
-     ((t.status==='REFUNDED'||t.status==='REFUND_PENDING')&&q.journal!==null&&(q.journal>=c||q.paidAt>(t.refund?.cancelledAt??t.refundedAt))))
+     ((t.status==='REFUNDED'||t.status==='REFUND_PENDING')&&q.journal!==null&&
+       (q.journal<c?q.paidAt>(t.refund?.cancelledAt??t.refundedAt):t.refund!=null||!t.acceptances||!worldDomesticAcceptedValue(t)||q.paidAt<t.refundedAt)))
     throw Error('国内掛取引の期限・決済履歴が不正：'+t.id);
    if(q.journal!==null){
-    const advance=c===null||q.journal<c;
-    if(!advance&&(t.status!=='DELIVERED'||q.paidAt<t.receivedAt||q.journal<=c+2))throw Error('国内掛取引の検収・決済順序が不正：'+t.id);
-    if(advance&&t.receivedAt!=null&&q.paidAt>t.receivedAt)throw Error('国内掛取引の前払時点が不正：'+t.id);
-    match(company(phase8DomesticDebtPartyAt(s,t,'buyer',q.journal),s),q.journal,q.paidAt,{[advance?'worldSupplierAdvances':'worldDomesticPayable']:t.prepaid},{cash:t.prepaid},'国内掛代金の支払い '+t.id);
-    match(company(phase8DomesticDebtPartyAt(s,t,'seller',q.journal+1),s),q.journal+1,q.paidAt,{cash:t.prepaid},{[advance?'worldCustomerAdvances':'worldDomesticReceivable']:t.prepaid},'国内掛代金の回収 '+t.id);
+    const {total,debt,advance}=worldDomesticCreditBreakdown(t,q.journal);
+    if(total<1||debt<0||advance<0||!Number.isSafeInteger(total)
+     ||(c!==null&&q.journal>=c&&(q.journal===c||!['DELIVERED','REFUNDED'].includes(t.status)||q.paidAt<(t.receivedAt??t.refundedAt)))
+     ||(!split&&t.status==='DELIVERED'&&q.journal>c&&q.journal<=c+2)
+     ||(t.receivedAt!=null&&q.journal<c&&q.paidAt>t.receivedAt)
+     ||(split&&split.some(r=>r.costReceipt.buyerJournal<q.journal?r.month>q.paidAt:r.month<q.paidAt)))throw Error('国内掛取引の検収・決済順序が不正：'+t.id);
+    match(company(phase8DomesticDebtPartyAt(s,t,'buyer',q.journal),s),q.journal,q.paidAt,worldDomesticCreditSide(debt,advance,'worldDomesticPayable','worldSupplierAdvances'),{cash:total},'国内掛代金の支払い '+t.id);
+    match(company(phase8DomesticDebtPartyAt(s,t,'seller',q.journal),s),q.journal+1,q.paidAt,{cash:total},worldDomesticCreditSide(debt,advance,'worldDomesticReceivable','worldCustomerAdvances'),'国内掛代金の回収 '+t.id);
    }
   }else{
    match(buyer,d+2,when,{worldSupplierAdvances:t.prepaid},{cash:t.prepaid},t.orderId?worldDomesticPrepaymentMemo(terms):undefined);
@@ -23448,9 +23475,10 @@ function worldValidateDomesticShipmentPostings(s,shipments){
    const lots=worldDomesticReceiptLots(s,t);
    for(const lot of lots){
     const {sellerJournal,buyerJournal}=lot.costReceipt;
-    match(company(lot.sellerId,s),sellerJournal,lot.month,{worldCustomerAdvances:lot.prepaid},worldDomesticReceiptCredits(lot),'国内貨物の分割検収 '+t.id);
+    const funded=worldDomesticFundedAt(t,sellerJournal);
+    match(company(lot.sellerId,s),sellerJournal,lot.month,{[funded?'worldCustomerAdvances':'worldDomesticReceivable']:lot.prepaid},worldDomesticReceiptCredits(lot),'国内貨物の分割検収 '+t.id);
     if(lot.bookCost)match(company(lot.sellerId,s),sellerJournal+1,lot.month,{cogs:lot.bookCost},{worldShipmentStock:lot.bookCost});
-    match(company(lot.buyerId,s),buyerJournal,lot.month,{materials:lot.prepaid},{worldSupplierAdvances:lot.prepaid});
+    match(company(lot.buyerId,s),buyerJournal,lot.month,{materials:lot.prepaid},{[funded?'worldSupplierAdvances':'worldDomesticPayable']:lot.prepaid});
    }
   }else if(t.status==='DELIVERED'){
    const fundedAtReceipt=worldDomesticFundedAt(t,c);
@@ -23459,7 +23487,7 @@ function worldValidateDomesticShipmentPostings(s,shipments){
    match(terminalBuyer,c+2,t.receivedAt,{materials:t.prepaid},{[fundedAtReceipt?'worldSupplierAdvances':'worldDomesticPayable']:t.prepaid});
   }
   if(t.status==='REFUNDED'||t.status==='REFUND_PENDING'){
-   const funded=worldDomesticFunded(t),r=t.refund,month=r?.cancelledAt??t.refundedAt,{prepaid,bookCost}=remaining;
+   const funded=worldDomesticFundedAt(t,c),r=t.refund,month=r?.cancelledAt??t.refundedAt,{prepaid,bookCost}=remaining;
    if(r){
     if(orders.get(t.orderId)?.settlementVersion!==1||!funded||Object.keys(r).length!==2||!Number.isSafeInteger(month)||month<=t.dueAt||month>ym(s.year,s.month)
      ||(t.status==='REFUND_PENDING'?r.journal!==null||t.refundedAt!==null:!Number.isSafeInteger(r.journal)||r.journal<=c+(bookCost?2:1)||r.journal+1>=s.seq||t.refundedAt<month))
@@ -23958,10 +23986,11 @@ function worldValidateDomesticLogistics(s){
     advanceOut.set(currentBuyer.id,(advanceOut.get(currentBuyer.id)??0)+lot.prepaid);
     advanceIn.set(currentSeller.id,(advanceIn.get(currentSeller.id)??0)+lot.prepaid);
    }
-  }else if(t.status==='DELIVERED'&&!worldDomesticFunded(t)){
-   const creditor=phase8DomesticDebtPartyAt(s,t,'seller'),debtor=phase8DomesticDebtPartyAt(s,t,'buyer');
-   domesticReceivable.set(creditor,(domesticReceivable.get(creditor)??0)+t.prepaid);
-   domesticPayable.set(debtor,(domesticPayable.get(debtor)??0)+t.prepaid);
+  }
+  if(t.credit&&!worldDomesticFunded(t)&&worldDomesticAcceptedValue(t)>0){
+   const creditor=phase8DomesticDebtPartyAt(s,t,'seller'),debtor=phase8DomesticDebtPartyAt(s,t,'buyer'),amount=worldDomesticAcceptedValue(t);
+   domesticReceivable.set(creditor,(domesticReceivable.get(creditor)??0)+amount);
+   domesticPayable.set(debtor,(domesticPayable.get(debtor)??0)+amount);
   }else if(t.status==='REFUND_PENDING'){
    const creditor=phase8DomesticDebtPartyAt(s,t,'buyer'),debtor=phase8DomesticDebtPartyAt(s,t,'seller'),amount=worldDomesticRemainingCargo(t).prepaid;
    domesticReceivable.set(creditor,(domesticReceivable.get(creditor)??0)+amount);
