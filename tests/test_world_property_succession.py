@@ -23,13 +23,14 @@ def main():
  const provider=make('Property provider'),client=make('Property client'),pn=make('Provider successor'),cn=make('Client successor');
  const firms=[provider,client,pn,cn];syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
  for(const f of firms)executeMADeal(S,root.id,f.id,100,2.5);
- for(const f of [root,...firms]){post(f,{cash:10000000},{capital:10000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;for(const m of f.models)f.plans[m.id]=0;}
+ for(const id of [root,...firms].map(v=>v.id)){const f=company(id,S);post(f,{cash:10000000},{capital:10000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;for(const m of f.models)f.plans[m.id]=0;}
  const f=id=>company(id,S),deny=fn=>{try{fn();return false}catch{return true}},out={};
+ const closeMonth=async()=>{const prev=S.monthCommitted;await runMonth();if(S.monthCommitted!==prev+1)throw Error('fixture close '+JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
+ await closeMonth();
  const p1=startGroupMerger(S,root.id,provider.id,pn.id),p2=startGroupMerger(S,root.id,client.id,cn.id);
  const duration=Math.max(p1.duration,p2.duration);
  if(p1.duration!==p2.duration)throw Error('fixture durations differ');
- for(let i=1;i<duration;i++){advance();processGroupMergers(S,[]);}
- advance();
+ for(let i=1;i<duration;i++)await closeMonth();
  const plant=f(provider.id).plants[0];if(worldPropertyCapacity(S,f(provider.id),plant)<worldPropertyDays(ym(S.year,S.month))+3)throw Error('capacity fixture');
  const offer=(product,q=1,price=100)=>worldOfferPropertyService(S,client.id,provider.id,plant.id,product,q,price);
  const accepted=offer('PRD-S12'),pending=offer('PRD-S14',2),cancelled=offer('PRD-S14'),historical=offer('PRD-S14'),unpaid=offer('PRD-S14',1,Number.MAX_SAFE_INTEGER);
@@ -67,7 +68,8 @@ def main():
  out.settle=a.status==='FULFILLED'&&b.status==='FULFILLED'&&c.status==='CANCELLED'&&h.status==='CANCELLED'&&u.status==='UNFULFILLED';
  out.journals=[a,b].every(t=>f(cn.id).journals.some(j=>j.id===t.journal)&&f(pn.id).journals.some(j=>j.id===t.journal+1)&&!f(client.id).journals.some(j=>j.id===t.journal));
  out.nonPhysical=[a,b].every(t=>S.firms.every(f=>!f.stock[t.productId]&&!f.goods[t.productId]));
- out.cashPairs=worldPropertyCashPairs(S).filter(t=>[a.journal,b.journal].includes(t.toJournal)).every(t=>t.seller===pn.id&&t.buyer===cn.id);
+ const pairs=worldPropertyCashPairs(S).filter(t=>[a.journal,b.journal].includes(t.toJournal));
+ out.cashPairs=pairs.length===2&&pairs.every(t=>t.seller===pn.id&&t.buyer===cn.id);
  out.clean=!check(S).length&&!consolidate(S).errors.length&&consolidate(S).cf.reconciled;
  const final=JSON.stringify(S);worldSettlePropertyServices(S,[]);out.replay=final===JSON.stringify(S);
  out.diagnostic={before,after:{rows:rows().map(t=>({status:t.status,journal:t.journal,amount:t.amount,month:t.month})),staff:f(pn.id).staff.sales,plant:f(pn.id).plants.find(p=>p.id===plant.id),cash:phase7AvailableCash(S,f(cn.id)),errors:check(S),consoErrors:consolidate(S).errors,cf:consolidate(S).cf,events:S.lastReport?.events}};
