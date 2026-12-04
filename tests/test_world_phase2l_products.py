@@ -125,6 +125,21 @@ def main():
  rows.push({kind,checks:{direct:direct===expected,restored:restored===expected,clean,atomic:before===JSON.stringify(S),books:acc(f,'ppe')===beforePpe&&acc(f,'accdep')===beforeDep,retired:!worldManufacturingTool(S,f.id,p.id,id)}});}return rows;}""")
         assert len(retirement_dates)==6 and all(all(row["checks"].values()) for row in retirement_dates),retirement_dates
         print("PASS equipment retirement chronology: six actual asset accounting and restore boundaries")
+        refusal=page.evaluate("""()=>{const rows=[];for(const kind of [\'over-depreciation\',\'future-depreciation\',\'future-install\',\'missing-book-asset\',\'missing-book-depreciation\']){
+ S=newWorldGame({country:\'JP\',name:\'Equipment retirement refusal\'});VIEW_FIRM=S.playerId;const f=current(),p=f.plants[0],id=[...WORLD_MANUFACTURING_TOOL_IDS][0],recipe=WORLD_SUPPLEMENTAL_BY_ID.get(id);
+ S.year=Math.max(1950,recipe.year,TECH_BY_ID[recipe.tech].year);S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ if(!f.research.tree.done.includes(recipe.tech))f.research.tree.done.push(recipe.tech);
+ post(f,{materials:1200},{cash:1200},\'検証用設備\',\'operating\',S);f.stock[id]={q:1,v:1200};const tool=worldInstallManufacturingTool(S,f.id,p.id,id);
+ S.month=2;S.monthCommitted=ym(S.year,S.month)-1;worldDepreciateAsset(S,tool,f,ym(S.year,S.month),\'試験設備償却\');
+ if(kind===\'over-depreciation\')tool.accumulatedDepreciation=tool.assetValue+1;
+ if(kind===\'future-depreciation\')tool.lastDepreciatedAt=ym(S.year,S.month)+1;
+ if(kind===\'future-install\')tool.installedAt=ym(S.year,S.month)+1;
+ if(kind===\'missing-book-asset\')post(f,{otherExpense:acc(f,\'ppe\')},{ppe:acc(f,\'ppe\')},\'異常固定資産\',\'investing\',S);
+ if(kind===\'missing-book-depreciation\')post(f,{accdep:acc(f,\'accdep\')},{otherExpense:acc(f,\'accdep\')},\'異常償却残高\',\'operating\',S);
+ const before=JSON.stringify(S);let rejected=false;try{worldRetireManufacturingTool(S,f.id,tool.id)}catch(e){rejected=true}
+ rows.push({kind,rejected,atomic:before===JSON.stringify(S),active:tool.retiredAt===null});}return rows;}""")
+        assert len(refusal)==5 and all(x["rejected"] and x["atomic"] and x["active"] for x in refusal),refusal
+        print("PASS equipment retirement rejects five corrupted asset and book balance cases before mutation")
         cost_oracle=page.evaluate("""()=>{const expected=(v,q,t)=>Number((2n*BigInt(v)*BigInt(t)+BigInt(q))/(2n*BigInt(q)));let n=0,failures=[];
  for(const q of [1,2,3,5,6,7,8,9,10,17,19,101,1000,9007199254740991])
  for(const v of [0,1,2,10,100,1000000,4503599627370493,4503599627370494,4503599627370496,9007199254740990,9007199254740991])
