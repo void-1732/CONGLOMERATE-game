@@ -1,5 +1,10 @@
 # 世界経済拡張の作業記録
 
+## 2026-12-04 JST — 実電力候補の独立回帰5/6・生産試験修正
+
+- Exact b08a5838 run47294142231: original successful jobs 144909437057(4 PASS), 144909437523(5 PASS), 144909437528(1 PASS), 144909437595(8 PASS), 144909437601(3 PASS); production144909437505 failed. It logged 3 real BOM rework refusal boundaries (capacity, cash, material) PASS, and five existing BOM cash boundaries all true. Actual metering output no fuel0 attempted/0 used, fuel1=9 attempted/9 used; composite valid false both. Do not claim full production proof. No game source fix inferred from this failure alone. New fixture previously manually jumped from1900 to1950 and tested CF mid-period. Cause not yet isolated. Correct test-only ad2be844777a8271b161d9a2560f81f5d4f62529: 2020 new world, actual design approval and line commissioning/monthly closing, physical/tamper/pre/post-checks and closed-month CF separated. Compare b08a5838→ad2be844 ahead1 behind0 only tests/test_world_production.py +33/-6 (new fixture), source unchanged. Actual expected-old normal FF candidate branch. Existing staged workflow re-pinned aa029e17b864933f13029dd9593b2b04dd380809; run47294598562/job144910933712 running. No restart of healthy jobs or new endurance. Independent previous5 originals remain historical, final exact full integrated gate still mandatory. Formal ae87dc44 30/174=17.241379%, pending95/open49/remaining144 unchanged; main fixed PR29 Draft. Continue failure diagnosis, dedicated actual BOM assembly/failed second-pass proof, full product energy cost layers and unconnected factories, byproducts, domestic post-receipt credit etc. Do not merge unqualified candidate or inflate progress.
+
+
 ## 2026-12-04 JST — 実電力登録工場の製造制約候補 b08a5838
 
 - Development ae87dc44798cb392fbaa66bc4613f5074c8ca841 formally certified30/174=17.241379%, pending95/open49/remaining144; integrated12/12,6000/6000; record eaa9b2ae296aa433f6b33339973b45e04d24d309. main fixed, PR29 Draft unmerged. Read 174 source, detailed v0.1/v1.0, original master/continuation/phase prompts and city JSON. No numeric city ratio approval.
