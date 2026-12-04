@@ -62,7 +62,7 @@ def main():
             // Use a separate real game state: the full-lot basis must not
             // be recomputed via an unsafe multiplication, even when both
             // the quantity and book value are safe integers.
-            for(const [qty,value,take] of [[3,4503599627370493,3],[5,4503599627370494,5],[3,100,3],[3,100,1]]){
+            for(const [qty,value,take] of [[3,4503599627370493,3],[5,4503599627370494,5],[3,4503599627370494,2],[5,4503599627370496,2],[3,100,3],[3,100,1]]){
               const trial=structuredClone(S),f=company(parent.id,trial),st=f.stock['PRD-R19'];
               const oldCost=consume(f,'PRD-R19',st.q);
               post(f,{cogs:oldCost},{materials:oldCost},'検証用の在庫払出','operating',trial);
@@ -70,7 +70,7 @@ def main():
               post(f,{materials:value},{cash:value},'検証用の境界現物仕入','operating',trial);
               f.stock['PRD-R19']={q:qty,v:value};
               const materials=acc(f,'materials'),stored=acc(f,'worldStoredStock');
-              const expected=take===qty?value:Math.round(value*take/qty);
+              const expected=Number((2n*BigInt(value)*BigInt(take)+BigInt(qty))/(2n*BigInt(qty)));
               const r=worldStartStorageService(trial,f.id,coLocated.id,depot.id,'PRD-R19',take,2,12);
               const lot=f.stock['PRD-R19'];
               if(r.cost!==expected||lot.q!==qty-take||lot.v!==value-expected
@@ -109,7 +109,7 @@ def main():
           return results;
         }""")
         assert len(reservation_cases) == 4 and all(all(c["checks"]) for c in reservation_cases), reservation_cases
-        print("PASS storage full-lot exact book value: 4 real-game full/partial boundaries, receipt and ledger validation")
+        print("PASS storage full/partial-lot exact book value: 6 real-game full/partial boundaries, receipt and ledger validation")
         print("PASS storage service acquisition cash reservation: 4 boundaries, atomic refusal, settlement, idempotence and restore")
         reserved_cases = page.evaluate("""() => {const results=[];for(const kind of ['client','provider'])for(const boundary of [-1,0,1,2]){
           S=newWorldGame({country:'JP',name:'Phase 2-L services'});
