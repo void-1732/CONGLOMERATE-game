@@ -16173,6 +16173,8 @@ function validateWorldExpansion(s){
    throw Error('法人の本拠・管轄・帳簿通貨の参照が不正です：'+firm.id);
   }
   for(const plant of firm.plants){
+   if(Object.hasOwn(plant,'worldPowerRequired')&&(plant.worldPowerRequired!==true||!['auto','manufacturing'].includes(firm.industry)
+    ||!['integrated','assembly'].includes(plant.kind)&&!v21ModuleType(plant)))throw Error('製造工場の実電力移行設定が不正：'+plant.id);
    const id='FAC-'+plant.id,facility=world.facilities[id];
    if(!facility||facility.facilityId!==id||facility.ownerCompanyId!==firm.id
        ||facility.locationId!=='LOC-'+plant.siteId||!WORLD_LOCATIONS.has(facility.locationId)){
@@ -18415,12 +18417,21 @@ function worldGeneratePower(s,firmId,plantId,fuelQty){
  };
  return receipt;
 }
-// Transitional production metering: only factories already registered on the
-// real grid are constrained. One modelled kWh per attempted unit is PROVISIONAL.
-// Unconnected legacy factories keep compatibility until a full energy migration.
+// Legacy sites can be commissioned into the physical electricity model before
+// acquiring a generator or line. No fictitious power is granted on enrollment.
+// One modelled kWh per attempted unit remains PROVISIONAL.
+function worldEnrollManufacturingPower(s,firmId,plantId){
+ const f=company(firmId,s),p=f?.plants.find(x=>x.id===plantId);
+ if(!s.worldExpansion||!isActiveCorporateFirm(f)||!controller(s,firmId)||!p
+  ||!['auto','manufacturing'].includes(f.industry)||p.construction||p.renovation
+  ||!['integrated','assembly'].includes(p.kind)&&!v21ModuleType(p))
+  throw Error('管理下の稼働可能な製造工場を指定してください');
+ if(p.worldPowerRequired===true)return false;
+ p.worldPowerRequired=true;return true;
+}
 function worldManufacturingPowerLimit(s,p){
  const w=s.worldExpansion;
- if(!w||(!w.powerGenerators?.[p.id]&&!w.powerLines?.[p.id]))return Infinity;
+ if(!w||(!p.worldPowerRequired&&!w.powerGenerators?.[p.id]&&!w.powerLines?.[p.id]))return Infinity;
  const b=w.powerAllocations?.[p.id];
  return b&&b.source!=='TEST_FIXTURE'?worldPowerAvailable(s,p.id):0;
 }
@@ -25091,6 +25102,11 @@ function worldPublicPowerPanel(firm,editable){
 }
 function worldResourceAndPowerPanel(firm,editable){
  const world=S.worldExpansion,facilities=firm.plants.filter(p=>!p.construction);
+ const commissioning=facilities.filter(p=>['auto','manufacturing'].includes(firm.industry)&&(['integrated','assembly'].includes(p.kind)||v21ModuleType(p))).map(p=>{
+  const metered=worldManufacturingPowerLimit(S,p)!==Infinity;
+  return '<div class="row"><strong>'+esc(p.name)+'</strong><small>'+(metered?'実電力必須 / 残 '+nfmt(worldManufacturingPowerLimit(S,p))+' kWh':'旧方式・実電力未移行')+'</small>'
+   +(editable&&!metered&&!p.renovation?'<button class="btn sm" data-world-power-enroll="'+esc(p.id)+'">実電力必須へ移行（未給電時は停止）</button>':'')+'</div>';
+ }).join('');
  const landRows=firm.industry==='resource'?SITE_CATALOG.filter(site=>site.country===firm.country&&worldMiningLandOpen(S,site.id)).map(site=>{
   const title=world.miningLandTitles?.[site.id],price=worldMiningLandPrice(site,S.year,S);
   const owner=title&&company(title.firmId,S);
@@ -25157,7 +25173,7 @@ function worldResourceAndPowerPanel(firm,editable){
   +'<p>探鉱と既知鉱床の新規取得には、採掘用地の所有権と稼働中の採掘施設が必要です。発電方式ごとに設備在庫と対応する燃料在庫を消費し、発電・送電損失を記録。'
   +'燃料/kWhと送電容量・損失は暫定。実使用電力の燃料原価だけを製品原価へ配賦します。国内の広域送電と優先給電、承諾済み法人間契約の実受電量による決済に対応。</p>'
   +landRows+supplyRows+(mineRows||'<p>この企業の稼働可能な有限鉱床は登録されていません。</p>')
-  +genRows+worldPowerContractPanel(firm,editable)+worldPublicPowerPanel(firm,editable)+'</section>';
+  +commissioning+genRows+worldPowerContractPanel(firm,editable)+worldPublicPowerPanel(firm,editable)+'</section>';
 }
 document.addEventListener('click',event=>{
  const mine=event.target.closest('[data-world-mine-save]');
@@ -25165,6 +25181,7 @@ document.addEventListener('click',event=>{
  const known=event.target.closest('[data-world-known-plant]');
  const land=event.target.closest('[data-world-land-buy]'),landTransfer=event.target.closest('[data-world-land-transfer]');
  const supplyCancel=event.target.closest('[data-world-supply-cancel]');
+ const enroll=event.target.closest('[data-world-power-enroll]');
  const install=event.target.closest('[data-world-generator-install]');
  const generate=event.target.closest('[data-world-generate]');
  const lineInstall=event.target.closest('[data-world-line-install]');
@@ -25172,7 +25189,7 @@ document.addEventListener('click',event=>{
  const gridPlan=event.target.closest('[data-world-grid-plan]');
  const powerOffer=event.target.closest('[data-world-power-offer]'),powerAccept=event.target.closest('[data-world-power-accept]'),powerCancel=event.target.closest('[data-world-power-cancel]');
  const publicInstall=event.target.closest('[data-world-public-power-install]'),publicRetire=event.target.closest('[data-world-public-power-retire]');
- if(!mine&&!explore&&!known&&!land&&!landTransfer&&!supplyCancel&&!install&&!generate&&!lineInstall&&!transfer&&!gridPlan&&!powerOffer&&!powerAccept&&!powerCancel&&!publicInstall&&!publicRetire||!S?.worldExpansion||MONTH_RUNNING||!canEdit(current()))return;
+ if(!mine&&!explore&&!known&&!land&&!landTransfer&&!supplyCancel&&!enroll&&!install&&!generate&&!lineInstall&&!transfer&&!gridPlan&&!powerOffer&&!powerAccept&&!powerCancel&&!publicInstall&&!publicRetire||!S?.worldExpansion||MONTH_RUNNING||!canEdit(current()))return;
  try{
   const firm=current();
   if(powerOffer){
@@ -25203,7 +25220,8 @@ document.addEventListener('click',event=>{
    const unitCost=Number(document.getElementById(mine.dataset.worldMineCost)?.value);
    if(!p||!depositId)throw Error('有限鉱床を選択してください');
    worldSetMiningPlan(S,firm.id,p.id,depositId,quantity,unitCost);
-  }else if(install)worldInstallGenerator(S,firm.id,install.dataset.worldGeneratorInstall,document.getElementById(install.dataset.worldGeneratorKind)?.value||'coal');
+  }else if(enroll)worldEnrollManufacturingPower(S,firm.id,enroll.dataset.worldPowerEnroll);
+  else if(install)worldInstallGenerator(S,firm.id,install.dataset.worldGeneratorInstall,document.getElementById(install.dataset.worldGeneratorKind)?.value||'coal');
   else if(lineInstall){
    const source=document.getElementById(lineInstall.dataset.worldSource)?.value;
    worldInstallPowerLine(S,firm.id,source,lineInstall.dataset.worldLineInstall);
