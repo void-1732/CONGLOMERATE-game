@@ -4895,6 +4895,12 @@ async function runMonth(){
  try{
   trial=structuredClone(prev);
   step('CHECK_BEFORE',()=>{const errs=check(trial);if(errs.length)throw Error('処理前検算：'+errs.slice(0,15).join(' / '))});
+  const openingDomestic=trial.worldExpansion?trial.consoHistory?.find(t=>t.month===trial.monthCommitted):null;
+  if(openingDomestic&&openingDomestic.spotDeferredDomestic===undefined){
+   const opening=consolidate(trial);
+   openingDomestic.spotDeferredDomestic=opening.spotDeferredDomestic;
+   openingDomestic.spotDomesticNci=opening.spotDomesticNci;
+  }
   step('WORLD',()=>{if(trial.worldExpansion&&trial.worldExpansion.appliedEvents.length<worldHistoryThrough(ym(trial.year,trial.month),trial.worldExpansion.marketRegistryVersion??0).length){applyWorldHistory(trial);syncWorldIdentities(trial);}phase7ExpireMAReservations(trial);maybeWar(trial);ensureV11(trial);ensureV20(trial);if(!trial.worldExpansion)recoverLegacyFormalMergerShares(trial);refreshPartContracts(trial)});
   step('SUPPLY_RISK',()=>advanceSupplierRisks(trial,events));
   step('FACTORY_JOBS',()=>{advanceFactoryJobsV21(trial,events);advanceComponentLines(trial,events)});
@@ -4957,7 +4963,7 @@ async function runMonth(){
   step('CONSOLIDATION',()=>{const reportConso=consolidate(trial,trial.playerId);
    if(reportConso.errors.length)throw Error('連結整合性検証失敗：'+reportConso.errors.slice(0,15).join(' / '));
    if(!reportConso.cf.reconciled)logNotice('連結CFの期首期末照合に未解消項目があります。連結財務三表を確認してください。','warn',trial);
-   trial.consoHistory??=[];trial.consoHistory.push({month:trial.monthCommitted,cash:reportConso.bs.cash,fxCash:reportConso.fxBalance?.cash??reportConso.bs.cash,firmCash:reportConso.cashByFirm||{},equity:reportConso.bs.equity,consolidatedProfit:reportConso.pl.profit,cf:reportConso.cf,periodPL:reportConso.periodPL,spotDeferredInventory:reportConso.spotDeferredInventory,spotDeferredInternational:reportConso.spotDeferredInternational,spotInternationalNci:reportConso.spotInternationalNci,deferredByTx:reportConso.deferredByTx,partDeferredLocal:reportConso.partDeferredLocal});
+   trial.consoHistory??=[];trial.consoHistory.push({month:trial.monthCommitted,cash:reportConso.bs.cash,fxCash:reportConso.fxBalance?.cash??reportConso.bs.cash,firmCash:reportConso.cashByFirm||{},equity:reportConso.bs.equity,consolidatedProfit:reportConso.pl.profit,cf:reportConso.cf,periodPL:reportConso.periodPL,spotDeferredInventory:reportConso.spotDeferredInventory,spotDeferredInternational:reportConso.spotDeferredInternational,spotInternationalNci:reportConso.spotInternationalNci,spotDeferredDomestic:reportConso.spotDeferredDomestic,spotDomesticNci:reportConso.spotDomesticNci,deferredByTx:reportConso.deferredByTx,partDeferredLocal:reportConso.partDeferredLocal});
    if(trial.consoHistory.length>1200)trial.consoHistory.shift();
   });
   stage='COMMIT';S=trial;committed=true;LAST_MONTH_DIAGNOSTIC=null;MONTH_DIAGNOSTIC_OPEN=false;
@@ -8470,8 +8476,7 @@ function consolidate(s,rootId=s.playerId){
   notes.push('国際グループ内債権債務の通貨換算差は期末ブリッジで監査');
  const internalDeposits=worldInternalBankDeposits(s,ids,f=>worldReferenceFx(f.country,s));
  bs.assets-=internalDeposits;bs.liab-=internalDeposits;
- const assetCash=(domestic?.domesticAssetTransfers??[]).map(t=>({kind:'domesticAssetCash',
-  seller:t.fromCompanyId,buyer:t.toCompanyId,yearMonth:t.when,fromJournal:t.sellerJournal,toJournal:t.buyerJournal}));
+ const assetCash=worldDomesticAssetCashPairs(s),deliveryCash=worldLocalPhysicalCashPairs(s);
  const tradeCash=(domestic?.domesticShipments??[]).flatMap(t=>{
   if(!t.accounting||t.credit)return [];
   const dispatch={kind:'domesticTradeCash',seller:t.sellerId,buyer:t.buyerId,yearMonth:t.dispatchedAt,
@@ -8480,10 +8485,7 @@ function consolidate(s,rootId=s.playerId){
   return t.status==='REFUNDED'?[dispatch,{...dispatch,seller:phase8DomesticDebtPartyAt(s,t,'seller',refundJournal),buyer:phase8DomesticDebtPartyAt(s,t,'buyer',refundJournal+1),yearMonth:t.refundedAt,
    fromJournal:refundJournal,toJournal:refundJournal+1}]:[dispatch];
  });
- const storageCash=(domestic?.storageServices??[]).filter(t=>t.closedAt!==null).map(t=>({
-  kind:'domesticTradeCash',seller:phase8StorageProviderAt(s,t,t.closeJournal),buyer:phase8StorageClientAt(s,t,t.closeJournal),yearMonth:t.closedAt,
-  fromJournal:t.closeJournal+2,toJournal:t.closeJournal+1,fee:t.quantity*t.months*t.unitFee
- })).filter(t=>ids.has(t.seller)&&ids.has(t.buyer)&&insidePeriod(t));
+ const storageCash=worldStorageCashPairs(s).filter(t=>ids.has(t.seller)&&ids.has(t.buyer)&&insidePeriod(t));
  const phoneCash=worldTelephoneCashPairs(s).filter(t=>ids.has(t.seller)&&ids.has(t.buyer)&&insidePeriod(t));
  const medicalCash=worldMedicalCashPairs(s).filter(t=>ids.has(t.seller)&&ids.has(t.buyer)&&insidePeriod(t));
  const propertyCash=worldPropertyCashPairs(s).filter(t=>ids.has(t.seller)&&ids.has(t.buyer)&&insidePeriod(t));
@@ -8516,7 +8518,7 @@ function consolidate(s,rootId=s.playerId){
  }
  const dividends=phase7DividendCashPairs(s).filter(t=>ids.has(t.seller)&&ids.has(t.buyer)&&insidePeriod(t));
  const dividendIncome=dividends.reduce((n,t)=>n+baseFromLocal(t.received,company(t.buyer,s).country,s),0);
- const cashTx=[...dividends,...(s.intercompanyTx||[]),...developmentCashPairs(s),...partCashPairs(s),...worldPowerCashPairs(s),...worldConstructionCashPairs(s),...worldMiningLandCashPairs(s),...assetCash,...tradeCash,...storageCash,...phoneCash,...medicalCash,...propertyCash,...toolServiceCash,...trainingCash,...insuranceCash].filter(t=>ids.has(t.seller)&&ids.has(t.buyer)&&insidePeriod(t));
+ const cashTx=[...dividends,...(s.intercompanyTx||[]),...developmentCashPairs(s),...partCashPairs(s),...worldPowerCashPairs(s),...worldConstructionCashPairs(s),...worldMiningLandCashPairs(s),...assetCash,...deliveryCash,...tradeCash,...storageCash,...phoneCash,...medicalCash,...propertyCash,...toolServiceCash,...trainingCash,...insuranceCash].filter(t=>ids.has(t.seller)&&ids.has(t.buyer)&&insidePeriod(t));
  const cashJournals=new Set();for(const t of cashTx)if(['dividendCash','loan','loanCash','interestCash','goods','developmentCash','partTradeCash','equityCash','domesticAssetCash','domesticTradeCash'].includes(t.kind))for(const id of [t.fromJournal,t.toJournal])if(id!==undefined)cashJournals.add(id);
  for(const l of activeLinks)if(l.kind==='foundation')for(const id of [l.buyerJournal,l.childJournal])if(id!==undefined)cashJournals.add(id);
  // Group assets minus group debts determine consolidated net equity. Subsidiary net
@@ -8661,7 +8663,7 @@ function computePeriodCF(s,rootId,g,bridge){
  const scope=consolidationScope(s,scopeHistory,members,rootId),opens=scope.months;
  const linksEntering=new Map(Object.entries(scope.entries).filter(([id])=>id!==rootId));
  const ignored=new Set(),internationalLegs=new Map();let loanPairs=0;
- for(const t of [...phase7DividendCashPairs(s),...(s.intercompanyTx||[]),...developmentCashPairs(s),...partCashPairs(s),...worldTelephoneCashPairs(s),...worldMedicalCashPairs(s),...worldPropertyCashPairs(s),...worldToolServiceCashPairs(s),...worldTrainingCashPairs(s),...worldPowerCashPairs(s),...worldConstructionCashPairs(s),...worldMiningLandCashPairs(s),...worldInternationalCashPairs(s)]){
+ for(const t of [...phase7DividendCashPairs(s),...(s.intercompanyTx||[]),...developmentCashPairs(s),...partCashPairs(s),...worldTelephoneCashPairs(s),...worldMedicalCashPairs(s),...worldPropertyCashPairs(s),...worldStorageCashPairs(s),...worldToolServiceCashPairs(s),...worldTrainingCashPairs(s),...worldPowerCashPairs(s),...worldConstructionCashPairs(s),...worldMiningLandCashPairs(s),...worldLocalPhysicalCashPairs(s),...worldDomesticAssetCashPairs(s),...worldInternationalCashPairs(s)]){
   if(!memberIds.has(t.seller)||!memberIds.has(t.buyer))continue;
   if(t.yearMonth<Math.max(opens[t.seller]??0,opens[t.buyer]??0))continue;
   if(s.worldExpansion&&!phase7TransactionInScope(scope,t))continue;
@@ -8794,6 +8796,7 @@ function accountingFxReview(s,rootId,g){
  const parts=partConsolidation(s,members,historical,starts,s.monthCommitted,g.shares,s.worldExpansion?scope.entries:null);
  const within=t=>s.worldExpansion?phase7TransactionInScope(scope,t):t.yearMonth>=Math.max(starts[t.seller]??Number.MAX_SAFE_INTEGER,starts[t.buyer]??Number.MAX_SAFE_INTEGER);
  const international=worldInternationalConsolidationAdjustments(s,ids,within,g.shares);
+ const domestic=worldDomesticCostAdjustments(s,ids,within,g.shares);
  const foreignBalances=worldInternationalOpenBalances(s,ids,(amount,f)=>Math.round(amount*balanceFxRate(s,f)));
  const internationalOpenAsset=foreignBalances.advanceAsset+foreignBalances.creditAsset;
  const internationalOpenLiability=foreignBalances.advanceLiability+foreignBalances.creditLiability;
@@ -8868,7 +8871,7 @@ function accountingFxReview(s,rootId,g){
  }
  const internalDeposits=worldInternalBankDeposits(s,ids,f=>balanceFxRate(s,f));
  const bankLoss=phase7BankLossAdjustments(s,ids,within,g.shares,(n,f,e)=>Math.round(n*(e?.rate??balanceFxRate(s,f))),period);
- const a=grossAssets-investment+goodwill-inventoryProfit-loanReceivable-interestReceivable-parts.spotClaims-parts.spotAdvances-parts.spotDeferred-internalDeposits-international.spotRetained-internationalOpenAsset-domesticOpen.advanceAsset-domesticOpen.creditAsset+bankLoss.asset;
+ const a=grossAssets-investment+goodwill-inventoryProfit-loanReceivable-interestReceivable-parts.spotClaims-parts.spotAdvances-parts.spotDeferred-internalDeposits-international.spotRetained-domestic.spotRetained-internationalOpenAsset-domesticOpen.advanceAsset-domesticOpen.creditAsset+bankLoss.asset;
  const l=grossLiabilities-loanPayable-interestPayable-parts.spotClaims-parts.spotAdvances-internalDeposits-internationalOpenLiability-domesticOpen.advanceLiability-domesticOpen.creditLiability;
  const totalEquity=a-l;
  const heldInvestment={};for(const x of historical){const f=company(x.parentId,s);
@@ -8884,15 +8887,16 @@ function accountingFxReview(s,rootId,g){
   const defer=Math.round((t.marginBase||0)/worldReferenceFx(seller.country,s)*(t.q?remaining/t.q:0)*balanceFxRate(s,seller));
   nci-=Math.round(defer*(1-(g.shares[seller.id]??0)));
  }
- nci=Math.round(nci-international.spotNci); // Allocate fractional minority allowance only in whole reporting-currency units.
+ nci=Math.round(nci-international.spotNci-domestic.spotNci);
  const bs={period:ym(s.year,s.month),assets:a,liabilities:l,equity:totalEquity,parentEquity:totalEquity-nci,
-  nci,cash:grossCash,goodwill,inventoryProfit:inventoryProfit+parts.spotDeferred+international.spotRetained,partClaimsEliminated:parts.spotClaims,investmentEliminated:investment,
+  nci,cash:grossCash,goodwill,inventoryProfit:inventoryProfit+parts.spotDeferred+international.spotRetained+domestic.spotRetained,
+  partClaimsEliminated:parts.spotClaims,investmentEliminated:investment,
   loanRecEliminated:loanReceivable,loanDebtEliminated:loanPayable,
   interestRecEliminated:interestReceivable,interestDueEliminated:interestPayable,bankDepositsEliminated:internalDeposits,
   checkDifference:a-l-(totalEquity-nci)-nci,
   domesticInternalAdvances:domesticOpen.advanceAsset,domesticInternalCredit:domesticOpen.creditAsset,
   internationalInternalAdvances:foreignBalances.advanceAsset,internationalInternalCredit:foreignBalances.creditAsset,
-  internationalDeferredProfit:international.spotRetained,
+  internationalDeferredProfit:international.spotRetained,domesticDeferredProfit:domestic.spotRetained,
   fxVsReference:{assets:a-g.bs.assets,liabilities:l-g.bs.liab,equity:totalEquity-g.bs.equity},
   loanTranslationDifference:(loanReceivable+interestReceivable)-(loanPayable+interestPayable)};
  // Period-only accrued P&L at recognition-date FX. This is not the conversion of
@@ -8921,16 +8925,12 @@ function accountingFxReview(s,rootId,g){
   const seller=company(t.sellerId,s),j=seller.journals.find(j=>j.id===t.journals.terminal);
   return n+Math.round(worldInternationalSale(t)*Number(j?.fxAtPost??worldReferenceFx(seller.country,s)));
  },0);
- const deltaDeferred=inventoryProfit-previousDeferred+parts.periodDeferral+internationalDelta;
- for(const call of [...(s.worldExpansion?.telephoneCalls??[]),...(s.worldExpansion?.medicalTreatments??[])]){
-  if(call.month!==period||!ids.has(call.clientId)||!ids.has(call.providerId))continue;
-  const parties=[call.clientId,call.providerId],legs=[call.journal,call.journal+1];
-  if(parties.some((id,index)=>call.month<(starts[id]??Number.MAX_SAFE_INTEGER)
-   ||(s.worldExpansion?(scope.entries[id]?.month===call.month&&legs[index]<scope.entries[id].buyerJournal):historical.some(link=>link.childId===id&&link.month===call.month&&legs[index]<link.buyerJournal))))continue;
-  const provider=company(call.providerId,s),journal=relatedJournal(provider,legs[1]);
-  internalSalesPeriod+=Math.round(call.fee*Number(journal?.fxAtPost??worldReferenceFx(provider.country,s)));
- }
- for(const t of worldTrainingCashPairs(s)){
+ const domesticDelta=domestic.spotRetained-Number(preceding?.spotDeferredDomestic??0);
+ const deltaDeferred=inventoryProfit-previousDeferred+parts.periodDeferral+internationalDelta+domesticDelta;
+ internalSalesPeriod+=domestic.periodSales;
+ const services=[...worldTelephoneCashPairs(s),...worldMedicalCashPairs(s),...worldTrainingCashPairs(s),
+  ...worldPropertyCashPairs(s),...worldStorageCashPairs(s),...worldToolServiceCashPairs(s)];
+ for(const t of services){
   if(t.yearMonth!==period||!ids.has(t.seller)||!ids.has(t.buyer)||!within(t))continue;
   const provider=company(t.seller,s),journal=relatedJournal(provider,t.fromJournal);
   internalSalesPeriod+=Math.round(t.fee*Number(journal?.fxAtPost??worldReferenceFx(provider.country,s)));
@@ -8956,7 +8956,8 @@ function accountingFxReview(s,rootId,g){
   const current=Math.round((t.marginBase||0)/worldReferenceFx(seller.country,s)*(t.q?Math.min(t.q,q)/t.q:0)*balanceFxRate(s,seller));
   nciProfit-=Math.round((current-old)*(1-(g.shares[t.seller]??0)));
  }
- nciProfit-=parts.periodNci+international.spotNci-Number(preceding?.spotInternationalNci??0);
+ nciProfit-=parts.periodNci+international.spotNci-Number(preceding?.spotInternationalNci??0)
+  +domestic.spotNci-Number(preceding?.spotDomesticNci??0);
  const pl={revision:5,period,revenue:rev,expenses:exp,profit,nciProfit,parentProfit:profit-nciProfit,
   internalSalesEliminated:internalSalesPeriod+parts.periodSales+internationalPeriodSales,partInternalSalesEliminated:parts.periodSales,internalInterestRevenueEliminated:interestRevenuePeriod,
   internalInterestExpenseEliminated:interestExpensePeriod,inventoryDeferralChange:deltaDeferred,
@@ -8969,6 +8970,7 @@ function accountingFxReview(s,rootId,g){
  }
  return {bs,periodPL:accepted,periodPLCurrent:pl,periodEntries,deferredByTx,acquisition,partDeferredLocal:parts.localByEvent,legacyDeferredInventory:inventoryProfit,
   spotDeferredInternational:international.spotRetained,spotInternationalNci:international.spotNci,
+  spotDeferredDomestic:domestic.spotRetained,spotDomesticNci:domestic.spotNci,
   acquisitionIncomplete:acquisition.some(x=>!x.complete),
   warnings:[
    '期末BSは全資産・全負債を期末レートで換算した試算。為替換算調整勘定・包括利益の正式な仕訳は未実装です。',
@@ -8982,6 +8984,7 @@ consolidate=function(s,rootId=s.playerId){
  const a=accountingFxReview(s,rootId,g);
  g.spot=a.bs;g.periodPL=a.periodPL;g.spotDeferredInventory=a.legacyDeferredInventory;g.partDeferredLocal=a.partDeferredLocal;
  g.spotDeferredInternational=a.spotDeferredInternational;g.spotInternationalNci=a.spotInternationalNci;
+ g.spotDeferredDomestic=a.spotDeferredDomestic;g.spotDomesticNci=a.spotDomesticNci;
  g.deferredByTx=a.deferredByTx;g.acquisitionReview=a.acquisition;
  g.spotWarnings=a.warnings;
  if(a.bs.checkDifference!==0)g.errors.push('全科目期末換算BSが一致しません');
@@ -11346,7 +11349,8 @@ function phase8PropertyPartyAt(s,t,role,journal=Infinity){
 }
 // Version 2 preserves the terms and acceptance state as they were at each legal transfer.
 function worldPropertyTransferTerms(t,journal=Infinity){
- return {clientId:t.clientId,providerId:t.providerId,plantId:t.plantId,siteId:t.siteId,productId:t.productId,month:t.month,quantity:t.quantity,unitFee:t.unitFee,accepted:t.accepted!==null&&t.accepted<journal?t.accepted:null};
+ return {clientId:t.clientId,providerId:t.providerId,plantId:t.plantId,siteId:t.siteId,productId:t.productId,month:t.month,quantity:t.quantity,unitFee:t.unitFee,accepted:t.accepted!==null&&t.accepted<journal?t.accepted:null,
+  ...(t.successionVersion===3?{leaseMonths:t.leaseMonths,settledPeriods:t.periods.filter(p=>p.sequence<journal).length}:{})};
 }
 function phase8PropertyMoves(s,from,to=null){
  const moves=[];
@@ -11355,9 +11359,9 @@ function phase8PropertyMoves(s,from,to=null){
   const client=company(phase8PropertyPartyAt(s,t,'client'),s),provider=company(phase8PropertyPartyAt(s,t,'provider'),s);
   const role=client===from?'client':provider===from?'provider':null;
   if(!role)continue;
-  if(![1,2].includes(t.successionVersion)||!isActiveCorporateFirm(client)||!isActiveCorporateFirm(provider)||client===provider
+  if(![1,2,3].includes(t.successionVersion)||!isActiveCorporateFirm(client)||!isActiveCorporateFirm(provider)||client===provider
    ||client===to||provider===to||!provider.plants.some(p=>p.id===t.plantId&&p.siteId===t.siteId))return null;
-  moves.push({id:t.id,role,...(t.successionVersion===2?{terms:worldPropertyTransferTerms(t)}:{})});
+  moves.push({id:t.id,role,...(t.successionVersion>=2?{terms:worldPropertyTransferTerms(t)}:{})});
  }
  if(moves.length){try{worldValidatePropertyServices(s);}catch{return null;}}
  return moves;
@@ -11599,15 +11603,15 @@ function phase8ValidateSuccession(s,p){
  if(!Array.isArray(property)||(fj&&JSON.stringify(fj.mergerPropertyContracts??[])!==JSON.stringify(property))||(tj&&JSON.stringify(tj.mergerPropertyContracts??[])!==JSON.stringify(property)))throw fail();
  for(const m of property){
   const t=(s.worldExpansion.propertyContracts??[]).find(t=>t.id===m?.id),role=m?.role,other=role==='client'?'provider':'client';
-  if(!t||![1,2].includes(t.successionVersion)||!['client','provider'].includes(role)||Object.keys(m).length!==(t.successionVersion===2?3:2)||propertyIds.has(m.id)
-   ||(t.successionVersion===2&&JSON.stringify(m.terms)!==JSON.stringify(worldPropertyTransferTerms(t,a.sourceJournal)))
-   ||Number(t.id.slice(4))>=a.sourceJournal||t.month!==p.finishedMonth||(t.terminalSequence!=null&&t.terminalSequence<=a.targetJournal)
+  if(!t||![1,2,3].includes(t.successionVersion)||!['client','provider'].includes(role)||Object.keys(m).length!==(t.successionVersion>=2?3:2)||propertyIds.has(m.id)
+   ||(t.successionVersion>=2&&JSON.stringify(m.terms)!==JSON.stringify(worldPropertyTransferTerms(t,a.sourceJournal)))
+   ||Number(t.id.slice(4))>=a.sourceJournal||!worldPropertyCoversMonth(t,p.finishedMonth)||(t.terminalSequence!=null&&t.terminalSequence<=a.targetJournal)
    ||phase8PropertyPartyAt(s,t,role,a.sourceJournal)!==from.id||phase8PropertyPartyAt(s,t,role,a.targetJournal+1)!==to.id
    ||[from.id,to.id].includes(phase8PropertyPartyAt(s,t,other,a.sourceJournal)))throw fail();
   propertyIds.add(m.id);
  }
  for(const t of s.worldExpansion.propertyContracts??[]){
-  if(![1,2].includes(t.successionVersion)||Number(t.id.slice(4))>=a.sourceJournal||t.month!==p.finishedMonth||(t.terminalSequence!=null&&t.terminalSequence<a.sourceJournal))continue;
+  if(![1,2,3].includes(t.successionVersion)||Number(t.id.slice(4))>=a.sourceJournal||!worldPropertyCoversMonth(t,p.finishedMonth)||(t.terminalSequence!=null&&t.terminalSequence<a.sourceJournal))continue;
   if(['client','provider'].some(role=>phase8PropertyPartyAt(s,t,role,a.sourceJournal)===from.id)&&!propertyIds.has(t.id))throw fail();
  }
  const medical=a.medicalClientMoves??[],medicalIds=new Set();
@@ -18666,9 +18670,11 @@ function worldServiceActivity(s,productId){
  }));
  if(productId==='PRD-S13')return (w.agencyServiceReceipts??[]).map(t=>({...t,ref:t.id,amount:t.fee,action:'AGENCY_SALES_COMPLETED',journal:t.providerJournal}));
  if(productId==='PRD-S12'||productId==='PRD-S14')return (w.propertyContracts??[])
-  .filter(t=>t.productId===productId&&t.status==='FULFILLED').map(t=>({
-   ref:t.id,providerId:phase8PropertyPartyAt(s,t,'provider',t.journal),customerId:phase8PropertyPartyAt(s,t,'client',t.journal),month:t.month,quantity:t.quantity,amount:t.amount,action:productId==='PRD-S12'?'LEASE_USED':'STAY_COMPLETED',journal:t.journal+1,payerJournal:t.journal
-  }));
+  .filter(t=>t.productId===productId).flatMap(t=>worldPropertySettlementRows(t).map(p=>({
+   ref:t.successionVersion===3?t.id+':'+p.sequence:t.id,contractId:t.id,
+   providerId:phase8PropertyPartyAt(s,t,'provider',p.journal+1),customerId:phase8PropertyPartyAt(s,t,'client',p.journal),
+   month:p.month,quantity:t.quantity,amount:p.amount,action:productId==='PRD-S12'?'LEASE_USED':'STAY_COMPLETED',journal:p.journal+1,payerJournal:p.journal
+  })));
  if(productId==='PRD-S15')return (s.partEconomy?.developmentAgreements??[]).flatMap(a=>{
   // Only posted contributions, not the nominal commitment or an invented fee
   // at completion. Keep the actual payer, owner and accounting period.
@@ -18747,73 +18753,112 @@ function worldPropertyCapacity(s,provider,plant){
 function worldPropertyDays(month){
  return new Date(Date.UTC(Math.floor(month/12),month%12+1,0)).getUTCDate();
 }
-function worldPropertyUsage(contract){
- return contract.quantity*(contract.productId==='PRD-S12'?worldPropertyDays(contract.month):1);
+function worldPropertyCoversMonth(contract,month){
+ return month>=contract.month&&month<contract.month+(contract.leaseMonths??1);
 }
-function worldPropertyJournalMemo(t){
- return WORLD_PRODUCT_BY_ID.get(t.productId).name+' '+t.id+' '+t.plantId+' '+t.siteId+' '+t.quantity+' × '+t.unitFee;
+function worldPropertyUsage(contract,month=contract.month){
+ return contract.quantity*(contract.productId==='PRD-S12'?worldPropertyDays(month):1);
 }
-function worldOfferPropertyService(s,clientId,providerId,plantId,productId,quantity,unitFee){
+function worldPropertyJournalMemo(t,month=t.month){
+ return WORLD_PRODUCT_BY_ID.get(t.productId).name+' '+t.id+' '+t.plantId+' '+t.siteId+' '+t.quantity+' × '+t.unitFee
+  +(t.successionVersion===3?' '+partContractDate(month)+' / '+t.leaseMonths+'か月契約':'');
+}
+function worldOfferPropertyService(s,clientId,providerId,plantId,productId,quantity,unitFee,leaseMonths=1){
  const ledger=s.worldExpansion,client=company(clientId,s),provider=company(providerId,s);
  const plant=provider?.plants.find(p=>p.id===plantId),month=ym(s.year,s.month);
  if(!ledger||!isActiveCorporateFirm(client)||!controller(s,clientId)||!isActiveCorporateFirm(provider)
   ||client===provider||client.country!==provider.country)
   throw Error('同じ法域の別法人に申し込んでください');
  if(!WORLD_PROPERTY_SERVICE_IDS.has(productId)||!Number.isSafeInteger(quantity)||quantity<1
-  ||!Number.isSafeInteger(unitFee)||unitFee<1||!Number.isSafeInteger(quantity*unitFee))
+  ||!Number.isSafeInteger(unitFee)||unitFee<1||!Number.isSafeInteger(quantity*unitFee)
+  ||!Number.isSafeInteger(leaseMonths)||leaseMonths<1||leaseMonths>12||(leaseMonths!==1&&productId!=='PRD-S12'))
   throw Error('賃貸・宿泊の数量または単価が不正です');
  const terms={clientId,providerId,plantId,siteId:plant?.siteId,productId,quantity,unitFee,month};
  if(worldPropertyUsage(terms)>worldPropertyCapacity(s,provider,plant))
   throw Error('稼働施設の賃貸・宿泊容量を超えています');
- const contract={...terms,id:'WPS-'+s.seq++,status:'OFFERED',accepted:null,journal:null,amount:0,successionVersion:2,terminalSequence:null,acceptedBy:null,cancelledBy:null};
+ const contract={...terms,id:'WPS-'+s.seq++,status:'OFFERED',accepted:null,journal:null,amount:0,successionVersion:leaseMonths>1?3:2,terminalSequence:null,acceptedBy:null,cancelledBy:null,
+  ...(leaseMonths>1?{leaseMonths,periods:[],cancelledAt:null}:{})};
  (ledger.propertyContracts??=[]).push(contract);
  return contract;
 }
 function worldActOnPropertyService(s,actorId,id,action){
  const contracts=s.worldExpansion?.propertyContracts??[],contract=contracts.find(t=>t.id===id);
  const month=ym(s.year,s.month);
- if(!contract||contract.month!==month||!controller(s,actorId)||!isActiveCorporateFirm(company(actorId,s)))
+ if(!contract||!worldPropertyCoversMonth(contract,month)||!controller(s,actorId)||!isActiveCorporateFirm(company(actorId,s)))
   throw Error('現在の契約を操作する権限がありません');
  const clientId=phase8PropertyPartyAt(s,contract,'client'),providerId=phase8PropertyPartyAt(s,contract,'provider');
- if(action==='cancel'&&clientId===actorId&&contract.status==='OFFERED'){
+ if(action==='cancel'&&clientId===actorId&&(contract.status==='OFFERED'||
+  (contract.successionVersion===3&&contract.status==='ACCEPTED'&&!contract.periods.some(p=>p.month===month)))){
   contract.status='CANCELLED';if(contract.successionVersion!==undefined)contract.terminalSequence=s.seq++;
-  if(contract.successionVersion===2)contract.cancelledBy=actorId;
+  if(contract.successionVersion>=2)contract.cancelledBy=actorId;
+  if(contract.successionVersion===3)contract.cancelledAt=month;
   return;
  }
- if(action!=='accept'||providerId!==actorId||contract.status!=='OFFERED'||!isActiveCorporateFirm(company(clientId,s))||clientId===providerId)
+ if(action!=='accept'||providerId!==actorId||contract.status!=='OFFERED'||contract.month!==month||!isActiveCorporateFirm(company(clientId,s))||clientId===providerId)
   throw Error('提供会社だけが未承諾の申込を承諾できます');
- const provider=company(actorId,s),plant=provider.plants.find(p=>p.id===contract.plantId);
- const held=contracts.filter(t=>t.month===month&&phase8PropertyPartyAt(s,t,'provider')===actorId&&t.status==='ACCEPTED');
- const plantUsed=held.filter(t=>t.plantId===contract.plantId).reduce((sum,t)=>sum+worldPropertyUsage(t),0);
- const staffUsed=held.reduce((sum,t)=>sum+worldPropertyUsage(t),0);
- const requested=worldPropertyUsage(contract);
- if(plant?.siteId!==contract.siteId||plantUsed+requested>worldPropertyCapacity(s,provider,plant)
-  ||staffUsed+requested>provider.staff.sales*worldPropertyDays(month))
-  throw Error('予約できる賃貸・宿泊容量が不足しています');
+ const provider=company(actorId,s);
+ if(!worldPropertySpaceAvailable(s,contract,provider,month))throw Error('予約できる賃貸・宿泊容量が不足しています');
+ worldRecordPropertyAcceptance(s,contract,provider.id);
+}
+function worldPropertySpaceAvailable(s,contract,provider,month){
+ const plant=provider?.plants.find(p=>p.id===contract.plantId);
+ if(!plant||plant.siteId!==contract.siteId)return false;
+ const held=(s.worldExpansion.propertyContracts??[]).filter(t=>t.status==='ACCEPTED'&&worldPropertyCoversMonth(t,month)
+  &&phase8PropertyPartyAt(s,t,'provider')===provider?.id);
+ const plantUsed=held.filter(t=>t.plantId===contract.plantId).reduce((sum,t)=>sum+worldPropertyUsage(t,month),0);
+ const staffUsed=held.reduce((sum,t)=>sum+worldPropertyUsage(t,month),0);
+ const requested=worldPropertyUsage(contract,month);
+ return plantUsed+requested<=worldPropertyCapacity(s,provider,plant)
+  &&staffUsed+requested<=provider.staff.sales*worldPropertyDays(month);
+}
+function worldRecordPropertyAcceptance(s,contract,providerId,mode=null){
  contract.accepted=s.seq++;
- if(contract.successionVersion===2)contract.acceptedBy=actorId;
+ if(contract.successionVersion>=2)contract.acceptedBy=providerId;
+ if(mode)contract.acceptedMode=mode;
  contract.status='ACCEPTED';
 }
 function worldSettlePropertyServices(s,events){
  const month=ym(s.year,s.month),contracts=s.worldExpansion?.propertyContracts??[];
  const usage=new Map(),staffUsage=new Map();
- for(const t of contracts.filter(t=>t.status==='OFFERED'&&t.month===month)){t.status='EXPIRED';if(t.successionVersion!==undefined)t.terminalSequence=s.seq++;}
- for(const t of contracts.filter(t=>t.status==='ACCEPTED'&&t.month===month).sort((a,b)=>a.accepted-b.accepted)){
+ for(const t of contracts.filter(t=>t.status==='OFFERED'&&t.month===month)){
+  const provider=company(phase8PropertyPartyAt(s,t,'provider'),s),client=company(phase8PropertyPartyAt(s,t,'client'),s);
+  if(t.successionVersion>=2&&provider?.auto&&!controller(s,provider.id)&&isActiveCorporateFirm(provider)
+   &&isActiveCorporateFirm(client)&&provider!==client&&provider.distress.stage<3){
+   const dailyLabor=worldNpcPayroll(s,provider)/Math.max(1,worldLaborHeadcount(provider)*worldPropertyDays(month));
+   const fee=worldPropertyUsage(t,month)*dailyLabor;
+   if(t.quantity*t.unitFee>=Math.ceil(fee)&&phase7AvailableCash(s,client)>=t.quantity*t.unitFee
+    &&worldPropertySpaceAvailable(s,t,provider,month)){
+    worldRecordPropertyAcceptance(s,t,provider.id,'AI');
+    continue;
+   }
+  }
+  t.status='EXPIRED';
+  if(t.successionVersion!==undefined)t.terminalSequence=s.seq++;
+ }
+ for(const t of contracts.filter(t=>t.status==='ACCEPTED'&&worldPropertyCoversMonth(t,month)).sort((a,b)=>a.accepted-b.accepted)){
   const provider=company(phase8PropertyPartyAt(s,t,'provider'),s),client=company(phase8PropertyPartyAt(s,t,'client'),s),plant=provider?.plants.find(p=>p.id===t.plantId);
-  const needed=worldPropertyUsage(t),amount=t.quantity*t.unitFee;
+  const needed=worldPropertyUsage(t,month),amount=t.quantity*t.unitFee;
   const next=(usage.get(t.plantId)??0)+needed,staffNext=(staffUsage.get(provider?.id)??0)+needed;
+  const prior=t.periods?.at(-1);
+  if(prior?.month===month){
+   if(prior.journal!==null){usage.set(t.plantId,next);staffUsage.set(provider.id,staffNext);}
+   continue;
+  }
   if(!isActiveCorporateFirm(client)||plant?.siteId!==t.siteId||next>worldPropertyCapacity(s,provider,plant)
    ||staffNext>provider.staff.sales*worldPropertyDays(month)
-   ||phase7AvailableCash(s,client)<amount){
-   t.status='UNFULFILLED';if(t.successionVersion!==undefined)t.terminalSequence=s.seq++;
+   ||phase7AvailableCash(s,client)<amount||!Number.isSafeInteger(acc(provider,'cash')+amount)
+   ||!Number.isSafeInteger(acc(provider,'serviceRevenue')-amount)||!Number.isSafeInteger(acc(client,'otherExpense')+amount)){
+   if(t.successionVersion===3)worldFinishLeaseMonth(s,t,month,null,0);
+   else{t.status='UNFULFILLED';if(t.successionVersion!==undefined)t.terminalSequence=s.seq++;}
    events.push('賃貸・宿泊サービス '+t.id+'：未履行・請求なし');
    continue;
   }
   const journal=s.seq;
-  const memo=worldPropertyJournalMemo(t);
+  const memo=worldPropertyJournalMemo(t,month);
   post(client,{otherExpense:amount},{cash:amount},memo,'operating',s);
   post(provider,{cash:amount},{serviceRevenue:amount},memo,'operating',s);
-  Object.assign(t,{status:'FULFILLED',amount,journal});if(t.successionVersion!==undefined)t.terminalSequence=journal;
+  if(t.successionVersion===3)worldFinishLeaseMonth(s,t,month,journal,amount);
+  else{Object.assign(t,{status:'FULFILLED',amount,journal});if(t.successionVersion!==undefined)t.terminalSequence=journal;}
   provider._salesNow=(provider._salesNow??0)+amount;
   provider._unitsNow=(provider._unitsNow??0)+t.quantity;
   usage.set(t.plantId,next);
@@ -18821,19 +18866,71 @@ function worldSettlePropertyServices(s,events){
   events.push(WORLD_PRODUCT_BY_ID.get(t.productId).name+' '+t.id+'：履行・精算');
  }
 }
+function worldFinishLeaseMonth(s,t,month,journal,amount){
+ const sequence=journal??s.seq++;
+ t.periods.push({sequence,month,journal,amount});
+ if(worldPropertyCoversMonth(t,month+1))return;
+ Object.assign(t,{status:journal===null?'UNFULFILLED':'FULFILLED',journal,amount,terminalSequence:sequence});
+}
+function worldPropertySettlementRows(t){
+ if(t.successionVersion===3)return t.periods.filter(p=>p.journal!==null);
+ return t.status==='FULFILLED'?[t]:[];
+}
 function worldPropertyCashPairs(s){
- return (s.worldExpansion?.propertyContracts??[]).filter(t=>t.status==='FULFILLED').map(t=>({
-  kind:'domesticTradeCash',seller:phase8PropertyPartyAt(s,t,'provider',t.journal),buyer:phase8PropertyPartyAt(s,t,'client',t.journal),yearMonth:t.month,
-  fromJournal:t.journal+1,toJournal:t.journal,fee:t.amount
+ return (s.worldExpansion?.propertyContracts??[]).flatMap(t=>worldPropertySettlementRows(t).map(p=>({
+  kind:'domesticTradeCash',seller:phase8PropertyPartyAt(s,t,'provider',p.journal+1),buyer:phase8PropertyPartyAt(s,t,'client',p.journal),yearMonth:p.month,
+  fromJournal:p.journal+1,toJournal:p.journal,fee:p.amount
+ })));
+}
+function worldStorageCashPairs(s){
+ return (s.worldExpansion?.storageServices??[]).filter(t=>t.closedAt!==null).map(t=>({
+  kind:'domesticTradeCash',seller:phase8StorageProviderAt(s,t,t.closeJournal),buyer:phase8StorageClientAt(s,t,t.closeJournal),
+  yearMonth:t.closedAt,fromJournal:t.closeJournal+2,toJournal:t.closeJournal+1,fee:t.quantity*t.months*t.unitFee
  }));
+}
+function worldValidateLeasePeriods(s,t,now,matches,sequences){
+ const fail=()=>{throw Error('複数月賃貸の履行・期限・仕訳が不正です：'+t.id);};
+ const elapsed=now-t.month,term=t.leaseMonths;
+ if(t.productId!=='PRD-S12'||!Number.isSafeInteger(term)||term<2||term>12||!Array.isArray(t.periods))fail();
+ const length=t.periods.length;
+ let previous=t.accepted;
+ for(const [index,p] of t.periods.entries()){
+  if(!p||p.month!==t.month+index||p.month>now||!worldPropertyCoversMonth(t,p.month)
+   ||!Number.isSafeInteger(p.sequence)||p.sequence<=previous||p.sequence>=s.seq||sequences.has(p.sequence))fail();
+  sequences.add(p.sequence);
+  previous=p.sequence;
+  if(p.journal===null){
+   if(p.amount!==0)fail();
+  }else{
+   const client=company(phase8PropertyPartyAt(s,t,'client',p.journal),s);
+   const provider=company(phase8PropertyPartyAt(s,t,'provider',p.journal+1),s),memo=worldPropertyJournalMemo(t,p.month);
+   if(!client||!provider||client===provider||p.journal!==p.sequence||p.amount!==t.quantity*t.unitFee
+    ||!matches(client,p.journal,p.month,p.amount,'otherExpense','cash','operating',memo)
+    ||!matches(provider,p.journal+1,p.month,p.amount,'cash','serviceRevenue','operating',memo))fail();
+   previous++;
+  }
+ }
+ if(t.status==='CANCELLED'){
+  if(!Number.isSafeInteger(t.cancelledAt)||!worldPropertyCoversMonth(t,t.cancelledAt)||t.cancelledAt>now
+   ||(t.accepted===null?t.cancelledAt!==t.month||length!==0:length!==t.cancelledAt-t.month)
+   ||t.terminalSequence<=previous)fail();
+ }else if(t.cancelledAt!==null)fail();
+ if(t.status==='ACCEPTED'&&(length<elapsed||length>=term))fail();
+ if(['FULFILLED','UNFULFILLED'].includes(t.status)){
+  const last=t.periods.at(-1);
+  if(length!==term||t.terminalSequence!==last.sequence||t.journal!==last.journal||t.amount!==last.amount
+   ||(t.status==='FULFILLED')!==(last.journal!==null))fail();
+ }else if(t.journal!==null||t.amount!==0)fail();
+ if(t.accepted===null&&length!==0)fail();
 }
 function worldValidatePropertyServices(s){
  const contracts=s.worldExpansion.propertyContracts??[];
  if(!Array.isArray(contracts))throw Error('賃貸・宿泊契約台帳が不正です');
- const now=ym(s.year,s.month),acceptances=new Set(),matches=worldServiceJournalMatcher(s);
+ const now=ym(s.year,s.month),acceptances=new Set(),periodSequences=new Set(),matches=worldServiceJournalMatcher(s);
  let previous=0;
  for(const t of contracts){
   const seq=Number(t?.id?.split('-')[1]),provider=company(t?.providerId,s),client=company(t?.clientId,s);
+  const recurring=t?.successionVersion===3;
   if(!/^WPS-\d+$/.test(t?.id)||!Number.isSafeInteger(seq)||seq<=previous||seq>=s.seq
    ||!WORLD_PROPERTY_SERVICE_IDS.has(t.productId)||!provider||!client||provider===client||provider.industry!=='service'
    ||client.country!==provider.country||findSite(t.siteId)?.country!==provider.country
@@ -18842,25 +18939,30 @@ function worldValidatePropertyServices(s){
    ||!Number.isSafeInteger(t.quantity)||t.quantity<1||!Number.isSafeInteger(t.unitFee)||t.unitFee<1
    ||!Number.isSafeInteger(t.quantity*t.unitFee)
    ||!['OFFERED','ACCEPTED','CANCELLED','EXPIRED','UNFULFILLED','FULFILLED'].includes(t.status)
-   ||(['OFFERED','ACCEPTED'].includes(t.status)&&t.month!==now)
-   ||(['EXPIRED','UNFULFILLED','FULFILLED'].includes(t.status)&&t.month>s.monthCommitted))
+   ||(t.status==='OFFERED'&&t.month!==now)
+   ||(t.status==='ACCEPTED'&&!worldPropertyCoversMonth(t,now))
+   ||(!recurring&&(t.leaseMonths!==undefined||t.periods!==undefined||t.cancelledAt!==undefined))
+   ||(t.acceptedMode!==undefined&&(t.acceptedMode!=='AI'||t.successionVersion<2||t.accepted===null))
+   ||(!recurring&&['EXPIRED','UNFULFILLED','FULFILLED'].includes(t.status)&&t.month>s.monthCommitted))
    throw Error('賃貸・宿泊契約の条件が不正です：'+t?.id);
   previous=seq;
   if(t.successionVersion!==undefined){
    const live=['OFFERED','ACCEPTED'].includes(t.status),terminal=t.terminalSequence;
-   if(![1,2].includes(t.successionVersion)||(live?terminal!==null:(!Number.isSafeInteger(terminal)||terminal<=seq||terminal>=s.seq||(t.accepted!==null&&terminal<=t.accepted)||(t.status==='FULFILLED'&&terminal!==t.journal))))throw Error('賃貸・宿泊契約の終了順序が不正：'+t.id);
+   if(![1,2,3].includes(t.successionVersion)||(live?terminal!==null:(!Number.isSafeInteger(terminal)||terminal<=seq||terminal>=s.seq||(t.accepted!==null&&terminal<=t.accepted)||(t.status==='FULFILLED'&&terminal!==t.journal))))throw Error('賃貸・宿泊契約の終了順序が不正：'+t.id);
    const at=live?Infinity:terminal,cp=company(phase8PropertyPartyAt(s,t,'client',at),s),pp=company(phase8PropertyPartyAt(s,t,'provider',at),s);
-   if(!cp||!pp||cp===pp||cp.country!==pp.country||pp.industry!=='service'||(live&&(!isActiveCorporateFirm(cp)||!isActiveCorporateFirm(pp)||!pp.plants.some(p=>p.id===t.plantId&&p.siteId===t.siteId))))throw Error('賃貸・宿泊契約の承継先が不正：'+t.id);
-   if(t.successionVersion===2){
+   if(!cp||!pp||cp===pp||cp.country!==pp.country||pp.industry!=='service'||(live&&(!pp.plants.some(p=>p.id===t.plantId&&p.siteId===t.siteId)
+    ||(!recurring&&(!isActiveCorporateFirm(cp)||!isActiveCorporateFirm(pp))))))throw Error('賃貸・宿泊契約の承継先が不正：'+t.id);
+   if(t.successionVersion>=2){
     if(t.acceptedBy!==(t.accepted===null?null:phase8PropertyPartyAt(s,t,'provider',t.accepted))
      ||t.cancelledBy!==(t.status==='CANCELLED'?phase8PropertyPartyAt(s,t,'client',terminal):null))throw Error('賃貸・宿泊契約の承諾・取消権限証跡が不正：'+t.id);
    }else if(t.acceptedBy!==undefined||t.cancelledBy!==undefined)throw Error('賃貸・宿泊契約の承継形式が不正：'+t.id);
   }else if(t.terminalSequence!==undefined||t.acceptedBy!==undefined||t.cancelledBy!==undefined)throw Error('賃貸・宿泊契約の承継形式が不正：'+t.id);
-  if(['ACCEPTED','UNFULFILLED','FULFILLED'].includes(t.status)){
+  if(['ACCEPTED','UNFULFILLED','FULFILLED'].includes(t.status)||(recurring&&t.status==='CANCELLED'&&t.accepted!==null)){
    if(!Number.isSafeInteger(t.accepted)||t.accepted<=seq||t.accepted>=s.seq||acceptances.has(t.accepted))
     throw Error('賃貸・宿泊契約の承諾が不正です：'+t.id);
    acceptances.add(t.accepted);
   }else if(t.accepted!==null)throw Error('未承諾の賃貸・宿泊契約に承諾記録があります：'+t.id);
+  if(recurring){worldValidateLeasePeriods(s,t,now,matches,periodSequences);continue;}
   if(t.status!=='FULFILLED'){
    if(t.journal!==null||t.amount!==0)throw Error('未履行の賃貸・宿泊契約に請求があります：'+t.id);
    continue;
@@ -24081,8 +24183,11 @@ function worldInternationalConsolidationAdjustments(s,ids,insidePeriod,shares){
  for(const t of eligible.values())sales+=baseFromLocal(worldInternationalSale(t),company(t.sellerId,s).country,s);
  if(!eligible.size)return {sales,retained,spotRetained,nci,spotNci,eligible};
  const domestic=worldDomesticCostEdges(s);
- for(const t of w?.domesticShipments??[])if(!domestic.has(t.id))
-  domestic.set(t.id,{sellerId:phase8CargoSellerAt(s,t),buyerId:phase8CargoBuyerAt(s,t)});
+ for(const t of w?.domesticShipments??[])if(!domestic.has(t.id)&&t.status==='DELIVERED')
+  domestic.set(t.id,{sellerId:phase8CargoSellerAt(s,t,t.accounting?.terminal),
+   buyerId:phase8CargoBuyerAt(s,t,t.accounting?.terminal===undefined?Infinity:t.accounting.terminal+2),
+   receivedAt:t.receivedAt,sellerJournal:t.accounting?.terminal,
+   buyerJournal:t.accounting?.terminal===undefined?undefined:t.accounting.terminal+2});
  for(const h of worldInternationalCostHoldings(s)){
   if(!ids.has(h.owner))continue;
   for(const [path,value] of Object.entries(h.layers)){
@@ -24090,7 +24195,9 @@ function worldInternationalConsolidationAdjustments(s,ids,insidePeriod,shares){
    if(!origin||!chain.every(id=>{
     if(eligible.has(id))return true;
     const shipment=domestic.get(id);
-    return !!shipment&&ids.has(shipment.sellerId??shipment.fromCompanyId)&&ids.has(shipment.buyerId??shipment.toCompanyId);
+    if(!shipment)return false;
+    const leg=worldDomesticCostRecognition(shipment);
+    return ids.has(leg.seller)&&ids.has(leg.buyer)&&insidePeriod(leg);
    }))continue;
    const seller=company(origin.sellerId,s),base=baseFromLocal(value,seller.country,s);
    retained+=base;spotRetained+=Math.round(value*balanceFxRate(s,seller));
@@ -25038,6 +25145,17 @@ function worldDomesticCostEdges(s){
  for(const e of s.intercompanyTx??[])if(e.kind==='goods')edges.set('GC-'+e.toJournal,{id:'GC-'+e.toJournal,sellerId:e.seller,buyerId:e.buyer,month:e.yearMonth,sellerJournal:e.fromJournal,buyerJournal:e.toJournal});
  return edges;
 }
+function worldDomesticCostRecognition(t){
+ return {kind:'domesticTradeCash',seller:t.sellerId??t.fromCompanyId,buyer:t.buyerId??t.toCompanyId,
+  yearMonth:t.receivedAt??t.month??t.when,fromJournal:t.costReceipt?.sellerJournal??t.sellerJournal,
+  toJournal:t.costReceipt?.buyerJournal??t.buyerJournal};
+}
+function worldDomesticAssetCashPairs(s){
+ return (s.worldExpansion?.domesticAssetTransfers??[]).map(worldDomesticCostRecognition);
+}
+function worldLocalPhysicalCashPairs(s){
+ return (s.worldExpansion?.physicalDeliveries??[]).filter(t=>t.costReceipt).map(worldDomesticCostRecognition);
+}
 function* worldDomesticCostHoldings(s){
  const w=s.worldExpansion;
  for(const firm of s.firms){
@@ -25123,14 +25241,21 @@ function worldValidateDomesticCosts(s){
  }
 }
 function worldDomesticCostAdjustments(s,ids,insidePeriod,shares){
- const totals={sales:0,retained:0,nci:0},edges=worldDomesticCostEdges(s),included=new Set();
+ const totals={sales:0,retained:0,nci:0,spotRetained:0,spotNci:0,periodSales:0};
+ if(!s.worldExpansion)return totals;
+ const edges=worldDomesticCostEdges(s),included=new Set();
  for(const [id,t] of edges){
-  const sale=t.costReceipt,seller=t.sellerId??t.fromCompanyId,buyer=t.buyerId??t.toCompanyId;
-  if(!ids.has(seller)||!ids.has(buyer)||!insidePeriod({seller,buyer,kind:'domesticTradeCash',
-   yearMonth:t.receivedAt??t.month??t.when,fromJournal:sale?.sellerJournal??t.sellerJournal,
-   toJournal:sale?.buyerJournal??t.buyerJournal}))continue;
+  const leg=worldDomesticCostRecognition(t);
+  if(!ids.has(leg.seller)||!ids.has(leg.buyer)||!insidePeriod(leg))continue;
   included.add(id);
-  if(sale)totals.sales+=baseFromLocal(worldDomesticSale(t),company(seller,s).country,s);
+  if(t.costReceipt){
+   const seller=company(leg.seller,s),value=worldDomesticSale(t);
+   totals.sales+=baseFromLocal(value,seller.country,s);
+   if(leg.yearMonth===s.monthCommitted){
+    const journal=seller.journals.find(j=>j.id===leg.fromJournal);
+    totals.periodSales+=Math.round(value*Number(journal?.fxAtPost??worldReferenceFx(seller.country,s)));
+   }
+  }
  }
  if(!included.size)return totals;
  // International onward legs qualify only inside the same consolidation scope.
@@ -25144,9 +25269,12 @@ function worldDomesticCostAdjustments(s,ids,insidePeriod,shares){
   for(const [path,value] of Object.entries(h.layers)){
    const chain=path.split('|');
    if(!chain.every(id=>included.has(id)))continue;
-   const source=edges.get(chain[0]),base=baseFromLocal(value,company(source.sellerId,s).country,s);
+   const source=edges.get(chain[0]),seller=company(source.sellerId,s),minority=1-(shares[seller.id]??0);
+   const base=baseFromLocal(value,seller.country,s),spot=value*balanceFxRate(s,seller);
    totals.retained+=base;
-   totals.nci+=base*(1-(shares[source.sellerId]??0));
+   totals.nci+=base*minority;
+   totals.spotRetained+=Math.round(spot);
+   totals.spotNci+=Math.round(spot*minority);
   }
  }
  return totals;
@@ -26259,15 +26387,16 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
  const ownMedicalRequests=(w.medicalRequests??[]).filter(r=>phase8MedicalClientAt(S,r)===firm.id&&['OPEN','PARTIAL'].includes(r.status));
  if(ownMedicalRequests.length)actions.push(form('medical-cancel','未実施の診療依頼を取消',
   select('request','依頼',ownMedicalRequests.map(r=>option(r.id,r.id+' / 未実施'+(r.quantity-r.performedQuantity)+'件')).join(''))));
- const propertySites=S.firms.filter(f=>f!==firm&&f.country===firm.country&&canEdit(f)).flatMap(f=>
+ const propertySites=S.firms.filter(f=>f!==firm&&f.country===firm.country&&(canEdit(f)||f.auto)).flatMap(f=>
   f.plants.filter(p=>worldPropertyCapacity(S,f,p)>0).map(p=>option(f.id+'|'+p.id,f.name+' / '+p.name))).join('');
  if(propertySites)actions.push('<h4>不動産賃貸・宿泊</h4>'
   +form('property-offer','利用を申し込む',select('facility','提供施設',propertySites)
    +select('product','サービス',[...WORLD_PROPERTY_SERVICE_IDS].map(id=>
     option(id,WORLD_PRODUCT_BY_ID.get(id).name+'（'+WORLD_VERIFIED_SERVICE_PATHS[id].unit+'）')).join(''))
    +number('quantity','数量',100000)
+   +'<label>利用月数（賃貸のみ） <input name="leaseMonths" type="number" min="1" max="12" value="1" required></label>'
    +'<label>単価（'+esc(firmCurrency(firm,S))+'） <input name="unitFee" type="number" min="0.01" step="0.01" required></label>')
-  +'<p class="hint">提供会社が承諾した当月分を、月次確定時に容量と支払可能額を確認して精算します。</p>');
+  +'<p class="hint">承諾後、利用月ごとに施設枠と支払可能額を確認します。独立した自動経営会社は費用を賄える申込を承諾します。</p>');
  const propertyStatuses={OFFERED:'承諾待ち',ACCEPTED:'予約済み',CANCELLED:'取消',EXPIRED:'期限切れ',
   UNFULFILLED:'未履行・請求なし',FULFILLED:'履行・精算済み'};
  const propertyContracts=(w.propertyContracts??[]).filter(t=>['client','provider'].some(role=>phase8PropertyPartyAt(S,t,role,t.terminalSequence??Infinity)===firm.id));
@@ -26275,7 +26404,10 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
   const at=t.terminalSequence??Infinity,providerId=phase8PropertyPartyAt(S,t,'provider',at),clientId=phase8PropertyPartyAt(S,t,'client',at);
   const other=company(providerId===firm.id?clientId:providerId);
   const label=esc(WORLD_PRODUCT_BY_ID.get(t.productId).name)+' / '+esc(other.name)+' / '
-   +nfmt(t.quantity)+' '+WORLD_VERIFIED_SERVICE_PATHS[t.productId].unit+' / '+fnum(firm,t.unitFee)+' / '+propertyStatuses[t.status];
+   +nfmt(t.quantity)+' '+WORLD_VERIFIED_SERVICE_PATHS[t.productId].unit+' / '+fnum(firm,t.unitFee)+' / '+propertyStatuses[t.status]
+   +(t.successionVersion===3?' / '+t.periods.length+' / '+t.leaseMonths+'か月処理済み':'');
+  if(t.status==='ACCEPTED'&&t.successionVersion===3&&clientId===firm.id)return form('property-cancel','残りの賃貸を取り消す',
+   '<span>'+label+'</span><input type="hidden" name="contract" value="'+esc(t.id)+'">');
   if(t.status!=='OFFERED')return '<p>'+label+'</p>';
   const action=providerId===firm.id?'accept':'cancel';
   return form('property-'+action,action==='accept'?'申込を承諾':'申込を取り消す',
@@ -26386,9 +26518,8 @@ document.addEventListener('submit',event=>{
     break;
    case 'property-offer':{
     const [providerId,plantId]=values.get('facility').split('|');
-    if(!canEdit(company(providerId)))throw Error('提供会社の操作権限が必要です');
     worldOfferPropertyService(S,firm.id,providerId,plantId,values.get('product'),
-     Number(values.get('quantity')),cents(Number(values.get('unitFee'))));
+     Number(values.get('quantity')),cents(Number(values.get('unitFee'))),Number(values.get('leaseMonths')??1));
     break;
    }
    case 'property-accept':case 'property-cancel':

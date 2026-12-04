@@ -83,6 +83,22 @@ def main():
  out.cashPairs=pairs.length===2&&pairs.every(t=>t.seller===pn.id&&t.buyer===cn.id)&&pairs.reduce((sum,t)=>sum+t.fee,0)===300;
  out.clean=!check(S).length&&!consolidate(S).errors.length&&consolidate(S).cf.reconciled;
  const final=JSON.stringify(S);worldSettlePropertyServices(S,[]);out.replay=final===JSON.stringify(S);
+ const recurring=worldOfferPropertyService(S,cn.id,pn.id,plant.id,'PRD-S12',1,100,3);
+ worldActOnPropertyService(S,pn.id,recurring.id,'accept');
+ const lease=()=>S.worldExpansion.propertyContracts.find(t=>t.id===recurring.id);
+ await closeMonth();
+ out.firstLeasePeriod=lease().status==='ACCEPTED'&&lease().periods.length===1&&lease().periods[0].amount===100;
+ await closeMonth();
+ const bill=worldServiceActivity(S,'PRD-S12').filter(t=>t.contractId===recurring.id);
+ out.secondLeasePeriod=lease().periods.length===2&&bill.length===2&&bill[1].month===bill[0].month+1;
+ const alteredLease=structuredClone(S);
+ alteredLease.worldExpansion.propertyContracts.find(t=>t.id===recurring.id).leaseMonths=4;
+ out.changedLeaseTermsDenied=deny(()=>parsePayload(savePayload(alteredLease)));
+ worldActOnPropertyService(S,cn.id,recurring.id,'cancel');
+ await closeMonth();
+ out.cancelledLease=lease().status==='CANCELLED'&&lease().periods.length===2
+  &&worldPropertyCashPairs(S).filter(t=>lease().periods.some(p=>p.journal===t.toJournal)).length===2;
+ out.leaseRestore=!check(parsePayload(savePayload(S))).length&&consolidate(S).cf.reconciled;
  out.diagnostic={before,after:{rows:rows().map(t=>({status:t.status,journal:t.journal,amount:t.amount,month:t.month})),staff:f(pn.id).staff.sales,plant:f(pn.id).plants.find(p=>p.id===plant.id),cash:phase7AvailableCash(S,f(cn.id)),errors:check(S),consoErrors:consolidate(S).errors,cf:consolidate(S).cf,events:S.lastReport?.events}};
  return out;
 }""")
