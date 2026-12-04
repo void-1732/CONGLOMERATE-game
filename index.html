@@ -18548,7 +18548,12 @@ function worldEnrollManufacturingPower(s,firmId,plantId){
 }
 function worldManufacturingPowerLimit(s,p){
  const w=s.worldExpansion;
- if(!w||(!p.worldPowerRequired&&!w.powerGenerators?.[p.id]&&!w.powerLines?.[p.id]))return Infinity;
+ // From the existing first generator technology year, every factory production
+ // pathway must draw physical electricity, including old uncommissioned sites.
+ // Earlier years retain the historical transitional manufacturing pathway until
+ // a documented pre-1915 supply model is installed; never mint electricity.
+ const mandatory=s.year>=WORLD_GENERATOR_PROFILES.coal.year&&(['integrated','assembly'].includes(p.kind)||!!v21ModuleType(p));
+ if(!w||(!mandatory&&!p.worldPowerRequired&&!w.powerGenerators?.[p.id]&&!w.powerLines?.[p.id]))return Infinity;
  const b=w.powerAllocations?.[p.id];
  return b&&b.source!=='TEST_FIXTURE'?worldPowerAvailable(s,p.id):0;
 }
