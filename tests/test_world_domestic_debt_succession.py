@@ -89,11 +89,17 @@ def main():
  out.history=phase8DomesticDebtPartyAt(S,settled,'seller',journal)===nextSeller.id&&phase8DomesticDebtPartyAt(S,settled,'buyer',journal)===nextBuyer.id&&settled.accounting.terminal===terminal;
  const replay=JSON.stringify(S);worldSettleDomesticCredit(S);out.once=replay===JSON.stringify(S);
  out.clean=!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;
+ // Date jumps above intentionally have no committed prior CF snapshot.
+ // Establish an actual close, then require the next real period to reconcile.
  const m=S.monthCommitted;await runMonth();
+ const firstClose=consolidate(S);
+ out.firstMonth=S.monthCommitted===m+1&&!LAST_MONTH_DIAGNOSTIC&&!check(S).length&&!firstClose.errors.length
+   &&firstClose.cf.openingCash===null&&firstClose.cf.internalCashLegs>=1;
+ const m2=S.monthCommitted;await runMonth();
  const cc=consolidate(S);
- out.month=S.monthCommitted===m+1&&!LAST_MONTH_DIAGNOSTIC&&!check(S).length&&!cc.errors.length&&cc.cf.reconciled;
- if(!out.month)console.log('DEBT_MONTH_DIAGNOSTIC '+JSON.stringify({kind,before:m,after:S.monthCommitted,diagnostic:LAST_MONTH_DIAGNOSTIC,errors:check(S),consolidation:cc.errors,cf:cc.cf}));
- out.detail=out.month?true:{before:m,after:S.monthCommitted,diagnostic:LAST_MONTH_DIAGNOSTIC,errors:check(S),consolidation:cc.errors,cf:cc.cf};
+ out.month=S.monthCommitted===m2+1&&!LAST_MONTH_DIAGNOSTIC&&!check(S).length&&!cc.errors.length
+   &&cc.cf.openingCash===firstClose.cf.closingCash&&cc.cf.reconciled&&cc.cf.unreconciled===0;
+ out.detail=out.firstMonth&&out.month?true:{before:m,after:S.monthCommitted,diagnostic:LAST_MONTH_DIAGNOSTIC,errors:check(S),consolidation:cc.errors,firstCF:firstClose.cf,cf:cc.cf};
  return out;
 }""", kind)
             assert all(v is True for v in result.values()), (kind, result)

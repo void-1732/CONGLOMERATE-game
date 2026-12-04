@@ -664,9 +664,9 @@ def test_portugal_coal_import(page):
     assert all(result.values()), result
 
 
-def test_south_africa_union(page):
+def test_south_africa_union(page, order_day=1):
     """Historical 1910 Union gate and sourced 1911 Cape-to-London wool."""
-    result = page.evaluate("""() => {
+    result = page.evaluate("""orderDay => {
       const fail=fn=>{try{fn();return false}catch{return true}};
       S=newWorldGame({country:'UK',name:'London wool buyer'});
       VIEW_FIRM=S.playerId;VIEW_COUNTRY='UK';
@@ -749,27 +749,39 @@ def test_south_africa_union(page):
         ['quantity',terms.quantity],['cargoLitres',terms.cargoLitres],['price',terms.unitPriceSeller],
         ['limit',terms.maxPaymentBuyer],['paymentDays',terms.paymentDays]
       ])form.elements.namedItem(name).value=String(value);
+      const dayInput=form.elements.namedItem('orderDay');
+      const defaultDay=dayInput.value==='1';
+      if(orderDay!==1)dayInput.value=String(orderDay);
       form.requestSubmit();
       const bankOrder=S.worldExpansion.internationalOrders[0];
-      const submitted=bankOrder?.bankId===bankId&&bankOrder.paymentDays===60;
+      const sendMonth=orderDay===1?6:7,releaseMonth=sendMonth+1;
+      const dueDate=orderDay===1?'1911-06-30':'1911-07-30';
+      const submitted=defaultDay&&bankOrder?.bankId===bankId&&bankOrder.paymentDays===60
+        &&bankOrder.paymentTerms?.placedDate===('1911-05-'+String(orderDay).padStart(2,'0'))
+        &&bankOrder.paymentTerms?.dueDate===dueDate&&bankOrder.paymentTerms?.dueMonth===ym(1911,sendMonth);
       worldInternationalActOrder(S,exporter.id,bankOrder.id,'approve');
-      advanceFreightFixtureMonth(6);worldInternationalResolveOrders(S);worldInternationalSettleCredit(S);
+      advanceFreightFixtureMonth(6);worldInternationalResolveOrders(S);
       const [bankCargo]=S.worldExpansion.internationalShipments;
       const payment=bankCargo.credit.remittance;
       const cashBefore=acc(importer,'cash'),sellerBefore=acc(exporter,'cash');
-      advanceFreightFixtureMonth(7);worldInternationalReceiveShipments(S);worldInternationalSettleCredit(S);
+      if(sendMonth>6){
+        worldInternationalSettleCredit(S);
+        if(payment.sentAt!==null||bankCargo.credit.paidAt!==null||acc(importer,'cash')!==cashBefore||acc(exporter,'cash')!==sellerBefore)throw Error('premature remittance');
+        advanceFreightFixtureMonth(sendMonth);
+      }
+      worldInternationalReceiveShipments(S);worldInternationalSettleCredit(S);
       const pending=parsePayload(savePayload(S));
       const pendingPayment=pending.worldExpansion.internationalShipments[0].credit.remittance;
       const escrow=payment?.bankId===bankId&&payment.currencyId==='CUR-GBP'
-        &&pendingPayment.sentAt===ym(1911,7)&&payment.principal===bankCargo.prepaidBuyer
+        &&pendingPayment.sentAt===ym(1911,sendMonth)&&payment.principal===bankCargo.prepaidBuyer
         &&bankCargo.credit.paidAt===null&&acc(importer,'worldBankRemittance')===payment.principal
         &&acc(importer,'cash')===cashBefore-payment.principal&&acc(exporter,'cash')===sellerBefore
         &&!check(pending).length&&!consolidate(pending).errors.length;
       const altered=structuredClone(pending);
       delete altered.worldExpansion.internationalOrders[0].bankId;
       const bankTamperRejected=fail(()=>parsePayload(savePayload(altered)));
-      advanceFreightFixtureMonth(8);worldInternationalReceiveShipments(S);worldInternationalSettleCredit(S);
-      const remitted=bankCargo.credit.paidAt===ym(1911,8)&&bankCargo.status==='IN_TRANSIT'
+      advanceFreightFixtureMonth(releaseMonth);worldInternationalReceiveShipments(S);worldInternationalSettleCredit(S);
+      const remitted=bankCargo.credit.paidAt===ym(1911,releaseMonth)&&bankCargo.status==='IN_TRANSIT'
         &&acc(importer,'worldBankRemittance')===0&&acc(importer,'cash')===cashBefore-bankCargo.totalBuyer
         &&acc(exporter,'cash')===sellerBefore+bankCargo.prepaidSeller
         &&worldInternationalTradePanel(importer,true).includes(bankId);
@@ -781,8 +793,8 @@ def test_south_africa_union(page):
         &&!check(final).length&&!consolidate(final).errors.length;
       return {closed,beforeUnion,opened,jurisdictions,freight,tamperRejected,paid,delivered,
         expired,invalidBankRejected,submitted,escrow,bankTamperRejected,remitted,bankDelivered};
-    }""")
-    assert all(result.values()), result
+    }""", order_day)
+    assert all(result.values()), (order_day, result)
 
 
 def test_nigeria_colonial_cocoa(page):
@@ -1620,7 +1632,9 @@ def main(observe_receipts=None):
             "authority": None, "buyerCountry": "UK", "destination": "UK-LIV",
             "product": "PRD-R20", "departure": 4, "payMonth": 5,
         })
-        test_south_africa_union(page)
+        test_south_africa_union(page, 1)
+        test_south_africa_union(page, 31)
+        print('PASS SPEC-109 Cape bank UI order May 1/31 exact calendar, escrow, release, inventory and restore')
         test_steamship_export(page, {
             "profile": "TH-SG-BANGKOK-RICE", "country": "TH", "site": "TH-BKK",
             "city": "CITY-20-01", "currency": "THB", "year": 1909,
