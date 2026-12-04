@@ -87,6 +87,11 @@ def main():
  out.settlement=kind==='sale'?settled.status==='DELIVERED'&&settled.credit.paidAt!==null:settled.status==='REFUNDED';
  out.cash=acc(f(targetCreditor),'cash')===beforeCredit+value&&acc(f(targetDebtor),'cash')===beforeDebit-value&&acc(f(targetCreditor),'worldDomesticReceivable')===0&&acc(f(targetDebtor),'worldDomesticPayable')===0;
  out.history=phase8DomesticDebtPartyAt(S,settled,'seller',journal)===nextSeller.id&&phase8DomesticDebtPartyAt(S,settled,'buyer',journal)===nextBuyer.id&&settled.accounting.terminal===terminal;
+ const pairs=worldDomesticCreditCashPairs(S),paymentPair=pairs.find(x=>x.fromJournal===(kind==='sale'?journal+1:settled.accounting.dispatch+3));
+ const refundPair=pairs.find(x=>x.fromJournal===journal&&x.toJournal===journal+1);
+ out.cashPair=!!paymentPair&&paymentPair.seller===(kind==='sale'?nextSeller.id:seller.id)
+   &&paymentPair.buyer===(kind==='sale'?nextBuyer.id:buyer.id)&&paymentPair.fromCash===value&&paymentPair.toCash===-value
+   &&(kind==='sale'||!!refundPair&&refundPair.seller===nextSeller.id&&refundPair.buyer===nextBuyer.id&&refundPair.fromCash===-value&&refundPair.toCash===value);
  const replay=JSON.stringify(S);worldSettleDomesticCredit(S);out.once=replay===JSON.stringify(S);
  out.clean=!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;
  // Date jumps above intentionally have no committed prior CF snapshot.

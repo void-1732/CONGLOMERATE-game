@@ -8201,9 +8201,14 @@ function worldDomesticOpenBalances(s,ids,translate){
 }
 function worldDomesticCreditCashPairs(s){
  return (s.worldExpansion?.domesticShipments??[]).flatMap(t=>{
-  if(!t.credit||!worldDomesticFunded(t))return [];
-  const payment={kind:'domesticTradeCash',seller:phase8DomesticDebtPartyAt(s,t,'seller',t.credit.journal+1),buyer:phase8DomesticDebtPartyAt(s,t,'buyer',t.credit.journal),
-   yearMonth:t.credit.paidAt,fromJournal:t.credit.journal+1,toJournal:t.credit.journal,fromCash:t.prepaid,toCash:-t.prepaid};
+  if(!worldDomesticFunded(t))return [];
+  // Explicit immediate-payment orders have real dispatch cash legs too.
+  // Keep pre-versioned domestic orders on their historical treatment.
+  const immediate=!t.credit&&(s.worldExpansion.domesticOrders??[]).some(o=>o.id===t.orderId&&o.settlementVersion===1&&o.paymentTerms?.paymentDays===0);
+  if(!t.credit&&!immediate)return [];
+  const payJournal=t.credit?.journal??t.accounting.dispatch+2;
+  const payment={kind:'domesticTradeCash',seller:phase8DomesticDebtPartyAt(s,t,'seller',payJournal+1),buyer:phase8DomesticDebtPartyAt(s,t,'buyer',payJournal),
+   yearMonth:t.credit?.paidAt??t.dispatchedAt,fromJournal:payJournal+1,toJournal:payJournal,fromCash:t.prepaid,toCash:-t.prepaid};
   const refundJournal=t.refund?.journal??t.accounting.terminal;
   return t.status==='REFUNDED'?[payment,{...payment,seller:phase8DomesticDebtPartyAt(s,t,'seller',refundJournal),buyer:phase8DomesticDebtPartyAt(s,t,'buyer',refundJournal+1),yearMonth:t.refundedAt,fromJournal:refundJournal,toJournal:refundJournal+1,fromCash:-t.prepaid,toCash:t.prepaid}]:[payment];
  });
