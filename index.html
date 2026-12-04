@@ -10166,7 +10166,7 @@ function phase8InfrastructureMoves(s,firm){
    ||Object.values(routes).some(r=>r.transferWarehouseId===asset.id&&r.retiredAt==null)
    ||(w.storageServices??[]).some(t=>t.warehouseId===asset.id&&t.closedAt===null)
    ||(w.domesticOrders??[]).some(o=>o.status==='OPEN'&&o.warehouseId===asset.id)
-   ||!(w.domesticShipments??[]).some(t=>t.warehouseId===asset.id&&t.status==='IN_TRANSIT')
+   ||!(w.domesticShipments??[]).some(t=>t.warehouseId===asset.id&&(t.status==='IN_TRANSIT'||(phase8DomesticDebtAt(t)&&phase8DomesticDebtPartyAt(s,t,'buyer')===firm.id)))
    ||!firm.plants.some(p=>p.id===asset.plantId&&p.siteId===WORLD_DOMESTIC_WAREHOUSE_PROFILES[asset.profileId]?.site)
    ||!phase8DirectTransshipmentOrigin(s,asset,asset.assetValue))continue;
   seen.add(asset.id);moves.push({id:asset.id,direct:true,gross:asset.assetValue,dep:asset.accumulatedDepreciation??0});
@@ -10916,7 +10916,7 @@ function phase8ValidateSuccession(s,p){
   if(route?.transferWarehouseId&&!assetIds.has(route.transferWarehouseId))throw fail();
   const linked=depot?Object.values(w.internationalRoutes??{}).filter(r=>r.transferWarehouseId===depot.id&&Number(r.id.slice(3))<a.sourceJournal
    &&(r.retirementJournal==null||r.retirementJournal>=a.sourceJournal)):[];
-  if(linked.some(r=>!assetIds.has(r.id))||(m.direct===true&&depot&&!linked.length&&!providers.some(x=>x.warehouseId===m.id)&&!incoming.some(x=>x.warehouseId===m.id)))throw fail();
+  if(linked.some(r=>!assetIds.has(r.id))||(m.direct===true&&depot&&!linked.length&&!providers.some(x=>x.warehouseId===m.id)&&!incoming.some(x=>x.warehouseId===m.id)&&!(a.domesticDebtMoves??[]).some(x=>x.role==='buyer'&&(w.domesticShipments??[]).some(t=>t.id===x.id&&t.warehouseId===m.id))))throw fail();
  }
  if(!Number.isSafeInteger(assetGross)||!Number.isSafeInteger(assetDep)||(im.length&&((fj&&(-journalAccountFlow(fj,'ppe')<assetGross||journalAccountFlow(fj,'accdep')<assetDep))||(tj&&(journalAccountFlow(tj,'ppe')<assetGross||-journalAccountFlow(tj,'accdep')<assetDep)))))throw fail();
  const lm=a.lenderMoves??[];if(!Array.isArray(lm))throw fail();let claims=0,loss=0,lenderInterest=0;const lenderIds=new Set();

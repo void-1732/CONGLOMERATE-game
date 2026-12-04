@@ -1,0 +1,101 @@
+"""Real Chromium: completed domestic delivery and deferred refund debt succession."""
+import os
+import shutil
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+
+def main():
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE") or shutil.which("chromium"), args=["--no-sandbox"])
+        page = browser.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto((ROOT / "index.html").as_uri(), wait_until="load")
+        page.wait_for_function("STORAGE_READY")
+        for kind in ["sale", "refund"]:
+            result = page.evaluate("""async kind=>{
+ const out={},reject=fn=>{try{fn();return false}catch{return true}};
+ S=newWorldGame({country:'JP',name:'Domestic debt succession'});saveAuto=async()=>true;VIEW_FIRM=S.playerId;
+ const root=company(S.playerId,S),add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
+ const seller=add('Carrier'),buyer=add('Receiver'),nextSeller=add('Successor carrier'),nextBuyer=add('Successor receiver');
+ syncWorldIdentities(S);ensureMAState(S);post(root,{cash:50000000000},{capital:50000000000},'試験用資本','financing',S);
+ for(const f of [seller,buyer,nextSeller,nextBuyer])executeMADeal(S,root.id,f.id,100,2.5);
+ const date=(y,m)=>{S.year=y;S.month=m;S.monthCommitted=ym(y,m)-1;applyWorldHistory(S);syncWorldIdentities(S);};
+ const advance=()=>date(S.month===12?S.year+1:S.year,S.month===12?1:S.month+1);
+ date(2001,1);
+ for(const f of [root,seller,buyer,nextSeller,nextBuyer]){
+  post(f,{cash:1000000000},{capital:1000000000},'試験用資本','financing',S);f.auto=false;f.delegate.mode='manual';f.rnd.budgetBase=0;
+ }
+ buyer.plants[0].siteId='JP-YOK';syncPlant(buyer);syncWorldIdentities(S);
+ for(const f of [seller,buyer])if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');
+ const put=(f,id,q,v)=>{post(f,{materials:v},{cash:v},'試験用仕入','operating',S);f.stock[id]??={q:0,v:0};f.stock[id].q+=q;f.stock[id].v+=v;};
+ put(seller,'PRD-E16',1,1200);put(seller,'PRD-E17',1,300);put(seller,'PRD-R04',8,40);put(seller,'PRD-R19',10,100);put(buyer,'PRD-E20',1,120);
+ const route=worldRegisterDomesticRoute(S,seller.id,'JP-TOK','JP-YOK',29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
+ const warehouse=worldInstallDomesticWarehouse(S,buyer.id,buyer.plants[0].id,'JP-YOKOHAMA-SHINKO');
+ const order=worldPlaceDomesticOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R19',quantity:3,unitPrice:10,maxFreight:1000000,orderDay:1,paymentDays:kind==='sale'?90:0});
+ worldActOnDomesticOrder(S,seller.id,order.id,'approve');
+ worldResolveDomesticOrders(S,[]);
+ let t=S.worldExpansion.domesticShipments.find(t=>t.orderId===order.id);
+ if(!t){advance();worldResolveDomesticOrders(S,[]);t=S.worldExpansion.domesticShipments.find(t=>t.orderId===order.id);}
+ if(!t||t.status!=='IN_TRANSIT')throw Error('dispatch fixture '+order.result);
+ const tid=t.id,read=()=>S.worldExpansion.domesticShipments.find(t=>t.id===tid),f=id=>company(id,S);
+ out.inTransitCreditBlocked=kind!=='sale'||phase8CargoSellerMoves(S,f(seller.id),f(nextSeller.id))===null;
+ if(kind==='sale'){
+  while(ym(S.year,S.month)<t.dueAt)advance();
+  worldReceiveDomesticShipments(S);
+  if(t.status!=='DELIVERED'||t.credit.paidAt!==null)throw Error('credit fixture');
+ }else{
+  f(buyer.id).plants[0].paused=true;syncPlant(f(buyer.id));
+  while(ym(S.year,S.month)<=t.dueAt)advance();
+  const payer=f(seller.id),cash=acc(payer,'cash');
+  if(cash>0)post(payer,{ppe:cash},{cash},'返金資金不足の検証','investing',S);
+  worldRefundDomesticShipment(S,tid);
+  if(t.status!=='REFUND_PENDING')throw Error('refund fixture');
+  f(buyer.id).plants[0].paused=false;syncPlant(f(buyer.id));
+ }
+ const creditor=kind==='sale'?seller.id:buyer.id,debtor=kind==='sale'?buyer.id:seller.id;
+ const targetCreditor=kind==='sale'?nextSeller.id:nextBuyer.id,targetDebtor=kind==='sale'?nextBuyer.id:nextSeller.id;
+ const value=t.prepaid,terminal=t.accounting.terminal;
+ out.initial=acc(f(creditor),'worldDomesticReceivable')===value&&acc(f(debtor),'worldDomesticPayable')===-value&&worldValidateDomesticLogistics(S);
+ const old=JSON.stringify(t);
+ out.noSelf=phase8DomesticDebtMoves(S,f(creditor),f(debtor))===null&&reject(()=>startGroupMerger(S,root.id,creditor,debtor));
+ out.candidate=phase8DomesticDebtMoves(S,f(creditor),f(targetCreditor))?.some(x=>x.id===tid&&x.amount===value&&x.kind===kind)
+  &&phase8DomesticDebtMoves(S,f(debtor),f(targetDebtor))?.some(x=>x.id===tid&&x.amount===value&&x.kind===kind);
+ const merge=(source,target)=>{
+  const plan=startGroupMerger(S,root.id,source,target);
+  for(let n=0;n<plan.duration;n++){processGroupMergers(S,[]);advance();}
+  const completed=groupMergerPlans(S).find(p=>p.id===plan.id);
+  if(completed.status!=='completed')throw Error('merger blocked: '+completed.issue);
+  return completed.id;
+ };
+ const first=merge(creditor,targetCreditor),second=merge(debtor,targetDebtor);
+ out.immutable=JSON.stringify(read())===old&&phase8CargoSellerAt(S,read(),terminal)===seller.id&&phase8CargoBuyerAt(S,read(),terminal)===buyer.id;
+ out.balances=acc(f(creditor),'worldDomesticReceivable')===0&&acc(f(debtor),'worldDomesticPayable')===0&&acc(f(targetCreditor),'worldDomesticReceivable')===value&&acc(f(targetDebtor),'worldDomesticPayable')===-value;
+ out.assets=S.worldExpansion.domesticRoutes[route.id].ownerCompanyId===nextSeller.id&&S.worldExpansion.domesticWarehouses[warehouse.id].ownerCompanyId===nextBuyer.id;
+ const bad=structuredClone(S),bp=groupMergerPlans(bad).find(p=>p.id===first);bp.succession.domesticDebtMoves[0].amount++;
+ out.tamper=reject(()=>parsePayload(savePayload(bad)));
+ const missing=structuredClone(S),mp=groupMergerPlans(missing).find(p=>p.id===second);delete mp.succession.domesticDebtMoves;delete company(targetDebtor,missing).journals.find(j=>j.id===mp.succession.targetJournal).mergerDomesticDebt;
+ out.missing=reject(()=>parsePayload(savePayload(missing)));
+ S=parsePayload(savePayload(S));out.restored=!check(S).length&&!consolidate(S).errors.length;
+ const current=read();
+ if(kind==='sale'&&ym(S.year,S.month)<current.credit.dueMonth)while(ym(S.year,S.month)<current.credit.dueMonth)advance();
+ const beforeCredit=acc(f(targetCreditor),'cash'),beforeDebit=acc(f(targetDebtor),'cash');
+ worldSettleDomesticCredit(S);
+ const settled=read(),journal=kind==='sale'?settled.credit.journal:settled.refund.journal;
+ out.settlement=kind==='sale'?settled.status==='DELIVERED'&&settled.credit.paidAt!==null:settled.status==='REFUNDED';
+ out.cash=acc(f(targetCreditor),'cash')===beforeCredit+value&&acc(f(targetDebtor),'cash')===beforeDebit-value&&acc(f(targetCreditor),'worldDomesticReceivable')===0&&acc(f(targetDebtor),'worldDomesticPayable')===0;
+ out.history=phase8DomesticDebtPartyAt(S,settled,'seller',journal)===nextSeller.id&&phase8DomesticDebtPartyAt(S,settled,'buyer',journal)===nextBuyer.id&&settled.accounting.terminal===terminal;
+ const replay=JSON.stringify(S);worldSettleDomesticCredit(S);out.once=replay===JSON.stringify(S);
+ out.clean=!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;
+ const m=S.monthCommitted;await runMonth();out.month=S.monthCommitted===m+1&&!LAST_MONTH_DIAGNOSTIC&&!check(S).length&&!consolidate(S).errors.length&&consolidate(S).cf.reconciled;
+ return out;
+}""", kind)
+            assert all(result.values()), (kind, result)
+            print("PASS domestic terminal debt succession", kind, result)
+        assert not errors, errors
+        browser.close()
+
+if __name__ == "__main__":
+    main()
