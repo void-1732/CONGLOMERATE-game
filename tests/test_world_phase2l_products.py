@@ -154,6 +154,62 @@ def main():
  }return rows;}""")
         assert power_basis == [True] * 8, power_basis
         print("PASS power-line exact physical lot capitalization: eight cost and atomic refusal boundaries")
+        broad_stop=page.evaluate("""()=>{
+ const base=newWorldGame({country:'JP',name:'SPEC094 broad stop audit'});
+ const totals={},failures=[];
+ function put(s,f,id,q,v){
+  if(!q)return;
+  post(f,{materials:v},{cash:v},'検証用現物仕入','operating',s);
+  const item=f.stock[id]??={q:0,v:0};item.q+=q;item.v+=v;
+ }
+ function fixture(recipe,mode,inputId){
+  const s=structuredClone(base),f=company(s.playerId,s),p=f.plants[0];
+  s.year=Math.max(recipe.year,TECH_BY_ID[recipe.tech].year);
+  if(recipe.equipment){const tool=WORLD_SUPPLEMENTAL_BY_ID.get(recipe.equipment);s.year=Math.max(s.year,tool.year,TECH_BY_ID[tool.tech].year);}
+  s.month=1;p.kind=recipe.plantKind??'integrated';p.lastProduced=0;p.componentLines=[];p.wirePlan=0;
+  f.staff.production=mode==='labor'?0:300;syncPlant(f);
+  if(!f.research.tree.done.includes(recipe.tech))f.research.tree.done.push(recipe.tech);
+  // Steel and rubber may already be present in the initial game inventory.
+  if(mode==='material'&&f.stock[inputId]?.q){
+   const cost=consume(f,inputId,f.stock[inputId].q);
+   if(cost)post(f,{otherExpense:cost},{materials:cost},'検証用初期在庫除去','operating',s);
+  }
+  for(const [id,qty] of recipe.inputs){
+   const q=mode==='material'&&id===inputId?qty-1:qty;put(s,f,id,q,100*q);
+  }
+  if(recipe.equipment&&mode!=='equipment'){
+   const tool=WORLD_SUPPLEMENTAL_BY_ID.get(recipe.equipment);
+   if(!f.research.tree.done.includes(tool.tech))f.research.tree.done.push(tool.tech);
+   put(s,f,tool.id,1,900);worldInstallManufacturingTool(s,f.id,p.id,tool.id);
+  }
+  // Synthetic metering boundary; separate Phase 2-D tests prove actual electricity delivery.
+  if(recipe.powerKwh)s.worldExpansion.powerAllocations[p.id]={plantId:p.id,source:'TEST_FIXTURE',receiptId:'TEST-094',
+   month:ym(s.year,s.month),capacityKwh:mode==='power'?recipe.powerKwh-1:recipe.powerKwh,usedKwh:0};
+  worldPlanSave(f,p,recipe.id,1);return {s,f,p};
+ }
+ for(const recipe of WORLD_SUPPLEMENTAL_RECIPES){
+  for(const [mode,inputId] of [['normal',null],['labor',null],...recipe.inputs.map(([id])=>['material',id]),
+   ...(recipe.powerKwh?[['power',null]]:[]),...(recipe.equipment?[['equipment',null]]:[])]){
+   const stats=totals[mode]??={n:0,ok:0};stats.n++;
+   try{
+    const {s,f,p}=fixture(recipe,mode,inputId),before=JSON.stringify(s),cash=acc(f,'cash'),events=[];
+    if(mode==='material'&&(f.stock[inputId]?.q??0)!==recipe.inputs.find(([id])=>id===inputId)[1]-1)throw Error('invalid shortage fixture');
+    if(mode==='labor'&&(factoryLaborPlanV026(f).byId[p.id]?.assigned??0)!==0)throw Error('invalid labor fixture');
+    if(check(s).length)throw Error('invalid initial state');
+    produceWorldSupplemental(s,events);
+    const qty=f.stock[recipe.id]?.q??0;
+    const ok=mode==='normal'?qty===1&&acc(f,'cash')<cash&&events.length===1&&!check(s).length:
+     qty===0&&before===JSON.stringify(s)&&events.length===0&&!check(s).length;
+    if(ok)stats.ok++;else failures.push({id:recipe.id,mode,inputId,qty});
+   }catch(e){failures.push({id:recipe.id,mode,inputId,error:e.message});}
+  }
+ }
+ return {recipeCount:WORLD_SUPPLEMENTAL_RECIPES.length,totals,failures};
+}""")
+        assert broad_stop == {"recipeCount":104,"totals":{
+            "normal":{"n":104,"ok":104},"labor":{"n":104,"ok":104},"material":{"n":210,"ok":210},
+            "power":{"n":32,"ok":32},"equipment":{"n":6,"ok":6}},"failures":[]}, broad_stop
+        print("PASS SPEC-094 broad production: 104 normal and 352 isolated constraint boundaries, no mutation on refusal")
         assert not errors, errors
         browser.close()
     print("PASS Phase 2-L catalog: 104 production/cost/constraint cases, 30 finite resource receipts")
