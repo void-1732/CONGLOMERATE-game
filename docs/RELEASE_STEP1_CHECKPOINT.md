@@ -1,5 +1,9 @@
 # STEP 1 release checkpoint — INCOMPLETE
 
+## 2026-12-04 JST — 最新候補13/14原本合格
+
+- Exact 1e6987a77b55f8a3cf3d3d88a28040d6f8d10098 run47315926522 nine successful job originals: 144982829103(3)/144982829509(1)/144982829528(2)/144982829577(8)/144982829585(8)/144982829588(5)/144982829589(4)/144982829592(13)/144982829602(5), 49 PASS, plus four prior same-SHA jobs14 PASS =13/14 jobs63 PASS lines, remaining144982829641 active. No failure or inherited evidence. Previous e7 matrix47314070168 final Phase8 original144976485235 756 PASS; total11/12 successes809 PASS, one failed144976485137 retained. Development c69ac5dd integrated9/12 success2 failures and endurance47313992733 all five still running. Formal32/174 unchanged; no integration of 1e6987a7 yet. Do not cancel healthy jobs. Latest 3 branches rechecked. Next exact evidence and batch promotion only after prior healthy jobs finish and independent gate complete.
+
 ## 2026-12-04 JST — 国内国際共通FIFO・即時払い返金債務・統合失敗解消候補
 
 - Development c69ac5dd4a945eb358d87a687bdb90b126a0dd1c, formal a6a28f02cb130639ff5ce486ae389a753b1174ab (32/174, 93 pending, 49 open, 142 remaining). Integrated exact originals 9/12 successful (76 PASS lines); push144976182365 and PR144976229488 each43 PASS then Phase2-H outdated UI chronology assertions failed, no formal promotion. Real IndexedDB300 months job144976219200. Endurance47313992733 jobs144976219088/144976219629/144976219692/144976219704/144976219730 all running, zero verified months, never cancel healthy jobs. Preserve failed originals. PR29 unchanged. No main merge or STEP2.
