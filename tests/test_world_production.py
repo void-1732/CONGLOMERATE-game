@@ -171,6 +171,34 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
 }return results;}""")
         assert len(production_months)==16 and all(all(row["checks"].values()) for row in production_months),production_months
         print("PASS: 16 production month integrity, legacy restore, tamper rejection and same-month replay cases")
+        legacy_parts = page.evaluate("""() => {
+          const state=newWorldGame({country:'JP',name:'Legacy parts materials'});
+          const firm=company(state.playerId,state),plant=firm.plants[0];
+          plant.kind='components';firm.staff.production=50;firm.factoryOps.mode='simple';
+          firm.interplant.partPlans[plant.id]=5;syncPlant(firm);
+          const setStock=(key,quantity,cost)=>{
+            const existing=firm.stock[key],oldCost=consume(firm,key,existing.q);
+            if(oldCost)post(firm,{otherExpense:oldCost},{materials:oldCost},'試験用在庫調整','operating',state);
+            post(firm,{materials:cost},{cash:cost},'試験用有償購入','operating',state);
+            firm.stock[key]={q:quantity,v:cost};
+          };
+          setStock('steel',2.5,250);setStock('rubber',0.5,50);
+          const inventory=JSON.stringify(firm.stock),ledger=JSON.stringify(firm.ledger),seq=state.seq;
+          produceSupportParts(state,[]);
+          const shortage=plant.lastProduced===0&&state.seq===seq&&JSON.stringify(firm.stock)===inventory
+            &&JSON.stringify(firm.ledger)===ledger;
+          setStock('rubber',2.5,250);
+          const components={...firm.stock.components},material=acc(firm,'materials'),raw={...firm.stock.steel};
+          produceSupportParts(state,[]);
+          const earned=firm.stock.components.v-components.v;
+          const finished=plant.lastProduced===2&&firm.stock.components.q===components.q+2
+            &&firm.interplant.siteComponents[plant.id]===2&&firm.stock.steel.q===0.5&&firm.stock.rubber.q===0.5;
+          const accounted=earned===2*(raw.v-firm.stock.steel.v)+acc(firm,'materials')-material;
+          const saved=parsePayload(savePayload(state)),restored=company(firm.id,saved);
+          return {shortage,finished,accounted,restored:JSON.stringify(restored.stock)===JSON.stringify(firm.stock)&&!check(saved).length};
+        }""")
+        assert all(legacy_parts.values()), legacy_parts
+        print("PASS: legacy component production stops below one whole unit and conserves partial input costs")
         assert not errors, errors
         browser.close()
     print("PASS: 150 provisional products, copper-wire planning, monthly material/conversion accounting, and save")

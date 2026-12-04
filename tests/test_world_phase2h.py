@@ -71,6 +71,8 @@ def main():
         form.locator('[name="quantity"]').fill("5")
         form.locator('[name="price"]').fill("16")
         form.locator('[name="freight"]').fill("6")
+        form.locator('[name="orderDay"]').fill("2")
+        form.locator('[name="paymentDays"]').select_option("30")
         form.get_by_role("button", name="購入を申し込む").click()
         result = page.evaluate("""async () => {
           const {buyerId,sellerId,manualId,warehouse1,warehouse2,routeId,manualRouteId}=fixture;
@@ -96,7 +98,8 @@ def main():
             .find(r=>r.productId==='PRD-R19');
           const marketOrders=initialMarket.requestedQty===15&&initialMarket.pendingQty===13
             &&initialMarket.acceptedQty===0&&initialMarket.deliveredQty===0;
-          const pendingRoundTrip=parsePayload(savePayload(S)).worldExpansion.domesticOrders[0].id===first.id;
+          const pendingRoundTrip=JSON.stringify(parsePayload(savePayload(S)).worldExpansion.domesticOrders[0])===JSON.stringify(first)
+            &&first.paymentTerms.placedDate==='1970-01-02'&&first.paymentTerms.dueDate==='1970-02-01';
           const reversed=structuredClone(S);reversed.worldExpansion.domesticOrders.reverse();
           const reordered=denied(()=>parsePayload(savePayload(reversed)));
           await runMonth();
@@ -172,6 +175,57 @@ def main():
             rejected,funds,protectedLink,delivered,manualConsent,restoredNewFreight,alteredPosting,refundProof,alteredRefund};
         }""")
         assert all(result.values()), result
+        calendar = page.evaluate("""async () => {
+          const dates=[[1900,1,31,30,'1900-03-02'],[2000,1,30,30,'2000-02-29'],
+            [1999,12,31,30,'2000-01-30'],[2000,2,29,0,'2000-02-29']];
+          const boundaries=dates.every(([y,m,d,days,expected])=>worldDomesticOrderTerms(ym(y,m),d,days).dueDate===expected);
+          const rejected=fn=>{try{fn();return false;}catch{return true;}};
+          const invalid=rejected(()=>worldDomesticOrderTerms(ym(1900,2),29,30))
+            &&rejected(()=>worldDomesticOrderTerms(ym(2000,2),29,45));
+          const {buyerId,manualId,warehouse1,manualRouteId}=fixture;
+          const buyer=company(buyerId);
+          const date=(year,month)=>{S.year=year;S.month=month;S.monthCommitted=ym(year,month)-1;applyWorldHistory(S);syncWorldIdentities(S);};
+          date(1999,12);
+          post(buyer,{cash:1000000000},{capital:1000000000},'試験用増資','financing',S);
+          executeMADeal(S,buyerId,manualId,100,2.5,'player');
+          const place=(quantity,paymentDays)=>worldPlaceDomesticOrder(S,buyerId,{
+            routeId:manualRouteId,warehouseId:warehouse1,productId:'PRD-R19',quantity,unitPrice:16,maxFreight:100000,
+            orderDay:31,paymentDays
+          });
+          const late=place(10,60),early=place(2,0);
+          worldActOnDomesticOrder(S,manualId,late.id,'approve');
+          worldActOnDomesticOrder(S,manualId,early.id,'approve');
+          const orders=()=>S.worldExpansion.domesticOrders;
+          const order=id=>orders().find(o=>o.id===id);
+          const shipment=id=>S.worldExpansion.domesticShipments.find(t=>t.orderId===id);
+          const advance=()=>acc(company(buyerId),'worldSupplierAdvances');
+          const close=async(month)=>{
+            await runMonth();
+            if(S.monthCommitted!==month)throw Error('月末処理が確定しません: '+LAST_MONTH_DIAGNOSTIC?.message);
+          };
+          const before=advance();
+          await close(ym(1999,12));
+          const sameMonth=order(early.id).closedAt===ym(1999,12)&&order(early.id).status==='FILLED'
+            &&order(late.id).status==='OPEN'&&advance()>before;
+          await close(ym(2000,1));
+          const beforeDue=order(late.id).status==='OPEN'&&advance()===before;
+          await close(ym(2000,2));
+          const t=shipment(late.id),filled=order(late.id);
+          const partial=filled.status==='PARTIAL'&&filled.acceptedQty===6&&filled.paymentTerms.dueDate==='2000-02-29'
+            &&t?.quantity===6&&t.dispatchedAt===filled.paymentTerms.dueMonth&&advance()===t.prepaid;
+          const balances=consolidate(S).cf.reconciled&&!check(S).length;
+          const saved=parsePayload(savePayload(S));
+          const restored=JSON.stringify(saved.worldExpansion.domesticOrders.find(o=>o.id===late.id))===JSON.stringify(filled);
+          const bad=structuredClone(saved),original=bad.worldExpansion.domesticOrders.find(o=>o.id===late.id);
+          original.paymentTerms=worldDomesticOrderTerms(original.placedAt,30,60);
+          const tamper=rejected(()=>parsePayload(savePayload(bad)));
+          await close(ym(2000,3));worldReceiveDomesticShipments(S);
+          const received=shipment(late.id).status==='DELIVERED'&&advance()===before&&worldValidateDomesticLogistics(S)
+            &&JSON.stringify(parsePayload(savePayload(S)).worldExpansion.domesticOrders.find(o=>o.id===late.id).paymentTerms)===JSON.stringify(late.paymentTerms);
+          return {boundaries,invalid,sameMonth,beforeDue,partial,balances,restored,tamper,received};
+        }""")
+        assert all(calendar.values()), calendar
+        print("PASS SPEC-109 domestic calendar advances: leap years, original date, partial receipt, accounting and JSON restore")
         assert not errors, errors
         browser.close()
     print("PASS Phases 2-H/2-J: independent consent, FIFO partial allocation, delivery/refund journal audit and save")
