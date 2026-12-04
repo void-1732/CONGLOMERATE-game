@@ -144,8 +144,8 @@ def test_australia(page):
       const declarationIdentity=declarationNumber==='ICD-'+cargo.id.slice(3)&&seller.journals.find(j=>j.id===cargo.journals.dispatch).customsDeclarationNumber===declarationNumber&&worldInternationalTradePanel(buyer,true).includes(declarationNumber)
        &&rejectsNumber((s,t)=>delete t.customs.declarationNumber)&&rejectsNumber((s,t)=>t.customs.declarationNumber='ICD-0')
        &&rejectsNumber((s,t)=>delete company(t.sellerId,s).journals.find(j=>j.id===t.journals.dispatch).customsDeclarationNumber);
-      const old=structuredClone(S),oldCargo=old.worldExpansion.internationalShipments[0];delete old.worldExpansion.customsDeclarationFromSeq;delete oldCargo.customs.declarationNumber;delete company(oldCargo.sellerId,old).journals.find(j=>j.id===oldCargo.journals.dispatch).customsDeclarationNumber;
-      const migratedOld=parsePayload(savePayload(old)),legacyNumber=!Object.hasOwn(migratedOld.worldExpansion.internationalShipments[0].customs,'declarationNumber')&&!check(migratedOld).length;
+      const legacyCustoms=structuredClone(S),oldCargo=legacyCustoms.worldExpansion.internationalShipments[0];delete legacyCustoms.worldExpansion.customsDeclarationFromSeq;delete oldCargo.customs.declarationNumber;delete company(oldCargo.sellerId,legacyCustoms).journals.find(j=>j.id===oldCargo.journals.dispatch).customsDeclarationNumber;
+      const migratedOld=parsePayload(savePayload(legacyCustoms)),legacyNumber=!Object.hasOwn(migratedOld.worldExpansion.internationalShipments[0].customs,'declarationNumber')&&!check(migratedOld).length;
       const beforeMap=JSON.stringify(S);
       PAGE='worldMap';render();
       document.querySelector('[data-world-map-select-route="'+profile+'"]').click();
