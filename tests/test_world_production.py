@@ -199,6 +199,59 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
         }""")
         assert all(legacy_parts.values()), legacy_parts
         print("PASS: legacy component production stops below one whole unit and conserves partial input costs")
+        bom_cash = page.evaluate("""async () => {
+          S=newWorldGame({country:'JP',name:'BOM reserved operating cash'});
+          VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';render=()=>{};saveAuto=async()=>true;
+          const f=current();f.auto=false;f.delegate.mode='manual';
+          f.staff.production=f.staffTarget.production=172;f.staff.designEngineers=12;
+          for(const m of f.models)f.plans[m.id]=0;
+          submitPartProject(S,f,{family:'electronics',name:'電子部品',values:{...PART_FAMILIES.electronics.defaults},parent:null,output:null});
+          const project=f.partOperations.engineering.projects.at(-1);
+          project.status='APPROVED';project.budget=project.estimate;
+          const close=async ()=>{
+            const before=S.monthCommitted;await runMonth();
+            if(S.monthCommitted!==before+1)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));
+          };
+          await close();await close();
+          const firm=current(),spec=S.partEconomy.specs.find(x=>x.family==='electronics'),base=firm.plants[0];
+          const plant={...structuredClone(base),id:'P-RESERVED-BOM',name:'BOM部品工場',kind:'components',capacity:120,
+            condition:100,construction:null,renovation:null,paused:false,componentLines:[],assetTracked:0};
+          firm.plants.push(plant);syncPlant(firm);
+          const job=proposeLineJob(S,firm,plant,'ADD_LINE','',partKey(spec),10);approveLineJob(S,firm,job);
+          for(let i=0;i<4;i++)await close();
+          const producer=current(),p=producer.plants.find(p=>p.id===plant.id),line=p.componentLines[0];
+          producer.partOperations.productionPlans=[{plantId:p.id,lineId:line.lineId,quantity:3,destinationId:null,managedByLineAI:false}];
+          for(const key of SUPPLY_TYPES){
+            post(producer,{materials:30000},{cash:30000},'検証用実物購入','operating',S);
+            producer.stock[key].q+=200;producer.stock[key].v+=30000;
+          }
+          const results=[];
+          for(const boundary of [-1,0,1,2,3]){
+            const s=parsePayload(savePayload(S)),f=company(s.playerId,s),plan=f.partOperations.productionPlans[0];
+            const plant=f.plants.find(p=>p.id===plan.plantId);
+            const info=lineOutputPlan(s,f,plant).find(x=>x.line.lineId===plan.lineId);
+            const unit=bomOperationCost(s,f,partRecord(s,info.line.specKey),info.tech);
+            const target=s.firms.find(t=>t.id!==f.id&&t.country===f.country&&t.owners.every(o=>o.id==='PUBLIC'));
+            const reserved=localFromBase(maQuote(s,f,target,1,1).total,f.country,s);
+            const available=boundary<0?unit-1:unit*boundary,expected=Math.max(0,boundary);
+            const spend=acc(f,'cash')-reserved-available;
+            if(spend<=0)throw Error('買収予約試験の開始現金が不足');
+            post(f,{otherExpense:spend},{cash:spend},'試験用残高調整','operating',s);
+            phase7ProposeMA(s,f.id,target.id,1,1);
+            const stock=JSON.stringify(f.stock),cash=acc(f,'cash'),seq=s.seq;
+            const beforeLots=f.partOperations.inventoryLots.length;
+            produceBomParts(s);
+            const loaded=parsePayload(savePayload(s)),saved=company(f.id,loaded);
+            results.push({boundary,checks:{quantity:plan.last.attempted===expected,
+              cash:cash-acc(f,'cash')===unit*expected,reserve:phase7ReservedCash(s,f.id)===reserved,
+              clean:!check(s).length&&!check(loaded).length,
+              noPhantom:expected!==0||(stock===JSON.stringify(f.stock)&&seq===s.seq&&beforeLots===f.partOperations.inventoryLots.length),
+              restored:JSON.stringify(saved.partOperations.inventoryLots)===JSON.stringify(f.partOperations.inventoryLots)}});
+          }
+          return results;
+        }""")
+        assert len(bom_cash) == 5 and all(all(row["checks"].values()) for row in bom_cash), bom_cash
+        print("PASS: five actual BOM manufacturing cash-reservation boundaries and inventory conservation")
         assert not errors, errors
         browser.close()
     print("PASS: 150 provisional products, copper-wire planning, monthly material/conversion accounting, and save")

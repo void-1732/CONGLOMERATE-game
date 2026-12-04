@@ -6415,7 +6415,7 @@ function produceBomParts(s){
    const unitCost=bomOperationCost(s,f,spec,info.tech);
    const laborFactor=(f.hr?.strikeActive?.4:1)*(f.distress.stage>=3?.5:1);
    const capacity=Math.floor(info.possible*laborFactor);
-   const limit=Math.min(Math.floor(Math.max(0,acc(f,'cash'))/unitCost),
+   const limit=Math.min(Math.floor(phase7AvailableCash(s,f)/unitCost),
     ...Object.entries(recipe).map(([type,n])=>Math.floor(((f.stock[type]?.q??0)+1e-8)/n)));
    const quantity=bomLineQuantity(s,f,plan,spec);
    const attempted=Math.min(quantity,capacity,limit);
