@@ -7570,6 +7570,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.uniformDutyFromSeq??=s.seq;
   s.worldExpansion.freightRateFromSeq??=s.seq;
   s.worldExpansion.customsDeclarationFromSeq??=s.seq;
+  s.worldExpansion.medicalSuccessionFromSeq??=s.seq;
   s.worldExpansion.corporateTaxFromSeq??=s.seq;
   s.worldExpansion.corporateTaxJPFromSeq??=s.seq;
   s.worldExpansion.corporateTaxUKEarlyFromSeq??=s.seq;
@@ -16191,6 +16192,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.miningLandFromSeq=1;
  state.worldExpansion.freightRateFromSeq=1;
  state.worldExpansion.customsDeclarationFromSeq=1;
+ state.worldExpansion.medicalSuccessionFromSeq=1;
  // Existing saves keep their booked exchange-rate histories. New games share the EUR rate.
  state.worldExpansion.euroFxUnified=true;
  if(!legacyCurrency){state.worldExpansion.modernIndependentCurrencyVersion=1;state.worldExpansion.modernCurrencyVersion=1;}
@@ -16323,6 +16325,7 @@ function validateWorldExpansion(s){
   ||world.uniformDutyFromSeq<1||world.uniformDutyFromSeq>s.seq))throw Error('国別一律関税の適用開始が不正');
  if(Object.hasOwn(world,'freightRateFromSeq')&&(!Number.isSafeInteger(world.freightRateFromSeq)
   ||world.freightRateFromSeq<1||world.freightRateFromSeq>s.seq))throw Error('方式別運賃の適用開始が不正');
+ if(Object.hasOwn(world,'medicalSuccessionFromSeq')&&(!Number.isSafeInteger(world.medicalSuccessionFromSeq)||world.medicalSuccessionFromSeq<1||world.medicalSuccessionFromSeq>s.seq))throw Error('医療契約承継の適用開始が不正');
  if(Object.hasOwn(world,'customsDeclarationFromSeq')&&(!Number.isSafeInteger(world.customsDeclarationFromSeq)||world.customsDeclarationFromSeq<1||world.customsDeclarationFromSeq>s.seq))throw Error('個別通関申告番号の適用開始が不正');
  if(Object.hasOwn(world,'routeDistanceVersion')&&![1,2].includes(world.routeDistanceVersion))throw Error('路線距離の版が不正');
  if(Object.hasOwn(world,'modernCurrencyVersion')&&world.modernCurrencyVersion!==1)throw Error('現代通貨制度の版が不正');
@@ -21290,7 +21293,7 @@ function worldValidateMedicalServices(s){
    ||!siteOwner?.plants.some(p=>p.id===r.plantId&&p.siteId===profile.siteId)
    ||!Number.isSafeInteger(r.month)||r.month<clinic.installedAt||r.month>now
    ||!Number.isSafeInteger(r.quantity)||r.quantity<1
-   ||(r.successionVersion!==undefined&&r.successionVersion!==2)
+   ||(r.successionVersion!==undefined&&r.successionVersion!==2)||(number>=w.medicalSuccessionFromSeq&&r.successionVersion!==2)
    ||!Number.isSafeInteger(r.performedQuantity)||r.performedQuantity<0||r.performedQuantity>r.quantity
    ||r.unitFee!==worldMedicalFee({year:Math.floor(r.month/12)})
    ||!['OPEN','PARTIAL','COMPLETE','CANCELLED'].includes(r.status)
