@@ -2510,7 +2510,8 @@ function deliverExports(s,events){
      partCost=bomUseCost(partSources);
      if(partCost>shipment.bookCost)throw Error('輸送中BOM原価が不正です');
     }else partCost=Math.round(shipment.bookCost*qty/shipment.qty);
-    recordExportDelivery(s,f,{...shipment,qty,bookCost:partCost,...(partSources?{bomSources:partSources}:{})},events);
+    const provenance={};worldMoveCostLayers(shipment,provenance,qty,shipment.qty);worldMoveInternationalLayers(shipment,provenance,qty,shipment.qty);
+    recordExportDelivery(s,f,{...shipment,...provenance,qty,bookCost:partCost,...(partSources?{bomSources:partSources}:{})},events);
     pending.push({...shipment,qty:shipment.qty-qty,bookCost:shipment.bookCost-partCost,
      ...(partSources?{bomSources:remainingSources}:{}),due:month+1});
    }
@@ -3360,7 +3361,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
   if(constructionBuyerMoves.length){succession.constructionBuyerMoves=constructionBuyerMoves;to.journals.at(-1).mergerConstructionBuyerContracts=constructionBuyerMoves.map(m=>({...m}));}
   if(logisticsOrderMoves.length){succession.logisticsOrderMoves=logisticsOrderMoves;to.journals.at(-1).mergerLogisticsOrders=logisticsOrderMoves.map(m=>({...m}));}
   if(partLotMoves.length){succession.partLotMoves=structuredClone(partLotMoves);from.journals.at(-1).mergerPartLots=structuredClone(partLotMoves);to.journals.at(-1).mergerPartLots=structuredClone(partLotMoves);
-   for(const m of partLotMoves){const old=from.partOperations.inventoryLots.find(l=>l.lotId===m.id);old.quantity=0;old.cost=0;const lot=newBomPartLot(s,to,m.plantId,m.specKey,m.quantity,m.cost,{mergerLotId:m.id,mergerJournal:sourceJournal});if(lot.lotId!==m.targetLotId)throw Error('部品在庫承継採番が不正');}}
+   for(const m of partLotMoves){const old=from.partOperations.inventoryLots.find(l=>l.lotId===m.id);const provenance={};worldMoveCostLayers(old,provenance,old.quantity,old.quantity);worldMoveInternationalLayers(old,provenance,old.quantity,old.quantity);old.quantity=0;old.cost=0;const lot=newBomPartLot(s,to,m.plantId,m.specKey,m.quantity,m.cost,{mergerLotId:m.id,mergerJournal:sourceJournal});worldCarryProductionLayers(lot,provenance);if(lot.lotId!==m.targetLotId)throw Error('部品在庫承継採番が不正');}}
   if(partDebtMoves.length){succession.partDebtMoves=structuredClone(partDebtMoves);from.journals.at(-1).mergerPartDebts=structuredClone(partDebtMoves);to.journals.at(-1).mergerPartDebts=structuredClone(partDebtMoves);}
   if(partOrderSellerMoves.length){succession.partOrderSellerMoves=structuredClone(partOrderSellerMoves);from.journals.at(-1).mergerPartSaleOrders=structuredClone(partOrderSellerMoves);to.journals.at(-1).mergerPartSaleOrders=structuredClone(partOrderSellerMoves);}
   if(partOrderBuyerMoves.length){succession.partOrderBuyerMoves=structuredClone(partOrderBuyerMoves);from.journals.at(-1).mergerPartOrders=structuredClone(partOrderBuyerMoves);to.journals.at(-1).mergerPartOrders=structuredClone(partOrderBuyerMoves);}
@@ -3954,7 +3955,7 @@ function laborAndPlant(s,events,industry=null){for(const f of s.firms){if(indust
    worldMoveCostLayers(materialLayers,f.goods[m.id],val,remainingBasis);
    worldMoveInternationalLayers(materialLayers,f.goods[m.id],val,remainingBasis);
    if(powerLayersByModel[m.id])worldCarryProductionLayers(f.goods[m.id],powerLayersByModel[m.id]);
-   if(batch)recordBomFinished(s,f,m,batch,bookValue);
+   if(batch){worldCarryProductionLayers(f.goods[m.id],batch);recordBomFinished(s,f,m,batch,bookValue);}
   }
   const fullCost=totalCost+Object.values(bomBatches).reduce((sum,x)=>sum+x.inputCost,0)+Object.values(powerByModel).reduce((sum,x)=>sum+x,0);
   if(fullCost)post(f,{goods:fullCost},{wip:fullCost},'完成品振替 '+produced+'個','operating',s);
@@ -6452,14 +6453,16 @@ function takeBomLots(lots,quantity,idField){
   if(!quantity)break;
   const amount=Math.min(quantity,lot.quantity);
   const value=amount===lot.quantity?lot.cost:Math.round(lot.cost*amount/lot.quantity);
+  const provenance={};worldMoveCostLayers(lot,provenance,amount,lot.quantity);worldMoveInternationalLayers(lot,provenance,amount,lot.quantity);
   lot.quantity-=amount;
   lot.cost-=value;
   quantity-=amount;
-  uses.push({id:lot[idField],quantity:amount,cost:value});
+  uses.push({id:lot[idField],quantity:amount,cost:value,...provenance});
  }
  return uses;
 }
 const bomUseCost=uses=>uses.reduce((sum,x)=>sum+x.cost,0);
+function bomUseLayers(uses){const result={};for(const u of uses)worldCarryProductionLayers(result,u);return result;}
 function newBomPartLot(s,f,plantId,specKey,quantity,cost,origin){
  const lot={lotId:'LOT-'+s.partEconomy.nextSerial++,plantId,specKey,quantity,cost,
   initialQty:quantity,initialCost:cost,createdAt:ym(s.year,s.month),origin};
@@ -6533,17 +6536,18 @@ function produceBomParts(s){
    const accumulated=(plan.defectCarry??0)+attempted*wasteRate;
    const initialRejected=Math.floor(accumulated/100);
    plan.defectCarry=accumulated%100;
+   const provenance={};
    const consumeRecipe=(inputs,count)=>{
     let cost=0;
     for(const [type,n] of inputs){
      const units=Math.min(f.stock[type].q,Math.round(n*count*1000)/1000);
-     cost+=consume(f,type,units);
+     cost+=consume(f,type,units,provenance);
      f.stock[type].q=Math.round(f.stock[type].q*1000)/1000;
     }
     return cost;
    };
    const inputs=Object.entries(recipe);
-   const initialEnergy=worldManufacturingPowerDraw(s,p,attempted,'BOM_PART');
+   const initialEnergy=worldManufacturingPowerDraw(s,p,attempted,'BOM_PART',provenance);
    const initialMaterials=consumeRecipe(inputs,attempted)+initialEnergy,initialCost=initialMaterials+unitCost*attempted;
    let reworked=0,reworkRejected=0,reworkMaterials=0;
    // In repair mode replace the largest modeled input only. Full reprocessing
@@ -6555,7 +6559,7 @@ function produceBomParts(s){
      Math.floor((phase7AvailableCash(s,f)-unitCost*attempted)/unitCost),
      ...retryInputs.map(([type,n])=>Math.floor(((f.stock[type]?.q??0)+1e-8)/n))));
     if(reworked){
-     const reworkEnergy=worldManufacturingPowerDraw(s,p,reworked,'BOM_REWORK');
+     const reworkEnergy=worldManufacturingPowerDraw(s,p,reworked,'BOM_REWORK',provenance);
      reworkMaterials=consumeRecipe(retryInputs,reworked)+reworkEnergy;
      const retry=plan.defectCarry+reworked*wasteRate;
      reworkRejected=Math.floor(retry/100);plan.defectCarry=retry%100;
@@ -6570,6 +6574,7 @@ function produceBomParts(s){
     bomInspectionMemo(plan.lineId,good,rejected,rework),'operating',s);
    const specKey=partKey(spec);
    const lot=good?newBomPartLot(s,f,p.id,specKey,good,value,{lineId:plan.lineId}):null;
+   if(lot){worldMoveCostLayers(provenance,lot,value,actual);worldMoveInternationalLayers(provenance,lot,value,actual);}
    if(rejected||rework){
     const journal=f.journals.at(-1);
     f.partOperations.bomInspectionFrom??=journal.id;
@@ -6609,7 +6614,7 @@ function receiveBomParts(s){
   if(tx.arrivedAt!==null||tx.due>month)continue;
   const f=company(tx.firmId,s);
   post(f,{componentStock:tx.value},{componentTransit:tx.value},'BOM部品入荷 '+tx.shipId,'operating',s);
-  tx.lotId=newBomPartLot(s,f,tx.to,tx.specKey,tx.quantity,tx.value,{shipId:tx.shipId}).lotId;
+  const lot=newBomPartLot(s,f,tx.to,tx.specKey,tx.quantity,tx.value,{shipId:tx.shipId});worldCarryProductionLayers(lot,bomUseLayers(tx.inputs));tx.lotId=lot.lotId;
   tx.arrivedAt=month;
  }
 }
@@ -6656,13 +6661,14 @@ function planBomVehicles(s,f,sites,result){
   const built=Math.min(target,Math.floor(site.left/complexity),powerLimit,...lists.map(x=>x.quantity));
   if(built<target&&built===powerLimit)m.bomLast.reason='実電力不足・停電';
   if(!built)continue;
-  const energy=worldManufacturingPowerDraw(s,site.p,built,'BOM_VEHICLE');
+  const provenance={},energy=worldManufacturingPowerDraw(s,site.p,built,'BOM_VEHICLE',provenance);
   if(energy)post(f,{wip:energy},{materials:energy},'BOM組立電力払出 '+m.id,'operating',s);
   const inputs=lists.flatMap(x=>takeBomLots(x.lots,built,'lotId'));
   const batchId='CAR-'+s.partEconomy.nextSerial++,inputCost=bomUseCost(inputs);
   const royaltyCost=accrueAssemblyRoyalties(s,f,bom,built,batchId);
   if(inputCost)post(f,{wip:inputCost},{componentStock:inputCost},'BOM部品組立払出 '+m.id,'operating',s);
-  batches[m.id]={batchId,plantId:bind.plantId,bomId:bind.bomId,inputs,quantity:built,inputCost:inputCost+royaltyCost+energy};
+  worldCarryProductionLayers(provenance,bomUseLayers(inputs));
+  batches[m.id]={batchId,plantId:bind.plantId,bomId:bind.bomId,inputs,quantity:built,inputCost:inputCost+royaltyCost+energy,...provenance};
   site.left-=built*complexity;
   site.done+=built;
   result.produced+=built;
@@ -7139,6 +7145,7 @@ function cancelPartOrder(s,o){
    '法人間部品の発送取消 '+o.orderId,'operating',s);
  }
  const lot=newBomPartLot(s,seller,o.from,o.specKey,o.quantity,o.bookCost,{orderId:o.orderId,returned:true});
+ worldCarryProductionLayers(lot,bomUseLayers(o.inputs));
  o.returnedLot=lot.lotId;
  o.cancelledAt=ym(s.year,s.month);
  if(o.successionVersion===1||s.worldExpansion)o.cancelSequence=s.seq++;
@@ -7175,7 +7182,9 @@ function acceptPartOrders(s){
   event.costJournal=cost?s.seq:null;
   if(cost)post(seller,{cogs:cost},{componentTransit:cost},'法人間部品売上原価 '+o.orderId,'operating',s);
   o.eventId=event.eventId;
-  o.lotId=newBomPartLot(s,buyer,o.to,o.specKey,o.quantity,event.amount,{orderId:o.orderId}).lotId;
+  const lot=newBomPartLot(s,buyer,o.to,o.specKey,o.quantity,event.amount,{orderId:o.orderId}),provenance=bomUseLayers(o.inputs),edge='PC-'+event.buyerJournal;
+  worldMergeCostLayers(lot,provenance.domesticCostLayers,edge);worldMergeInternationalLayers(lot,provenance.internationalCostLayers,edge);
+  o.lotId=lot.lotId;
   o.state=event.settlement?'SETTLED':'ACCEPTED';
  }
 }
@@ -8779,7 +8788,8 @@ function groupSale(){try{
  post(seller,{cash:sellerPrice},{sales:sellerPrice},'グループ内商品販売：'+txId,'operating');const js=seller.journals.at(-1).id;
  post(seller,{cogs:oldCost},{goods:oldCost},'グループ内売上原価：'+txId,'operating');
  post(buyer,{goods:buyerValue},{cash:buyerValue},'グループ内商品仕入：'+txId,'operating');const jb=buyer.journals.at(-1).id;
- buyer.goods[stockKey]={q:qty,v:buyerValue,externalPriceBase:Math.round((baseFromLocal(buyerValue,buyer.country)/qty)/100*1.35),fromGroup:txId,...provenance};
+ buyer.goods[stockKey]={q:qty,v:buyerValue,externalPriceBase:Math.round((baseFromLocal(buyerValue,buyer.country)/qty)/100*1.35),fromGroup:txId};
+ worldMergeCostLayers(buyer.goods[stockKey],provenance.domesticCostLayers,'GC-'+jb);worldMergeInternationalLayers(buyer.goods[stockKey],provenance.internationalCostLayers,'GC-'+jb);
  const saleBase=baseFromLocal(sellerPrice,seller.country),costBase=baseFromLocal(oldCost,seller.country);
  registerInterco(S,{kind:'goods',seller:seller.id,buyer:buyer.id,yearMonth:ym(S.year,S.month),fromJournal:js,toJournal:jb,q:qty,stockKey,saleBase,costBase,marginBase:saleBase-costBase});
  const errs=check(S),conso=consolidate(S,S.playerId);if(errs.length||conso.errors.length)throw Error([...errs,...conso.errors].join(' / '));
@@ -23584,7 +23594,10 @@ function worldInternationalCostHoldings(s){
  for(const f of s.firms){
   for(const item of [...Object.values(f.stock??{}),...Object.values(f.goods??{})])if(item.internationalCostLayers)out.push({owner:f.id,layers:item.internationalCostLayers,quantity:item.q});
   for(const tx of [...(f.interplant?.shipments??[]),...(f.factoryOps?.shipments??[]),...(f.distribution?.outbound??[])])if(tx.internationalCostLayers)out.push({owner:f.id,layers:tx.internationalCostLayers,quantity:tx.qty});
+  for(const lot of f.partOperations?.inventoryLots??[])if(lot.internationalCostLayers)out.push({owner:f.id,layers:lot.internationalCostLayers,quantity:lot.quantity});
  }
+ for(const tx of s.partEconomy?.shipments??[])if(tx.arrivedAt===null){const layers=bomUseLayers(tx.inputs).internationalCostLayers;if(layers)out.push({owner:tx.firmId,layers,quantity:tx.quantity});}
+ for(const o of s.partEconomy?.orders??[])if(partOrderOpen(o)){const layers=bomUseLayers(o.inputs).internationalCostLayers;if(layers)out.push({owner:phase8PartOrderSellerAt(s,o),layers,quantity:o.quantity});}
  for(const t of w?.domesticShipments??[]){
   if(t.status!=='IN_TRANSIT')continue;
   const lot=worldDomesticRemainingCargo(t);
@@ -24574,6 +24587,9 @@ function worldDomesticCostEdges(s){
  for(const t of w?.domesticAssetTransfers??[])edges.set(t.id,t);
  for(const t of w?.constructionReceipts??[])edges.set(t.id,t);
  for(const t of w?.powerTransfers??[])if(t.contractId)edges.set(t.id,{...t,bookCost:t.fuelBookCost,fuelBookCost:undefined});
+ // Upstream provenance legs only: their own sale/margin is eliminated separately.
+ for(const e of s.partEconomy?.tradeEvents??[])if(e.kind==='component')edges.set('PC-'+e.buyerJournal,{id:'PC-'+e.buyerJournal,sellerId:e.seller,buyerId:e.buyer,month:e.recognizedAt,sellerJournal:e.sellerJournal,buyerJournal:e.buyerJournal});
+ for(const e of s.intercompanyTx??[])if(e.kind==='goods')edges.set('GC-'+e.toJournal,{id:'GC-'+e.toJournal,sellerId:e.seller,buyerId:e.buyer,month:e.yearMonth,sellerJournal:e.fromJournal,buyerJournal:e.toJournal});
  return edges;
 }
 function* worldDomesticCostHoldings(s){
@@ -24583,7 +24599,10 @@ function* worldDomesticCostHoldings(s){
    if(item.domesticCostLayers)yield {owner:firm.id,layers:item.domesticCostLayers,remaining:item.q};
   }
   for(const tx of [...(firm.interplant?.shipments??[]),...(firm.factoryOps?.shipments??[]),...(firm.distribution?.outbound??[])])if(tx.domesticCostLayers)yield {owner:firm.id,layers:tx.domesticCostLayers,remaining:tx.qty};
+  for(const lot of firm.partOperations?.inventoryLots??[])if(lot.domesticCostLayers)yield {owner:firm.id,layers:lot.domesticCostLayers,remaining:lot.quantity};
  }
+ for(const tx of s.partEconomy?.shipments??[])if(tx.arrivedAt===null){const layers=bomUseLayers(tx.inputs).domesticCostLayers;if(layers)yield {owner:tx.firmId,layers,remaining:tx.quantity};}
+ for(const o of s.partEconomy?.orders??[])if(partOrderOpen(o)){const layers=bomUseLayers(o.inputs).domesticCostLayers;if(layers)yield {owner:phase8PartOrderSellerAt(s,o),layers,remaining:o.quantity};}
  for(const t of w.domesticShipments??[]){
   if(t.status!=='IN_TRANSIT')continue;
   const lot=worldDomesticRemainingCargo(t);
