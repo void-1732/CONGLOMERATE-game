@@ -3228,6 +3228,7 @@ function siblingMergerEligibility(s,parent,from,to,actor='player'){
  if(worldDomesticBlocksReorganization(s,from.id,null,true))
   throw Error('統合元の国内物流設備・未検収貨物を先に移管または精算してください');
  if(s.worldExpansion&&phase8InternationalCargoMoves(s,from,to)===null)throw Error('国際貨物・決済の承継残高または設備が不正');
+ if(s.worldExpansion&&phase8DomesticDebtMoves(s,from,to)===null)throw Error('国内債権債務の承継残高または自己取引が不正');
  if(s.worldExpansion&&(phase8InsuranceMoves(s,from,to)===null||phase8CargoSellerMoves(s,from,to)===null||phase8CargoBuyerMoves(s,from,to)===null))throw Error('貨物保険の承継残高または自己取引が不正');
  if(s.worldExpansion&&(phase8MedicalClientMoves(s,from,to)===null||phase8MedicalProviderSelfContract(s,from,to)))throw Error('医療依頼の承継または自己取引が不正');
  if(s.worldExpansion&&phase8ConstructionSellerMoves(s,from,to)===null)throw Error('建設請負の承継または自己取引が不正');
@@ -3253,7 +3254,7 @@ function siblingMergerEligibility(s,parent,from,to,actor='player'){
  const lenderMoves=s.worldExpansion?phase8BankLenderMoves(s,from,to):[];
  if(lenderMoves===null)throw Error('未対応の貸出債権・引当金を精算してください');
  if(s.worldExpansion&&phase8DepositMoves(s,from,to)===null)throw Error('未対応の預金・分別準備金を先に精算してください');
- const allowed=new Set(['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits','worldStoredStock','worldInsuranceUnearned','worldInsuranceReserve','worldShipmentStock','worldCustomerAdvances','worldInsurancePrepaid','worldSupplierAdvances','worldConstructionWip','worldImportDutyPrepaid','worldInternationalReceivable','worldInternationalPayable','worldInternationalDutyPayable','worldBankRemittance']:[])]);
+ const allowed=new Set(['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits','worldStoredStock','worldInsuranceUnearned','worldInsuranceReserve','worldShipmentStock','worldCustomerAdvances','worldInsurancePrepaid','worldSupplierAdvances','worldConstructionWip','worldImportDutyPrepaid','worldInternationalReceivable','worldInternationalPayable','worldInternationalDutyPayable','worldBankRemittance','worldDomesticReceivable','worldDomesticPayable']:[])]);
  for(const [k,t] of Object.entries(ACCTYPE))if(['asset','liability','contra','contraEquity'].includes(t)&&!allowed.has(k)&&acc(from,k))throw Error('統合元の未対応勘定 '+k+' を精算してください');
  if(from.loans?.some(l=>!Number.isSafeInteger(l.outstanding)||l.outstanding<0)||Math.abs((from.loans||[]).reduce((n,l)=>n+l.outstanding,0)+acc(from,'debt'))>1)throw Error('借入契約の元本残高が一致しません');
  if(Object.values(from.stock).reduce((a,l)=>a+(l.v||0),0)!==acc(from,'materials')||Object.values(from.goods).reduce((a,l)=>a+(l.v||0),0)!==acc(from,'goods'))throw Error('在庫数量・原価台帳に差異があります');
@@ -3293,6 +3294,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const storageProviderMoves=s.worldExpansion?phase8StorageProviderMoves(s,from,to):[];
  const medicalClientMoves=s.worldExpansion?phase8MedicalClientMoves(s,from,to):[];
  const insuranceMoves=s.worldExpansion?phase8InsuranceMoves(s,from,to):[];
+ const domesticDebtMoves=s.worldExpansion?phase8DomesticDebtMoves(s,from,to):[];
  const cargoSellerMoves=s.worldExpansion?phase8CargoSellerMoves(s,from,to):[];
  const cargoBuyerMoves=s.worldExpansion?phase8CargoBuyerMoves(s,from,to):[];
  const internationalCargoMoves=s.worldExpansion?phase8InternationalCargoMoves(s,from,to):[];
@@ -3300,7 +3302,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const constructionSellerMoves=s.worldExpansion?phase8ConstructionSellerMoves(s,from,to):[];
  const logisticsOrderMoves=s.worldExpansion?phase8LogisticsOrderMoves(s,from,to):[];
  const fDr={},fCr={},tDr={},tCr={};
- for(const k of ['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits','worldStoredStock','worldInsuranceUnearned','worldInsuranceReserve','worldShipmentStock','worldCustomerAdvances','worldInsurancePrepaid','worldSupplierAdvances','worldConstructionWip','worldImportDutyPrepaid','worldInternationalReceivable','worldInternationalPayable','worldInternationalDutyPayable','worldBankRemittance']:[])]){
+ for(const k of ['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits','worldStoredStock','worldInsuranceUnearned','worldInsuranceReserve','worldShipmentStock','worldCustomerAdvances','worldInsurancePrepaid','worldSupplierAdvances','worldConstructionWip','worldImportDutyPrepaid','worldInternationalReceivable','worldInternationalPayable','worldInternationalDutyPayable','worldBankRemittance','worldDomesticReceivable','worldDomesticPayable']:[])]){
   const n=acc(from,k);if(n>0){fCr[k]=n;tDr[k]=n;}else if(n<0){fDr[k]=-n;tCr[k]=-n;}
  }
  if(transferredEquity>0){fDr.capital=transferredEquity;tCr.capital=transferredEquity;}
@@ -3324,6 +3326,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
 
   if(powerBuyerMoves.length){succession.powerBuyerMoves=powerBuyerMoves;to.journals.at(-1).mergerPowerBuyerContracts=powerBuyerMoves.map(m=>({...m}));}
   if(internationalCargoMoves.length){succession.internationalCargoMoves=internationalCargoMoves;to.journals.at(-1).mergerInternationalCargo=internationalCargoMoves.map(m=>({...m,accounts:{...m.accounts}}));}
+  if(domesticDebtMoves.length){succession.domesticDebtMoves=domesticDebtMoves;to.journals.at(-1).mergerDomesticDebt=structuredClone(domesticDebtMoves);}
   if(cargoBuyerMoves.length){
    succession.cargoBuyerMoves=cargoBuyerMoves;to.journals.at(-1).mergerCargoBuyerContracts=cargoBuyerMoves.map(m=>({...m}));
    for(const m of cargoBuyerMoves){const t=s.worldExpansion.domesticShipments.find(t=>t.id===m.id);t.accounting??={dispatch:Number(t.id.slice(3))-4,terminal:null};}
@@ -8056,7 +8059,7 @@ function consolidate(s,rootId=s.playerId){
   const dispatch={kind:'domesticTradeCash',seller:t.sellerId,buyer:t.buyerId,yearMonth:t.dispatchedAt,
    fromJournal:t.accounting.dispatch+3,toJournal:t.accounting.dispatch+2};
   const refundJournal=t.refund?.journal??t.accounting.terminal;
-  return t.status==='REFUNDED'?[dispatch,{...dispatch,seller:phase8CargoSellerAt(s,t,refundJournal),buyer:phase8CargoBuyerAt(s,t,refundJournal+1),yearMonth:t.refundedAt,
+  return t.status==='REFUNDED'?[dispatch,{...dispatch,seller:phase8DomesticDebtPartyAt(s,t,'seller',refundJournal),buyer:phase8DomesticDebtPartyAt(s,t,'buyer',refundJournal+1),yearMonth:t.refundedAt,
    fromJournal:refundJournal,toJournal:refundJournal+1}]:[dispatch];
  });
  const storageCash=(domestic?.storageServices??[]).filter(t=>t.closedAt!==null).map(t=>({
@@ -8180,7 +8183,7 @@ function closingFxBridge(s,memberFirms,g){
 function worldDomesticOpenBalances(s,ids,translate){
  const result={advanceAsset:0,advanceLiability:0,creditAsset:0,creditLiability:0};
  for(const t of s.worldExpansion?.domesticShipments??[]){
-  const sellerId=phase8CargoSellerAt(s,t),buyerId=phase8CargoBuyerAt(s,t);
+  const sellerId=phase8DomesticDebtPartyAt(s,t,'seller'),buyerId=phase8DomesticDebtPartyAt(s,t,'buyer');
   if(!ids.has(sellerId)||!ids.has(buyerId))continue;
   const seller=company(sellerId,s),buyer=company(buyerId,s);
   if(t.status==='IN_TRANSIT'&&worldDomesticFunded(t)){
@@ -8199,10 +8202,10 @@ function worldDomesticOpenBalances(s,ids,translate){
 function worldDomesticCreditCashPairs(s){
  return (s.worldExpansion?.domesticShipments??[]).flatMap(t=>{
   if(!t.credit||!worldDomesticFunded(t))return [];
-  const payment={kind:'domesticTradeCash',seller:phase8CargoSellerAt(s,t,t.credit.journal+1),buyer:phase8CargoBuyerAt(s,t,t.credit.journal),
+  const payment={kind:'domesticTradeCash',seller:phase8DomesticDebtPartyAt(s,t,'seller',t.credit.journal+1),buyer:phase8DomesticDebtPartyAt(s,t,'buyer',t.credit.journal),
    yearMonth:t.credit.paidAt,fromJournal:t.credit.journal+1,toJournal:t.credit.journal,fromCash:t.prepaid,toCash:-t.prepaid};
   const refundJournal=t.refund?.journal??t.accounting.terminal;
-  return t.status==='REFUNDED'?[payment,{...payment,yearMonth:t.refundedAt,fromJournal:refundJournal,toJournal:refundJournal+1,fromCash:-t.prepaid,toCash:t.prepaid}]:[payment];
+  return t.status==='REFUNDED'?[payment,{...payment,seller:phase8DomesticDebtPartyAt(s,t,'seller',refundJournal),buyer:phase8DomesticDebtPartyAt(s,t,'buyer',refundJournal+1),yearMonth:t.refundedAt,fromJournal:refundJournal,toJournal:refundJournal+1,fromCash:-t.prepaid,toCash:t.prepaid}]:[payment];
  });
 }
 function worldInternationalCashPairs(s){
@@ -10411,9 +10414,63 @@ function phase8DomesticCargoPartyAt(s,t,role,journal){
 }
 function phase8CargoSellerAt(s,t,journal=Infinity){return phase8DomesticCargoPartyAt(s,t,'seller',journal);}
 function phase8CargoBuyerAt(s,t,journal=Infinity){return phase8DomesticCargoPartyAt(s,t,'buyer',journal);}
+// Completed physical delivery and cancellation stay with their historical owners.
+// A separate financial succession chain applies only to unpaid terminal claims.
+function phase8DomesticDebtAt(t,journal=Infinity){
+ const c=t.accounting?.terminal;
+ if(!Number.isSafeInteger(c)||c>=journal)return null;
+ if(t.status==='DELIVERED'&&t.credit&&(t.credit.journal===null||t.credit.journal>=journal))return 'sale';
+ if(t.refund&&(t.status==='REFUND_PENDING'||t.status==='REFUNDED')&&(t.refund.journal===null||t.refund.journal>=journal))return 'refund';
+ return null;
+}
+function phase8DomesticDebtPartyAt(s,t,role,journal=Infinity){
+ let id=phase8DomesticCargoPartyAt(s,t,role,journal);
+ const steps=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.targetJournal<journal&&p.succession.domesticDebtMoves?.some(m=>m.id===t.id&&m.role===role)).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
+ const seen=new Set([id]);let prior=t.accounting?.terminal??0;
+ for(const p of steps){
+  const a=p.succession,rows=a.domesticDebtMoves.filter(m=>m.id===t.id&&m.role===role),m=rows[0];
+  if(rows.length!==1||p.fromId!==id||seen.has(p.toId)||!Number.isSafeInteger(a.sourceJournal)||a.sourceJournal<=prior||a.targetJournal!==a.sourceJournal+1||
+   m.kind!==phase8DomesticDebtAt(t,a.sourceJournal)||m.amount!==t.prepaid)throw Error('国内債権債務の承継経路が不正：'+t.id);
+  prior=a.targetJournal;id=p.toId;seen.add(id);
+ }
+ return id;
+}
+function phase8DomesticDebtMovesAt(s,from,to=null,journal=Infinity){
+ const moves=[];
+ for(const t of s.worldExpansion?.domesticShipments??[]){
+  const kind=phase8DomesticDebtAt(t,journal);
+  if(!kind)continue;
+  for(const role of ['seller','buyer']){
+   if(phase8DomesticDebtPartyAt(s,t,role,journal)!==from.id)continue;
+   const other=company(phase8DomesticDebtPartyAt(s,t,role==='seller'?'buyer':'seller',journal),s);
+   if(!other||other===from||other===to||other.country!==from.country||!Number.isSafeInteger(t.prepaid)||t.prepaid<1||(to&&to.country!==from.country))return null;
+   moves.push({id:t.id,role,kind,amount:t.prepaid});
+  }
+ }
+ return moves;
+}
+function phase8DomesticDebtTotals(moves){
+ const result={worldDomesticReceivable:0,worldDomesticPayable:0};
+ for(const m of moves){const asset=(m.kind==='sale')===(m.role==='seller');result[asset?'worldDomesticReceivable':'worldDomesticPayable']+=asset?m.amount:-m.amount;}
+ return result;
+}
+function phase8DomesticDebtMoves(s,from,to=null){
+ const moves=phase8DomesticDebtMovesAt(s,from,to);
+ if(!moves)return null;
+ const totals=phase8DomesticDebtTotals(moves);
+ return Object.entries(totals).every(([k,v])=>Number.isSafeInteger(v)&&acc(from,k)===v)?moves:null;
+}
+function phase8ValidateDomesticDebtSuccession(s,p,from,to,fj,tj,fail){
+ const a=p.succession,moves=a.domesticDebtMoves??[],expected=phase8DomesticDebtMovesAt(s,from,to,a.sourceJournal);
+ if(!expected||!Array.isArray(moves)||JSON.stringify(moves)!==JSON.stringify(expected)||(tj&&JSON.stringify(tj.mergerDomesticDebt??[])!==JSON.stringify(moves)))throw fail();
+ for(const m of moves){const t=s.worldExpansion.domesticShipments.find(t=>t.id===m.id);
+  if(!t||phase8DomesticDebtPartyAt(s,t,m.role,a.targetJournal+1)!==to.id)throw fail();}
+ const totals=phase8DomesticDebtTotals(moves);
+ for(const [k,v] of Object.entries(totals))if(!Number.isSafeInteger(v)||(fj&&journalAccountFlow(fj,k)!==-v)||(tj&&journalAccountFlow(tj,k)!==v)||(a.accountTransfer&&journalAccountFlow(a.accountTransfer,k)!==-v))throw fail();
+}
 function phase8CargoBuyerMoves(s,from,to=null){
  const w=s.worldExpansion,moves=[];let advance=0,assets=null;
- if((w.domesticShipments??[]).some(t=>worldDomesticCreditOutstanding(t)&&phase8CargoBuyerAt(s,t)===from.id))return null;
+ if((w.domesticShipments??[]).some(t=>t.status==='IN_TRANSIT'&&worldDomesticCreditOutstanding(t)&&phase8CargoBuyerAt(s,t)===from.id))return null;
  for(const t of w.domesticShipments??[]){
   if(t.status!=='IN_TRANSIT'||phase8CargoBuyerAt(s,t)!==from.id)continue;
   assets??=phase8InfrastructureMoves(s,from);
@@ -10433,7 +10490,7 @@ function phase8InsuranceClientAt(s,t,journal=Infinity){
 function phase8CargoSellerMoves(s,from,to=null){
  const w=s.worldExpansion,moves=[];
  let stock=0,advance=0,premium=0,assets=null;
- if((w.domesticShipments??[]).some(t=>worldDomesticCreditOutstanding(t)&&phase8CargoSellerAt(s,t)===from.id))return null;
+ if((w.domesticShipments??[]).some(t=>t.status==='IN_TRANSIT'&&worldDomesticCreditOutstanding(t)&&phase8CargoSellerAt(s,t)===from.id))return null;
  for(const t of w.domesticShipments??[]){
   if(t.status!=='IN_TRANSIT'||phase8CargoSellerAt(s,t)!==from.id)continue;
   assets??=phase8InfrastructureMoves(s,from);
@@ -10559,6 +10616,7 @@ function phase8ValidateSuccession(s,p){
    throw Error('合併承継の人員証憑が不正');
  }
  phase8ValidateLogisticsOrderSuccession(s,p,from,to,tj);
+ phase8ValidateDomesticDebtSuccession(s,p,from,to,fj,tj,fail);
  const intlCargoTotals=phase8ValidateInternationalCargoSuccession(s,p,from,to,fj,tj,fail);
  let sourceFunding=null;
  if(fj){const state=phase7FundingState(from),deposits=phase7DepositJournalIndex(s,from);for(const j of from.journals){if(j.id>=fj.id)break;phase7FundingAfter(state,j,deposits.get(j.id));}if(a.restricted!==Math.min(Math.max(0,-cashOfJournal(fj)),state.restricted))throw fail();sourceFunding=state;}
@@ -22849,7 +22907,7 @@ function worldSettleDomesticCredit(s,events=[]){
  worldValidateDomesticLogistics(s);
  for(const t of rows){
   if(t.status==='REFUND_PENDING'){
-   const seller=company(phase8CargoSellerAt(s,t),s),buyer=company(phase8CargoBuyerAt(s,t),s);
+   const seller=company(phase8DomesticDebtPartyAt(s,t,'seller'),s),buyer=company(phase8DomesticDebtPartyAt(s,t,'buyer'),s);
    if(!seller||!buyer||phase7AvailableCash(s,seller)<t.prepaid||!Number.isSafeInteger(acc(buyer,'cash')+t.prepaid))continue;
    const journal=s.seq;
    post(seller,{worldDomesticPayable:t.prepaid},{cash:t.prepaid},'国内未納返金債務の決済 '+t.id,'operating',s);
@@ -22859,7 +22917,7 @@ function worldSettleDomesticCredit(s,events=[]){
    continue;
   }
   if(!worldDomesticCreditOutstanding(t)||worldDomesticFunded(t)||t.credit.dueMonth>month)continue;
-  const buyer=company(phase8CargoBuyerAt(s,t),s),seller=company(phase8CargoSellerAt(s,t),s);
+  const buyer=company(phase8DomesticDebtPartyAt(s,t,'buyer'),s),seller=company(phase8DomesticDebtPartyAt(s,t,'seller'),s);
   if(!buyer||!seller||phase7AvailableCash(s,buyer)<t.prepaid||!Number.isSafeInteger(acc(seller,'cash')+t.prepaid))continue;
   const advance=t.status==='IN_TRANSIT',journal=s.seq;
   post(buyer,{[advance?'worldSupplierAdvances':'worldDomesticPayable']:t.prepaid},{cash:t.prepaid},'国内掛代金の支払い '+t.id,'operating',s);
@@ -22949,7 +23007,9 @@ function worldDomesticAssetBasis(s,ownerId){
  },{gross:0,dep:0});
 }
 function worldDomesticBlocksReorganization(s,ownerId,plant=null,allowCompletedInfrastructureLender=false){
- if((s.worldExpansion?.domesticShipments??[]).some(t=>worldDomesticCreditOutstanding(t)&&((phase8CargoSellerAt(s,t)===ownerId&&(!plant||t.sellerPlantId===plant.id))||(phase8CargoBuyerAt(s,t)===ownerId&&(!plant||t.buyerPlantId===plant.id)))))return true;
+ const debtFirm=company(ownerId,s);
+ const allowDebt=!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&debtFirm&&phase8DomesticDebtMoves(s,debtFirm)!==null;
+ if((s.worldExpansion?.domesticShipments??[]).some(t=>worldDomesticCreditOutstanding(t)&&(!allowDebt||t.status==='IN_TRANSIT')&&((phase8DomesticDebtPartyAt(s,t,'seller')===ownerId&&(!plant||t.sellerPlantId===plant.id))||(phase8DomesticDebtPartyAt(s,t,'buyer')===ownerId&&(!plant||t.buyerPlantId===plant.id)))))return true;
  const firm=company(ownerId,s),allowed=(!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&firm)?new Set(phase8InfrastructureMoves(s,firm).map(m=>m.id)):new Set();
  const allowedPower=(!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&firm)?new Set(phase8PowerBuyerMoves(s,firm).map(m=>m.id)):new Set();
  const allowedSupply=(!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&firm)?new Set(phase8PowerSellerMoves(s,firm).map(m=>m.id)):new Set();
@@ -23189,8 +23249,8 @@ function worldValidateDomesticShipmentPostings(s,shipments){
     const advance=c===null||q.journal<c;
     if(!advance&&(t.status!=='DELIVERED'||q.paidAt<t.receivedAt||q.journal<=c+2))throw Error('国内掛取引の検収・決済順序が不正：'+t.id);
     if(advance&&t.receivedAt!=null&&q.paidAt>t.receivedAt)throw Error('国内掛取引の前払時点が不正：'+t.id);
-    match(buyer,q.journal,q.paidAt,{[advance?'worldSupplierAdvances':'worldDomesticPayable']:t.prepaid},{cash:t.prepaid},'国内掛代金の支払い '+t.id);
-    match(seller,q.journal+1,q.paidAt,{cash:t.prepaid},{[advance?'worldCustomerAdvances':'worldDomesticReceivable']:t.prepaid},'国内掛代金の回収 '+t.id);
+    match(company(phase8DomesticDebtPartyAt(s,t,'buyer',q.journal),s),q.journal,q.paidAt,{[advance?'worldSupplierAdvances':'worldDomesticPayable']:t.prepaid},{cash:t.prepaid},'国内掛代金の支払い '+t.id);
+    match(company(phase8DomesticDebtPartyAt(s,t,'seller',q.journal+1),s),q.journal+1,q.paidAt,{cash:t.prepaid},{[advance?'worldCustomerAdvances':'worldDomesticReceivable']:t.prepaid},'国内掛代金の回収 '+t.id);
    }
   }else{
    match(buyer,d+2,when,{worldSupplierAdvances:t.prepaid},{cash:t.prepaid},t.orderId?worldDomesticPrepaymentMemo(terms):undefined);
@@ -23212,8 +23272,8 @@ function worldValidateDomesticShipmentPostings(s,shipments){
     match(terminalSeller,c,month,{worldCustomerAdvances:t.prepaid},{worldDomesticPayable:t.prepaid},'国内未納返金債務の確定 '+t.id);
     match(terminalBuyer,c+1,month,{worldDomesticReceivable:t.prepaid},{worldSupplierAdvances:t.prepaid},'国内未納返金債権の確定 '+t.id);
     if(r.journal!==null){
-     match(terminalSeller,r.journal,t.refundedAt,{worldDomesticPayable:t.prepaid},{cash:t.prepaid},'国内未納返金債務の決済 '+t.id);
-     match(terminalBuyer,r.journal+1,t.refundedAt,{cash:t.prepaid},{worldDomesticReceivable:t.prepaid},'国内未納返金債権の回収 '+t.id);
+     match(company(phase8DomesticDebtPartyAt(s,t,'seller',r.journal),s),r.journal,t.refundedAt,{worldDomesticPayable:t.prepaid},{cash:t.prepaid},'国内未納返金債務の決済 '+t.id);
+     match(company(phase8DomesticDebtPartyAt(s,t,'buyer',r.journal+1),s),r.journal+1,t.refundedAt,{cash:t.prepaid},{worldDomesticReceivable:t.prepaid},'国内未納返金債権の回収 '+t.id);
     }
    }else if(funded){match(terminalSeller,c,month,{worldCustomerAdvances:t.prepaid},{cash:t.prepaid});
     match(terminalBuyer,c+1,month,{cash:t.prepaid},{worldSupplierAdvances:t.prepaid});}
@@ -23700,11 +23760,13 @@ function worldValidateDomesticLogistics(s){
     advanceIn.set(currentSeller.id,(advanceIn.get(currentSeller.id)??0)+t.prepaid);
    }
   }else if(t.status==='DELIVERED'&&!worldDomesticFunded(t)){
-   domesticReceivable.set(currentSeller.id,(domesticReceivable.get(currentSeller.id)??0)+t.prepaid);
-   domesticPayable.set(currentBuyer.id,(domesticPayable.get(currentBuyer.id)??0)+t.prepaid);
+   const creditor=phase8DomesticDebtPartyAt(s,t,'seller'),debtor=phase8DomesticDebtPartyAt(s,t,'buyer');
+   domesticReceivable.set(creditor,(domesticReceivable.get(creditor)??0)+t.prepaid);
+   domesticPayable.set(debtor,(domesticPayable.get(debtor)??0)+t.prepaid);
   }else if(t.status==='REFUND_PENDING'){
-   domesticReceivable.set(currentBuyer.id,(domesticReceivable.get(currentBuyer.id)??0)+t.prepaid);
-   domesticPayable.set(currentSeller.id,(domesticPayable.get(currentSeller.id)??0)+t.prepaid);
+   const creditor=phase8DomesticDebtPartyAt(s,t,'buyer'),debtor=phase8DomesticDebtPartyAt(s,t,'seller');
+   domesticReceivable.set(creditor,(domesticReceivable.get(creditor)??0)+t.prepaid);
+   domesticPayable.set(debtor,(domesticPayable.get(debtor)??0)+t.prepaid);
   }
  }
  // International freight uses the same shared title/advance accounts as
@@ -23923,7 +23985,7 @@ function worldServiceHistory(s,firm){
 function worldDomesticLogisticsPanel(firm,editable){
  const w=S.worldExpansion,owned=Object.values(w.domesticRoutes??{}).filter(r=>r.ownerCompanyId===firm.id&&r.retiredAt==null),
   warehouses=Object.values(w.domesticWarehouses??{}).filter(h=>h.ownerCompanyId===firm.id&&h.retiredAt==null),
-  shipments=w.domesticShipments??[],active=shipments.filter(t=>phase8CargoSellerAt(S,t)===firm.id||phase8CargoBuyerAt(S,t)===firm.id),
+  shipments=w.domesticShipments??[],active=shipments.filter(t=>phase8CargoSellerAt(S,t)===firm.id||phase8CargoBuyerAt(S,t)===firm.id||phase8DomesticDebtPartyAt(S,t,'seller')===firm.id||phase8DomesticDebtPartyAt(S,t,'buyer')===firm.id),
   orders=(w.domesticOrders??[]).filter(o=>phase8LogisticsOrderPartyAt(S,o,'seller')===firm.id||phase8LogisticsOrderPartyAt(S,o,'buyer')===firm.id);
  const orderRows=orders.slice(-20).map(o=>{
   const counterparty=company(phase8LogisticsOrderPartyAt(S,o,'seller')===firm.id?phase8LogisticsOrderPartyAt(S,o,'buyer'):phase8LogisticsOrderPartyAt(S,o,'seller'));
