@@ -3231,6 +3231,7 @@ function siblingMergerEligibility(s,parent,from,to,actor='player'){
  if(s.worldExpansion&&phase8DomesticDebtMoves(s,from,to)===null)throw Error('国内債権債務の承継残高または自己取引が不正');
  if(s.worldExpansion&&(phase8InsuranceMoves(s,from,to)===null||phase8CargoSellerMoves(s,from,to)===null||phase8CargoBuyerMoves(s,from,to)===null))throw Error('貨物保険の承継残高または自己取引が不正');
  if(s.worldExpansion&&(phase8MedicalClientMoves(s,from,to)===null||phase8MedicalProviderSelfContract(s,from,to)))throw Error('医療依頼の承継または自己取引が不正');
+ if(s.worldExpansion&&phase8PassengerMoves(s,from,to)===null)throw Error('鉄道出張前払の承継が不正');
  if(s.worldExpansion&&phase8PropertyMoves(s,from,to)===null)throw Error('賃貸・宿泊契約の承継または自己取引が不正');
  if(s.worldExpansion&&phase8ConstructionSellerMoves(s,from,to)===null)throw Error('建設請負の承継または自己取引が不正');
  if(s.worldExpansion&&phase8ConstructionBuyerMoves(s,from,to)===null)throw Error('建設発注の承継または自己取引が不正');
@@ -3255,7 +3256,7 @@ function siblingMergerEligibility(s,parent,from,to,actor='player'){
  const lenderMoves=s.worldExpansion?phase8BankLenderMoves(s,from,to):[];
  if(lenderMoves===null)throw Error('未対応の貸出債権・引当金を精算してください');
  if(s.worldExpansion&&phase8DepositMoves(s,from,to)===null)throw Error('未対応の預金・分別準備金を先に精算してください');
- const allowed=new Set(['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits','worldStoredStock','worldInsuranceUnearned','worldInsuranceReserve','worldShipmentStock','worldCustomerAdvances','worldInsurancePrepaid','worldSupplierAdvances','worldConstructionWip','worldImportDutyPrepaid','worldInternationalReceivable','worldInternationalPayable','worldInternationalDutyPayable','worldBankRemittance','worldDomesticReceivable','worldDomesticPayable']:[])]);
+ const allowed=new Set(['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits','worldStoredStock','worldInsuranceUnearned','worldInsuranceReserve','worldShipmentStock','worldCustomerAdvances','worldInsurancePrepaid','worldSupplierAdvances','worldConstructionWip','worldImportDutyPrepaid','worldInternationalReceivable','worldInternationalPayable','worldInternationalDutyPayable','worldBankRemittance','worldDomesticReceivable','worldDomesticPayable','worldTravelAdvance']:[])]);
  for(const [k,t] of Object.entries(ACCTYPE))if(['asset','liability','contra','contraEquity'].includes(t)&&!allowed.has(k)&&acc(from,k))throw Error('統合元の未対応勘定 '+k+' を精算してください');
  if(from.loans?.some(l=>!Number.isSafeInteger(l.outstanding)||l.outstanding<0)||Math.abs((from.loans||[]).reduce((n,l)=>n+l.outstanding,0)+acc(from,'debt'))>1)throw Error('借入契約の元本残高が一致しません');
  if(Object.values(from.stock).reduce((a,l)=>a+(l.v||0),0)!==acc(from,'materials')||Object.values(from.goods).reduce((a,l)=>a+(l.v||0),0)!==acc(from,'goods'))throw Error('在庫数量・原価台帳に差異があります');
@@ -3294,6 +3295,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const storageMoves=s.worldExpansion?phase8StorageMoves(s,from,to):[];
  const storageProviderMoves=s.worldExpansion?phase8StorageProviderMoves(s,from,to):[];
  const medicalClientMoves=s.worldExpansion?phase8MedicalClientMoves(s,from,to):[];
+ const passengerMoves=s.worldExpansion?phase8PassengerMoves(s,from,to):[];
  const propertyMoves=s.worldExpansion?phase8PropertyMoves(s,from,to):[];
  const insuranceMoves=s.worldExpansion?phase8InsuranceMoves(s,from,to):[];
  const domesticDebtMoves=s.worldExpansion?phase8DomesticDebtMoves(s,from,to):[];
@@ -3304,7 +3306,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const constructionSellerMoves=s.worldExpansion?phase8ConstructionSellerMoves(s,from,to):[];
  const logisticsOrderMoves=s.worldExpansion?phase8LogisticsOrderMoves(s,from,to):[];
  const fDr={},fCr={},tDr={},tCr={};
- for(const k of ['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits','worldStoredStock','worldInsuranceUnearned','worldInsuranceReserve','worldShipmentStock','worldCustomerAdvances','worldInsurancePrepaid','worldSupplierAdvances','worldConstructionWip','worldImportDutyPrepaid','worldInternationalReceivable','worldInternationalPayable','worldInternationalDutyPayable','worldBankRemittance','worldDomesticReceivable','worldDomesticPayable']:[])]){
+ for(const k of ['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits','worldStoredStock','worldInsuranceUnearned','worldInsuranceReserve','worldShipmentStock','worldCustomerAdvances','worldInsurancePrepaid','worldSupplierAdvances','worldConstructionWip','worldImportDutyPrepaid','worldInternationalReceivable','worldInternationalPayable','worldInternationalDutyPayable','worldBankRemittance','worldDomesticReceivable','worldDomesticPayable','worldTravelAdvance']:[])]){
   const n=acc(from,k);if(n>0){fCr[k]=n;tDr[k]=n;}else if(n<0){fDr[k]=-n;tCr[k]=-n;}
  }
  if(transferredEquity>0){fDr.capital=transferredEquity;tCr.capital=transferredEquity;}
@@ -3341,6 +3343,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
   if(constructionSellerMoves.length){succession.constructionSellerMoves=constructionSellerMoves;to.journals.at(-1).mergerConstructionSellerContracts=constructionSellerMoves.map(m=>({...m}));}
   if(constructionBuyerMoves.length){succession.constructionBuyerMoves=constructionBuyerMoves;to.journals.at(-1).mergerConstructionBuyerContracts=constructionBuyerMoves.map(m=>({...m}));}
   if(logisticsOrderMoves.length){succession.logisticsOrderMoves=logisticsOrderMoves;to.journals.at(-1).mergerLogisticsOrders=logisticsOrderMoves.map(m=>({...m}));}
+  if(passengerMoves.length){succession.passengerMoves=structuredClone(passengerMoves);from.journals.at(-1).mergerPassengerTrips=structuredClone(passengerMoves);to.journals.at(-1).mergerPassengerTrips=structuredClone(passengerMoves);}
   if(propertyMoves.length){succession.propertyMoves=structuredClone(propertyMoves);from.journals.at(-1).mergerPropertyContracts=structuredClone(propertyMoves);to.journals.at(-1).mergerPropertyContracts=structuredClone(propertyMoves);}
   if(medicalClientMoves.length){succession.medicalClientMoves=medicalClientMoves;to.journals.at(-1).mergerMedicalRequests=medicalClientMoves.map(m=>({...m}));}
   if(storageProviderMoves.length){succession.storageProviderMoves=storageProviderMoves;to.journals.at(-1).mergerStorageProviderContracts=storageProviderMoves.map(m=>({...m}));}
@@ -10696,6 +10699,27 @@ function phase8InsuranceMoves(s,from,to=null){
 // Unperformed medical services have no prepaid asset or liability. Preserve
 // the request identity; only subsequent treatment/cancellation uses the successor.
 // SPEC-119/136: retain the original parties and terms of unperformed property contracts.
+function phase8PassengerFirmAt(s,t,journal=Infinity){
+ let id=t.firmId;
+ const plans=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.targetJournal<journal&&p.succession.passengerMoves?.some(m=>m.id===t.id)).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
+ for(const p of plans){if(p.fromId!==id)throw Error('鉄道出張承継経路が不正：'+t.id);id=p.toId;}
+ return id;
+}
+function phase8PassengerTerms(t){
+ return {id:t.id,firmId:t.firmId,routeId:t.routeId,fromPlantId:t.fromPlantId,toPlantId:t.toPlantId,passengers:t.passengers,fare:t.fare,month:t.month,journal:t.journal};
+}
+function phase8PassengerMoves(s,from,to=null){
+ const moves=[];
+ for(const t of s.worldExpansion?.passengerTrips??[]){
+  if(t.status!=='BOOKED'||phase8PassengerFirmAt(s,t)!==from.id)continue;
+  const route=WORLD_PASSENGER_ROUTES[t.routeId];
+  if(!route||!isActiveCorporateFirm(from)||(to&&from.country!==to.country)||!from.plants.some(p=>p.id===t.fromPlantId&&p.siteId===route.from)||!from.plants.some(p=>p.id===t.toPlantId&&p.siteId===route.to))return null;
+  moves.push(phase8PassengerTerms(t));
+ }
+ if(moves.reduce((n,m)=>n+m.fare,0)!==acc(from,'worldTravelAdvance'))return null;
+ if(moves.length){try{worldValidatePassengerTrips(s);}catch{return null;}}
+ return moves;
+}
 function phase8PropertyPartyAt(s,t,role,journal=Infinity){
  let id=t[role+'Id'];
  const steps=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.targetJournal<journal&&p.succession.propertyMoves?.some(m=>m.id===t.id&&m.role===role)).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
@@ -10911,6 +10935,20 @@ function phase8ValidateSuccession(s,p){
   const terminal=phase8ConstructionTerminalSequence(s,c);
   if(terminal!==null?terminal<a.sourceJournal:c.finishedAt!==null&&c.finishedAt<=p.finishedMonth)continue;
   if(phase8ConstructionSellerAt(s,c,a.sourceJournal)===from.id&&!constructionSellerIds.has(c.id))throw fail();
+ }
+ const passenger=a.passengerMoves??[],passengerIds=new Set();
+ if(!Array.isArray(passenger)||(fj&&JSON.stringify(fj.mergerPassengerTrips??[])!==JSON.stringify(passenger))||(tj&&JSON.stringify(tj.mergerPassengerTrips??[])!==JSON.stringify(passenger)))throw fail();
+ let passengerTotal=0;
+ for(const m of passenger){
+  const t=(s.worldExpansion.passengerTrips??[]).find(t=>t.id===m?.id);
+  if(!t||passengerIds.has(t.id)||JSON.stringify(m)!==JSON.stringify(phase8PassengerTerms(t))||Number(t.id.slice(4))>=a.sourceJournal||t.month!==p.finishedMonth
+   ||(t.finishJournal!==null&&t.finishJournal<=a.targetJournal)||phase8PassengerFirmAt(s,t,a.sourceJournal)!==from.id||phase8PassengerFirmAt(s,t,a.targetJournal+1)!==to.id)throw fail();
+  passengerIds.add(t.id);passengerTotal+=t.fare;
+ }
+ if(!Number.isSafeInteger(passengerTotal)||(fj&&journalAccountFlow(fj,'worldTravelAdvance')!==-passengerTotal)||(tj&&journalAccountFlow(tj,'worldTravelAdvance')!==passengerTotal))throw fail();
+ for(const t of s.worldExpansion.passengerTrips??[]){
+  if(Number(t.id.slice(4))>=a.sourceJournal||t.month!==p.finishedMonth||(t.finishJournal!==null&&t.finishJournal<a.sourceJournal))continue;
+  if(phase8PassengerFirmAt(s,t,a.sourceJournal)===from.id&&!passengerIds.has(t.id))throw fail();
  }
  const property=a.propertyMoves??[],propertyIds=new Set();
  if(!Array.isArray(property)||(fj&&JSON.stringify(fj.mergerPropertyContracts??[])!==JSON.stringify(property))||(tj&&JSON.stringify(tj.mergerPropertyContracts??[])!==JSON.stringify(property)))throw fail();
@@ -11140,7 +11178,7 @@ function phase8MergerSettlementSafe(s,buyer,target){
  // Do not implicitly reassign an unsupported third-party claim, reservation, or world ledger.
  const lenderMoves=phase8BankLenderMoves(s,target,buyer);
  if(phase7ReservedCash(s,buyer.id)||phase7ReservedCash(s,target.id)||!phase8BankBorrowerSuccessionSafe(s,target,buyer)||lenderMoves===null||phase8DepositMoves(s,target,buyer)===null||!phase8ScheduledClaimsSafe(target,lenderMoves.reduce((n,m)=>n+(m.interest??0),0))
-  ||phase8InternationalCargoMoves(s,target,buyer)===null||phase8InsuranceMoves(s,target,buyer)===null||phase8CargoSellerMoves(s,target,buyer)===null||phase8CargoBuyerMoves(s,target,buyer)===null||phase8StorageMoves(s,target,buyer)===null||phase8StorageProviderMoves(s,target,buyer)===null||phase8MedicalClientMoves(s,target,buyer)===null||phase8MedicalProviderSelfContract(s,target,buyer)||phase8PropertyMoves(s,target,buyer)===null||phase8ConstructionBuyerMoves(s,target,buyer)===null||phase8ConstructionSellerMoves(s,target,buyer)===null||phase8LogisticsOrderMoves(s,target,buyer)===null||worldDomesticBlocksReorganization(s,target.id,null,true)||phase8PowerMergerSelfContract(s,target.id,buyer.id))return false;
+  ||phase8InternationalCargoMoves(s,target,buyer)===null||phase8InsuranceMoves(s,target,buyer)===null||phase8CargoSellerMoves(s,target,buyer)===null||phase8CargoBuyerMoves(s,target,buyer)===null||phase8StorageMoves(s,target,buyer)===null||phase8StorageProviderMoves(s,target,buyer)===null||phase8MedicalClientMoves(s,target,buyer)===null||phase8MedicalProviderSelfContract(s,target,buyer)||phase8PassengerMoves(s,target,buyer)===null||phase8PropertyMoves(s,target,buyer)===null||phase8ConstructionBuyerMoves(s,target,buyer)===null||phase8ConstructionSellerMoves(s,target,buyer)===null||phase8LogisticsOrderMoves(s,target,buyer)===null||worldDomesticBlocksReorganization(s,target.id,null,true)||phase8PowerMergerSelfContract(s,target.id,buyer.id))return false;
  return !Object.values(s.worldExpansion?.powerGenerators??{}).some(g=>g.ownerCompanyId===target.id&&!phase8InfrastructureMoves(s,target).some(m=>m.id===g.id))
   &&!Object.values(s.worldExpansion?.powerLines??{}).some(g=>g.ownerCompanyId===target.id&&!phase8InfrastructureMoves(s,target).some(m=>m.id===g.id));
 }
@@ -17870,7 +17908,7 @@ function worldServiceActivity(s,productId){
  if(!w)return [];
  if(productId==='PRD-S01'||productId==='PRD-S02')return (w.passengerTrips??[])
   .filter(t=>t.status==='ARRIVED'&&WORLD_PASSENGER_ROUTES[t.routeId]?.productId===productId)
-  .map(t=>({ref:t.id,providerId:null,customerId:t.firmId,month:t.month,quantity:t.passengers,amount:t.fare}));
+  .map(t=>({ref:t.id,providerId:null,customerId:phase8PassengerFirmAt(s,t,t.finishJournal),month:t.month,quantity:t.passengers,amount:t.fare}));
  if(productId==='PRD-S03')return (w.domesticShipments??[]).filter(t=>WORLD_DOMESTIC_CORRIDORS[w.domesticRoutes?.[t.routeId]?.profileId])
   .flatMap(t=>worldDomesticReceiptLots(s,t).map(lot=>({ref:lot.id,providerId:lot.sellerId,customerId:lot.buyerId,month:lot.receivedAt,quantity:lot.quantity,amount:lot.freightCost})));
  if(productId==='PRD-S04')return (w.storageServices??[]).filter(t=>t.closedAt!==null).map(t=>({
@@ -21248,12 +21286,12 @@ function worldStartStorageService(s,clientId,plantId,warehouseId,productId,quant
 function worldPassengerFare(route,year,country,s=S){
  return Math.max(1,localFromBase(route.fareBase*eraCostFactor(year),country,s));
 }
-function worldPassengerAvailability(w,firm,routeId,month){
+function worldPassengerAvailability(w,firm,routeId,month,s=S){
  let occupied=0,reservedStaff=0;
  for(const trip of w.passengerTrips??[]){
   if(trip.month!==month||trip.status==='REFUNDED')continue;
   if(trip.routeId===routeId)occupied+=trip.passengers;
-  if(trip.firmId===firm.id)reservedStaff+=trip.passengers;
+  if(phase8PassengerFirmAt(s,trip,trip.finishJournal??Infinity)===firm.id)reservedStaff+=trip.passengers;
  }
  return Math.max(0,Math.min(WORLD_PASSENGER_ROUTES[routeId].seats-occupied,firm.staff.sales-reservedStaff));
 }
@@ -21266,7 +21304,7 @@ function worldBookPassengerTrip(s,firmId,routeId,fromPlantId,toPlantId,passenger
  if(!w||!route||month<route.opensAt||s.monthCommitted===month||!isActiveCorporateFirm(firm)||!controller(s,firmId)
   ||!worldPassengerEndpoint(s,firm,fromPlantId,route.from)||!worldPassengerEndpoint(s,firm,toPlantId,route.to))
   throw Error('運行年代と両都市の自社稼働拠点を確認してください');
- if(!Number.isSafeInteger(passengers)||passengers<1||passengers>worldPassengerAvailability(w,firm,routeId,month))
+ if(!Number.isSafeInteger(passengers)||passengers<1||passengers>worldPassengerAvailability(w,firm,routeId,month,s))
   throw Error('営業・管理部門の出張可能人数または予約枠を超えています');
  const fare=passengers*worldPassengerFare(route,s.year,firm.country,s),journal=s.seq;
  if(!Number.isSafeInteger(fare)||acc(firm,'cash')<fare)throw Error('運賃を支払う現金が不足しています');
@@ -21278,7 +21316,7 @@ function worldBookPassengerTrip(s,firmId,routeId,fromPlantId,toPlantId,passenger
 }
 function worldSettlePassengerTrip(s,trip,arrived){
  if(trip.status!=='BOOKED'||trip.month!==ym(s.year,s.month))throw Error('当月の未完了予約だけを精算できます');
- const firm=company(trip.firmId,s),account=arrived?'otherExpense':'cash';
+ const firm=company(phase8PassengerFirmAt(s,trip),s),account=arrived?'otherExpense':'cash';
  trip.finishJournal=s.seq;
  post(firm,{[account]:trip.fare},{worldTravelAdvance:trip.fare},
    arrived?'営業・管理部門の鉄道出張完了':'未利用の鉄道出張運賃を返金','operating',s);
@@ -21286,7 +21324,7 @@ function worldSettlePassengerTrip(s,trip,arrived){
 }
 function worldCancelPassengerTrip(s,firmId,tripId){
  const trip=s.worldExpansion?.passengerTrips?.find(t=>t.id===tripId);
- if(!trip||trip.firmId!==firmId||!controller(s,firmId)||trip.status!=='BOOKED'||trip.month!==ym(s.year,s.month))
+ if(!trip||phase8PassengerFirmAt(s,trip)!==firmId||!isActiveCorporateFirm(company(firmId,s))||!controller(s,firmId)||trip.status!=='BOOKED'||trip.month!==ym(s.year,s.month))
   throw Error('当月の未利用予約だけを取り消せます');
  worldSettlePassengerTrip(s,trip,false);
 }
@@ -21294,7 +21332,7 @@ function worldFinishPassengerTrips(s,events=[]){
  const month=ym(s.year,s.month),availableStaff=new Map();
  for(const trip of s.worldExpansion?.passengerTrips??[]){
   if(trip.status!=='BOOKED'||trip.month!==month)continue;
-  const firm=company(trip.firmId,s),route=WORLD_PASSENGER_ROUTES[trip.routeId];
+  const firm=company(phase8PassengerFirmAt(s,trip),s),route=WORLD_PASSENGER_ROUTES[trip.routeId];
   const employees=availableStaff.get(firm.id)??firm.staff.sales;
   const arrived=isActiveCorporateFirm(firm)&&employees>=trip.passengers
    &&worldPassengerEndpoint(s,firm,trip.fromPlantId,route.from)
@@ -23746,6 +23784,7 @@ function worldDomesticBlocksReorganization(s,ownerId,plant=null,allowCompletedIn
  const allowedSupply=(!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&firm)?new Set(phase8PowerSellerMoves(s,firm).map(m=>m.id)):new Set();
  const allowedStorage=(!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&firm)?new Set((phase8StorageMoves(s,firm)??[]).map(m=>m.id)):new Set();
  const allowedStorageProvider=(!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&firm)?new Set((phase8StorageProviderMoves(s,firm)??[]).map(m=>m.id)):new Set();
+ const allowedPassenger=(!plant&&allowCompletedInfrastructureLender&&firm)?new Set((phase8PassengerMoves(s,firm)??[]).map(m=>m.id)):new Set();
  const allowedProperty=(!plant&&allowCompletedInfrastructureLender&&firm)?new Set((phase8PropertyMoves(s,firm)??[]).map(m=>m.id)):new Set();
  const allowedMedical=(!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&firm)?new Set((phase8MedicalClientMoves(s,firm)??[]).map(m=>m.id)):new Set();
  const allowedInsurance=(!plant&&allowCompletedInfrastructureLender&&s.worldExpansion&&firm)?new Set((phase8InsuranceMoves(s,firm)??[]).map(m=>m.id)):new Set();
@@ -23780,7 +23819,7 @@ function worldDomesticBlocksReorganization(s,ownerId,plant=null,allowCompletedIn
     ||(phase8MedicalProviderAt(s,r)===ownerId&&!allowed.has(r.clinicId)&&(!plant||s.worldExpansion.medicalClinics[r.clinicId]?.plantId===plant.id))))
   ||((plant||!allowCompletedInfrastructureLender)&&(s.worldExpansion?.bankDeposits??[]).some(t=>t.returnedAt===null&&(
    (!plant&&phase8DepositPartyAt(s,t,'client')===ownerId)||(phase8DepositPartyAt(s,t,'bank')===ownerId&&(!plant||plant.siteId===worldBankServiceProfile(company(ownerId,s)?.country)?.siteId)))))
-  ||(s.worldExpansion?.passengerTrips??[]).some(t=>t.status==='BOOKED'&&t.firmId===ownerId
+  ||(s.worldExpansion?.passengerTrips??[]).some(t=>t.status==='BOOKED'&&phase8PassengerFirmAt(s,t)===ownerId&&!allowedPassenger.has(t.id)
    &&(!plant||t.fromPlantId===plant.id||t.toPlantId===plant.id))
   ||(!plant&&(s.worldExpansion?.cargoInsurance??[]).some(t=>t.closedAt===null&&((phase8InsuranceProviderAt(s,t)===ownerId&&!allowedInsurance.has(t.id))||phase8InsuranceClientAt(s,t)===ownerId&&!allowedCargo.some(m=>m.policyId===t.id))))
   ||(s.worldExpansion?.storageServices??[]).some(t=>t.closedAt===null
@@ -24332,13 +24371,15 @@ function worldValidatePassengerTrips(s){
    if(capacity>route.seats)throw Error('鉄道出張の同月予約枠超過：'+trip.id);
    seats.set(key,capacity);
   }
+  const effective=company(phase8PassengerFirmAt(s,trip,trip.finishJournal??Infinity),s);
+  if(!effective||effective.country!==firm.country)throw Error('鉄道出張承継先が不正：'+trip.id);
   if(trip.status==='BOOKED'){
-   if(trip.month!==month||trip.finishJournal!==null
-    ||!firm.plants.some(p=>p.id===trip.fromPlantId&&p.siteId===route.from)
-    ||!firm.plants.some(p=>p.id===trip.toPlantId&&p.siteId===route.to))
+   if(!isActiveCorporateFirm(effective)||trip.month!==month||trip.finishJournal!==null
+    ||!effective.plants.some(p=>p.id===trip.fromPlantId&&p.siteId===route.from)
+    ||!effective.plants.some(p=>p.id===trip.toPlantId&&p.siteId===route.to))
     throw Error('鉄道出張の未利用予約が不正：'+trip.id);
-   advances.set(firm.id,(advances.get(firm.id)??0)+trip.fare);
-  }else if(trip.finishJournal<=id||!matches(firm,trip.finishJournal,trip.month,trip.fare,
+   advances.set(effective.id,(advances.get(effective.id)??0)+trip.fare);
+  }else if(trip.finishJournal<=id||!matches(effective,trip.finishJournal,trip.month,trip.fare,
     trip.status==='ARRIVED'?'otherExpense':'cash','worldTravelAdvance')){
    throw Error('鉄道出張の完了・返金仕訳が不正：'+trip.id);
   }
@@ -24952,7 +24993,7 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
    +' <a href="'+esc(route.source)+'" target="_blank" rel="noopener noreferrer">運行史</a></small>'
    +number('people','営業・管理部門の出張人数',limit));
  });
- const reservations=(w.passengerTrips??[]).filter(t=>t.firmId===firm.id&&t.status==='BOOKED');
+ const reservations=(w.passengerTrips??[]).filter(t=>phase8PassengerFirmAt(S,t)===firm.id&&t.status==='BOOKED');
  if(availableTrips.length||reservations.length)actions.push('<h4>鉄道出張</h4>'+availableTrips.join(''));
  if(reservations.length)actions.push(form('trip-cancel','予約を取り消し、運賃を返金',select('trip','当月の予約',
   reservations.map(t=>option(t.id,t.id+' / '+WORLD_PASSENGER_ROUTES[t.routeId].name+' / '+t.passengers+'人')).join(''))));
