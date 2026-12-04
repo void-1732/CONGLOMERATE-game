@@ -17204,11 +17204,14 @@ function worldRecipeUnlocked(firm,recipe,year){
   && !!tech && year>=tech.year
   && !!firm.research?.tree?.done?.includes(recipe.tech);
 }
-function worldPlanSave(firm,plant,productId,quantity){
+// Optional provisional joint refining: one litre each of gasoline, diesel and heavy oil
+// for the existing three-unit crude feed; the old single-output recipes remain unchanged.
+const WORLD_JOINT_REFINERY_OUTPUTS=Object.freeze(['PRD-M15','PRD-M16','PRD-M17']);
+function worldPlanSave(firm,plant,productId,quantity,jointRefining=false){
  if(!firm.plants.includes(plant)||!canPlanWireProduction(plant)
   ||!WORLD_SUPPLEMENTAL_BY_ID.has(productId)||!Number.isSafeInteger(quantity)
-  ||quantity<0||quantity>100000)throw Error('商品生産計画の参照・数量が不正です');
- plant.worldPlan={productId,quantity};
+  ||quantity<0||quantity>100000||typeof jointRefining!=='boolean'||(jointRefining&&productId!=='PRD-M15'))throw Error('商品生産計画の参照・数量が不正です');
+ plant.worldPlan={productId,quantity,...(jointRefining?{jointRefining:true}:{})};
 }
 function validateWorldRecipeGraph(){
  if(WORLD_SUPPLEMENTAL_RECIPES.length!==WORLD_SUPPLEMENTAL_BY_ID.size)
@@ -23989,7 +23992,8 @@ function validateWorldSupplemental(state){
    if(plant.worldPlan){
     const {productId,quantity}=plant.worldPlan;
     if(!canPlanWireProduction(plant)||!WORLD_SUPPLEMENTAL_BY_ID.has(productId)
-     ||!Number.isSafeInteger(quantity)||quantity<0||quantity>100000)
+     ||!Number.isSafeInteger(quantity)||quantity<0||quantity>100000
+     ||(Object.hasOwn(plant.worldPlan,'jointRefining')&&(plant.worldPlan.jointRefining!==true||productId!=='PRD-M15')))
      throw Error('商品生産計画不整合:'+plant.id);
    }
   }
@@ -24023,6 +24027,8 @@ function produceWorldSupplemental(state,events){
     quantity=Math.min(quantity,Math.floor((firm.stock[input]?.q??0)/amount));
    }
    if(quantity<=0)continue;
+   const joint=plan.jointRefining===true&&recipe.id==='PRD-M15';
+   if(Object.hasOwn(plan,'jointRefining')&&!joint)throw Error('精製連産計画の不正');
    let inputCost=0;
    const provenance={};
    for(const [input,amount] of recipe.inputs)inputCost+=consume(firm,input,quantity*amount,provenance);
@@ -24030,12 +24036,28 @@ function produceWorldSupplemental(state,events){
    post(firm,{materials:processingCost},{cash:processingCost},
     '世界商品加工費・'+WORLD_PRODUCT_BY_ID.get(recipe.id).name,'operating',state);
    const energyCost=powerPerUnit?worldConsumePower(state,plant.id,quantity*powerPerUnit,provenance):0;
-   const output=firm.stock[recipe.id]??={q:0,v:0};
-   output.q+=quantity;output.v+=inputCost+processingCost+energyCost;
-   worldMergeCostLayers(output,provenance.domesticCostLayers);
-   worldMergeInternationalLayers(output,provenance.internationalCostLayers);
+   const totalCost=inputCost+processingCost+energyCost;
+   if(joint){
+    // Equal physical output volume is the provisional joint-cost basis. Use
+    // remaining-pool division so all cents and profit layers are conserved.
+    let remaining=totalCost,slots=WORLD_JOINT_REFINERY_OUTPUTS.length;
+    for(const id of WORLD_JOINT_REFINERY_OUTPUTS){
+     const value=slots===1?remaining:Math.floor(remaining/slots);
+     const output=firm.stock[id]??={q:0,v:0};
+     output.q+=quantity;output.v+=value;
+     worldMoveCostLayers(provenance,output,1,slots);
+     worldMoveInternationalLayers(provenance,output,1,slots);
+     remaining-=value;slots--;
+    }
+    events.push(plant.name+'：ガソリン・軽油・重油を各'+quantity+'L連産（暫定）');
+   }else{
+    const output=firm.stock[recipe.id]??={q:0,v:0};
+    output.q+=quantity;output.v+=totalCost;
+    worldMergeCostLayers(output,provenance.domesticCostLayers);
+    worldMergeInternationalLayers(output,provenance.internationalCostLayers);
+    events.push(plant.name+'：'+WORLD_PRODUCT_BY_ID.get(recipe.id).name+'を'+quantity+recipe.unit+'生産');
+   }
    plant.worldProductionMonth=month;
-   events.push(plant.name+'：'+WORLD_PRODUCT_BY_ID.get(recipe.id).name+'を'+quantity+recipe.unit+'生産');
   }
  }
 }
@@ -24611,6 +24633,7 @@ function worldSupplementalPanel(firm,editable){
    +'<label for="'+id+'">'+esc(plant.name)+'</label><select id="'+id+'" '+(editable?'':'disabled')+'>'+options+'</select>'
    +'<input type="number" id="'+qty+'" value="'+plan.quantity+'" min="0" max="100000" '+(editable?'':'disabled')+'>'
    +'<button type="button" class="btn sm" data-world-production-save="'+esc(plant.id)+'" data-world-product-input="'+id+'" data-world-qty-input="'+qty+'" '+(editable?'':'disabled')+'>商品生産計画を保存</button>'
+   +'<label><input type="checkbox" id="world-joint-'+i+'" '+(plan.jointRefining?'checked':'')+' '+(editable?'':'disabled')+'>ガソリン選択時の軽油・重油連産（暫定）</label>'
    +'<small>'+(available?'研究・年代条件合格':'研究・年代条件の未達または未設定')+'</small></div>';
  }).join('');
  return '<section class="panel"><h3>追加商品・生産連鎖（検証中）</h3>'
@@ -24627,7 +24650,8 @@ document.addEventListener('click',event=>{
   const product=document.getElementById(button.dataset.worldProductInput)?.value;
   const text=document.getElementById(button.dataset.worldQtyInput)?.value;
   if(!plant||!product||!text?.trim())throw Error('工場と商品数量を指定してください');
-  worldPlanSave(firm,plant,product,Number(text));
+  const index=firm.plants.filter(canPlanWireProduction).findIndex(p=>p.id===plant.id);
+  worldPlanSave(firm,plant,product,Number(text),!!document.getElementById('world-joint-'+index)?.checked);
   requestOperationSaveV037();render();toast('世界商品生産計画を保存しました');
  }catch(error){toast(error.message)}
 });
