@@ -582,6 +582,30 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
         }""")
         assert len(wire_power)==2 and all(all(v for k,v in row.items() if k not in ('key','diagnostic')) for row in wire_power),wire_power
         print("PASS: registered copper-wire factories stop without actual power, resume with metered fuel, conserve both input ledgers and cost")
+        maintenance = page.evaluate("""() => {
+          const s=newWorldGame({era:2020,country:'JP',name:'Physical equipment repair'}),f=company(s.playerId,s),p=f.plants[0];
+          f.auto=false;f.delegate.mode='manual';p.paused=false;p.lastProduced=0;p.componentLines=[];
+          if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');
+          const buy=(id,q,v)=>{post(f,{materials:v},{cash:v},'有償設備・部品購入','operating',s);const x=f.stock[id]??={q:0,v:0};x.q+=q;x.v+=v;};
+          buy('PRD-E09',1,12000);buy('PRD-M32',3,900);
+          const t=worldInstallManufacturingTool(s,f.id,p.id,'PRD-E09'),id=t.id;
+          worldDepreciateAsset(s,t,f,ym(s.year,s.month),'修理試験の償却');
+          const blocked=(mutate)=>{const trial=structuredClone(s),owner=company(f.id,trial);mutate(trial,owner);const before=JSON.stringify(trial);try{worldRepairManufacturingTool(trial,f.id,id);return false}catch{return JSON.stringify(trial)===before}};
+          const noParts=blocked((trial,o)=>{const cost=consume(o,'PRD-M32',o.stock['PRD-M32'].q);post(o,{maintenance:cost},{materials:cost},'試験用部品消費','operating',trial)});
+          const noLabor=blocked((trial,o)=>{o.staff.production=0});
+          const paused=blocked((trial,o)=>{o.plants[0].paused=true});
+          const noCash=blocked((trial,o)=>{const cash=acc(o,'cash');post(o,{otherExpense:cash},{cash:cash},'試験用現金支出','operating',trial)});
+          const before={cash:acc(f,'cash'),material:acc(f,'materials'),maintenance:acc(f,'maintenance'),ppe:acc(f,'ppe'),accdep:acc(f,'accdep'),q:f.stock['PRD-M32'].q,v:f.stock['PRD-M32'].v,cond:t.condition};
+          const receipt=worldRepairManufacturingTool(s,f.id,id),o=company(f.id,s),asset=s.worldExpansion.manufacturingTools[id],cost=receipt.partsCost+receipt.laborCost;
+          const exact=before.cond===99&&asset.condition===100&&receipt.partsCost===300&&before.q-o.stock['PRD-M32'].q===1&&before.v-o.stock['PRD-M32'].v===300&&before.cash-acc(o,'cash')===receipt.laborCost&&before.material-acc(o,'materials')===300&&acc(o,'maintenance')-before.maintenance===cost&&acc(o,'ppe')===before.ppe&&acc(o,'accdep')===before.accdep;
+          const snapshot=JSON.stringify(s);let duplicate=false;try{worldRepairManufacturingTool(s,f.id,id)}catch{duplicate=JSON.stringify(s)===snapshot}
+          const restored=parsePayload(savePayload(s)),persisted=JSON.stringify(restored.worldExpansion.manufacturingTools[id].maintenanceReceipts)===JSON.stringify(asset.maintenanceReceipts);
+          const reject=(edit)=>{const bad=structuredClone(restored);edit(bad.worldExpansion.manufacturingTools[id]);try{parsePayload(savePayload(bad));return false}catch{return true}};
+          const corrupted=reject(a=>a.maintenanceReceipts[0].partsCost++)&&reject(a=>delete a.maintenanceReceipts)&&reject(a=>a.condition--);
+          return {noParts,noLabor,paused,noCash,exact,duplicate,persisted,corrupted,clean:!check(restored).length&&!consolidate(restored).errors.length};
+        }""")
+        assert all(maintenance.values()), maintenance
+        print("PASS: physical tool repair consumes actual parts and unreserved cash, preserves PPE, prevents duplicate/invalid repair, and rejects tampered receipts")
         assert not errors, errors
         browser.close()
     print("PASS: 150 provisional products, copper-wire planning, monthly material/conversion accounting, and save")
