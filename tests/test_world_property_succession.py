@@ -60,6 +60,7 @@ def main():
  const corrupt=structuredClone(S);corrupt.worldExpansion.propertyContracts.find(t=>t.id===cancelled.id).terminalSequence=1;
  out.badTerminal=deny(()=>parsePayload(savePayload(corrupt)));
  S=parsePayload(savePayload(S));out.roundtrip=!check(S).length&&!consolidate(S).errors.length;
+ const before={capacity:worldPropertyCapacity(S,f(pn.id),f(pn.id).plants.find(p=>p.id===plant.id)),staff:f(pn.id).staff.sales,cash:phase7AvailableCash(S,f(cn.id)),month:S.monthCommitted,cf:consolidate(S).cf};
  const month=S.monthCommitted;await runMonth();
  if(S.monthCommitted!==month+1)throw Error('close '+JSON.stringify(LAST_MONTH_DIAGNOSTIC));
  const [a,b,c,h,u]=rows();
@@ -69,8 +70,10 @@ def main():
  out.cashPairs=worldPropertyCashPairs(S).filter(t=>[a.journal,b.journal].includes(t.toJournal)).every(t=>t.seller===pn.id&&t.buyer===cn.id);
  out.clean=!check(S).length&&!consolidate(S).errors.length&&consolidate(S).cf.reconciled;
  const final=JSON.stringify(S);worldSettlePropertyServices(S,[]);out.replay=final===JSON.stringify(S);
+ out.diagnostic={before,after:{rows:rows().map(t=>({status:t.status,journal:t.journal,amount:t.amount,month:t.month})),staff:f(pn.id).staff.sales,plant:f(pn.id).plants.find(p=>p.id===plant.id),cash:phase7AvailableCash(S,f(cn.id)),errors:check(S),consoErrors:consolidate(S).errors,cf:consolidate(S).cf,events:S.lastReport?.events}};
  return out;
 }""")
+        print('DIAGNOSTIC',result.pop('diagnostic'),flush=True)
         assert all(v is True for v in result.values()),result
         print("PASS property contract legal succession, original terms, denied old actors/self-deals/tampering, settlement and restore",result)
         assert not errors,errors
