@@ -611,6 +611,7 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
           f.auto=false;f.delegate.mode='manual';p.paused=false;p.lastProduced=0;p.componentLines=[];
           for(const model of f.models)f.plans[model.id]=0;
           if(!f.research.tree.done.includes('materials-6'))f.research.tree.done.push('materials-6');
+          if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');
           const buy=(id,q,v)=>{post(f,{materials:v},{cash:v},'実物精製原料購入','operating',s);const x=f.stock[id]??={q:0,v:0};x.q+=q;x.v+=v;};
           buy('PRD-E04',1,300);worldInstallGenerator(s,f.id,p.id);
           worldPlanSave(f,p,'PRD-M15',2,true);
