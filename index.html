@@ -19376,11 +19376,47 @@ function worldReplaceManufacturingTool(s,firmId,toolId){
  Object.assign(s,trial);
  return next;
 }
+// Pilot self-performed equipment maintenance: consume one physical bearing and
+// pay labor from unreserved cash. Recovery and labor coefficients are provisional,
+// not a new approved product/service or capital improvement.
+function worldRepairManufacturingTool(s,firmId,toolId){
+ const tool=s.worldExpansion?.manufacturingTools?.[toolId],firm=company(firmId,s);
+ const plant=firm?.plants.find(p=>p.id===tool?.plantId),month=ym(s.year,s.month);
+ if(!tool||tool.ownerCompanyId!==firmId||tool.retiredAt!=null||!controller(s,firmId)
+  ||!isActiveCorporateFirm(firm)||!worldDomesticSiteActive(plant,plant?.siteId)
+  ||(factoryLaborPlanV026(firm).byId[plant.id]?.assigned??0)<1)
+  throw Error('稼働工場・設備所有権・修理人員が必要です');
+ worldValidateManufacturingTools(s);
+ const before=tool.condition??100,history=tool.maintenanceReceipts??[];
+ if(before>=100||history.at(-1)?.month===month)throw Error('修理不要または当月修理済みです');
+ const parts=firm.stock?.['PRD-M32'];
+ if(!parts||!Number.isSafeInteger(parts.q)||parts.q<1||!Number.isSafeInteger(parts.v)||worldStockBookPortion(parts,1)<1)
+  throw Error('取得原価のある現物軸受が必要です');
+ const partsCost=worldStockBookPortion(parts,1),recovery=Math.min(20,100-before);
+ const laborCost=Math.max(1,localFromBase(10*recovery*eraCostFactor(s.year),firm.country,s));
+ if(!Number.isSafeInteger(laborCost)||phase7AvailableCash(s,firm)<laborCost||acc(firm,'materials')<partsCost)
+  throw Error('修理費用または材料台帳が不足しています');
+ // Clone before mutation: an unsuccessful journal or validation cannot consume a part.
+ const trial=structuredClone(s),owner=company(firmId,trial),asset=trial.worldExpansion.manufacturingTools[toolId];
+ const receipt={month,before,after:before+recovery,partsCost,laborCost,
+  depreciatedAt:asset.lastDepreciatedAt??null,partsJournal:trial.seq,laborJournal:trial.seq+1};
+ const memo='製造専用設備の現物修理 '+toolId+' '+receipt.before+'→'+receipt.after;
+ consume(owner,'PRD-M32',1);
+ post(owner,{maintenance:partsCost},{materials:partsCost},memo+' 部品','operating',trial);
+ post(owner,{maintenance:laborCost},{cash:laborCost},memo+' 人件費','operating',trial);
+ (asset.maintenanceReceipts??=[]).push(receipt);
+ asset.condition=receipt.after;
+ worldValidateManufacturingTools(trial);
+ const errors=check(trial);
+ if(errors.length)throw Error(errors[0]);
+ Object.assign(s,trial);
+ return receipt;
+}
 function worldValidateManufacturingTools(s){
  const tools=s.worldExpansion?.manufacturingTools;
  if(tools===undefined)return;
  if(!tools||typeof tools!=='object'||Array.isArray(tools))throw Error('世界製造専用設備台帳が不正');
- const active=new Set(),month=ym(s.year,s.month);
+ const active=new Set(),month=ym(s.year,s.month),matches=worldServiceJournalMatcher(s),serviceJournals=new Set(),owners=new Set();
  for(const [id,tool] of Object.entries(tools)){
   const seq=Number(id.split('-')[1]),firm=company(tool?.ownerCompanyId,s);
   const key=tool?.plantId+'|'+tool?.productId;
@@ -19392,8 +19428,36 @@ function worldValidateManufacturingTools(s){
    throw Error('世界製造専用設備の参照が不正：'+id);
   worldValidateEnergyAsset(tool,s);
   if(tool.internationalBasisVersion!==undefined&&tool.internationalBasisVersion!==1)throw Error('製造設備の国際取得原価版が不正：'+id);
+  const receipts=tool.maintenanceReceipts??[];
+  if(!Array.isArray(receipts))throw Error('製造設備の修理履歴が不正');
+  let prior=null;
+  for(const t of receipts){
+   const memo='製造専用設備の現物修理 '+id+' '+t?.before+'→'+t?.after;
+   if(!t||!Number.isSafeInteger(t.month)||t.month<tool.installedAt||t.month>month
+    ||(prior&&t.month<=prior.month)||(tool.retiredAt!=null&&t.month>tool.retiredAt)
+    ||!Number.isSafeInteger(t.before)||t.before<0||t.before>=100||t.after!==Math.min(100,t.before+20)
+    ||!Number.isSafeInteger(t.partsCost)||t.partsCost<1||!Number.isSafeInteger(t.laborCost)||t.laborCost<1
+    ||(t.depreciatedAt!==null&&(!Number.isSafeInteger(t.depreciatedAt)||t.depreciatedAt<tool.installedAt||t.depreciatedAt>t.month))
+    ||(prior&&t.depreciatedAt===prior.depreciatedAt&&t.before!==prior.after)
+    ||t.partsJournal<=seq||t.laborJournal!==t.partsJournal+1||(prior&&t.partsJournal<=prior.laborJournal)
+    ||!matches(firm,t.partsJournal,t.month,t.partsCost,'maintenance','materials','operating',memo+' 部品')
+    ||!matches(firm,t.laborJournal,t.month,t.laborCost,'maintenance','cash','operating',memo+' 人件費'))
+    throw Error('製造設備の修理原価・仕訳履歴が不正：'+id);
+   serviceJournals.add(t.partsJournal);serviceJournals.add(t.laborJournal);prior=t;
+  }
+  if(prior){
+   const lastDep=tool.lastDepreciatedAt??null;
+   if((prior.depreciatedAt!==null&&(lastDep===null||lastDep<prior.depreciatedAt))
+    ||(lastDep===prior.depreciatedAt&&tool.condition!==prior.after)
+    ||(lastDep!==prior.depreciatedAt&&tool.condition>Math.max(10,prior.after-1)))
+    throw Error('製造設備の修理後状態が不正：'+id);
+  }
+  owners.add(firm);
   if(tool.retiredAt==null)active.add(key);
  }
+ for(const firm of owners)for(const j of firm.journals)
+  if(j.text.startsWith('製造専用設備の現物修理 ')&&!serviceJournals.has(j.id))
+   throw Error('製造設備の修理履歴が欠落しています');
 }
 
 /* Phase 6: fixed-term construction contracts for logistics and power assets.
@@ -24068,6 +24132,8 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
  const replacements=installed.filter(t=>firm.stock[t.productId]?.q>0&&firm.stock[t.productId]?.v>0);
  if(replacements.length)actions.push(form('tool-replace','現物予備設備で更新',select('tool','更新する設備',
   replacements.map(t=>option(t.id,WORLD_PRODUCT_BY_ID.get(t.productId).name+' / 状態 '+t.condition+'%')).join(''))));
+ const repairable=installed.filter(t=>(t.condition??100)<100&&firm.stock['PRD-M32']?.q>=1&&t.maintenanceReceipts?.at(-1)?.month!==ym(S.year,S.month));
+ if(repairable.length)actions.push(form('tool-repair','現物部品で修理（暫定）',select('tool','修理する設備',repairable.map(t=>option(t.id,WORLD_PRODUCT_BY_ID.get(t.productId).name+' / 状態 '+t.condition+'%')).join(''))));
  if(installed.length)actions.push(form('tool-retire','専用設備を除却',select('tool','設置済み設備',
   installed.map(t=>option(t.id,(firm.plants.find(p=>p.id===t.plantId)?.name??t.plantId)
    +' / '+WORLD_PRODUCT_BY_ID.get(t.productId).name)).join(''))));
@@ -24259,6 +24325,9 @@ document.addEventListener('submit',event=>{
     break;
    case 'tool-replace':
     worldReplaceManufacturingTool(S,firm.id,values.get('tool'));
+    break;
+   case 'tool-repair':
+    worldRepairManufacturingTool(S,firm.id,values.get('tool'));
     break;
    case 'storage':{
     const [plantId,warehouseId,productId]=values.get('storage').split('|');
