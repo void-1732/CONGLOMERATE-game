@@ -18762,7 +18762,7 @@ function worldDepreciateAsset(s,asset,owner,month,desc){
  const expense=Math.min(asset.assetValue-old,(asset.monthlyDepreciation??Math.ceil(asset.assetValue/120)));
  if(expense)post(owner,{depreciation:expense},{accdep:expense},desc,'operating',s);
  worldMoveCostLayers(asset,null,expense,asset.assetValue-old);
- if(asset.constructionReceiptId||/^(CM|PPL)-/.test(asset.id??''))worldMoveInternationalLayers(asset,null,expense,asset.assetValue-old);
+ if(asset.constructionReceiptId||/^(CM|PPL)-/.test(asset.id??'')||(/^WMT-/.test(asset.id??'')&&asset.internationalBasisVersion===1))worldMoveInternationalLayers(asset,null,expense,asset.assetValue-old);
  if(asset.constructionReceiptId)spendExpense(owner,'maintenance',asset.constructionMaintenance,'請負建設インフラの固定維持費 '+asset.id,'operating',s);
  asset.accumulatedDepreciation=old+expense;
  asset.lastDepreciatedAt=month;asset.condition=Math.max(10,(asset.condition??100)-1);
@@ -19275,7 +19275,9 @@ function worldInstallManufacturingTool(s,firmId,plantId,productId){
   ||!worldRecipeUnlocked(firm,recipe,s.year)||worldManufacturingTool(s,firmId,plantId,productId))
   throw Error('稼働工場・設備年代と研究・所有権を確認してください');
  const cost=worldCapitalizeDomesticEquipment(s,firm,[productId],'世界製造専用設備の取得');
- const tool={...cost,id:'WMT-'+s.seq++,ownerCompanyId:firmId,plantId,productId};
+ // Direct manufacturing equipment now preserves imported input profit through PPE and depreciation.
+ // Version the new acquisition path; historical tools lack a reliable depreciation-layer history.
+ const tool={...cost,id:'WMT-'+s.seq++,ownerCompanyId:firmId,plantId,productId,internationalBasisVersion:1};
  (s.worldExpansion.manufacturingTools??={})[tool.id]=tool;
  return tool;
 }
@@ -19321,6 +19323,7 @@ function worldValidateManufacturingTools(s){
    ||(tool.retiredAt==null&&(!firm.plants.some(p=>p.id===tool.plantId)||active.has(key))))
    throw Error('世界製造専用設備の参照が不正：'+id);
   worldValidateEnergyAsset(tool,s);
+  if(tool.internationalBasisVersion!==undefined&&tool.internationalBasisVersion!==1)throw Error('製造設備の国際取得原価版が不正：'+id);
   if(tool.retiredAt==null)active.add(key);
  }
 }
@@ -22191,6 +22194,7 @@ function worldInternationalCostHoldings(s){
   out.push({owner:phase8StorageClientAt(s,t),layers:t.internationalCostLayers,quantity:t.quantity});
  for(const c of w?.constructionContracts??[])if(c.status==='ACTIVE'&&c.internationalCostLayers)out.push({owner:phase8ConstructionSellerAt(s,c),layers:c.internationalCostLayers,quantity:c.bookCost});
  for(const assets of [w?.domesticRoutes,w?.domesticWarehouses,w?.internationalRoutes,w?.internationalWarehouses,w?.powerGenerators,w?.constructionMachines,w?.publicPowerLines])for(const a of Object.values(assets??{}))if((a.constructionReceiptId||/^(CM|PPL)-/.test(a.id??''))&&a.retiredAt==null&&a.internationalCostLayers)out.push({owner:a.ownerCompanyId,layers:a.internationalCostLayers,quantity:a.assetValue-(a.accumulatedDepreciation??0)});
+ for(const a of Object.values(w?.manufacturingTools??{}))if(a.internationalBasisVersion===1&&a.retiredAt==null&&a.internationalCostLayers)out.push({owner:a.ownerCompanyId,layers:a.internationalCostLayers,quantity:a.assetValue-(a.accumulatedDepreciation??0)});
  return out;
 }
 function worldValidateInternationalCostLayers(s){

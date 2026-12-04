@@ -145,6 +145,45 @@ def main(observe_receipts=None):
         }""")
         assert len(partial) == 7 and all(partial.values()), partial
         print("PASS international 50/30/20 partial acceptance, inventory, payment and JSON restore")
+        tool_basis = page.evaluate("""()=>{
+          S=newWorldGame({era:2020,country:'UK',name:'Imported steel manufacturing tool basis'});
+          const buyer=company(S.playerId),plant=buyer.plants[0],capital=localFromBase(1200000,'UK',S),buyerJournal=S.seq;
+          post(buyer,{investment:capital},{cash:capital},'検証用海外法人への払込','investing',S);
+          const {seedBase}=worldFoundationCapital(S,buyer,'FR',capital);
+          const seller=initFirm(S,{name:'French steel supplier',country:'FR',industry:'manufacturing',seedBase,publicOwnership:false});
+          seller.owners=[{id:buyer.id,econ:1,vote:1}];
+          registerEquityLink(S,{parentId:buyer.id,childId:seller.id,ratio:1,kind:'foundation',considerationLocal:capital,buyerJournal,
+            childJournal:seller.journals.find(j=>j.text==='創業資本').id,bookEquityBase:baseFromLocal(capital,'UK',S),cashAcquiredBase:baseFromLocal(acc(seller,'cash'),'FR',S)});
+          plant.siteId='UK-LIV';seller.plants[0].siteId='FR-MAR';plant.kind='integrated';
+          for(const f of [buyer,seller]){f.auto=false;f.research.tree.done=[...new Set([...f.research.tree.done,'production-1','energy-1'])];syncPlant(f);}
+          syncWorldIdentities(S);buyer.staff.production=300;plant.componentLines=[];plant.lastProduced=0;
+          const buy=(f,id,q,v)=>{post(f,{materials:v},{cash:v},'検証用現物購入','operating',S);const st=f.stock[id]??={q:0,v:0};st.q+=q;st.v+=v;};
+          for(const [f,id,q,v] of [[seller,'PRD-E18',1,4500],[seller,'PRD-R04',24,240],[seller,'PRD-M03',4,100],
+            [buyer,'PRD-E20',1,200],[buyer,'PRD-E21',1,300],[buyer,'PRD-M20',2,100],[buyer,'PRD-E04',1,300],[buyer,'PRD-R04',1,19]])buy(f,id,q,v);
+          const profile='FR-UK-SEA-1900',route=worldInternationalRegisterRoute(S,seller.id,profile),wh=worldInternationalInstallWarehouse(S,buyer.id,plant.id,profile);
+          const o=worldInternationalPlaceOrder(S,buyer.id,{routeId:route.id,warehouseId:wh.id,productId:'PRD-M03',quantity:4,unitPriceSeller:1000,maxPaymentBuyer:1000000,orderDay:1});
+          worldInternationalActOrder(S,seller.id,o.id,'approve');worldInternationalResolveOrders(S);
+          const cargo=S.worldExpansion.internationalShipments.find(t=>t.orderId===o.id);if(!cargo)throw Error('steel shipment '+o.result);
+          S.year=Math.floor(cargo.dueAt/12);S.month=cargo.dueAt%12+1;S.monthCommitted=cargo.dueAt-1;worldInternationalReceiveShipments(S);
+          const imported=buyer.stock['PRD-M03'],margin=worldInternationalMargin(cargo);
+          if(cargo.status!=='DELIVERED'||imported.internationalCostLayers?.[cargo.id]!==margin||margin<=0)throw Error('steel receipt layer');
+          worldInstallGenerator(S,buyer.id,plant.id);worldGeneratePower(S,buyer.id,plant.id,1);worldPlanSave(buyer,plant,'PRD-E09',1);produceWorldSupplemental(S,[]);
+          const stock=buyer.stock['PRD-E09'];if(stock?.q!==1||stock.internationalCostLayers?.[cargo.id]!==margin)throw Error('equipment production layer '+JSON.stringify(stock));
+          const holdings=s=>worldInternationalCostHoldings(s).filter(h=>h.owner===buyer.id).reduce((n,h)=>n+(h.layers[cargo.id]??0),0);
+          const retainedBefore=holdings(S),assetValue=stock.v,tool=worldInstallManufacturingTool(S,buyer.id,plant.id,'PRD-E09');
+          const install=retainedBefore===margin&&holdings(S)===margin&&tool.internationalCostLayers?.[cargo.id]===margin&&tool.assetValue===assetValue;
+          const expense=worldDepreciateAsset(S,tool,buyer,ym(S.year,S.month),'検証用設備償却'),expected=margin-worldRoundCostPortion(margin,expense,assetValue);
+          const depreciation=expense>0&&holdings(S)===expected&&tool.internationalCostLayers?.[cargo.id]===expected;
+          const once=JSON.stringify(S);worldDepreciateAsset(S,tool,buyer,ym(S.year,S.month),'検証用設備償却');const replay=once===JSON.stringify(S);
+          const saved=parsePayload(savePayload(S)),clean=!check(saved).length&&!consolidate(saved).errors.length&&holdings(saved)===expected;
+          const bad=structuredClone(S);bad.worldExpansion.manufacturingTools[tool.id].internationalCostLayers[cargo.id]=margin+1;
+          let tamper=false;try{parsePayload(savePayload(bad))}catch(e){tamper=true}
+          worldRetireManufacturingTool(S,buyer.id,tool.id);
+          const retired=holdings(S)===0&&!check(parsePayload(savePayload(S))).length;
+          return {install,depreciation,replay,clean,tamper,retired};
+        }""")
+        assert all(tool_basis.values()), tool_basis
+        print("PASS imported steel actual cargo to manufacturing tool: retained international profit, depreciation, retirement, tamper and restore")
         result = page.evaluate("""() => {
           S=newWorldGame({country:'UK',name:'International credit'});
           const buyer=company(S.playerId),plant=buyer.plants[0],capital=300000,payer=S.seq;
