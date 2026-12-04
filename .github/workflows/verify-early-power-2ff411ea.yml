@@ -1,0 +1,27 @@
+name: Exact Chromium early generator supply chain 2ff411ea
+on:
+  push:
+    branches: [codex/verify-early-power-2ff411ea]
+permissions:
+  contents: read
+jobs:
+  exact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [test_world_early_power_bootstrap.py, test_world_legacy_power_enrollment.py, test_world_phase6_power_contracts.py, test_world_phase2l_products.py]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2ff411ea436705286673476d4bfd77614b79f866
+          fetch-depth: 0
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "2ff411ea436705286673476d4bfd77614b79f866"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright
+      - run: playwright install --with-deps chromium
+      - run: python -u tests/${{ matrix.script }}
