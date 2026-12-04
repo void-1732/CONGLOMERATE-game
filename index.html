@@ -12608,7 +12608,7 @@ const WORLD_MAP_EXTRA_SITES=Object.freeze({"DE-FRE":[48,7.85],"ES-BIL":[43.26,-2
  "CL-CHUQUICAMATA":[-22.31,-68.90],"CA-SUDBURY":[46.49,-81.10],
  "AU-BROKENHILL":[-31.96,141.46],"ZA-WITWATERSRAND":[-26.20,28.04],
  "BE-ANR":[51.23,4.4],"US-NYC":[40.76,-74.01],"PT-LIS":[38.71,-9.13],"IE-DUB":[53.35,-6.24],"UK-HOL":[53.31,-4.63],"FR-LONGWY":[49.52,5.76],"IT-TRI":[45.65,13.77],"IT-BAR":[41.13,16.87],"AL-DUR":[41.31,19.45]});
-let WORLD_MAP_TRANSPORT_MODE='all',WORLD_MAP_FOCUS='global',WORLD_MAP_ACTIVITY='all',WORLD_MAP_SELECTED_ROUTE_ID=null,WORLD_MAP_SELECTED_CITY_ID=null;
+let WORLD_MAP_TRANSPORT_MODE='all',WORLD_MAP_FOCUS='global',WORLD_MAP_ACTIVITY='all',WORLD_MAP_SELECTED_ROUTE_ID=null,WORLD_MAP_SELECTED_CITY_ID=null,WORLD_MAP_SELECTED_SITE_ID=null;
 const WORLD_MAP_WIDTH=1152,WORLD_MAP_HEIGHT=594;
 function worldMapProject(lat,lon){
  if(!Number.isFinite(lat)||!Number.isFinite(lon)||lat>90||lat< -90||lon>180||lon< -180)
@@ -13180,10 +13180,12 @@ function worldMapTransportPanel(s){
   ['road','道路'],['air','航空'],['rail+sea','鉄道＋海運'],['road+rail-shuttle','道路＋鉄道']];
  const activity=[['all','全路線'],['registered','設備登録あり'],['transit','輸送中あり']];
  const selectedCode=worldSelectedCode();
+ const routeSites=[...new Map(network.routes.flatMap(r=>[r.from,r.via,r.to].filter(Boolean)).map(site=>[site.id,site])).values()];
  const filtered=network.routes.filter(r=>
   (WORLD_MAP_TRANSPORT_MODE==='all'||r.mode===WORLD_MAP_TRANSPORT_MODE)
   &&(WORLD_MAP_FOCUS==='global'||(WORLD_MAP_FOCUS==='country'&&(r.from.country===selectedCode||r.to.country===selectedCode))
-   ||(WORLD_MAP_FOCUS==='city'&&[r.from,r.via,r.to].some(site=>site&&site.cityId===WORLD_MAP_SELECTED_CITY_ID)))
+   ||(WORLD_MAP_FOCUS==='city'&&[r.from,r.via,r.to].some(site=>site&&site.cityId===WORLD_MAP_SELECTED_CITY_ID))
+   ||(WORLD_MAP_FOCUS==='site'&&[r.from,r.via,r.to].some(site=>site&&site.id===WORLD_MAP_SELECTED_SITE_ID)))
   &&(WORLD_MAP_ACTIVITY==='all'||WORLD_MAP_ACTIVITY==='registered'&&r.installed>0
    ||WORLD_MAP_ACTIVITY==='transit'&&r.shipments>0));
  const selected=filtered.find(r=>r.id===WORLD_MAP_SELECTED_ROUTE_ID)??null;
@@ -13216,6 +13218,9 @@ function worldMapTransportPanel(s){
   +'<option value="">都市を選択（155地点）</option>'
   +network.cities.map(c=>'<option value="'+esc(c.id)+'"'+(c.id===WORLD_MAP_SELECTED_CITY_ID?' selected':'')+'>'
    +esc(c.name)+' / '+esc(c.id)+' / '+esc(WORLD_MAP_CITY_FACILITY_LABELS[facilityByCity.get(c.id).status])+'</option>').join('')
+  +'</select></label><label>港湾・交通拠点の路線 <select data-world-map-site-select aria-label="港湾・交通拠点の路線">'
+  +'<option value="">交通拠点を選択</option>'
+  +routeSites.map(site=>'<option value="'+esc(site.id)+'"'+(site.id===WORLD_MAP_SELECTED_SITE_ID&&WORLD_MAP_FOCUS==='site'?' selected':'')+'>'+esc(site.name)+' / '+esc(site.id)+'</option>').join('')
   +'</select></label></div><div data-world-map-facility-coverage class="row" aria-label="都市別施設接続状況">'
   +Object.entries(facilityCoverage.counts).map(([key,count])=>'<span data-world-map-facility-count="'+key+'">'
    +esc(WORLD_MAP_CITY_FACILITY_LABELS[key])+' '+count+'都市</span>').join('')
@@ -13298,6 +13303,15 @@ document.addEventListener('change',event=>{
  if(!WORLD_MAP_SELECTED_CITY_ID&&WORLD_MAP_FOCUS==='city')WORLD_MAP_FOCUS='global';
  render();
  document.querySelector('[data-world-map-city-select]')?.focus({preventScroll:true});
+});
+document.addEventListener('change',event=>{
+ const field=event.target.closest('[data-world-map-site-select]');
+ if(!field||!S||PAGE!=='worldMap')return;
+ if(field.value&&!worldMapNetwork(S).routes.some(r=>[r.from,r.via,r.to].some(site=>site?.id===field.value)))return;
+ WORLD_MAP_SELECTED_SITE_ID=field.value||null;
+ WORLD_MAP_FOCUS=WORLD_MAP_SELECTED_SITE_ID?'site':'global';
+ render();
+ document.querySelector('[data-world-map-site-select]')?.focus({preventScroll:true});
 });
 document.addEventListener('keydown',event=>{
  const city=event.target.closest('[data-world-map-city]');
