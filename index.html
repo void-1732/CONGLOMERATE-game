@@ -18388,8 +18388,8 @@ function worldDispatchGrid(s,events=[]){
 }
 function worldCapitalizePowerLine(s,firm,terms,description){
  const copper=firm.stock['PRD-M06'],transformer=firm.stock['PRD-E29'];
- const wireValue=Math.round((copper?.v??0)*terms.quantity/(copper?.q||1));
- const transformValue=terms.regional?Math.round((transformer?.v??0)/(transformer?.q||1)):0;
+ const wireValue=copper?.q>=terms.quantity?worldStockBookPortion(copper,terms.quantity):0;
+ const transformValue=terms.regional&&transformer?.q>=1?worldStockBookPortion(transformer,1):0;
  const assetValue=wireValue+transformValue;
  if((copper?.q??0)<terms.quantity||wireValue<1||!Number.isSafeInteger(assetValue)
   ||(terms.regional&&((transformer?.q??0)<1||transformValue<1))||acc(firm,'materials')<assetValue)
