@@ -1573,7 +1573,7 @@ function planFactoryOutput(f,capacity,s=S,shared=null){
   const reqAll=materialRequirement(m.design,f);let canBuild=Math.min(plan,Math.floor(steel/reqAll.steel),Math.floor(rubber/reqAll.rubber),(detailed?Infinity:Math.floor((f.stock.components?.q||0)/reqAll.components)),...EXTRA_RESOURCES.map(t=>reqAll[t]>0?Math.floor(extrasAvailable[t]/reqAll[t]):Infinity));
   const available=remaining.filter(x=>x.p.focus==='all'||x.p.focus===m.id).sort((x,y)=>(x.p.focus===m.id?-1:0)-(y.p.focus===m.id?-1:0));
   let built=0;
-  for(const {site,quota} of factoryModelQuotasV0271(available,canBuild,spec.complexity)){const req=reqAll.components;const dedicated=f.interplant.siteComponents[site.p.id]||0;const inv=moduleAtV21(f,site.p.id),moduleCap=detailed?Math.min(...V21_MODULE_TYPES.map(t=>inv[t]||0)):Infinity;const qty=Math.min(canBuild-built,quota,Math.floor(site.left/spec.complexity),detailed?moduleCap:Math.floor((dedicated+unassigned)/req));if(qty<=0)continue;if(detailed){for(const t of V21_MODULE_TYPES){inv[t]-=qty;moduleUsed[t]+=qty;}}else{const parts=qty*req,useDedicated=Math.min(dedicated,parts);f.interplant.siteComponents[site.p.id]=(f.interplant.siteComponents[site.p.id]||0)-useDedicated;unassigned-=parts-useDedicated;}site.left-=qty*spec.complexity;site.done+=qty;built+=qty;if(built>=canBuild)break;}
+  for(const {site,quota} of factoryModelQuotasV0271(available,canBuild,spec.complexity)){const req=reqAll.components;const dedicated=f.interplant.siteComponents[site.p.id]||0;const inv=moduleAtV21(f,site.p.id),moduleCap=detailed?Math.min(...V21_MODULE_TYPES.map(t=>inv[t]||0)):Infinity;const qty=Math.min(canBuild-built,quota,Math.floor(site.left/spec.complexity),worldManufacturingPowerLimit(s,site.p),detailed?moduleCap:Math.floor((dedicated+unassigned)/req));if(qty<=0)continue;worldManufacturingPowerDraw(s,site.p,qty,'LEGACY_VEHICLE');if(detailed){for(const t of V21_MODULE_TYPES){inv[t]-=qty;moduleUsed[t]+=qty;}}else{const parts=qty*req,useDedicated=Math.min(dedicated,parts);f.interplant.siteComponents[site.p.id]=(f.interplant.siteComponents[site.p.id]||0)-useDedicated;unassigned-=parts-useDedicated;}site.left-=qty*spec.complexity;site.done+=qty;built+=qty;if(built>=canBuild)break;}
   byModel[m.id]=built;modelWeights[m.id]=built*(reqAll.steel+reqAll.rubber*.75);steel-=built*reqAll.steel;rubber-=built*reqAll.rubber;components-=built*reqAll.components;steelUsed+=built*reqAll.steel;rubberUsed+=built*reqAll.rubber;componentsUsed+=detailed?0:built*reqAll.components;for(const t of EXTRA_RESOURCES){const q=built*reqAll[t];extrasAvailable[t]-=q;extraUsed[t]+=q;}produced+=built;
  }
  if(!shared)closeAssemblySites(remaining);
@@ -1599,7 +1599,7 @@ function planFactoryOutputDetailed(f,capacity,s=S,shared=null){
   let built=0,internalForModel=0;
   for(const {site,quota} of factoryModelQuotasV0271(choices,plan,spec.complexity)){
    if(built>=plan)break;
-   let qty=Math.min(plan-built,quota,Math.floor(site.left/spec.complexity),Math.floor((steel+1e-8)/req.steel),Math.floor((rubber+1e-8)/req.rubber),...EXTRA_RESOURCES.map(t=>req[t]>0?Math.floor(extrasAvailable[t]/req[t]):Infinity));
+   let qty=Math.min(plan-built,quota,Math.floor(site.left/spec.complexity),worldManufacturingPowerLimit(s,site.p),Math.floor((steel+1e-8)/req.steel),Math.floor((rubber+1e-8)/req.rubber),...EXTRA_RESOURCES.map(t=>req[t]>0?Math.floor(extrasAvailable[t]/req[t]):Infinity));
    if(qty<=0)continue;
    const inv=moduleAtV21(f,site.p.id),fullKits=Math.min(...V21_MODULE_TYPES.map(t=>Math.floor(inv[t]||0)));
    let internal=0;
@@ -1613,6 +1613,7 @@ function planFactoryOutputDetailed(f,capacity,s=S,shared=null){
     qty=low;internal=Math.max(0,qty-fullKits);
    }else qty=Math.min(qty,fullKits);
    if(qty<=0)continue;
+   worldManufacturingPowerDraw(s,site.p,qty,'LEGACY_VEHICLE');
    const fromStock=qty-internal;
    for(const t of V21_MODULE_TYPES){inv[t]-=fromStock;moduleUsed[t]+=fromStock;}
    const usedSteel=qty*req.steel+internal*5,usedRubber=qty*req.rubber+internal*3;
@@ -4709,12 +4710,12 @@ async function runMonth(){
   step('LEGACY_RECEIPTS',()=>deliverInterplant(trial,events));
   step('MODULE_RECEIPTS',()=>deliverModulesV21(trial,events));
   step('BOM_RECEIPTS',()=>{dispatchExternalPartOrders(trial);receiveBomParts(trial);acceptPartOrders(trial)});
+  step('WORLD_GRID_DISPATCH',()=>worldDispatchGrid(trial,events));
   step('BOM_PARTS',()=>produceBomParts(trial));
   step('LEGACY_PARTS',()=>produceSupportParts(trial,events));
   step('MODULE_PRODUCTION',()=>produceModulesV21(trial,events));
   step('AUTO_LOGISTICS',()=>autoShipModulesV21(trial,events));
   step('BOM_DISPATCH',()=>autoDispatchBomParts(trial));
-  step('WORLD_GRID_DISPATCH',()=>worldDispatchGrid(trial,events));
   step('VEHICLE_PRODUCTION',()=>{for(const i of ['auto','manufacturing','trade','service','sales'])laborAndPlant(trial,events,i);produceWorldWire(trial,events);produceWorldSupplemental(trial,events);for(const f of trial.firms)for(const t of SUPPLY_TYPES){const fl=f.supply?.monthFlow?.[t];if(!fl)continue;fl.end=f.stock[t]?.q||0;fl.received=(f.supply.history||[]).filter(x=>x.type===t&&x.month===fl.month).reduce((n,x)=>n+x.qty,0);fl.consumed=Math.max(0,Math.round((fl.start+fl.received-fl.end)*1000)/1000);}});
   step('WORLD_CONSTRUCTION',()=>worldAdvanceConstructionContracts(trial,events));
   step('DOMESTIC_WORLD_ORDERS',()=>{
@@ -6440,9 +6441,10 @@ function produceBomParts(s){
    const limit=Math.min(Math.floor(phase7AvailableCash(s,f)/unitCost),
     ...Object.entries(recipe).map(([type,n])=>Math.floor(((f.stock[type]?.q??0)+1e-8)/n)));
    const quantity=bomLineQuantity(s,f,plan,spec);
-   const attempted=Math.min(quantity,capacity,limit);
+   const powerLimit=worldManufacturingPowerLimit(s,p);
+   const attempted=Math.min(quantity,capacity,limit,powerLimit);
    stat.reason=!quantity?'AIが在庫と需要を照合して生産を保留':
-    attempted>=quantity?'':attempted===limit?'原材料・加工費の不足':'設備・製造人員の能力上限';
+    attempted>=quantity?'':attempted===powerLimit?'実電力不足・停電':attempted===limit?'原材料・加工費の不足':'設備・製造人員の能力上限';
    if(!attempted)continue;
    const wasteRate=Math.max(0,Math.min(18,Math.floor((200-p.condition-spec.values.durability)/9))-info.tech.defect);
    const accumulated=(plan.defectCarry??0)+attempted*wasteRate;
@@ -6457,13 +6459,15 @@ function produceBomParts(s){
     }
     return cost;
    };
+   worldManufacturingPowerDraw(s,p,attempted,'BOM_PART');
    const initialMaterials=consumeRecipe(attempted),initialCost=initialMaterials+unitCost*attempted;
    let reworked=0,reworkRejected=0,reworkMaterials=0;
    if(plan.reworkPolicy==='once'&&initialRejected){
-    reworked=Math.max(0,Math.min(initialRejected,capacity-attempted,
+    reworked=Math.max(0,Math.min(initialRejected,capacity-attempted,worldManufacturingPowerLimit(s,p),
      Math.floor((phase7AvailableCash(s,f)-unitCost*attempted)/unitCost),
      ...Object.entries(recipe).map(([type,n])=>Math.floor(((f.stock[type]?.q??0)+1e-8)/n))));
     if(reworked){
+     worldManufacturingPowerDraw(s,p,reworked,'BOM_REWORK');
      reworkMaterials=consumeRecipe(reworked);
      const retry=plan.defectCarry+reworked*wasteRate;
      reworkRejected=Math.floor(retry/100);plan.defectCarry=retry%100;
@@ -6559,8 +6563,11 @@ function planBomVehicles(s,f,sites,result){
    return {lots,quantity};
   });
   const complexity=designAnalysis(m.design||DESIGN_DEFAULT,f.tech,f.research?.levels||{},techBenefits(f)).complexity;
-  const built=Math.min(target,Math.floor(site.left/complexity),...lists.map(x=>x.quantity));
+  const powerLimit=worldManufacturingPowerLimit(s,site.p);
+  const built=Math.min(target,Math.floor(site.left/complexity),powerLimit,...lists.map(x=>x.quantity));
+  if(built<target&&built===powerLimit)m.bomLast.reason='実電力不足・停電';
   if(!built)continue;
+  worldManufacturingPowerDraw(s,site.p,built,'BOM_VEHICLE');
   const inputs=lists.flatMap(x=>takeBomLots(x.lots,built,'lotId'));
   const batchId='CAR-'+s.partEconomy.nextSerial++,inputCost=bomUseCost(inputs);
   const royaltyCost=accrueAssemblyRoyalties(s,f,bom,built,batchId);
@@ -18140,6 +18147,25 @@ function worldGeneratePower(s,firmId,plantId,fuelQty){
  };
  return receipt;
 }
+// Transitional production metering: only factories already registered on the
+// real grid are constrained. One modelled kWh per attempted unit is PROVISIONAL.
+// Unconnected legacy factories keep compatibility until a full energy migration.
+function worldManufacturingPowerLimit(s,p){
+ const w=s.worldExpansion;
+ if(!w||(!w.powerGenerators?.[p.id]&&!w.powerLines?.[p.id]))return Infinity;
+ const b=w.powerAllocations?.[p.id];
+ return b&&b.source!=='TEST_FIXTURE'?worldPowerAvailable(s,p.id):0;
+}
+function worldManufacturingPowerDraw(s,p,quantity,kind){
+ if(!quantity||worldManufacturingPowerLimit(s,p)===Infinity)return;
+ const b=s.worldExpansion.powerAllocations?.[p.id];
+ if(!b||worldManufacturingPowerLimit(s,p)<quantity)throw Error('製造用実電力不足');
+ const start=b.usedKwh;
+ // The paid/generation fuel cost has already been recognized as expense.
+ // Do not capitalize it into legacy/BOM inventory without full cost provenance.
+ const cost=worldConsumePower(s,p.id,quantity,null,true);
+ (b.manufacturingDraws??=[]).push({kind,start,kwh:quantity,cost});
+}
 function worldPowerAvailable(state,plantId){
  const g=state.worldExpansion?.powerGenerators?.[plantId],
   line=state.worldExpansion?.powerLines?.[plantId],
@@ -23183,7 +23209,7 @@ function worldValidateTelephoneCalls(s){
  if(!exchanges||typeof exchanges!=='object'||Array.isArray(exchanges)||!Array.isArray(calls))
   throw Error('電話交換機・通話の台帳が不正です');
  const month=ym(s.year,s.month),matches=worldServiceJournalMatcher(s),installed=new Set();
- const powers=new Map(calls.length?[...(w.energyReceipts??[]),...(w.powerTransfers??[])].map(t=>[t.id,t]):[]);
+ const powers=new Map(calls.length||Object.values(w.powerAllocations??{}).some(b=>b.manufacturingDraws!==undefined)?[...(w.energyReceipts??[]),...(w.powerTransfers??[])].map(t=>[t.id,t]):[]);
  for(const [id,t] of Object.entries(exchanges)){
   const owner=company(t?.ownerCompanyId,s),seq=Number(id.split('-')[1]);
   if(!t||t.id!==id||!/^WTX-\d+$/.test(id)||!Number.isSafeInteger(seq)||seq>=s.seq||t.journal!==seq-1
@@ -23230,13 +23256,31 @@ function worldValidateTelephoneCalls(s){
   const a=ranges.get(t.powerReceiptId)??[];a.push([t.powerUseAt,t.powerUseAt+t.powerKwh]);ranges.set(t.powerReceiptId,a);
   fuelCostByReceipt.set(t.powerReceiptId,(fuelCostByReceipt.get(t.powerReceiptId)??0)+t.powerCost);
  }
+ // Audit current metered manufacturing draws alongside service draws.
+ for(const b of Object.values(w.powerAllocations??{})){
+  if(b.manufacturingDraws===undefined)continue;
+  const power=powers.get(b.receiptId);
+  if(!Array.isArray(b.manufacturingDraws)||b.source==='TEST_FIXTURE'||!power)
+   throw Error('製造電力消費台帳が不正です');
+  const basis=power.amount??power.fuelBookCost;
+  for(const d of b.manufacturingDraws){
+   if(!d||!['BOM_PART','BOM_REWORK','BOM_VEHICLE','LEGACY_VEHICLE'].includes(d.kind)
+    ||!Number.isSafeInteger(d.start)||d.start<0||!Number.isSafeInteger(d.kwh)||d.kwh<1
+    ||d.start+d.kwh>b.usedKwh||!Number.isSafeInteger(d.cost)||d.cost<0)
+    throw Error('製造電力消費数量が不正です');
+   const portion=n=>Number(BigInt(n)*BigInt(basis)/BigInt(power.deliveredKwh));
+   if(d.cost!==portion(d.start+d.kwh)-portion(d.start))throw Error('製造電力原価が不正です');
+   const a=ranges.get(b.receiptId)??[];a.push([d.start,d.start+d.kwh]);ranges.set(b.receiptId,a);
+   fuelCostByReceipt.set(b.receiptId,(fuelCostByReceipt.get(b.receiptId)??0)+d.cost);
+  }
+ }
  for(const a of ranges.values()){
   a.sort((x,y)=>x[0]-y[0]);
-  for(let i=1;i<a.length;i++)if(a[i][0]<a[i-1][1])throw Error('診療・通話の電力消費が重複しています');
+  for(let i=1;i<a.length;i++)if(a[i][0]<a[i-1][1])throw Error('診療・通話・製造の電力消費が重複しています');
  }
  for(const budget of Object.values(w.powerAllocations??{})){
   if((budget.expensedFuelCost??0)!==(fuelCostByReceipt.get(budget.receiptId)??0))
-   throw Error('通話・診療の燃料消費額と電力台帳が一致しません');
+   throw Error('通話・診療・製造の燃料消費額と電力台帳が一致しません');
  }
 }
 function worldValidatePassengerTrips(s){
