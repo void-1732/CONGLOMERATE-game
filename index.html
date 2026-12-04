@@ -10435,24 +10435,35 @@ function phase8DomesticCargoPartyAt(s,t,role,journal){
 }
 function phase8CargoSellerAt(s,t,journal=Infinity){return phase8DomesticCargoPartyAt(s,t,'seller',journal);}
 function phase8CargoBuyerAt(s,t,journal=Infinity){return phase8DomesticCargoPartyAt(s,t,'buyer',journal);}
-// Completed physical delivery and cancellation stay with their historical owners.
-// A separate financial succession chain applies only to unpaid terminal claims.
+// An accepted lot creates a claim before the physical cargo is terminal.
+// Reconstruct the claim as of the merger journal, not today's cargo status.
 function phase8DomesticDebtAt(t,journal=Infinity){
- const c=t.accounting?.terminal;
- if(!Number.isSafeInteger(c)||c>=journal)return null;
- if((t.status==='DELIVERED'||t.status==='REFUNDED'&&!t.refund)&&t.credit&&worldDomesticAcceptedValue(t,journal)>0&&(t.credit.journal===null||t.credit.journal>=journal))return 'sale';
- if(t.refund&&(t.status==='REFUND_PENDING'||t.status==='REFUNDED')&&(t.refund.journal===null||t.refund.journal>=journal))return 'refund';
+ const c=t.accounting?.terminal,terminal=Number.isSafeInteger(c)&&c<journal;
+ if(terminal&&t.refund&&(t.refund.journal===null||t.refund.journal>=journal))return 'refund';
+ if(t.credit&&(t.credit.journal===null||t.credit.journal>=journal)&&worldDomesticAcceptedValue(t,journal)>0)return 'sale';
  return null;
 }
 function phase8DomesticDebtPartyAt(s,t,role,journal=Infinity){
  let id=phase8DomesticCargoPartyAt(s,t,role,journal);
+ const field=role==='seller'?'cargoSellerMoves':'cargoBuyerMoves',terminal=t.accounting?.terminal;
  const steps=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.targetJournal<journal&&p.succession.domesticDebtMoves?.some(m=>m.id===t.id&&m.role===role)).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
- const seen=new Set([id]);let prior=t.accounting?.terminal??0;
+ const seen=new Set([id]);let prior=Number(t.id.slice(3));
  for(const p of steps){
   const a=p.succession,rows=a.domesticDebtMoves.filter(m=>m.id===t.id&&m.role===role),m=rows[0];
-  if(rows.length!==1||p.fromId!==id||seen.has(p.toId)||!Number.isSafeInteger(a.sourceJournal)||a.sourceJournal<=prior||a.targetJournal!==a.sourceJournal+1||
-   m.kind!==phase8DomesticDebtAt(t,a.sourceJournal)||m.amount!==(m.kind==='refund'?worldDomesticRemainingCargo(t).prepaid:worldDomesticAcceptedValue(t,a.sourceJournal)))throw Error('国内債権債務の承継経路が不正：'+t.id);
-  prior=a.targetJournal;id=p.toId;seen.add(id);
+  const invalid=()=>Error('国内債権債務の承継経路が不正：'+t.id);
+  if(rows.length!==1||!Number.isSafeInteger(a.sourceJournal)||a.sourceJournal<=prior||a.targetJournal!==a.sourceJournal+1
+   ||m.kind!==phase8DomesticDebtAt(t,a.sourceJournal)||m.amount!==(m.kind==='refund'?worldDomesticRemainingCargo(t).prepaid:worldDomesticAcceptedValue(t,a.sourceJournal)))throw invalid();
+  if(terminal==null||a.targetJournal<terminal){
+   // During transit, both rights must move in the same merger. The cargo
+   // chain already accounts for the change; do not apply the party twice.
+   if(m.kind!=='sale'||a[field]?.filter(x=>x.id===t.id).length!==1
+    ||phase8DomesticCargoPartyAt(s,t,role,a.sourceJournal)!==p.fromId
+    ||phase8DomesticCargoPartyAt(s,t,role,a.targetJournal+1)!==p.toId)throw invalid();
+  }else{
+   if(a.sourceJournal<=terminal||p.fromId!==id||seen.has(p.toId)||a[field]?.some(x=>x.id===t.id))throw invalid();
+   id=p.toId;seen.add(id);
+  }
+  prior=a.targetJournal;
  }
  return id;
 }
@@ -10476,10 +10487,6 @@ function phase8DomesticDebtTotals(moves){
  return result;
 }
 function phase8DomesticDebtMoves(s,from,to=null){
- // Until simultaneous physical/financial succession is modeled, reject an
- // unpaid in-transit acceptance rather than silently moving its debt.
- if((s.worldExpansion?.domesticShipments??[]).some(t=>t.status==='IN_TRANSIT'&&t.credit&&!worldDomesticFunded(t)&&worldDomesticAcceptedValue(t)>0
-  &&(phase8CargoBuyerAt(s,t)===from.id||phase8CargoSellerAt(s,t)===from.id)))return null;
  const moves=phase8DomesticDebtMovesAt(s,from,to);
  if(!moves)return null;
  const totals=phase8DomesticDebtTotals(moves);
@@ -10489,7 +10496,10 @@ function phase8ValidateDomesticDebtSuccession(s,p,from,to,fj,tj,fail){
  const a=p.succession,moves=a.domesticDebtMoves??[],expected=phase8DomesticDebtMovesAt(s,from,to,a.sourceJournal);
  if(!expected||!Array.isArray(moves)||JSON.stringify(moves)!==JSON.stringify(expected)||(tj&&JSON.stringify(tj.mergerDomesticDebt??[])!==JSON.stringify(moves)))throw fail();
  for(const m of moves){const t=s.worldExpansion.domesticShipments.find(t=>t.id===m.id);
-  if(!t||phase8DomesticDebtPartyAt(s,t,m.role,a.targetJournal+1)!==to.id)throw fail();}
+  if(!t||phase8DomesticDebtPartyAt(s,t,m.role,a.targetJournal+1)!==to.id)throw fail();
+  const field=m.role==='seller'?'cargoSellerMoves':'cargoBuyerMoves';
+  if((t.accounting.terminal===null||a.targetJournal<t.accounting.terminal)&&a[field]?.filter(x=>x.id===m.id).length!==1)throw fail();
+ }
  const totals=phase8DomesticDebtTotals(moves);
  for(const [k,v] of Object.entries(totals))if(!Number.isSafeInteger(v)||(fj&&journalAccountFlow(fj,k)!==-v)||(tj&&journalAccountFlow(tj,k)!==v)||(a.accountTransfer&&journalAccountFlow(a.accountTransfer,k)!==-v))throw fail();
 }
