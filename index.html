@@ -10514,7 +10514,7 @@ function phase8InternationalCargoMoves(s,from,to=null){
   for(const role of ['seller','buyer']){
    if(phase8InternationalCargoPartyAt(s,t,role)!==from.id)continue;
    // Audit the booked receipts and their original journal owners before allowing any partial cargo succession.
-   if(t.acceptances&&!partialAudited){try{worldValidateInternationalLogistics(s);partialAudited=true;}catch{return null;}}
+   if((t.acceptances||t.customsReleases)&&!partialAudited){try{worldValidateInternationalLogistics(s);partialAudited=true;}catch{return null;}}
    const other=company(phase8InternationalCargoPartyAt(s,t,role==='seller'?'buyer':'seller'),s);
    const asset=role==='seller'?w.internationalRoutes[t.routeId]:w.internationalWarehouses[t.warehouseId];
    const profileId=w.internationalRoutes[t.routeId]?.profileId,profile=worldInternationalProfileOrNull(profileId,s);
@@ -22535,10 +22535,69 @@ function worldInternationalReceiptLots(s,t){
    sellerId:phase8InternationalCargoPartyAt(s,t,'seller',row.sellerJournal),buyerId:phase8InternationalCargoPartyAt(s,t,'buyer',row.buyerJournal)};
  });
 }
+// Quantity-specific customs releases preserve the original shipment declaration.
+function worldInternationalClearedQuantity(t,journal=Infinity){
+ if(!t.customs)return t.quantity;
+ if(t.customsReleases)return t.customsReleases.filter(x=>x.sequence<journal).reduce((n,x)=>n+x.quantity,0);
+ return Number.isSafeInteger(t.customs.releasedAt)?t.quantity:0;
+}
+function worldInternationalCustomsReleaseRule(s,t){
+ const route=s.worldExpansion?.internationalRoutes?.[t.routeId];
+ return worldInternationalCustomsRule(s,route?.profileId,t.productId,t.dueAt,t.journals.dispatch);
+}
+function worldInternationalCustomsReleaseRecord(t,from,to,month,sequence,importerId){
+ const lot=worldInternationalCargoPortion(t,from,to);
+ const portion=v=>worldRoundCostPortion(v,to,t.quantity)-worldRoundCostPortion(v,from,t.quantity);
+ return {id:'ICR-'+sequence,sequence,month,quantity:to-from,importerId,authorityId:t.customs.authorityId,
+  weightKg:to-from,cargoLitres:lot.cargoLitres,dutiableValue:portion(t.customs.dutiableValue),duty:lot.dutyBuyer};
+}
+function worldInternationalCanReleaseCustoms(s,t,buyerId){
+ const w=s.worldExpansion,rule=worldInternationalCustomsReleaseRule(s,t),month=ym(s.year,s.month);
+ const profile=WORLD_INTERNATIONAL_CORRIDORS[w.internationalRoutes[t.routeId]?.profileId];
+ const buyer=company(buyerId,s),h=w.internationalWarehouses[t.warehouseId];
+ return t.status==='IN_TRANSIT'&&t.customs&&rule?.uniformCountryDuty===true
+  &&t.customs.releasedAt===null&&Number.isSafeInteger(t.customs.arrivalAt)&&month>=t.customs.arrivalAt+rule.reviewMonths
+  &&month>=t.dueAt&&worldInternationalClearedQuantity(t)<t.quantity
+  &&(!t.transfer||Number.isSafeInteger(t.transfer.boardedAt))
+  &&(w.internationalOrders??[]).some(o=>o.id===t.orderId&&o.paymentTerms)
+  &&phase8InternationalCargoPartyAt(s,t,'buyer')===buyerId&&isActiveCorporateFirm(buyer)
+  &&h?.retiredAt==null&&profile&&worldDomesticSiteActive(buyer.plants.find(p=>p.id===t.buyerPlantId),profile.to);
+}
+function worldInternationalReleaseCustoms(s,buyerId,shipmentId,quantity){
+ const t=(s.worldExpansion?.internationalShipments??[]).find(x=>x.id===shipmentId);
+ if(!t||!controller(s,buyerId)||!Number.isSafeInteger(quantity)||quantity<1
+  ||!worldInternationalCanReleaseCustoms(s,t,buyerId)||quantity>t.quantity-worldInternationalClearedQuantity(t))
+  throw Error('通関審査完了後の未許可数量を指定してください');
+ worldValidateInternationalLogistics(s);
+ const from=worldInternationalClearedQuantity(t),month=ym(s.year,s.month),sequence=s.seq++;
+ (t.customsReleases??=[]).push(worldInternationalCustomsReleaseRecord(t,from,from+quantity,month,sequence,buyerId));
+ if(from+quantity===t.quantity)t.customs=worldInternationalDeclaration(worldInternationalCustomsReleaseRule(s,t),t,t.customs.arrivalAt,month);
+ return t;
+}
+function worldValidateInternationalCustomsReleases(s,t,rule,month){
+ if(!Object.hasOwn(t,'customsReleases'))return;
+ const rows=t.customsReleases,fail=()=>Error('国際貨物の数量別通関許可が不正：'+t.id);
+ if(!Array.isArray(rows)||!rows.length||!t.customs||rule?.uniformCountryDuty!==true
+  ||!Number.isSafeInteger(t.customs.arrivalAt)||!(s.worldExpansion.internationalOrders??[]).some(o=>o.id===t.orderId&&o.paymentTerms))throw fail();
+ let from=0,last=Number(t.id.slice(3)),when=Math.max(t.dueAt,t.customs.arrivalAt+rule.reviewMonths);
+ const terminal=t.receivedAt??t.refund?.confirmedAt??t.refundedAt??month;
+ for(const row of rows){
+  if(!row||!Number.isSafeInteger(row.sequence)||row.sequence<=last||row.sequence>=s.seq
+   ||(t.journals.terminal!==null&&row.sequence>=t.journals.terminal)
+   ||!Number.isSafeInteger(row.month)||row.month<when||row.month>terminal
+   ||!Number.isSafeInteger(row.quantity)||row.quantity<1||from+row.quantity>t.quantity)throw fail();
+  const importer=phase8InternationalCargoPartyAt(s,t,'buyer',row.sequence),
+   expected=worldInternationalCustomsReleaseRecord(t,from,from+row.quantity,row.month,row.sequence,importer);
+  if(Object.keys(row).length!==Object.keys(expected).length||Object.entries(expected).some(([k,v])=>row[k]!==v))throw fail();
+  from+=row.quantity;last=row.sequence;when=row.month;
+ }
+ if((from===t.quantity?t.customs.releasedAt!==when:t.customs.releasedAt!==null)
+  ||worldInternationalAcceptedQty(t)>from)throw fail();
+}
 function worldInternationalCanPartiallyAccept(w,t){
  return t.freightSeller!==undefined&&(t.tariffBps!==undefined||t.customs?.centsPerHundredweight!=null)
   &&(!t.transfer||Number.isSafeInteger(t.transfer.boardedAt))
-  &&(!t.customs||Number.isSafeInteger(t.customs.releasedAt))
+  &&(!t.customs||worldInternationalClearedQuantity(t)>0)
   &&(w.internationalOrders??[]).some(o=>o.id===t.orderId&&o.paymentTerms);
 }
 function worldInternationalRecordPartialReceipt(s,t,seller,buyer,quantity){
@@ -22572,7 +22631,7 @@ function worldInternationalRecordPartialReceipt(s,t,seller,buyer,quantity){
 function worldInternationalAcceptShipment(s,buyerId,shipmentId,quantity){
  const w=s.worldExpansion,t=(w?.internationalShipments??[]).find(x=>x.id===shipmentId);
  if(!t||t.status!=='IN_TRANSIT'||ym(s.year,s.month)<t.dueAt||!worldInternationalCanPartiallyAccept(w,t)
-  ||!Number.isSafeInteger(quantity)||quantity<1||quantity>t.quantity-worldInternationalAcceptedQty(t)
+  ||!Number.isSafeInteger(quantity)||quantity<1||quantity>worldInternationalClearedQuantity(t)-worldInternationalAcceptedQty(t)
   ||!controller(s,buyerId)||phase8InternationalCargoPartyAt(s,t,'buyer')!==buyerId)
   throw Error('通関・積替え完了後の到着貨物を残量の範囲で検収してください');
  worldValidateInternationalLogistics(s);worldValidateDomesticLogistics(s);
@@ -22624,14 +22683,14 @@ function worldInternationalReceiveShipments(s,events=[]){
    }
    if(!worldInternationalCustomsAtArrival(rule,t.customs.arrivalAt))continue;
    if(month<t.customs.arrivalAt+rule.reviewMonths)continue;
-   if(t.customs.releasedAt===null){
+   if(t.customs.releasedAt===null&&!t.customsReleases){
     t.customs=worldInternationalDeclaration(rule,t,t.customs.arrivalAt,month);
     events.push(rule.authority+' 輸入許可 '+t.id);
    }
   }
-  const remaining=worldInternationalRemainingCargo(t);
-  if((buyer.stock[t.productId]?.q??0)+remaining.quantity>Math.floor(bp.capacity*10))continue;
-  if(t.acceptances){worldInternationalRecordPartialReceipt(s,t,seller,buyer,remaining.quantity);events.push('国際現物貨物残量検収 '+t.id+' '+remaining.quantity+' kg');continue;}
+  const remaining=worldInternationalRemainingCargo(t),cleared=worldInternationalClearedQuantity(t)-worldInternationalAcceptedQty(t);
+  if(!cleared||(buyer.stock[t.productId]?.q??0)+cleared>Math.floor(bp.capacity*10))continue;
+  if(t.acceptances||t.customsReleases){worldInternationalRecordPartialReceipt(s,t,seller,buyer,cleared);events.push('国際現物貨物残量検収 '+t.id+' '+cleared+' kg');continue;}
   const start=s.seq,prepaid=worldInternationalAdvanceFunded(t);
   const sellerAccount=prepaid?'worldCustomerAdvances':'worldInternationalReceivable';
   post(seller,{[sellerAccount]:t.prepaidSeller},worldInternationalReceiptCredits(t),
@@ -23023,15 +23082,18 @@ function worldValidateInternationalLogistics(s){
     throw Error('除却済み国際設備と貨物の決済履歴が不一致：'+t.id);
   }
   worldValidateInternationalTransfer(s,t,r,profile,month);
+  worldValidateInternationalCustomsReleases(s,t,rule,month);
   if(t.acceptances!==undefined){
    const rows=t.acceptances,invalid=()=>Error('国際貨物の分割検収台帳が不正：'+t.id);
    if(!Array.isArray(rows)||!rows.length||!worldInternationalCanPartiallyAccept(w,t))throw invalid();
-   let accepted=0,last=seq,when=Math.max(t.dueAt,t.customs?.releasedAt??0,t.transfer?.boardedAt??0);
+   let accepted=0,last=seq,when=Math.max(t.dueAt,t.customsReleases?.[0]?.month??t.customs?.releasedAt??0,t.transfer?.boardedAt??0);
    for(const row of rows){
     if(!Number.isSafeInteger(row?.quantity)||row.quantity<1||accepted+row.quantity>t.quantity
      ||!Number.isSafeInteger(row.month)||row.month<when||row.month>month
      ||!Number.isSafeInteger(row.sellerJournal)||row.sellerJournal<=last||row.buyerJournal!==row.sellerJournal+2
      ||row.id!=='IPR-'+(row.buyerJournal+1)||row.buyerJournal+1>=s.seq
+     ||(t.customsReleases&&(accepted+row.quantity>worldInternationalClearedQuantity(t,row.sellerJournal)
+      ||t.customsReleases.some(c=>c.sequence<row.sellerJournal&&c.month>row.month)))
      ||(worldInternationalFundedAt(t,row.sellerJournal)&&t.credit&&t.credit.paidAt>row.month))throw invalid();
     const lot=worldInternationalCargoPortion(t,accepted,accepted+row.quantity);
     if(![lot.prepaidSeller,lot.prepaidBuyer,lot.bookCost].every(v=>Number.isSafeInteger(v)&&v>0))throw invalid();
@@ -23183,6 +23245,7 @@ function worldValidateInternationalLogistics(s){
  return true;
 }
 function worldInternationalShipmentStage(t){
+ if(t.customsReleases&&t.customs?.releasedAt==null)return '数量別通関許可 '+worldInternationalClearedQuantity(t)+'/'+t.quantity+' kg';
  if(t.customs?.releasedAt!=null)return '輸入許可・検収待ち';
  if(t.customs?.arrivalAt!=null)return '保税・通関審査中';
  if(!t.transfer)return '輸送中';
@@ -23220,7 +23283,7 @@ function worldInternationalTradePanel(firm,editable){
  if(editable){
   const labels={route:'現物輸送設備を国際経路へ登録',warehouse:'輸入倉庫を設置',order:'外貨建て発注',
    approve:'売り手として承諾',reject:'売り手として辞退',cancel:'買い手として取り消す',refund:'未納終了・返金',
-   retire:'国際物流設備を除却',accept:'国際貨物を数量指定で検収'};
+   retire:'国際物流設備を除却',accept:'国際貨物を数量指定で検収',customsRelease:'数量別の輸入許可を取得'};
   const make=(kind,fields)=>'<form data-world-international="'+kind+'" class="row">'+fields
    +'<button type="submit" class="btn sm">'+labels[kind]+'</button></form>';
   const from=options.filter(([id,p])=>findSite(p.from).country===firm.country
@@ -23269,8 +23332,10 @@ function worldInternationalTradePanel(firm,editable){
    if(entries.length)forms.push(make(action,'<select name="order">'
     +entries.map(o=>'<option value="'+o.id+'">'+o.id+'</option>').join('')+'</select>'));
   }
-  const ready=active.filter(t=>phase8InternationalCargoPartyAt(S,t,'buyer')===firm.id&&t.status==='IN_TRANSIT'&&ym(S.year,S.month)>=t.dueAt&&worldInternationalCanPartiallyAccept(w,t));
-  if(ready.length)forms.push(make('accept','<select name="shipment">'+ready.map(t=>'<option value="'+t.id+'">'+t.id+' / 残 '+worldInternationalRemainingCargo(t).quantity+' kg</option>').join('')+'</select><input name="quantity" type="number" min="1" max="100000" value="1" required>'));
+  const customsReady=active.filter(t=>worldInternationalCanReleaseCustoms(S,t,firm.id));
+  if(customsReady.length)forms.push(make('customsRelease','<select name="shipment">'+customsReady.map(t=>'<option value="'+t.id+'">'+t.id+' / 未許可 '+(t.quantity-worldInternationalClearedQuantity(t))+' kg</option>').join('')+'</select><input name="quantity" type="number" min="1" max="100000" value="1" required>'));
+  const ready=active.filter(t=>phase8InternationalCargoPartyAt(S,t,'buyer')===firm.id&&t.status==='IN_TRANSIT'&&ym(S.year,S.month)>=t.dueAt&&worldInternationalCanPartiallyAccept(w,t)&&worldInternationalClearedQuantity(t)>worldInternationalAcceptedQty(t));
+  if(ready.length)forms.push(make('accept','<select name="shipment">'+ready.map(t=>'<option value="'+t.id+'">'+t.id+' / 検収可能 '+(worldInternationalClearedQuantity(t)-worldInternationalAcceptedQty(t))+' kg</option>').join('')+'</select><input name="quantity" type="number" min="1" max="100000" value="1" required>'));
   const refunds=active.filter(t=>phase8InternationalCargoPartyAt(S,t,'seller')===firm.id&&t.status==='IN_TRANSIT'&&ym(S.year,S.month)>t.dueAt);
   if(refunds.length)forms.push(make('refund','<select name="shipment">'
    +refunds.map(t=>'<option value="'+t.id+'">'+t.id+'</option>').join('')+'</select>'));
@@ -23317,6 +23382,7 @@ document.addEventListener('submit',event=>{
     maxPaymentBuyer:Number(data.get('limit')),paymentDays:Number(data.get('paymentDays')),orderDay:Number(data.get('orderDay'))});
   }else if(['approve','reject','cancel'].includes(form.dataset.worldInternational))
    worldInternationalActOrder(S,firm.id,data.get('order'),form.dataset.worldInternational);
+  else if(form.dataset.worldInternational==='customsRelease')worldInternationalReleaseCustoms(S,firm.id,data.get('shipment'),Number(data.get('quantity')));
   else if(form.dataset.worldInternational==='accept')worldInternationalAcceptShipment(S,firm.id,data.get('shipment'),Number(data.get('quantity')));
   else if(form.dataset.worldInternational==='refund'){
    const shipment=S.worldExpansion.internationalShipments.find(t=>t.id===data.get('shipment'));

@@ -153,6 +153,28 @@ def test_australia(page):
       try{parsePayload(savePayload(forged));}catch{prematureRejected=true;}
       // Dated orders must not bypass individual customs clearance. Leave
       // only three units of real warehouse space to exercise partial intake.
+      const staged=structuredClone(S),st=staged.worldExpansion.internationalShipments[0],sb=company(buyer.id,staged),ss=company(seller.id,staged);
+      const refused=fn=>{const before=JSON.stringify(staged);try{fn();return false}catch{return before===JSON.stringify(staged)}};
+      const earlyRelease=refused(()=>worldInternationalReleaseCustoms(staged,buyer.id,st.id,1));
+      staged.month=10;staged.monthCommitted=ym(1913,10)-1;applyWorldHistory(staged);syncWorldIdentities(staged);
+      const original=JSON.stringify(st.customs),releaseUI=worldInternationalCanReleaseCustoms(staged,st,buyer.id);
+      const wrongRelease=refused(()=>worldInternationalReleaseCustoms(staged,seller.id,st.id,1))&&refused(()=>worldInternationalReleaseCustoms(staged,buyer.id,st.id,13));
+      worldInternationalReleaseCustoms(staged,buyer.id,st.id,3);
+      const overReceipt=refused(()=>worldInternationalAcceptShipment(staged,buyer.id,st.id,4));
+      worldInternationalAcceptShipment(staged,buyer.id,st.id,3);
+      worldInternationalReceiveShipments(staged);
+      const firstClear=st.status==='IN_TRANSIT'&&worldInternationalClearedQuantity(st)===3&&worldInternationalAcceptedQty(st)===3
+       &&JSON.stringify(st.customs)===original&&sb.stock[st.productId].q===3&&acc(ss,'worldShipmentStock')===worldInternationalRemainingCargo(st).bookCost
+       &&!check(parsePayload(savePayload(staged))).length&&!consolidate(staged).errors.length;
+      const forgedRelease=structuredClone(staged);forgedRelease.worldExpansion.internationalShipments[0].customsReleases[0].duty++;
+      let rejectRelease=false;try{parsePayload(savePayload(forgedRelease));}catch{rejectRelease=true;}
+      staged.month=11;staged.monthCommitted=ym(1913,11)-1;applyWorldHistory(staged);syncWorldIdentities(staged);
+      worldInternationalReleaseCustoms(staged,buyer.id,st.id,st.quantity-3);worldInternationalReceiveShipments(staged);
+      const releases=st.customsReleases,finalClear=st.status==='DELIVERED'&&st.customs.releasedAt===ym(1913,11)
+       &&releases.reduce((n,x)=>n+x.quantity,0)===st.quantity&&releases.reduce((n,x)=>n+x.duty,0)===st.dutyBuyer
+       &&releases.reduce((n,x)=>n+x.dutiableValue,0)===st.customs.dutiableValue&&sb.stock[st.productId].q===st.quantity
+       &&!check(parsePayload(savePayload(staged))).length&&!consolidate(staged).errors.length;
+      const stagedCustoms=earlyRelease&&releaseUI&&wrongRelease&&overReceipt&&firstClear&&rejectRelease&&finalClear;
       const split=structuredClone(S),splitCargo=split.worldExpansion.internationalShipments[0],receiver=company(buyer.id,split);
       const exporter=company(seller.id,split),denied=()=>{const before=JSON.stringify(split);try{worldInternationalAcceptShipment(split,buyer.id,splitCargo.id,1);return false}catch{return JSON.stringify(split)===before}};
       const noBondedAcceptance=denied(),fill=Math.floor(receiver.plants[0].capacity*10)-3;
@@ -180,7 +202,7 @@ def test_australia(page):
         &&reopened.worldExpansion.internationalShipments[0].receivedAt===ym(1913,10)
         &&reopened.worldExpansion.internationalShipments[0].customs.releasedAt===ym(1913,10)
         &&!check(reopened).length&&!consolidate(reopened).errors.length;
-      return {migration,malformedRejected,initiallyClosed,opened,identities,dispatch,prepaid,held,bondedMap,prematureRejected,settle,splitCustoms};
+      return {migration,malformedRejected,initiallyClosed,opened,identities,dispatch,prepaid,held,bondedMap,prematureRejected,settle,splitCustoms,stagedCustoms};
     }""", raw)
     assert all(result.values()), result
 
