@@ -14,7 +14,7 @@ def main():
         page.on("pageerror",lambda err:errors.append(str(err)))
         page.set_content((ROOT/"index.html").read_text(encoding="utf-8"))
         page.wait_for_function("STORAGE_READY")
-        for kind in ["delivery","credit-delivery","refund","pending-refund","manual-full"]:
+        for kind in ["delivery","credit-delivery","refund","pending-refund","manual-full","unpaid-delivery","unpaid-mixed","unpaid-cancel"]:
             result=page.evaluate("""kind=>{
  S=newWorldGame({country:'UK',name:'International partial receipts'});saveAuto=async()=>true;VIEW_FIRM=S.playerId;
  const buyer=company(S.playerId),bp=buyer.plants[0],capital=300000,parentJournal=S.seq;
@@ -35,7 +35,7 @@ def main():
  const route=worldInternationalRegisterRoute(S,seller.id,'FR-UK-CHANNEL-1994');
  const warehouse=worldInternationalInstallWarehouse(S,buyer.id,bp.id,'FR-UK-CHANNEL-1994');
  const order=worldInternationalPlaceOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R19',
-  quantity:8,cargoLitres:8,unitPriceSeller:101,maxPaymentBuyer:100000000,paymentDays:kind==='credit-delivery'?90:0,orderDay:15});
+  quantity:8,cargoLitres:8,unitPriceSeller:101,maxPaymentBuyer:100000000,paymentDays:kind==='credit-delivery'||kind.startsWith('unpaid-')?90:0,orderDay:15});
  worldInternationalActOrder(S,seller.id,order.id,'approve');
  advance();worldInternationalResolveOrders(S);
  let t=S.worldExpansion.internationalShipments[0];if(!t||t.quantity<4)throw Error('cargo fixture '+order.result);
@@ -45,11 +45,11 @@ def main():
  const accept=q=>worldInternationalAcceptShipment(S,buyer.id,id,q);
  out.early=refused(()=>accept(1));
  while(ym(S.year,S.month)<t.dueAt)advance();
- if(t.credit){
-  out.unfunded=refused(()=>accept(1));
+ if(t.credit&&!kind.startsWith('unpaid-')){
   while(ym(S.year,S.month)<t.credit.dueMonth)advance();
   worldInternationalSettleCredit(S);
  }
+ const unpaid=kind.startsWith('unpaid-');
  const original=structuredClone(t),qty=kind==='manual-full'?t.quantity:3;
  const lot=worldInternationalCargoPortion(t,0,qty);
  const rest=worldInternationalCargoPortion(t,qty,t.quantity);
@@ -58,8 +58,11 @@ def main():
  S.world.FR.fx*=1.2;worldMatchLedgerCurrencyRates(S);
  accept(qty);
  out.first=f(buyer.id).stock[t.productId].q===qty&&f(buyer.id).stock[t.productId].v===lot.totalBuyer
-  &&acc(f(seller.id),'worldShipmentStock')===rest.bookCost&&acc(f(buyer.id),'worldSupplierAdvances')===rest.prepaidBuyer
-  &&-acc(f(seller.id),'worldCustomerAdvances')===rest.prepaidSeller&&acc(f(buyer.id),'worldImportDutyPrepaid')===rest.dutyBuyer
+  &&acc(f(seller.id),'worldShipmentStock')===rest.bookCost&&acc(f(buyer.id),'worldSupplierAdvances')===(unpaid?0:rest.prepaidBuyer)
+  &&-acc(f(seller.id),'worldCustomerAdvances')===(unpaid?0:rest.prepaidSeller)&&acc(f(buyer.id),'worldImportDutyPrepaid')===(unpaid?0:rest.dutyBuyer)
+  &&acc(f(seller.id),'worldInternationalReceivable')===(unpaid?lot.prepaidSeller:0)
+  &&-acc(f(buyer.id),'worldInternationalPayable')===(unpaid?lot.prepaidBuyer:0)
+  &&-acc(f(buyer.id),'worldInternationalDutyPayable')===(unpaid?lot.dutyBuyer:0)
   &&worldInternationalWarehouseReservations(S.worldExpansion,warehouse.id)===rest.loadKg&&clean();
  out.immutable=['quantity','goodsSeller','prepaidSeller','prepaidBuyer','dutyBuyer','sellerRate','buyerRate','bookCost','freightSeller','fuelCost'].every(k=>t[k]===original[k]);
  const lots=worldInternationalReceiptLots(S,t),first=lots[0];
@@ -69,7 +72,22 @@ def main():
  const missing=structuredClone(S);delete missing.worldExpansion.internationalShipments[0].acceptances;
  out.tamper=reject(()=>parsePayload(savePayload(bad)))&&reject(()=>parsePayload(savePayload(missing)));
  S=parsePayload(savePayload(S));t=read();
- if(kind.endsWith('refund')){
+ if(kind==='unpaid-mixed'){
+  while(ym(S.year,S.month)<t.credit.dueMonth)advance();
+  worldInternationalSettleCredit(S);
+  out.mixed=acc(f(seller.id),'worldInternationalReceivable')===0&&-acc(f(buyer.id),'worldInternationalPayable')===0
+   &&-acc(f(buyer.id),'worldInternationalDutyPayable')===0&&acc(f(buyer.id),'worldSupplierAdvances')===rest.prepaidBuyer&&clean();
+ }
+ if(kind==='unpaid-cancel'){
+  while(ym(S.year,S.month)<=t.dueAt)advance();
+  worldInternationalRefundShipment(S,id);
+  out.cancel=t.status==='REFUNDED'&&worldInternationalShipmentOutstanding(t)&&clean();
+  while(ym(S.year,S.month)<t.credit.dueMonth)advance();
+  const b=f(buyer.id),c=f(seller.id),cashB=acc(b,'cash'),cashS=acc(c,'cash');
+  worldInternationalSettleCredit(S);
+  out.terminal=acc(b,'cash')===cashB-lot.totalBuyer&&acc(c,'cash')===cashS+lot.prepaidSeller
+   &&f(buyer.id).stock[t.productId].q===qty&&!worldInternationalShipmentOutstanding(t)&&worldInternationalCashPairs(S).at(-1).fromCash===lot.prepaidSeller&&clean();
+ }else if(kind.endsWith('refund')){
   while(ym(S.year,S.month)<=t.dueAt)advance();
   if(kind==='pending-refund'){
    const o=f(seller.id),cash=acc(o,'cash');if(cash)post(o,{ppe:cash},{cash:cash},'検証用資金不足','investing',S);
@@ -87,6 +105,11 @@ def main():
  }else{
   worldInternationalReceiveShipments(S);
   const rows=worldInternationalReceiptLots(S,t);
+  if(kind==='unpaid-delivery'){
+   out.fullUnpaid=acc(f(seller.id),'worldInternationalReceivable')===original.prepaidSeller&&clean();
+   while(ym(S.year,S.month)<t.credit.dueMonth)advance();
+   worldInternationalSettleCredit(S);
+  }
   out.terminal=t.status==='DELIVERED'&&f(buyer.id).stock[t.productId].q===original.quantity
    &&f(buyer.id).stock[t.productId].v===original.totalBuyer
    &&['quantity','goodsSeller','bookCost','fuelCost','freightSeller','prepaidSeller','prepaidBuyer','dutyBuyer','totalBuyer'].every(k=>rows.reduce((n,r)=>n+r[k],0)===original[k]);
@@ -94,6 +117,7 @@ def main():
  out.closed=acc(f(seller.id),'worldShipmentStock')===0&&acc(f(buyer.id),'worldSupplierAdvances')===0
   &&acc(f(seller.id),'worldCustomerAdvances')===0&&acc(f(buyer.id),'worldImportDutyPrepaid')===0
   &&acc(f(buyer.id),'worldInternationalReceivable')===0&&acc(f(seller.id),'worldInternationalPayable')===0
+  &&acc(f(seller.id),'worldInternationalReceivable')===0&&acc(f(buyer.id),'worldInternationalPayable')===0&&acc(f(buyer.id),'worldInternationalDutyPayable')===0
   &&worldInternationalWarehouseReservations(S.worldExpansion,warehouse.id)===0;
  const before=JSON.stringify(S);worldInternationalReceiveShipments(S);worldInternationalSettleCredit(S);
  out.replay=before===JSON.stringify(S)&&clean();
