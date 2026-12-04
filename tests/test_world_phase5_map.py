@@ -375,9 +375,8 @@ def main():
         city_focus = page.evaluate("""()=>{
           const net=worldMapNetwork(),connected=new Set(net.routes.flatMap(r=>
             [r.from,r.via,r.to].filter(Boolean).map(site=>site.cityId)));
-          const transfer=net.routes.find(r=>r.via?.cityId)?.via.cityId;
           const empty=net.cities.find(c=>!connected.has(c.id))?.id;
-          return [...new Set(['CITY-14-01','CITY-01-01',transfer,empty])];
+          return [...new Set(['CITY-14-01','CITY-01-01',empty])];
         }""")
         assert len(city_focus) >= 3 and all(city_focus),city_focus
         assert page.locator('[data-world-map-focus="city"]').is_disabled()
@@ -406,7 +405,35 @@ def main():
         assert page.locator('[data-world-map-focus="global"]').get_attribute("aria-pressed") == "true"
         assert page.locator('[data-world-map-route-row]').count() == audit["routes"]
         print("PASS SPEC-167 city route focus:", len(city_focus)*7,
-              "actual city selections, transfer endpoints, empty city, all layers and clearing")
+              "actual city selections, empty city, all layers and clearing")
+
+        # Yokohama is a registered transport site, not an approved candidate city.
+        transfer_site = page.evaluate("""()=>{
+          const r=worldMapNetwork().routes.find(r=>r.id==='JP-US-YOKOHAMA-TRANSFER');
+          return {id:r.via.id,city:r.via.cityId};
+        }""")
+        assert transfer_site == {"id":"JP-YOK","city":None},transfer_site
+        page.locator('[data-world-map-site-select]').select_option("JP-YOK")
+        for mode in ("sea","rail","road","air","rail+sea","road+rail-shuttle","all"):
+            page.locator(f'[data-world-map-mode="{mode}"]').click()
+            expected = page.evaluate("""mode=>{
+              const routes=worldMapNetwork().routes.filter(r=>
+                (mode==='all'||r.mode===mode)&&[r.from,r.via,r.to].filter(Boolean).some(site=>site.id==='JP-YOK'));
+              return {routes:routes.map(r=>r.id).sort(),
+                sites:[...new Set(routes.flatMap(r=>[r.from.id,r.to.id,...(r.via?[r.via.id]:[])]))].sort()};
+            }""",mode)
+            actual = page.evaluate("""()=>({
+              rows:[...document.querySelectorAll('[data-world-map-route-row]')].map(n=>n.dataset.worldMapRouteRow).sort(),
+              drawn:[...document.querySelectorAll('[data-world-map-route]')].map(n=>n.dataset.worldMapRoute).sort(),
+              sites:[...document.querySelectorAll('[data-world-map-site]')].map(n=>n.dataset.worldMapSite).sort()
+            })""")
+            assert actual == {"rows":expected["routes"],"drawn":expected["routes"],"sites":expected["sites"]}, (mode,actual,expected)
+            assert page.evaluate("JSON.stringify(S)===window.__phase5PreUiState")
+        assert page.locator('[data-world-map-route-row="JP-US-YOKOHAMA-TRANSFER"]').count() == 1
+        page.locator('[data-world-map-site-select]').select_option("")
+        assert page.locator('[data-world-map-focus="global"]').get_attribute("aria-pressed") == "true"
+        assert page.locator('[data-world-map-route-row]').count() == audit["routes"]
+        print("PASS SPEC-167 transport site focus: seven layers, actual Yokohama transfer, no invented city ID")
 
         page.locator('[data-world-map-focus="global"]').click()
         assert page.locator('[data-world-map-route-row]').count() == audit["routes"]
