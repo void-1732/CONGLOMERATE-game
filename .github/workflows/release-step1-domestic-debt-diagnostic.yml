@@ -1,0 +1,44 @@
+name: STEP 1 staged domestic debt monthly diagnostic
+on:
+  push:
+    branches: [codex/release-step1-checkpoint-ee85e2a]
+    paths: [.github/workflows/release-step1-domestic-debt-diagnostic.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  city-activity:
+    name: c9c53cad / ${{ matrix.script }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        sha: [c9c53cad3a2779abcee9fce43ab05ceb8f5ac236]
+        script: [test_world_domestic_debt_succession.py]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact staged repair
+        env:
+          TEST_SHA: ${{ matrix.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$TEST_SHA"
+          git rev-parse HEAD^{tree}
+          git status --porcelain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Chromium
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Existing browser regression plus cash reservation, production and provenance assertions
+        env:
+          TEST_SCRIPT: ${{ matrix.script }}
+        run: python -B "tests/$TEST_SCRIPT"
+# Isolated staged successor; do not cancel or reuse integrated certification jobs.
