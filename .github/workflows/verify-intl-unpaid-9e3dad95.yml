@@ -1,0 +1,32 @@
+name: Independent Chromium gate 9e3dad95
+on:
+  push:
+    branches: ['codex/verify-intl-unpaid-9e3dad95']
+permissions:
+  contents: read
+jobs:
+  independent:
+    name: 9e3dad95 / ${{ matrix.script }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [test_world_international_partial_receipts.py, test_world_phase4_international.py, test_world_phase4_credit.py, test_world_phase4_transshipment.py, test_world_domestic_debt_succession.py, test_world_phase7_control.py, test_v029_trade.py, audit_world_freight_coverage.py]
+    env:
+      TEST_SHA: 9e3dad95b7796ce1e47ee24fd00b41f527d3c324
+      TEST_SCRIPT: ${{ matrix.script }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9e3dad95b7796ce1e47ee24fd00b41f527d3c324
+          fetch-depth: 0
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$TEST_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - run: python -B "tests/$TEST_SCRIPT"
