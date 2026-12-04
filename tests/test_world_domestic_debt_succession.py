@@ -89,10 +89,14 @@ def main():
  out.history=phase8DomesticDebtPartyAt(S,settled,'seller',journal)===nextSeller.id&&phase8DomesticDebtPartyAt(S,settled,'buyer',journal)===nextBuyer.id&&settled.accounting.terminal===terminal;
  const replay=JSON.stringify(S);worldSettleDomesticCredit(S);out.once=replay===JSON.stringify(S);
  out.clean=!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;
- const m=S.monthCommitted;await runMonth();out.month=S.monthCommitted===m+1&&!LAST_MONTH_DIAGNOSTIC&&!check(S).length&&!consolidate(S).errors.length&&consolidate(S).cf.reconciled;
+ const m=S.monthCommitted;await runMonth();
+ const cc=consolidate(S);
+ out.month=S.monthCommitted===m+1&&!LAST_MONTH_DIAGNOSTIC&&!check(S).length&&!cc.errors.length&&cc.cf.reconciled;
+ if(!out.month)console.log('DEBT_MONTH_DIAGNOSTIC '+JSON.stringify({kind,before:m,after:S.monthCommitted,diagnostic:LAST_MONTH_DIAGNOSTIC,errors:check(S),consolidation:cc.errors,cf:cc.cf}));
+ out.detail=out.month?true:{before:m,after:S.monthCommitted,diagnostic:LAST_MONTH_DIAGNOSTIC,errors:check(S),consolidation:cc.errors,cf:cc.cf};
  return out;
 }""", kind)
-            assert all(result.values()), (kind, result)
+            assert all(v is True for v in result.values()), (kind, result)
             print("PASS domestic terminal debt succession", kind, result)
         assert not errors, errors
         browser.close()
