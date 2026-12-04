@@ -1,0 +1,26 @@
+name: Unified refinery Chromium
+on:
+  push:
+    branches: ['codex/verify-unified-refinery-47b1c3e2']
+permissions:
+  contents: read
+jobs:
+  focused:
+    name: 47b1c3e2 / two- and three-output refinery
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TEST_SHA: 47b1c3e2b68a21e23ade8aa7419e71861556b1e4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 47b1c3e2b68a21e23ade8aa7419e71861556b1e4
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$TEST_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - run: python -B tests/test_world_phase2l_products.py
