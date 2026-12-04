@@ -2989,8 +2989,10 @@ function produceSupportParts(s,events){for(const f of s.firms){if(f.reorgStatus=
  for(const p of supportPartFactories(f)){if(f.factoryOps?.mode==='detailed')continue;let planned=f.interplant.partPlans[p.id]||0;
   const assigned=factoryLaborPlanV026(f).byId[p.id]?.assigned||0,bomOutput=bomMonthlyFactoryOutputV0263(s,f,p);
   const capacity=Math.max(0,staffedProductionCapacity(f,supportOutputCapacityV035(p),assigned*2)-bomPlantLoad(f,p));
-  const possible=Math.floor(Math.min(planned,capacity,f.stock.steel.q,f.stock.rubber.q));p.lastAssignedStaff=assigned;
+  const powerLimit=worldManufacturingPowerLimit(s,p);
+  const possible=Math.floor(Math.min(planned,capacity,f.stock.steel.q,f.stock.rubber.q,powerLimit));p.lastAssignedStaff=assigned;
   if(possible<=0){p.lastProduced=bomOutput.good;p.lastUtilization=bomOutput.attempted/Math.max(1,p.capacity);continue;}
+  worldManufacturingPowerDraw(s,p,possible,'LEGACY_COMPONENT');
   const raw=consume(f,'steel',possible)+consume(f,'rubber',possible),wages=localFromBase(possible*85*eraCostFactor(s.year),f.country,s);
   const paid=Math.min(wages,Math.max(0,acc(f,'cash'))),due=wages-paid;
   post(f,{materials:raw+wages},{materials:raw,...(paid?{cash:paid}:{}),...(due?{wagesDue:due}:{})},'部品工場の材料加工・製造人件費','operating',s);
@@ -11950,8 +11952,9 @@ function produceModulesV21(s,events){for(const f of s.firms){ensureFactoryV21(f)
  for(const p of supportPartFactories(f)){const typ=v21ModuleType(p),spec=V21_MODULE_INFO[typ];if(!typ)continue;
   const planned=Math.max(0,Math.floor(f.factoryOps.plans[p.id]||0)),staff=factoryLaborPlanV026(f).byId[p.id]?.assigned||0;
   const capacity=Math.max(0,staffedProductionCapacity(f,supportOutputCapacityV035(p),staff*2)-bomPlantLoad(f,p));
-  const q=Math.min(planned,capacity,Math.floor(f.stock.steel.q/spec.steel),Math.floor(f.stock.rubber.q/spec.rubber));
+  const q=Math.min(planned,capacity,Math.floor(f.stock.steel.q/spec.steel),Math.floor(f.stock.rubber.q/spec.rubber),worldManufacturingPowerLimit(s,p));
   p.lastAssignedStaff=staff;const bomOutput=bomMonthlyFactoryOutputV0263(s,f,p);if(q<=0){p.lastProduced=bomOutput.good;p.lastUtilization=bomOutput.attempted/Math.max(1,p.capacity);continue;}
+  worldManufacturingPowerDraw(s,p,q,'SPECIALIZED_MODULE');
   const raw=consume(f,'steel',q*spec.steel)+consume(f,'rubber',q*spec.rubber);
   const wage=localFromBase(q*(typ==='moduleElectronics'?110:typ==='moduleEngine'?125:95)*eraCostFactor(s.year),f.country,s);
   const paid=Math.min(wage,Math.max(0,acc(f,'cash'))),due=wage-paid;
@@ -23264,7 +23267,7 @@ function worldValidateTelephoneCalls(s){
    throw Error('製造電力消費台帳が不正です');
   const basis=power.amount??power.fuelBookCost;
   for(const d of b.manufacturingDraws){
-   if(!d||!['BOM_PART','BOM_REWORK','BOM_VEHICLE','LEGACY_VEHICLE'].includes(d.kind)
+   if(!d||!['BOM_PART','BOM_REWORK','BOM_VEHICLE','LEGACY_VEHICLE','LEGACY_COMPONENT','SPECIALIZED_MODULE'].includes(d.kind)
     ||!Number.isSafeInteger(d.start)||d.start<0||!Number.isSafeInteger(d.kwh)||d.kwh<1
     ||d.start+d.kwh>b.usedKwh||!Number.isSafeInteger(d.cost)||d.cost<0)
     throw Error('製造電力消費数量が不正です');

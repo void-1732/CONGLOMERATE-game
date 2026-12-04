@@ -392,6 +392,43 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
         }""")
         assert all(vehicle_power.values()),vehicle_power
         print("PASS: registered legacy vehicle factory automatic outage stop and real fuel recovery on monthly close")
+        support_power=page.evaluate("""async()=>{
+          const rows=[];
+          for(const kind of ['LEGACY_COMPONENT','SPECIALIZED_MODULE']){
+            S=newWorldGame({era:2020,country:'JP',name:'部品実電力試験'});VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';
+            saveAuto=async()=>true;render=()=>{};
+            const f=current(),p=f.plants[0],pid=p.id,output=kind==='LEGACY_COMPONENT'?'components':'moduleElectronics';
+            f.auto=false;f.delegate.mode='manual';f.staff.production=f.staffTarget.production=100;
+            for(const m of f.models)f.plans[m.id]=0;
+            p.kind='components';syncPlant(f);
+            f.factoryOps.mode=kind==='LEGACY_COMPONENT'?'legacy':'detailed';
+            f.factoryOps.staffAssignments[pid]=20;
+            if(kind==='LEGACY_COMPONENT')f.interplant.partPlans[pid]=3;else f.factoryOps.plans[pid]=3;
+            if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');
+            const buy=(firm,key,q,v)=>{post(firm,{materials:v},{cash:v},'部品電力試験仕入','operating',S);const st=firm.stock[key]??={q:0,v:0};st.q+=q;st.v+=v};
+            buy(f,'steel',100,1000);buy(f,'rubber',100,1000);
+            buy(f,'PRD-E04',1,300);worldInstallGenerator(S,f.id,pid);
+            const produce=kind==='LEGACY_COMPONENT'?produceSupportParts:produceModulesV21;
+            const stock=JSON.stringify(f.stock),seq=S.seq,journal=f.journals.length;
+            produce(S,[]);
+            const stopped=p.lastProduced===0&&stock===JSON.stringify(f.stock)&&seq===S.seq&&journal===f.journals.length;
+            buy(f,'PRD-R04',1,19);worldGeneratePower(S,f.id,pid,1);
+            const before=f.stock[output].q,cash=acc(f,'cash'),b=S.worldExpansion.powerAllocations[pid];
+            produce(S,[]);
+            const qty=f.stock[output].q-before;
+            const resumed=qty===3&&b.usedKwh===qty&&b.manufacturingDraws.length===1
+              &&b.manufacturingDraws[0].kind===kind&&b.manufacturingDraws[0].kwh===qty&&acc(f,'cash')<=cash;
+            const loaded=parsePayload(savePayload(S));
+            const bad=structuredClone(S);bad.worldExpansion.powerAllocations[pid].manufacturingDraws[0].kwh++;
+            let tamper=false;try{parsePayload(savePayload(bad))}catch(e){tamper=true}
+            S=loaded;const m=S.monthCommitted;await runMonth();
+            const co=consolidate(S);
+            rows.push({kind,stopped,resumed,tamper,closed:S.monthCommitted===m+1,clean:!check(S).length&&!co.errors.length&&co.cf.reconciled});
+          }
+          return rows;
+        }""")
+        assert len(support_power)==2 and all(all(v for k,v in row.items() if k!='kind') for row in support_power),support_power
+        print("PASS: registered legacy components and specialized modules stop without power and resume with actual fuel; metering, tamper, save and month close")
         assert not errors, errors
         browser.close()
     print("PASS: 150 provisional products, copper-wire planning, monthly material/conversion accounting, and save")
