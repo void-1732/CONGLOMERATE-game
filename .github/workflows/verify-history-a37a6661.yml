@@ -1,0 +1,22 @@
+name: Exact history regression a37a6661
+on:
+  push:
+    branches: [codex/verify-history-a37a6661]
+permissions:
+  contents: read
+jobs:
+  history:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a37a6661e2a983f6d14cc647f81c344c6381b1e8
+          fetch-depth: 0
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "a37a6661e2a983f6d14cc647f81c344c6381b1e8"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright
+      - run: playwright install --with-deps chromium
+      - run: python -u tests/test_v029_trade.py
