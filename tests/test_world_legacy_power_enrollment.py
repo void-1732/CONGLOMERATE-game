@@ -1,4 +1,4 @@
-"""Real Chromium: migrate a legacy manufacturing site before physical power connection."""
+"""Real Chromium: mandatory legacy manufacturing electricity, transition and physical supply."""
 import os
 import shutil
 from pathlib import Path
@@ -23,8 +23,11 @@ def main():
  for(const key of SUPPLY_TYPES)put(key,200,2000);
  const reject=fn=>{const before=JSON.stringify(S);try{fn();return false}catch{return before===JSON.stringify(S)}};
  const baseline=structuredClone(S),old=company(f.id,baseline),oldp=old.plants[0];
- const legacy=worldManufacturingPowerLimit(baseline,oldp)===Infinity&&planFactoryOutput(old,factoryCapacity(old,baseline).possible,baseline).produced>0;
- const panel=worldResourceAndPowerPanel(f,true).includes('data-world-power-enroll="'+p.id+'"');
+ const baselineStock=JSON.stringify(old.stock),mandatory=worldManufacturingPowerLimit(baseline,oldp)===0&&planFactoryOutput(old,factoryCapacity(old,baseline).possible,baseline).produced===0&&JSON.stringify(old.stock)===baselineStock;
+ const historical=structuredClone(S);historical.year=1914;historical.month=12;historical.monthCommitted=ym(1914,12)-1;
+ const legacy=worldManufacturingPowerLimit(historical,company(f.id,historical).plants[0])===Infinity;
+ historical.year=1915;historical.month=1;const boundary=worldManufacturingPowerLimit(historical,company(f.id,historical).plants[0])===0;
+ const panel=worldResourceAndPowerPanel(f,true).includes('実電力必須')&&!worldResourceAndPowerPanel(f,true).includes('data-world-power-enroll="'+p.id+'"');
  const wrong=reject(()=>worldEnrollManufacturingPower(S,f.id,'invalid'))&&reject(()=>worldEnrollManufacturingPower(S,'invalid',p.id));
  worldEnrollManufacturingPower(S,f.id,p.id);
  const enrolled=p.worldPowerRequired===true&&worldManufacturingPowerLimit(S,p)===0&&!worldEnrollManufacturingPower(S,f.id,p.id);
@@ -32,6 +35,8 @@ def main():
  const blocked=planFactoryOutput(f,factoryCapacity(f,S).possible,S).produced===0&&JSON.stringify(f.stock)===stock&&p.lastProduced===0;
  const restored=parsePayload(savePayload(S)),rf=company(f.id,restored);
  const persists=rf.plants[0].worldPowerRequired===true&&worldManufacturingPowerLimit(restored,rf.plants[0])===0;
+ const noFlag=structuredClone(S);delete company(f.id,noFlag).plants[0].worldPowerRequired;
+ const withoutEnrollment=worldManufacturingPowerLimit(noFlag,company(f.id,noFlag).plants[0])===0;
  const bad=structuredClone(S);company(f.id,bad).plants[0].worldPowerRequired='yes';
  let tamper=false;try{parsePayload(savePayload(bad))}catch{tamper=true}
  const fake=structuredClone(S);fake.worldExpansion.powerAllocations[p.id]={plantId:p.id,source:'TEST_FIXTURE',receiptId:'TEST-LEGACY',month:ym(S.year,S.month),capacityKwh:100,usedKwh:0};
@@ -45,7 +50,7 @@ def main():
  const output=planFactoryOutput(b,factoryCapacity(b,before).possible,before);
  const resumes=output.produced>0&&output.produced===budget.usedKwh&&budget.manufacturingDraws.every(x=>x.kind==='LEGACY_VEHICLE');
  const next=structuredClone(S);next.month++;const stale=worldManufacturingPowerLimit(next,company(f.id,next).plants[0])===0;
- return {legacy,panel,wrong,enrolled,blocked,persists,tamper,fixtureDenied,labor,material,resumes,stale};
+ return {mandatory,legacy,boundary,panel,wrong,enrolled,blocked,persists,withoutEnrollment,tamper,fixtureDenied,labor,material,resumes,stale};
 }""")
         assert all(result.values()),result
         assert not errors,errors
