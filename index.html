@@ -17801,9 +17801,19 @@ function worldLocalPhysicalDelivery(s,sellerId,sellerPlantId,buyerId,buyerPlantI
   ||!isActiveCorporateFirm(seller)||!isActiveCorporateFirm(buyer))
   throw Error('同一拠点にある稼働設備間の現物検収が必要です');
  const stock=seller.stock?.[productId],total=quantity*unitPrice;
- const availableSpace=Math.max(0,Math.floor(bp.capacity*10)-(buyer.stock?.[productId]?.q??0));
- if(!Number.isSafeInteger(total)||!stock||stock.q<quantity||phase7AvailableCash(s,buyer)<total||quantity>availableSpace)
+ const destination=buyer.stock?.[productId]??{q:0,v:0};
+ const availableSpace=Math.max(0,Math.floor(bp.capacity*10)-destination.q);
+ const validLot=x=>x&&Number.isSafeInteger(x.q)&&x.q>=0&&Number.isSafeInteger(x.v)&&x.v>=0;
+ if(!Number.isSafeInteger(total)||!validLot(stock)||stock.q<quantity||!validLot(destination)
+  ||!Number.isSafeInteger(destination.q+quantity)||!Number.isSafeInteger(destination.v+total)
+  ||phase7AvailableCash(s,buyer)<total||quantity>availableSpace)
   throw Error('現物在庫または買手現預金が不足しています');
+ const costQuote=worldStockBookPortion(stock,quantity);
+ const changes=[[seller,'cash',total],[seller,'sales',-total],[seller,'materials',-costQuote],
+  [seller,'cogs',costQuote],[buyer,'materials',total],[buyer,'cash',-total]];
+ if(!Number.isSafeInteger(costQuote)||costQuote<0||acc(seller,'materials')<costQuote
+  ||changes.some(([f,key,delta])=>!Number.isSafeInteger(acc(f,key))||!Number.isSafeInteger(acc(f,key)+delta)))
+  throw Error('現物検収の原価・仕訳残高が不正です');
  const provenance={},sellerJournal=s.seq;
  const cost=consume(seller,productId,quantity,provenance);
  post(seller,{cash:total},{sales:total},'世界現物引渡・'+product.name,'operating',s);
