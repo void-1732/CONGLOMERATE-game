@@ -16348,7 +16348,7 @@ function phase8TradeByJurisdiction(s,fromMonth,toMonth){
   }
   return history.get(month)[territoryId];
  }
- for(const t of (w.internationalShipments??[]).flatMap(t=>worldInternationalReceiptLots(s,t))){
+ for(const t of (w.internationalShipments??[]).flatMap(t=>t.acceptances?worldInternationalReceiptLots(s,t):t.status==='DELIVERED'?[t]:[])){
   if(t.receivedAt<fromMonth||t.receivedAt>toMonth)continue;
   const profile=WORLD_INTERNATIONAL_CORRIDORS[w.internationalRoutes?.[t.routeId]?.profileId];
   if(!profile)throw Error('貿易統計の輸送経路が不明：'+t.id);
