@@ -19454,7 +19454,9 @@ function worldAiPowerSellerReserve(s,f,id){
  return Object.values(s.worldExpansion.powerGenerators??{}).filter(g=>g.ownerCompanyId===f.id&&g.retiredAt==null&&g.fuelProductId===id).reduce((n,g)=>n+(g.monthlyFuelQty??0),0);
 }
 function worldAiPowerProcureLocal(s,f,p,id,quantity,budget){
- if(!worldAiPowerEligible(s,f,p)||!Number.isSafeInteger(quantity)||quantity<=0||budget<1)return 0;
+ // Legacy material keys (e.g. steel) are supplied by the existing procurement
+ // network, not the catalog's physical delivery API.
+ if(!WORLD_PRODUCT_BY_ID.has(id)||WORLD_PRODUCT_BY_ID.get(id).category==='service'||!worldAiPowerEligible(s,f,p)||!Number.isSafeInteger(quantity)||quantity<=0||budget<1)return 0;
  const stock=f.stock[id],room=Math.floor(p.capacity*10)-(stock?.q??0);
  let remaining=Math.min(quantity,Math.max(0,room)),spent=0;
  const sources=[];
