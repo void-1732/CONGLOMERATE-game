@@ -1,5 +1,12 @@
 # CONGLOMERATE STEP 1 — autonomous development status and standing instructions
 
+## 2026-12-04 JST — 個別認定の追加と候補試験
+
+- `2adbe4c84d3f805d12edbe6c74a7dc15aefd740a` でSPEC-075（月次マクロ履歴）、105（月次順序と原子性）、107（部分受注）、108（輸送中の売り手所有）も追加認定。今回の新規認定は084を含む5件。正式29/174（16.666667%）、審査待ち96、未解決49、計145残。12/12系統と6,000/6,000か月の認定対象はこの開発SHA。
+- 独立候補6902c978の run 47280214139は16/16の原本を確認。次の run 47281765947 は、候補順を維持し、末尾a1c0decbの17試験、途中候補の対象別8試験、新候補d4242bdeの対象別5試験を実施。a1c0decbの行には `test_world_phase6_known_deposits.py` を含む。7f04b2e と cddad595 で既知の買い手休止フィクスチャ不整合を再現し、記録済み75ab4130の試験パッチだけを適用すると両者とも実Chromiumで合格。ゲームソースは各SHAのまま。
+- 開発候補ブランチ `codex/step1-production-calendar` に `2d788a34f6e83bdc1b1f3380cd7a54bff0162a1a`、`5a3038a8bb048f955c0f348266bff41e79c4b403`、`d4242bdef39f73b91dc28059801cb251f0f8d044` をプッシュ。国内B2Bの発注日・原期限・期限月末前払い、旧式共通部品の整数生産、発電原価の精密按分、BOM不良検査と廃棄原価の表示・保存検証を実装。d4242bdeのローカルChromium8スクリプト合格。37画面・1900/2020・月次処理・HTTP IndexedDB再読込を含む。候補の統合12系統と耐久試験は未実施。
+- 継続時は、PR #29のDraft・未マージとmain固定を確認し、候補の原本CIを照合する。既定順は deb81ce9→6902c978→b626fcce→fa4cba8d→b253f7dc→7f04b2e→cddad595→8530ec7f→8da94b2a→75ab4130→a1c0decb。次の一括対象にd4242bdeを含める場合は全候補の独立合格を確認する。祖先が揃った候補を非強制でfast-forwardし、新開発HEADの全12系統と5×1,200か月を確認してから個別再認定。未完了の優先は旧式完成車・BOMの実電力制約、補足生産の副産物と原価配賦、不良修理と再加工、国内の後払、原資料に照らした都市需要比率。全174件の認定までSTEP 2は開始しない。
+
 ## 2026-12-04 JST — 2adbe4c8 exact acceptance checkpoint
 
 - 開発HEAD `2adbe4c84d3f805d12edbe6c74a7dc15aefd740a`。主ブランチ `61ac0f640d9e99a6d6f93aa49f95048070b76fc5`。PR #29はOpen・Draft・未マージ。試験用マージ `970fde899b67bf6df7a7f6d66895bef6c58441e3` と開発HEADのファイル差分は0。
