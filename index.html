@@ -13182,7 +13182,8 @@ function worldMapTransportPanel(s){
  const selectedCode=worldSelectedCode();
  const filtered=network.routes.filter(r=>
   (WORLD_MAP_TRANSPORT_MODE==='all'||r.mode===WORLD_MAP_TRANSPORT_MODE)
-  &&(WORLD_MAP_FOCUS==='global'||r.from.country===selectedCode||r.to.country===selectedCode)
+  &&(WORLD_MAP_FOCUS==='global'||(WORLD_MAP_FOCUS==='country'&&(r.from.country===selectedCode||r.to.country===selectedCode))
+   ||(WORLD_MAP_FOCUS==='city'&&[r.from,r.via,r.to].some(site=>site&&site.cityId===WORLD_MAP_SELECTED_CITY_ID)))
   &&(WORLD_MAP_ACTIVITY==='all'||WORLD_MAP_ACTIVITY==='registered'&&r.installed>0
    ||WORLD_MAP_ACTIVITY==='transit'&&r.shipments>0));
  const selected=filtered.find(r=>r.id===WORLD_MAP_SELECTED_ROUTE_ID)??null;
@@ -13207,6 +13208,7 @@ function worldMapTransportPanel(s){
   +'</div><div class="row" role="group" aria-label="地図の範囲">'
   +'<button class="btn sm" type="button" data-world-map-focus="global" aria-pressed="'+(WORLD_MAP_FOCUS==='global')+'">世界全体</button>'
   +'<button class="btn sm" type="button" data-world-map-focus="country" aria-pressed="'+(WORLD_MAP_FOCUS==='country')+'">'+esc(NAMES[selectedCode]??selectedCode)+'に接続する路線</button>'
+  +'<button class="btn sm" type="button" data-world-map-focus="city" aria-pressed="'+(WORLD_MAP_FOCUS==='city')+'"'+(selectedCity?'':' disabled')+'>'+esc(selectedCity?.name??'選択都市')+'に接続・経由する路線</button>'
   +'</div><div class="row" role="group" aria-label="経路の実稼働台帳で絞り込む">'
   +activity.map(([id,label])=>'<button type="button" class="btn sm" data-world-map-activity="'+id
     +'" aria-pressed="'+(WORLD_MAP_ACTIVITY===id?'true':'false')+'">'+label+'</button>').join('')
@@ -13244,6 +13246,7 @@ document.addEventListener('click',event=>{
   const id=btn.dataset.worldMapCity;
   if(!WORLD_CITIES.has(id))return;
   WORLD_MAP_SELECTED_CITY_ID=WORLD_MAP_SELECTED_CITY_ID===id?null:id;
+  if(!WORLD_MAP_SELECTED_CITY_ID&&WORLD_MAP_FOCUS==='city')WORLD_MAP_FOCUS='global';
  }else if(btn.dataset.worldMapSelectRoute){
   const id=btn.dataset.worldMapSelectRoute;
   if(!Object.hasOwn(WORLD_DOMESTIC_CORRIDORS,id)&&!Object.hasOwn(WORLD_INTERNATIONAL_CORRIDORS,id))return;
@@ -13252,7 +13255,8 @@ document.addEventListener('click',event=>{
   if(!['all','registered','transit'].includes(btn.dataset.worldMapActivity))return;
   WORLD_MAP_ACTIVITY=btn.dataset.worldMapActivity;
  }else if(btn.dataset.worldMapFocus){
-  if(!['global','country'].includes(btn.dataset.worldMapFocus))return;
+  if(!['global','country','city'].includes(btn.dataset.worldMapFocus)
+   ||(btn.dataset.worldMapFocus==='city'&&!WORLD_CITIES.has(WORLD_MAP_SELECTED_CITY_ID)))return;
   WORLD_MAP_FOCUS=btn.dataset.worldMapFocus;
  }else{
   const mode=btn.dataset.worldMapMode;
@@ -13291,6 +13295,7 @@ document.addEventListener('change',event=>{
  if(!field||!S||PAGE!=='worldMap')return;
  if(field.value&&!WORLD_CITIES.has(field.value))return;
  WORLD_MAP_SELECTED_CITY_ID=field.value||null;
+ if(!WORLD_MAP_SELECTED_CITY_ID&&WORLD_MAP_FOCUS==='city')WORLD_MAP_FOCUS='global';
  render();
  document.querySelector('[data-world-map-city-select]')?.focus({preventScroll:true});
 });
@@ -13301,6 +13306,7 @@ document.addEventListener('keydown',event=>{
  const id=city.dataset.worldMapCity;
  if(!WORLD_CITIES.has(id))return;
  WORLD_MAP_SELECTED_CITY_ID=WORLD_MAP_SELECTED_CITY_ID===id?null:id;
+  if(!WORLD_MAP_SELECTED_CITY_ID&&WORLD_MAP_FOCUS==='city')WORLD_MAP_FOCUS='global';
  render();
  document.querySelector('[data-world-map-city="'+id+'"]')?.focus({preventScroll:true});
 });
