@@ -18959,10 +18959,10 @@ function worldManufacturingPowerDraw(s,p,quantity,kind){
  const b=s.worldExpansion.powerAllocations?.[p.id];
  if(!b||worldManufacturingPowerLimit(s,p)<quantity)throw Error('製造用実電力不足');
  const start=b.usedKwh;
- // Only self-generated power without outstanding intercompany provenance can
- // enter legacy/BOM stock safely. Layered and transferred power remains expense
- // pending end-to-end provenance across BOM and finished goods.
- const capitalize=b.source==='FUEL_GENERATED'&&!Object.keys(b.domesticCostLayers??{}).length&&!Object.keys(b.internationalCostLayers??{}).length;
+ // Unlayered self-generation and internal grid transfers can enter the
+ // legacy/BOM stock without losing intercompany profit provenance.
+ const transfer=b.source==='FUEL_TRANSFERRED'?s.worldExpansion.powerTransfers.find(t=>t.id===b.receiptId):null;
+ const capitalize=(b.source==='FUEL_GENERATED'||(transfer&&!transfer.contractId))&&!Object.keys(b.domesticCostLayers??{}).length&&!Object.keys(b.internationalCostLayers??{}).length;
  const journal=s.seq,cost=worldConsumePower(s,p.id,quantity,null,!capitalize,'製造用実電力の原価振替');
  (b.manufacturingDraws??=[]).push({kind,start,kwh:quantity,cost,...(capitalize&&cost?{capitalizationJournal:journal}:{})});
  return capitalize?cost:0;
@@ -19413,10 +19413,38 @@ function worldPlanAiEquipmentSupply(s,events=[]){
   const parts=f.stock['PRD-M31']?.q??0,wire=f.stock['PRD-M06']?.q??0,qty=Math.max(1,Math.min(wanted,Math.floor(p.capacity*p.condition/100)));
   const labor=factoryLaborPlanV026(f).byId[p.id]?.assigned??0;
   if(!labor||phase7AvailableCash(s,f)<=0)continue;
-  let target;
-  if(parts>=2){target='PRD-E04';worldPlanSave(f,p,target,Math.min(qty,Math.floor(parts/2)));}
-  else if(wire>=2){target='PRD-M31';worldPlanSave(f,p,target,Math.min(qty*2,Math.floor(wire/2)));}
-  else{target='PRD-M06';setWireProductionPlan(f,p,Math.min(qty*4,Math.floor(p.capacity*p.condition/100)));}
+  // Procure actual upstream inputs within a separate provisional 5% cash
+  // envelope. Preserve ordinary vehicle capacity when no feasible batch exists.
+  let budget=Math.floor(phase7AvailableCash(s,f)/20);
+  const capacity=staffedProductionCapacity(f,Math.floor(p.capacity*p.condition/100),labor);
+  const procure=(id,needed)=>{
+   const missing=Math.max(0,needed-(f.stock[id]?.q??0));
+   if(missing&&budget>0)budget-=worldAiPowerProcureLocal(s,f,p,id,missing,budget);
+  };
+  let target=null,planned=0;
+  for(const [id,want] of [['PRD-E04',Math.min(qty,Math.floor(parts/2))],['PRD-M31',Math.min(qty*2,Math.floor(wire/2))]]){
+   const recipe=WORLD_SUPPLEMENTAL_BY_ID.get(id);
+   if(want<1||!worldRecipeUnlocked(f,recipe,s.year))continue;
+   const unit=Math.max(1,localFromBase(recipe.cost*eraCostFactor(s.year),f.country,s));
+   const limit=Math.min(want,capacity,Math.floor(phase7AvailableCash(s,f)/unit));
+   if(limit<1)continue;
+   for(const [input,n] of recipe.inputs)procure(input,limit*n);
+   const feasible=Math.min(limit,Math.floor(phase7AvailableCash(s,f)/unit),...recipe.inputs.map(([input,n])=>Math.floor((f.stock[input]?.q??0)/n)));
+   if(feasible>0){target=id;planned=feasible;worldPlanSave(f,p,id,planned);break;}
+  }
+  if(!target){
+   const unit=Math.max(1,localFromBase(WIRE_RECIPE.baseCostPerUnit*eraCostFactor(s.year),f.country,s));
+   const limit=Math.min(qty*4,capacity,Math.floor(phase7AvailableCash(s,f)/unit));
+   if(limit<1)continue;
+   let input=(f.stock[WIRE_RECIPE.inputStockKey]?.q??0)>=(f.stock[WIRE_RECIPE.inputProductId]?.q??0)?WIRE_RECIPE.inputStockKey:WIRE_RECIPE.inputProductId;
+   if((f.stock[input]?.q??0)<limit*WIRE_RECIPE.inputPerUnit){
+    procure(WIRE_RECIPE.inputProductId,limit*WIRE_RECIPE.inputPerUnit);
+    if((f.stock[WIRE_RECIPE.inputProductId]?.q??0)>(f.stock[input]?.q??0))input=WIRE_RECIPE.inputProductId;
+   }
+   planned=Math.min(limit,Math.floor(phase7AvailableCash(s,f)/unit),Math.floor((f.stock[input]?.q??0)/WIRE_RECIPE.inputPerUnit));
+   if(planned<1)continue;
+   target='PRD-M06';setWireProductionPlan(f,p,planned,input);
+  }
   p.aiPowerSupplyPlan=true;p.lastProduced=0;claimed.add(p.siteId);
   events.push('AI発電機供給計画：'+f.name+' '+p.name+' '+WORLD_PRODUCT_BY_ID.get(target).name);
  }
@@ -19435,7 +19463,7 @@ function worldAiPowerProcureLocal(s,f,p,id,quantity,budget){
   const sp=seller.plants.find(x=>worldDomesticSiteActive(x,p.siteId)),st=seller.stock[id];
   if(!sp||!Number.isSafeInteger(st?.q)||st.q<=0||!Number.isSafeInteger(st.v)||st.v<=0)continue;
   const available=Math.max(0,st.q-worldAiPowerSellerReserve(s,seller,id)),price=Math.max(1,Math.ceil(st.v/st.q*1.05));
-  if(available&&price<=10000000)sources.push({seller,sp,available,price});
+  if(available&&price<=10000000&&acc(seller,'materials')>=worldStockBookPortion(st,available))sources.push({seller,sp,available,price});
  }
  sources.sort((a,b)=>a.price-b.price||a.seller.id.localeCompare(b.seller.id));
  for(const {seller,sp,available,price} of sources){
@@ -19529,7 +19557,12 @@ function worldDispatchGrid(s,events=[]){
   if(w.powerAllocations?.[b.id]?.month===month)continue;
   let available=Math.min(line.monthlyRequestKwh,worldPowerAvailable(s,a.id),worldGridLineCapacity(line,a,b));
   if(line.sourceFirmId){const c=(w.powerSupplyContracts??[]).find(x=>x.id===line.powerContractId);if(!c||c.status!=='ACTIVE')continue;
-   while(available>=2&&(available-Math.ceil(available*line.lossBps/10000))*c.unitPrice>phase7AvailableCash(s,f))available--;}
+   // Monotone integer search, rather than decrementing potentially millions
+   // of kWh when a buyer has little unreserved cash.
+   const cash=phase7AvailableCash(s,f);let lo=0,hi=available;
+   while(lo<hi){const mid=lo+Math.ceil((hi-lo)/2);
+    if((mid-Math.ceil(mid*line.lossBps/10000))*c.unitPrice<=cash)lo=mid;else hi=mid-1;}
+   available=lo;}
   let sent=0;
   if(available>=2&&w.powerAllocations?.[a.id]?.source==='FUEL_GENERATED'){
    worldTransferPower(s,f.id,a.id,b.id,available,true);sent=available;
@@ -24938,7 +24971,7 @@ function worldValidateTelephoneCalls(s){
    const a=ranges.get(b.receiptId)??[];a.push([d.start,d.start+d.kwh]);ranges.set(b.receiptId,a);
    if(d.capitalizationJournal!==undefined){
     const owner=company(power.ownerCompanyId,s);
-    if(b.source!=='FUEL_GENERATED'||!owner||d.cost<=0||!matches(owner,d.capitalizationJournal,b.month,d.cost,'materials','otherExpense','operating','製造用実電力の原価振替'))
+    if(!(b.source==='FUEL_GENERATED'||(b.source==='FUEL_TRANSFERRED'&&!power.contractId))||!owner||d.cost<=0||!matches(owner,d.capitalizationJournal,b.month,d.cost,'materials','otherExpense','operating','製造用実電力の原価振替'))
      throw Error('製造電力原価振替仕訳が不正です');
     capitalizedManufacturing+=d.cost;
    }else fuelCostByReceipt.set(b.receiptId,(fuelCostByReceipt.get(b.receiptId)??0)+d.cost);
