@@ -546,7 +546,7 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
         assert powered_retry['target']['retry']>0 and powered_retry['energy']>0 and all(powered_retry[key] for key in ('qty','cost','tamper','missingInspection','missingBoundary','bothMissing','wrongLink','exactInteger','idempotent','clean','exactPower','journalTamper')),assembly_retry
         assert assembly_retry['exactCost'],assembly_retry
         print('PASS: six registered manufacturing paths capitalize self-generated unlayered power exactly, including failed rework and assembly, with journal tamper rejection')
-        wire_power=page.evaluate("""()=>{
+        wire_power=page.evaluate("""async()=>{
           const cases=[];
           for(const key of ['copper','PRD-M05']){
             S=newWorldGame({era:2020,country:'JP',name:'銅線実電力'});VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';
@@ -571,13 +571,16 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
               out?.v===raw-f.stock[key].v+cash-acc(f,'cash')+energy&&
               acc(f,'materials')-materials===cash-acc(f,'cash')+energy;
             const once=JSON.stringify(S);produceWorldWire(S,[]);
-            const loaded=parsePayload(savePayload(S)),co=consolidate(loaded);
-            cases.push({key,stopped,resumed,exactCost,idempotent:once===JSON.stringify(S),
-              restored:company(f.id,loaded).stock['PRD-M06']?.q===3,clean:!check(loaded).length&&!co.errors.length&&co.cf.reconciled});
+            const loaded=parsePayload(savePayload(S)),mid=consolidate(loaded),idempotent=once===JSON.stringify(S);
+            const restored=company(f.id,loaded).stock['PRD-M06']?.q===3;
+            const midIssues=[...check(loaded),...mid.errors];
+            S=loaded;const m=S.monthCommitted;await runMonth();const co=consolidate(S),issues=[...check(S),...co.errors];
+            cases.push({key,stopped,resumed,exactCost,idempotent,restored,closed:S.monthCommitted===m+1,
+              clean:!midIssues.length&&!issues.length&&co.cf.reconciled,diagnostic:{midIssues,issues,cf:co.cf.reconciled,month:LAST_MONTH_DIAGNOSTIC}});
           }
           return cases;
         }""")
-        assert len(wire_power)==2 and all(all(v for k,v in row.items() if k!='key') for row in wire_power),wire_power
+        assert len(wire_power)==2 and all(all(v for k,v in row.items() if k not in ('key','diagnostic')) for row in wire_power),wire_power
         print("PASS: registered copper-wire factories stop without actual power, resume with metered fuel, conserve both input ledgers and cost")
         assert not errors, errors
         browser.close()
