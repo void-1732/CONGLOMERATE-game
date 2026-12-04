@@ -153,6 +153,32 @@ def main(observe_receipts=None):
             &&damagedHub?.effectiveCapacity===4&&damagedHub?.reserved===4
             &&damagedHub?.available===0&&damagedHub?.status==='稼働設備'
             &&!check(damaged).length;
+          // The dated shipment follows the same physical handoff, but its
+          // final consignee may accept only a portion after sea arrival.
+          const split=structuredClone(S),splitOrder=worldInternationalPlaceOrder(split,buyer.id,{...options,quantity:4,cargoLitres:8,orderDay:1});
+          worldInternationalActOrder(split,seller.id,splitOrder.id,'approve');
+          const splitMonth=m=>{split.month=m;split.monthCommitted=ym(1920,m)-1;applyWorldHistory(split);syncWorldIdentities(split);};
+          splitMonth(2);worldInternationalResolveOrders(split);
+          const splitCargo=split.worldExpansion.internationalShipments[0],splitBuyer=company(buyer.id,split),splitSeller=company(seller.id,split);
+          const denySplit=()=>{const snap=JSON.stringify(split);return rejects(()=>worldInternationalAcceptShipment(split,buyer.id,splitCargo.id,1))&&snap===JSON.stringify(split);};
+          const beforeBoard=denySplit();
+          for(let m=3;m<splitCargo.dueAt%12+1;m++){
+            splitMonth(m);worldInternationalReceiveShipments(split);worldInternationalSettleCredit(split);
+          }
+          const beforeSea=denySplit();
+          splitMonth(splitCargo.dueAt%12+1);
+          const splitQty=1,part=worldInternationalCargoPortion(splitCargo,0,splitQty);
+          worldInternationalAcceptShipment(split,buyer.id,splitCargo.id,splitQty);
+          const exactSplit=beforeBoard&&beforeSea&&splitCargo.transfer.boardedAt!==null
+            &&splitBuyer.stock[splitCargo.productId].q===splitQty&&splitBuyer.stock[splitCargo.productId].v===part.totalBuyer
+            &&acc(splitSeller,'worldShipmentStock')===splitCargo.bookCost-part.bookCost
+            &&worldDomesticWarehouseReservations(split.worldExpansion,depot.id)===0
+            &&!check(parsePayload(savePayload(split))).length&&!consolidate(split).errors.length;
+          const forgedSplit=structuredClone(split);forgedSplit.worldExpansion.internationalShipments[0].acceptances[0].month--;
+          const rejectedSplit=rejects(()=>parsePayload(savePayload(forgedSplit)));
+          worldInternationalReceiveShipments(split);
+          const splitTransfer=exactSplit&&rejectedSplit&&splitCargo.status==='DELIVERED'
+            &&splitBuyer.stock[splitCargo.productId].q===splitCargo.quantity&&!check(parsePayload(savePayload(split))).length&&!consolidate(split).errors.length;
           const first=worldInternationalPlaceOrder(S,buyer.id,options);
           const second=worldInternationalPlaceOrder(S,buyer.id,{...options,quantity:1,cargoLitres:2});
           for(const o of [first,second])worldInternationalActOrder(S,seller.id,o.id,'approve');
@@ -200,12 +226,13 @@ def main(observe_receipts=None):
             &&buyer.stock['PRD-M14'].v===cargo.totalBuyer&&!acc(seller,'worldShipmentStock')
             &&-acc(seller,'sales')===worldInternationalSale(cargo)&&!check(reopened).length&&!consolidate(reopened).errors.length;
           return {closedEarly,blocked,inactiveRejected,registered,routeGatedCapacity,damagedCapacity,loaded,pausedCapacity,waits,
-            routeCapacity,railPosition,held,portPosition,audit,boarded,seaPosition,stillOwned,settled};
+            routeCapacity,railPosition,held,portPosition,audit,boarded,seaPosition,stillOwned,settled,splitTransfer};
         }""")
         assert all(result.values()), result
         assert not errors, errors
         browser.close()
     print("PASS cross-channel domestic/international FIFO: four real shared-stock and order-date cases, original terms, no replay, save and tamper rejection")
+    print("PASS staged transfer partial receipts: deny before boarding/arrival, release depot, conserve title and journals")
     print("PASS Phase 4 Tokyo–Yokohama–Seattle: rail, finite transfer warehouse, steamship, title, journals and save")
 
 

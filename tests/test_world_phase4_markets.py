@@ -123,7 +123,7 @@ def test_australia(page):
       if(fullQuote.problem)throw Error(fullQuote.problem);
       const order=worldInternationalPlaceOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,
         productId:'PRD-R21',quantity:12,cargoLitres:32,unitPriceSeller:10,
-        maxPaymentBuyer:Math.ceil(fullQuote.totalBuyer*1.1),paymentDays:90});
+        maxPaymentBuyer:Math.ceil(fullQuote.totalBuyer*1.1),paymentDays:90,orderDay:1});
       worldInternationalActOrder(S,seller.id,order.id,'approve');
       advanceFreightFixtureMonth(6);worldInternationalResolveOrders(S);worldInternationalSettleCredit(S);
       const [cargo]=S.worldExpansion.internationalShipments;
@@ -151,6 +151,28 @@ def test_australia(page):
       const forged=structuredClone(S);forged.worldExpansion.internationalShipments[0].customs.releasedAt=ym(1913,9);
       let prematureRejected=false;
       try{parsePayload(savePayload(forged));}catch{prematureRejected=true;}
+      // Dated orders must not bypass individual customs clearance. Leave
+      // only three units of real warehouse space to exercise partial intake.
+      const split=structuredClone(S),splitCargo=split.worldExpansion.internationalShipments[0],receiver=company(buyer.id,split);
+      const exporter=company(seller.id,split),denied=()=>{const before=JSON.stringify(split);try{worldInternationalAcceptShipment(split,buyer.id,splitCargo.id,1);return false}catch{return JSON.stringify(split)===before}};
+      const noBondedAcceptance=denied(),fill=Math.floor(receiver.plants[0].capacity*10)-3;
+      post(receiver,{materials:fill},{cash:fill},'検証用の満杯在庫','operating',split);
+      receiver.stock[splitCargo.productId]={q:fill,v:fill};
+      split.month=10;split.monthCommitted=ym(1913,10)-1;applyWorldHistory(split);syncWorldIdentities(split);
+      worldInternationalReceiveShipments(split);
+      const lot=worldInternationalCargoPortion(splitCargo,0,3),clearance=JSON.stringify(splitCargo.customs);
+      worldInternationalAcceptShipment(split,buyer.id,splitCargo.id,3);
+      const customsPartial=noBondedAcceptance&&splitCargo.status==='IN_TRANSIT'&&splitCargo.customs.releasedAt===ym(1913,10)
+       &&receiver.stock[splitCargo.productId].q===fill+3&&receiver.stock[splitCargo.productId].v===fill+lot.totalBuyer
+       &&acc(exporter,'worldShipmentStock')===splitCargo.bookCost-lot.bookCost
+       &&JSON.stringify(splitCargo.customs)===clearance&&!check(parsePayload(savePayload(split))).length&&!consolidate(split).errors.length;
+      const altered=structuredClone(split);altered.worldExpansion.internationalShipments[0].acceptances[0].month--;
+      let rejectedPartial=false;try{parsePayload(savePayload(altered));}catch{rejectedPartial=true;}
+      const freed=consume(receiver,splitCargo.productId,fill);post(receiver,{otherExpense:freed},{materials:freed},'検証用の受入余力回復','operating',split);
+      worldInternationalReceiveShipments(split);
+      const splitCustoms=customsPartial&&rejectedPartial&&splitCargo.status==='DELIVERED'
+       &&receiver.stock[splitCargo.productId].q===splitCargo.quantity&&JSON.stringify(splitCargo.customs)===clearance
+       &&!check(parsePayload(savePayload(split))).length&&!consolidate(split).errors.length;
       advanceFreightFixtureMonth(10);worldInternationalReceiveShipments(S);
       const reopened=parsePayload(savePayload(S));
       const settle=cargo.status==='DELIVERED'&&buyer.stock['PRD-R21'].q===12
@@ -158,7 +180,7 @@ def test_australia(page):
         &&reopened.worldExpansion.internationalShipments[0].receivedAt===ym(1913,10)
         &&reopened.worldExpansion.internationalShipments[0].customs.releasedAt===ym(1913,10)
         &&!check(reopened).length&&!consolidate(reopened).errors.length;
-      return {migration,malformedRejected,initiallyClosed,opened,identities,dispatch,prepaid,held,bondedMap,prematureRejected,settle};
+      return {migration,malformedRejected,initiallyClosed,opened,identities,dispatch,prepaid,held,bondedMap,prematureRejected,settle,splitCustoms};
     }""", raw)
     assert all(result.values()), result
 

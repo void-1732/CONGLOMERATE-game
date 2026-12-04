@@ -10463,7 +10463,7 @@ function phase8InternationalCargoAccountsAt(t,role,journal=Infinity){
   }
   if(!state.funded){
    if(role==='seller')set('worldInternationalReceivable',accepted.prepaidSeller);
-   else{set('worldInternationalPayable',-accepted.prepaidBuyer);set('worldInternationalDutyPayable',-accepted.dutyBuyer);}
+   else{set('worldInternationalPayable',-accepted.prepaidBuyer);set('worldInternationalDutyPayable',-worldInternationalSettlementDuty(accepted,false));}
   }
   if(role==='buyer'&&state.remittance)set('worldBankRemittance',t.credit.remittance.principal);
   return out;
@@ -22087,7 +22087,8 @@ function worldInternationalCreditPortions(t,journal=Infinity){
  const cancelled=t.status==='REFUNDED'&&t.receivedAt==null&&Number.isSafeInteger(t.journals.terminal)&&t.journals.terminal<journal;
  const advance=cancelled?worldInternationalCargoPortion(t,t.quantity,t.quantity):worldInternationalRemainingCargo(t,journal);
  return {accepted,advance,prepaidBuyer:accepted.prepaidBuyer+advance.prepaidBuyer,
-  prepaidSeller:accepted.prepaidSeller+advance.prepaidSeller,dutyBuyer:accepted.dutyBuyer+advance.dutyBuyer};
+  prepaidSeller:accepted.prepaidSeller+advance.prepaidSeller,
+  dutyBuyer:worldInternationalSettlementDuty(accepted,false)+worldInternationalSettlementDuty(advance,true)};
 }
 function worldInternationalSplitPaymentAccounts(t,journal){
  const {accepted,advance}=worldInternationalCreditPortions(t,journal);
@@ -22466,6 +22467,7 @@ function worldInternationalCargoPortion(t,from,to){
   freightSeller:portion(t.freightSeller),prepaidBuyer:portion(t.prepaidBuyer),dutyBuyer:portion(t.dutyBuyer??0),
   loadKg:portion(t.loadKg??t.quantity),cargoLitres:portion(t.cargoLitres??0)};
  lot.prepaidSeller=lot.goodsSeller+lot.freightSeller;lot.totalBuyer=lot.prepaidBuyer+lot.dutyBuyer;
+ if(t.customs?.assessedDuty!==undefined)lot.customs={...t.customs,assessedDuty:portion(t.customs.assessedDuty)};
  for(const key of ['domesticCostLayers','internationalCostLayers']){
   delete lot[key];if(!t[key])continue;
   const layers=Object.fromEntries(Object.entries(t[key]).map(([path,v])=>[path,Math.sign(v)*portion(Math.abs(v))]).filter(([,v])=>v));
@@ -22481,36 +22483,41 @@ function worldInternationalReceiptLots(s,t){
  let from=0;
  return t.acceptances.map(row=>{
   const lot=worldInternationalCargoPortion(t,from,from+row.quantity);from+=row.quantity;
-  return {...lot,id:row.id,sourceShipmentId:t.id,status:'DELIVERED',receivedAt:row.month,
+  return {...lot,totalBuyer:lot.prepaidBuyer+worldInternationalSettlementDuty(lot,false),
+   id:row.id,sourceShipmentId:t.id,status:'DELIVERED',receivedAt:row.month,
    journals:{dispatch:t.journals.dispatch,terminal:row.sellerJournal},receiptBuyerJournal:row.buyerJournal,
    sellerId:phase8InternationalCargoPartyAt(s,t,'seller',row.sellerJournal),buyerId:phase8InternationalCargoPartyAt(s,t,'buyer',row.buyerJournal)};
  });
 }
 function worldInternationalCanPartiallyAccept(w,t){
- return t.freightSeller!==undefined&&t.tariffBps!==undefined&&!t.customs&&!t.transfer
+ return t.freightSeller!==undefined&&(t.tariffBps!==undefined||t.customs?.centsPerHundredweight!=null)
+  &&(!t.transfer||Number.isSafeInteger(t.transfer.boardedAt))
+  &&(!t.customs||Number.isSafeInteger(t.customs.releasedAt))
   &&(!t.credit?.remittance||worldInternationalAdvanceFunded(t))
   &&(w.internationalOrders??[]).some(o=>o.id===t.orderId&&o.paymentTerms);
 }
 function worldInternationalRecordPartialReceipt(s,t,seller,buyer,quantity){
  const from=worldInternationalAcceptedQty(t),lot=worldInternationalCargoPortion(t,from,from+quantity),
-  rest=worldInternationalCargoPortion(t,from+quantity,t.quantity),month=ym(s.year,s.month),funded=worldInternationalAdvanceFunded(t);
+  rest=worldInternationalCargoPortion(t,from+quantity,t.quantity),month=ym(s.year,s.month),funded=worldInternationalAdvanceFunded(t),
+  receipt=worldInternationalBuyerReceiptAccounts(lot,funded),assessed=worldInternationalSettlementDuty(lot,false);
+ if(funded&&assessed>lot.dutyBuyer)throw Error('確定関税が前払関税を超える貨物の分割検収は未対応です');
  if(![lot.bookCost,lot.prepaidSeller,lot.prepaidBuyer].every(v=>Number.isSafeInteger(v)&&v>0)
   ||(rest.quantity&&![rest.bookCost,rest.prepaidSeller,rest.prepaidBuyer].every(v=>Number.isSafeInteger(v)&&v>0)))
   throw Error('分割後の取得原価・換算代金が通貨最小単位未満です');
  const existing=buyer.stock[t.productId]??{q:0,v:0};
- if(![existing.q+quantity,existing.v+lot.totalBuyer,acc(seller,'sales')-lot.prepaidSeller,acc(seller,'cogs')+lot.bookCost,acc(buyer,'materials')+lot.totalBuyer].every(Number.isSafeInteger)
+ if(![existing.q+quantity,existing.v+receipt.materials,acc(seller,'sales')-lot.prepaidSeller,acc(seller,'cogs')+lot.bookCost,acc(buyer,'materials')+receipt.materials].every(Number.isSafeInteger)
   ||acc(seller,'worldShipmentStock')<lot.bookCost
   ||(funded&&(-acc(seller,'worldCustomerAdvances')<lot.prepaidSeller
   ||acc(buyer,'worldSupplierAdvances')<lot.prepaidBuyer||acc(buyer,'worldImportDutyPrepaid')<lot.dutyBuyer))
   ||(!funded&&![acc(seller,'worldInternationalReceivable')+lot.prepaidSeller,
-   -acc(buyer,'worldInternationalPayable')+lot.prepaidBuyer,-acc(buyer,'worldInternationalDutyPayable')+lot.dutyBuyer].every(Number.isSafeInteger)))
+   -acc(buyer,'worldInternationalPayable')+lot.prepaidBuyer,-acc(buyer,'worldInternationalDutyPayable')+assessed].every(Number.isSafeInteger)))
   throw Error('国際部分検収の在庫・前払・会計残高が不足しています');
  const journal=s.seq,id='IPR-'+(journal+3);
  post(seller,{[funded?'worldCustomerAdvances':'worldInternationalReceivable']:lot.prepaidSeller},worldInternationalReceiptCredits(lot),'国際貨物の分割検収 '+id,'operating',s);
  post(seller,{cogs:lot.bookCost},{worldShipmentStock:lot.bookCost},'国際貨物の分割売上原価 '+id,'operating',s);
- post(buyer,worldInternationalBuyerReceiptAccounts(lot,funded),worldInternationalBuyerSettlementAccounts(lot,funded),'国際貨物の分割取得原価 '+id,'operating',s);
+ post(buyer,receipt,worldInternationalBuyerSettlementAccounts(lot,funded),'国際貨物の分割取得原価 '+id,'operating',s);
  s.seq++;
- const stock=buyer.stock[t.productId]??={q:0,v:0};stock.q+=quantity;stock.v+=lot.totalBuyer;
+ const stock=buyer.stock[t.productId]??={q:0,v:0};stock.q+=quantity;stock.v+=receipt.materials;
  worldMergeInternationalLayers(stock,lot.internationalCostLayers,id);
  worldMergeCostLayers(stock,lot.domesticCostLayers,id);
  worldMergeInternationalLayers(stock,{[id]:worldInternationalMargin(lot)});
@@ -22522,7 +22529,7 @@ function worldInternationalAcceptShipment(s,buyerId,shipmentId,quantity){
  if(!t||t.status!=='IN_TRANSIT'||ym(s.year,s.month)<t.dueAt||!worldInternationalCanPartiallyAccept(w,t)
   ||!Number.isSafeInteger(quantity)||quantity<1||quantity>t.quantity-worldInternationalAcceptedQty(t)
   ||!controller(s,buyerId)||phase8InternationalCargoPartyAt(s,t,'buyer')!==buyerId)
-  throw Error('対象の直接輸送貨物を残量の範囲で検収してください');
+  throw Error('通関・積替え完了後の到着貨物を残量の範囲で検収してください');
  worldValidateInternationalLogistics(s);worldValidateDomesticLogistics(s);
  const seller=company(phase8InternationalCargoPartyAt(s,t,'seller'),s),buyer=company(buyerId,s),
   route=w.internationalRoutes[t.routeId],h=w.internationalWarehouses[t.warehouseId],p=WORLD_INTERNATIONAL_CORRIDORS[route.profileId],
@@ -22969,7 +22976,7 @@ function worldValidateInternationalLogistics(s){
   if(t.acceptances!==undefined){
    const rows=t.acceptances,invalid=()=>Error('国際貨物の分割検収台帳が不正：'+t.id);
    if(!Array.isArray(rows)||!rows.length||!worldInternationalCanPartiallyAccept(w,t))throw invalid();
-   let accepted=0,last=seq,when=t.dueAt;
+   let accepted=0,last=seq,when=Math.max(t.dueAt,t.customs?.releasedAt??0,t.transfer?.boardedAt??0);
    for(const row of rows){
     if(!Number.isSafeInteger(row?.quantity)||row.quantity<1||accepted+row.quantity>t.quantity
      ||!Number.isSafeInteger(row.month)||row.month<when||row.month>month
@@ -23076,7 +23083,7 @@ function worldValidateInternationalLogistics(s){
    if(!paid){
     receivable.set(currentSeller,(receivable.get(currentSeller)??0)+lot.prepaidSeller);
     payable.set(currentBuyer,(payable.get(currentBuyer)??0)+lot.prepaidBuyer);
-    dutyPayable.set(currentBuyer,(dutyPayable.get(currentBuyer)??0)+lot.dutyBuyer);
+    dutyPayable.set(currentBuyer,(dutyPayable.get(currentBuyer)??0)+worldInternationalSettlementDuty(lot,false));
    }
   }
   if(t.status==='DELIVERED'&&!t.acceptances){
