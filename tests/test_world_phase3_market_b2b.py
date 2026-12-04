@@ -279,14 +279,17 @@ def main():
              &&acc(seller,'sales')===rev&&-acc(seller,'worldDomesticPayable')===amount&&acc(buyer,'worldDomesticReceivable')===amount;
            const pendingClean=clean(),noPhantom=repeat(worldSettleDomesticCredit),noReceipt=repeat(worldReceiveDomesticShipments);
            const refundTamper=reject((s,t)=>t.refund.cancelledAt=t.dueAt)&&reject((s,t)=>t.refund.journal=t.accounting.terminal)&&reject((s,t)=>delete t.refund);
-           const blocked=phase8CargoBuyerMoves(S,buyer)===null&&phase8CargoSellerMoves(S,seller)===null;
+           const debtMove=(from,to,role)=>phase8DomesticDebtMoves(S,from,to)?.some(m=>m.id===t.id&&m.kind==='refund'&&m.role===role&&m.amount===amount);
+           const protectedRefund=phase8CargoBuyerMoves(S,buyer)?.length===0&&phase8CargoSellerMoves(S,seller)?.length===0
+             &&phase8DomesticDebtMoves(S,buyer,seller)===null&&phase8DomesticDebtMoves(S,seller,buyer)===null
+             &&debtMove(buyer,buyers[1],'buyer')&&debtMove(seller,buyers[1],'seller');
            post(seller,{cash:amount},{otherRevenue:amount},'検証用返金資金回復','operating',S);
            date(4);worldSettleDomesticCredit(S);
            const recovered=t.status==='REFUNDED'&&t.refundedAt===ym(year,4)&&t.refund.cancelledAt===ym(year,3)
              &&acc(seller,'cash')===0&&acc(buyer,'cash')===b0&&acc(seller,'worldDomesticPayable')===0&&acc(buyer,'worldDomesticReceivable')===0
              &&cashOfJournal(seller.journals.find(j=>j.id===t.refund.journal))===-amount
              &&cashOfJournal(buyer.journals.find(j=>j.id===t.refund.journal+1))===amount;
-           rows.push({kind,dispatch,initial,noDispatchReplay,startClean,tamper,earlyCorrect,protectedMerger,pending,pendingClean,noPhantom,noReceipt,refundTamper,blocked,recovered,clean:clean(),replay:repeat(worldSettleDomesticCredit)});
+           rows.push({kind,dispatch,initial,noDispatchReplay,startClean,tamper,earlyCorrect,protectedMerger,pending,pendingClean,noPhantom,noReceipt,refundTamper,protectedRefund,recovered,clean:clean(),replay:repeat(worldSettleDomesticCredit)});
            continue;
           }
           if(kind==='paid-refund'||kind==='unpaid-refund'){
