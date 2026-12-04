@@ -7082,7 +7082,7 @@ function dispatchPartOrder(s,o){
  const seller=company(o.seller,s),buyer=company(phase8PartOrderBuyerAt(s,o),s);
  const source=seller.plants.find(p=>p.id===o.from),target=buyer.plants.find(p=>p.id===o.to);
  if(!source||!target||source.construction||target.construction)throw Error('発送元・受入工場が利用できません');
- if(acc(seller,'cash')<o.freight)throw Error('売り手の輸送費支払資金が不足しています');
+ if(phase7AvailableCash(s,seller)<o.freight)throw Error('売り手の未予約輸送費支払資金が不足しています');
  if(o.successionVersion===1)o.dispatchSequence=s.seq;
  post(seller,{componentTransit:o.bookCost+o.freight},{componentStock:o.bookCost,cash:o.freight},'法人間部品発送 '+o.orderId,'operating',s);
  o.state='IN_TRANSIT';
@@ -7141,7 +7141,7 @@ function dispatchExternalPartOrders(s){
  for(const o of s.partEconomy?.orders??[]){
   if(o.state!=='ORDERED'||!o.external)continue;
   const seller=company(o.seller,s);
-  if(acc(seller,'cash')>=o.freight)dispatchPartOrder(s,o);
+  if(phase7AvailableCash(s,seller)>=o.freight)dispatchPartOrder(s,o);
  }
 }
 function settlePartClaims(s){
@@ -19144,9 +19144,106 @@ function worldPlanAiPublicPower(s,events=[]){
 }
 // Preserve every actual power shortage notice even when routine events fill the report preview.
 function monthlyReportEvents(events){return events.filter((event,i)=>i<40||/^(発電燃料・設備不足|公共電力不足・停電|電力供給不足・停電)：/.test(event));}
+// Autonomous power investment is limited to real stocks, active same-site
+// counterparties and the existing domestic physical accounting paths.
+function worldAiPowerEligible(s,f,p){
+ return !!s.worldExpansion&&!!f?.auto&&!f.player&&!controller(s,f.id)&&isActiveCorporateFirm(f)
+  &&(f.distress?.stage??0)<3&&f.plants.includes(p)&&worldDomesticSiteActive(p,p.siteId)
+  &&!!findSite(p.siteId)&&siteVisibleInGame(findSite(p.siteId),s)
+  &&!!f.research?.tree?.done?.includes('energy-1');
+}
+function worldAiManufacturingPowerDemand(s,f,p){
+ if(!['auto','manufacturing'].includes(f.industry)||!(['integrated','assembly'].includes(p.kind)||v21ModuleType(p)))return 0;
+ const plan=p.worldPlan,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
+ const catalog=recipe&&worldRecipeUnlocked(f,recipe,s.year)&&(!recipe.plantKind||recipe.plantKind===p.kind)
+  ?Math.min(p.capacity,plan.quantity)*(recipe.powerKwh||1):0;
+ const explicit=!!recipe?.powerKwh&&catalog>0;
+ if(s.year<1915&&!explicit&&!p.worldPowerRequired&&!s.worldExpansion.powerGenerators?.[p.id])return 0;
+ const vehicle=['integrated','assembly'].includes(p.kind)?Object.values(f.plans??{}).reduce((n,q)=>n+Math.max(0,Number(q)||0),0):0;
+ const parts=Math.max(0,f.interplant?.partPlans?.[p.id]??0);
+ const modules=Math.max(0,f.factoryOps?.plans?.[p.id]?.quantity??0,typeof f.factoryOps?.plans?.[p.id]==='number'?f.factoryOps.plans[p.id]:0);
+ const bom=(f.partOperations?.productionPlans??[]).filter(x=>x.plantId===p.id).reduce((n,x)=>n+Math.max(0,x.quantity??0)*(x.reworkPolicy==='once'||x.reworkPolicy==='repair'?2:1),0);
+ const capacity=Math.floor(p.capacity*p.condition/100);
+ return Math.max(0,Math.floor(Math.min(capacity,vehicle+parts+modules+bom+(p.wirePlan??0))+Math.min(capacity*Math.max(1,recipe?.powerKwh??1),catalog)));
+}
+function worldAiPowerSellerReserve(s,f,id){
+ if(id==='PRD-E04')return f.plants.filter(p=>worldAiPowerEligible(s,f,p)&&worldAiManufacturingPowerDemand(s,f,p)>0&&!s.worldExpansion.powerGenerators?.[p.id]&&!s.worldExpansion.powerLines?.[p.id]).length;
+ return Object.values(s.worldExpansion.powerGenerators??{}).filter(g=>g.ownerCompanyId===f.id&&g.retiredAt==null&&g.fuelProductId===id).reduce((n,g)=>n+(g.monthlyFuelQty??0),0);
+}
+function worldAiPowerProcureLocal(s,f,p,id,quantity,budget){
+ if(!worldAiPowerEligible(s,f,p)||!Number.isSafeInteger(quantity)||quantity<=0||budget<1)return 0;
+ const stock=f.stock[id],room=Math.floor(p.capacity*10)-(stock?.q??0);
+ let remaining=Math.min(quantity,Math.max(0,room)),spent=0;
+ const sources=[];
+ for(const seller of s.firms){
+  if(seller===f||seller.country!==f.country||!seller.auto||seller.player||controller(s,seller.id)||!isActiveCorporateFirm(seller)||(seller.distress?.stage??0)>=3)continue;
+  const sp=seller.plants.find(x=>worldDomesticSiteActive(x,p.siteId)),st=seller.stock[id];
+  if(!sp||!Number.isSafeInteger(st?.q)||st.q<=0||!Number.isSafeInteger(st.v)||st.v<=0)continue;
+  const available=Math.max(0,st.q-worldAiPowerSellerReserve(s,seller,id)),price=Math.max(1,Math.ceil(st.v/st.q*1.05));
+  if(available&&price<=10000000)sources.push({seller,sp,available,price});
+ }
+ sources.sort((a,b)=>a.price-b.price||a.seller.id.localeCompare(b.seller.id));
+ for(const {seller,sp,available,price} of sources){
+  const q=Math.min(remaining,available,Math.floor(Math.min(budget-spent,phase7AvailableCash(s,f))/price));
+  if(q<1)continue;
+  const r=worldLocalPhysicalDelivery(s,seller.id,sp.id,f.id,p.id,id,q,price);
+  remaining-=r.quantity;spent+=r.amount;
+  if(remaining<=0)break;
+ }
+ // The historically sourced regional allotment is finite across the save.
+ // Never buy from a different site or manufacture missing fuel by fiat.
+ if(remaining>0&&budget>spent){
+  const month=ym(s.year,s.month),offers=Object.entries(WORLD_REGIONAL_SUPPLY).filter(([key,o])=>o.productId===id&&o.siteId===p.siteId&&worldRegionalSupplyOpen(o,month))
+   .map(([key,o])=>({key,o,price:worldRegionalSupplyPrice(o,s.year,f.country,s)})).sort((a,b)=>a.price-b.price||a.key.localeCompare(b.key));
+  for(const {key,o,price} of offers){
+   const q=Math.min(remaining,o.quantity-(worldRegionalSupplyUsage(s.worldExpansion).get(key)??0),Math.floor(Math.min(budget-spent,phase7AvailableCash(s,f))/price));
+   if(q<1)continue;
+   const r=worldBuyRegionalSupply(s,f.id,p.id,key,q,true);
+   remaining-=r.quantity;spent+=r.amount;
+   if(remaining<=0)break;
+  }
+ }
+ return spent;
+}
+function worldPlanAiManufacturingPower(s,events=[]){
+ const w=s.worldExpansion;if(!w)return;
+ const month=ym(s.year,s.month);
+ for(const f of s.firms){
+  if(!f.auto||f.player||controller(s,f.id)||!isActiveCorporateFirm(f))continue;
+  // A firm-wide provisional 10% discretionary cash envelope, excluding reserved cash.
+  let budget=Math.floor(phase7AvailableCash(s,f)/10);
+  for(const p of f.plants){
+   if(!worldAiPowerEligible(s,f,p)||w.powerAllocations?.[p.id]?.month===month||(w.energyReceipts??[]).some(x=>x.plantId===p.id&&x.month===month))continue;
+   let g=w.powerGenerators?.[p.id];
+   const line=w.powerLines?.[p.id],publicLine=Object.values(w.publicPowerLines??{}).find(l=>l.plantId===p.id&&l.retiredAt==null);
+   const demand=worldAiManufacturingPowerDemand(s,f,p);
+   if(!g&&demand>0&&!line&&!publicLine&&worldGeneratorSiteReady(s,f,p)&&!(w.constructionContracts??[]).some(c=>c.kind==='PG'&&['OFFERED','ACTIVE'].includes(c.status)&&c.buyerPlantId===p.id)){
+    const fuel=WORLD_GENERATOR_PROFILES.coal.fuelProductId;
+    if((f.stock[fuel]?.q??0)<1)budget-=worldAiPowerProcureLocal(s,f,p,fuel,1,budget);
+    // Do not invest in equipment without even one actual usable unit of fuel.
+    if((f.stock[fuel]?.q??0)<1||worldStockBookPortion(f.stock[fuel],1)<1)continue;
+    if((f.stock['PRD-E04']?.q??0)<1)budget-=worldAiPowerProcureLocal(s,f,p,'PRD-E04',1,budget);
+    if((f.stock['PRD-E04']?.q??0)<1||worldStockBookPortion(f.stock['PRD-E04'],1)<1||acc(f,'materials')<worldStockBookPortion(f.stock['PRD-E04'],1))continue;
+    g=worldInstallGenerator(s,f.id,p.id);g.aiManufacturing=true;
+    events.push('AI自家発電設備投資：'+f.name+' '+p.name);
+   }
+   if(!g||g.retiredAt!=null||g.ownerCompanyId!==f.id)continue;
+   if(g.aiManufacturing===true&&!publicLine){
+    const output=worldGeneratorNetOutput(g,1);
+    g.monthlyFuelQty=Math.min(worldGeneratorFuelCapacity(p,g),Math.ceil(demand/Math.max(1,output)),100000);
+   }
+   // Existing scheduled generators (including public power) keep their explicit
+   // schedules. Only an autonomous firm's own fuel may be replenished here.
+   const desired=Math.min(g.monthlyFuelQty??0,worldGeneratorFuelCapacity(p,g));
+   const missing=desired-(f.stock[g.fuelProductId]?.q??0);
+   if(missing>0)budget-=worldAiPowerProcureLocal(s,f,p,g.fuelProductId,missing,budget);
+  }
+ }
+}
 function worldDispatchGrid(s,events=[]){
  const w=s.worldExpansion;if(!w)return;
  const month=ym(s.year,s.month);
+ worldPlanAiManufacturingPower(s,events);
  worldPlanAiPublicPower(s,events);
  for(const c of w.powerSupplyContracts??[])if(c.status==='OFFERED'&&!controller(s,phase8PowerSellerAt(s,c))&&worldPowerContractReady(s,c))worldAcceptPowerSupply(s,phase8PowerSellerAt(s,c),c.id,true);
  for(const g of Object.values(w.powerGenerators??{})){
@@ -19728,11 +19825,11 @@ function worldRegionalSupplyUsage(w){
 }
 const worldRegionalSupplyOpen=(offer,month)=>month>=offer.opensAt&&(offer.closesAt==null||month<offer.closesAt);
 const worldRegionalSupplyPrice=(offer,year,country,s=S)=>Math.max(1,localFromBase(offer.priceBase*eraCostFactor(year),country,s));
-function worldBuyRegionalSupply(s,actorId,plantId,supplyId,quantity){
+function worldBuyRegionalSupply(s,actorId,plantId,supplyId,quantity,ai=false){
  const w=s.worldExpansion,offer=worldDomesticProfile(WORLD_REGIONAL_SUPPLY,supplyId),
   buyer=company(actorId,s),plant=buyer?.plants.find(p=>p.id===plantId),month=ym(s.year,s.month);
  if(!w||!offer||!worldRegionalSupplyOpen(offer,month))throw Error('この仕入枠の取扱期間外です');
- if(!isActiveCorporateFirm(buyer)||!controller(s,actorId)||buyer.country!==findSite(offer.siteId)?.country
+ if(!isActiveCorporateFirm(buyer)||!(ai?worldAiPowerEligible(s,buyer,plant):controller(s,actorId))||buyer.country!==findSite(offer.siteId)?.country
   ||!worldDomesticSiteActive(plant,offer.siteId))
   throw Error('仕入地点に稼働中の所有施設が必要です');
  if(!Number.isSafeInteger(quantity)||quantity<1)throw Error('仕入数量が不正です');
@@ -19741,7 +19838,7 @@ function worldBuyRegionalSupply(s,actorId,plantId,supplyId,quantity){
  const stock=buyer.stock[offer.productId],room=Math.floor(plant.capacity*10)-(stock?.q??0);
  if(quantity>room)throw Error('現物を受け入れる保管容量が不足しています');
  const unitPrice=worldRegionalSupplyPrice(offer,s.year,buyer.country,s),amount=quantity*unitPrice;
- if(!Number.isSafeInteger(amount)||acc(buyer,'cash')<amount)throw Error('仕入に必要な現預金が不足しています');
+ if(!Number.isSafeInteger(amount)||phase7AvailableCash(s,buyer)<amount)throw Error('仕入に必要な未予約現預金が不足しています');
  const journal=s.seq;
  post(buyer,{materials:amount},{cash:amount},'地域の現物仕入・'+offer.name,'operating',s);
  const received=buyer.stock[offer.productId]??={q:0,v:0};
@@ -23707,11 +23804,19 @@ function worldPlanDomesticPurchases(s,events=[]){
   const buyer=company(h.ownerCompanyId,s),profile=WORLD_DOMESTIC_WAREHOUSE_PROFILES[h.profileId];
   if(controlled.has(h.ownerCompanyId)||!isActiveCorporateFirm(buyer)||!buyer.auto||buyer.distress?.stage>=3)continue;
   const plant=buyer.plants.find(p=>p.id===h.plantId);
-  if(!worldDomesticSiteActive(plant,profile.site)||!canPlanWireProduction(plant))continue;
+  if(!worldDomesticSiteActive(plant,profile.site))continue;
+  const byProduct=receivers.get(buyer.id)??new Map();
+  const g=w.powerGenerators?.[plant.id];
+  if(g&&g.retiredAt==null&&g.ownerCompanyId===buyer.id&&g.monthlyFuelQty>0&&worldProductUnitClass(g.fuelProductId)==='mass'&&(!profile.products||profile.products.includes(g.fuelProductId))){
+   const need=byProduct.get(g.fuelProductId)??{quantity:0,warehouses:[]};
+   need.quantity+=Math.min(g.monthlyFuelQty,worldGeneratorFuelCapacity(plant,g));need.warehouses.push(h);
+   byProduct.set(g.fuelProductId,need);
+  }
+  if(byProduct.size)receivers.set(buyer.id,byProduct);
+  if(!canPlanWireProduction(plant))continue;
   const plan=plant.worldPlan,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
   if(!plan?.quantity||!recipe||!worldRecipeUnlocked(buyer,recipe,s.year)
    ||(recipe.plantKind&&recipe.plantKind!==plant.kind))continue;
-  const byProduct=receivers.get(buyer.id)??new Map();
   for(const [id,perUnit] of recipe.inputs){
    if(!WORLD_PRODUCT_BY_ID.has(id)||worldProductUnitClass(id)!=='mass'
     ||(profile.products&&!profile.products.includes(id)))continue;
@@ -23728,7 +23833,7 @@ function worldPlanDomesticPurchases(s,events=[]){
   const inbound=(w.domesticShipments??[]).filter(t=>phase8CargoBuyerAt(s,t)===buyerId&&t.status==='IN_TRANSIT');
   const commitment=open.reduce((sum,o)=>sum+o.requestedQty*o.unitPrice+o.maxFreight,0);
   // A provisional 10% budget forecasts the next turn. Actual cash is checked again at dispatch.
-  let budget=Math.floor(Math.max(0,acc(buyer,'cash'))/10)-commitment;
+  let budget=Math.floor(phase7AvailableCash(s,buyer)/10)-commitment;
   for(const [productId,need] of byProduct){
    const ordered=open.reduce((sum,o)=>sum+(o.productId===productId?o.requestedQty:0),0);
    const shipping=inbound.reduce((sum,t)=>sum+(t.productId===productId?t.quantity-worldDomesticAcceptedQty(t):0),0);

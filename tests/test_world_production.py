@@ -483,7 +483,7 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
           for(const key of SUPPLY_TYPES)buy(ready,key,200,30000);
           // Independent copy of the commissioned 30-unit electronics line. Find a
           // boundary with an actual second rejection under the existing defect model.
-          const retryCase=(powered=false)=>{
+          const retryCase=()=>{
             const s=parsePayload(savePayload(S)),f=company(s.playerId,s),p=f.plants.find(x=>x.id===pid);
             const spec=specs.find(x=>x.family==='electronics'),line=p.componentLines.find(l=>l.specKey===partKey(spec));
             const plan={plantId:pid,lineId:line.lineId,quantity:1,destinationId:null,managedByLineAI:false,reworkPolicy:'once'};
@@ -501,11 +501,18 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
               }
             }
             if(!target)return {target};
-            if(powered){
-              if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');
-              for(const [key,q,v] of [['PRD-E04',1,300],['PRD-R04',2,38]]){post(f,{materials:v},{cash:v},'再加工発電試験仕入','operating',s);const st=f.stock[key]??={q:0,v:0};st.q+=q;st.v+=v;}
-              worldInstallGenerator(s,f.id,pid);worldGeneratePower(s,f.id,pid,2);
-            }
+            // 1915 onward all manufacturing requires actual power. Size fuel
+            // for BOTH the first pass and the selected second-pass boundary.
+            const outage=parsePayload(savePayload(s)),of=company(f.id,outage);
+            of.partOperations.productionPlans=[structuredClone(plan)];
+            const beforeOutage=JSON.stringify(of.partOperations.inventoryLots);
+            produceBomParts(outage);
+            if(JSON.stringify(of.partOperations.inventoryLots)!==beforeOutage||of.partOperations.productionPlans[0].last?.attempted!==0)
+              throw Error('mandatory outage produced BOM stock');
+            if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');
+            const fuelQty=Math.max(2,Math.ceil((target.q+target.reworked)/9));
+            for(const [key,q,v] of [['PRD-E04',1,300],['PRD-R04',fuelQty,19*fuelQty]]){post(f,{materials:v},{cash:v},'再加工発電試験仕入','operating',s);const st=f.stock[key]??={q:0,v:0};st.q+=q;st.v+=v;}
+            worldInstallGenerator(s,f.id,pid);worldGeneratePower(s,f.id,pid,fuelQty);
             plan.defectCarry=target.carry;const before=f.journals.length,cash=acc(f,'cash'),materials=acc(f,'materials');
             produceBomParts(s);
             const last=plan.last,entry=f.journals.slice(before).find(x=>x.bomInspection),lot=f.partOperations.inventoryLots.find(l=>l.lotId===entry?.bomInspection?.goodLotId);
@@ -516,7 +523,7 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
             const defective=portion(r.initialCost,r.initialRejected,last.attempted),recovered=portion(defective,r.reworked,r.initialRejected);
             const expectedScrap=defective-recovered+portion(recovered+r.reworkCost,r.reworkRejected,r.reworked);
             const budget=s.worldExpansion.powerAllocations?.[pid],draws=budget?.manufacturingDraws??[],energy=draws.reduce((n,d)=>n+d.cost,0);
-            const exactPower=!powered||(draws.length===2&&draws[0].kind==='BOM_PART'&&draws[1].kind==='BOM_REWORK'
+            const exactPower=(draws.length===2&&draws[0].kind==='BOM_PART'&&draws[1].kind==='BOM_REWORK'
               &&draws.every(d=>d.cost>0&&d.capitalizationJournal>0)&&budget.capitalizedFuelCost===energy&&(budget.expensedFuelCost??0)===0);
             const cost=row.bookCost+(lot?.initialCost??0)===r.initialCost+r.reworkCost&&row.bookCost===expectedScrap
               &&r.initialCost+r.reworkCost===cash-acc(f,'cash')+materials-acc(f,'materials')+energy;
@@ -531,15 +538,19 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
             const badLink=structuredClone(s);company(f.id,badLink).partOperations.inventoryLots.find(l=>l.lotId===lot.lotId).origin.inspectionJournal++;
             let wrongLink=false;try{parsePayload(savePayload(badLink))}catch(e){wrongLink=e.message.includes('不良検査')}
             const exactInteger=bomCostPortion(Number.MAX_SAFE_INTEGER,2,3)===Number(BigInt(Number.MAX_SAFE_INTEGER)*2n/3n);
-            let journalTamper=!powered;
-            if(powered){const forged=structuredClone(s);forged.worldExpansion.powerAllocations[pid].manufacturingDraws[0].capitalizationJournal++;
+            let journalTamper=false;
+            {const forged=structuredClone(s);forged.worldExpansion.powerAllocations[pid].manufacturingDraws[0].capitalizationJournal++;
               try{parsePayload(savePayload(forged))}catch(e){journalTamper=e.message.includes('製造電力')}}
             const once=JSON.stringify(s);produceBomParts(s);
             return {target,last,qty,cost,tamper,missingInspection,missingBoundary,bothMissing,wrongLink,exactInteger,exactPower,journalTamper,energy,idempotent:once===JSON.stringify(s),clean:!check(saved).length&&!consolidate(saved).errors.length};
           };
-          const retry=retryCase(),retryPowered=retryCase(true);
+          const retryPowered=retryCase(),retry=retryPowered;
           ready.partOperations.productionPlans=plant.componentLines.map(l=>({plantId:pid,lineId:l.lineId,quantity:5,destinationId:null,managedByLineAI:false}));
           ready.factoryOps.staffAssignments[pid]=100;
+          if(!ready.research.tree.done.includes('energy-1'))ready.research.tree.done.push('energy-1');
+          buy(ready,'PRD-E04',1,300);worldInstallGenerator(S,ready.id,pid);
+          const prepFuel=Math.ceil(plant.componentLines.length*5/9);
+          buy(ready,'PRD-R04',prepFuel,19*prepFuel);worldGeneratePower(S,ready.id,pid,prepFuel);
           produceBomParts(S);
           const lotCounts=Object.fromEntries(specs.map(spec=>[spec.family,bomPlantLots(ready,pid,partKey(spec)).reduce((n,l)=>n+l.quantity,0)]));
           if(Object.values(lotCounts).some(q=>q<3))return {retry,lotCounts};
@@ -549,7 +560,7 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
           ready.partOperations.designBoms=[bom];ready.partOperations.approvedModels=[{modelId:model,bomId:bom.id,plantId:pid}];
           ready.models.find(m=>m.id===model).componentMode='detailed';ready.plans[model]=3;
           if(!ready.research.tree.done.includes('energy-1'))ready.research.tree.done.push('energy-1');
-          buy(ready,'PRD-E04',1,300);worldInstallGenerator(S,ready.id,pid);worldSetGridPlan(S,ready.id,pid,'fuel',1);
+          worldSetGridPlan(S,ready.id,pid,'fuel',1);
           const lots=JSON.stringify(ready.partOperations.inventoryLots);
           await close();
           const m=current().models.find(x=>x.id===model),stopped=m.bomLast.built===0&&m.bomLast.reason.includes('実電力')&&lots===JSON.stringify(current().partOperations.inventoryLots);
