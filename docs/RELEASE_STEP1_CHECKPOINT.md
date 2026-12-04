@@ -2,6 +2,8 @@
 
 ## 2026-12-04 JST — 製造専用設備の除却前会計検証候補
 
+- Exact candidate 66a83dce8b6f4a641b29a604fd11490f5810df20 matrix dispatch 82183e3d2e3b6576b5c1b450409e9ea4e549c776, run47303990446, jobs 144942254910/144942255058/144942255178/144942255189/144942255203/144942255285/144942255301; four running and three queued at discovery, 0/7 originals verified. Staged prompt collection and city JSON also re-read. No new formal credit, no earlier SHA transfer.
+
 - Candidate 574100b157fd14a4f8c4d6bd2382ff94beb2696b -> 66a83dce8b6f4a641b29a604fd11490f5810df20 non-force FF ahead1/behind0. Before retirement postings validate manufacturing tool register and require available PPE and accumulated depreciation balances. Five new atomic refusal cases: excessive depreciation, future depreciation date, future installation date, insufficient PPE and insufficient accumulated depreciation; prior six chronology cases retained. Three scripts syntax compile; real browser pending. [{"filename":"index.html","status":"modified","additions":4,"deletions":0,"changes":4,"previous_filename":null},{"filename":"tests/test_world_phase2l_products.py","status":"modified","additions":15,"deletions":0,"changes":15,"previous_filename":null}]. Prior candidate39 PASS historical only. Retarget short seven jobs once; development unchanged, integrated11/12, endurance4800/6000, remaining144920153325. Formal30/174 pending95/open49. Read 174 register, v0.1/v1.0, master/continuation; original standalone initial command not recovered. Domestic credit still needs distinct unpaid receipt, settlement, validation and consolidation implementation; no unapproved coefficients or city ratios. No healthy cancellation/restart, no new heavy trial.
 
 ## 2026-12-04 JST — 候補独立7/7・39PASS、耐久4800/6000
