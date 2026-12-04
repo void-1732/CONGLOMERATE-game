@@ -32,7 +32,7 @@ def main():
  const close=async()=>{const month=S.monthCommitted;await runMonth();if(S.monthCommitted!==month+1)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
  if(!pending){view(source.id);partContractsAction('partDevelopmentApprove',id);currentProject().status='APPROVED';currentProject().budget=currentProject().estimate;await close();}
  out.before=pending?row().approvedAt===null:row().approvedAt!==null&&row().settlements.length===1&&row().settlements[0].payments[0].firmId===source.id;
- currentProject().status='ON_HOLD';
+ if(!pending)currentProject().status='ON_HOLD';
  const reject=fn=>{try{fn();return false}catch{return true}};
  const original=JSON.stringify(phase8DevelopmentTerms(row())),spent=row().settlements.reduce((n,x)=>n+x.cost,0);
  out.selfGuard=phase8DevelopmentMoves(S,f(source.id),f(rootId))===null;
