@@ -102,6 +102,45 @@ def main():
             &&first.paymentTerms.placedDate==='1970-01-02'&&first.paymentTerms.dueDate==='1970-02-01';
           const reversed=structuredClone(S);reversed.worldExpansion.domesticOrders.reverse();
           const reordered=denied(()=>parsePayload(savePayload(reversed)));
+          // The UI now creates a versioned order: dispatch on the order
+          // month, receipt next month, actual cash only at the dated deadline.
+          // Keep the pre-v1 historical fixture below unchanged as an explicit
+          // old-save compatibility case, rather than expecting new UI orders
+          // to reproduce the old payment-gated dispatch behavior.
+          const legacySnapshot=structuredClone(S),bCash=acc(buyer,'cash'),sCash=acc(seller,'cash');
+          const audit=()=>!check(S).length&&!consolidate(S).errors.length;
+          await runMonth();
+          const firstCargo=S.worldExpansion.domesticShipments[0];
+          const januaryMarket=worldPhase3B2BMarketSnapshot(S,'MKT-14',ym(1970,1)).find(r=>r.productId==='PRD-R19');
+          const uiDispatch=S.monthCommitted===ym(1970,1)&&S.worldExpansion.domesticShipments.length===1
+            &&firstCargo?.orderId===first.id&&firstCargo.quantity===5&&firstCargo.status==='IN_TRANSIT'&&firstCargo.credit?.paidAt===null
+            &&firstCargo.credit.dueDate==='1970-02-01'&&januaryMarket.acceptedQty===5&&januaryMarket.deliveredQty===0
+            &&acc(company(buyerId),'worldSupplierAdvances')===0&&acc(company(sellerId),'worldCustomerAdvances')===0
+            &&acc(company(sellerId),'worldShipmentStock')===50&&audit();
+          // Cash movement is identified by the shipment's exact journal
+          // pair, not total monthly cash (taxes and payroll also run).
+          await runMonth();
+          const febFirst=S.worldExpansion.domesticShipments.find(t=>t.orderId===first.id),
+            febSecond=S.worldExpansion.domesticShipments.find(t=>t.orderId===second.id);
+          const febMarket=worldPhase3B2BMarketSnapshot(S,'MKT-14',ym(1970,2)).find(r=>r.productId==='PRD-R19');
+          const payment=worldDomesticCreditCashPairs(S).find(p=>p.fromJournal===febFirst?.credit?.journal+1);
+          const uiSettlement=S.monthCommitted===ym(1970,2)&&febFirst?.status==='DELIVERED'&&febFirst.quantity===5
+            &&febFirst.credit.paidAt===ym(1970,2)&&febSecond?.status==='IN_TRANSIT'&&febSecond.quantity===3
+            &&febFirst.prepaid+febSecond.prepaid===138&&acc(company(buyerId),'worldSupplierAdvances')===febSecond.prepaid
+            &&-acc(company(sellerId),'worldCustomerAdvances')===febSecond.prepaid
+            &&acc(company(sellerId),'worldDomesticReceivable')===0&&acc(company(buyerId),'worldDomesticPayable')===0
+            &&febMarket.acceptedQty===3&&febMarket.deliveredQty===5&&febMarket.deliveredAmount===80
+            &&payment?.fromCash===febFirst.prepaid&&payment?.toCash===-febFirst.prepaid
+            &&cashOfJournal(company(sellerId).journals.find(j=>j.id===payment.fromJournal))===payment.fromCash
+            &&cashOfJournal(company(buyerId).journals.find(j=>j.id===payment.toJournal))===payment.toCash&&audit();
+          await runMonth();
+          const marMarket=worldPhase3B2BMarketSnapshot(S,'MKT-14',ym(1970,3)).find(r=>r.productId==='PRD-R19');
+          const uiReceipt=S.monthCommitted===ym(1970,3)&&marMarket.deliveredQty===3&&marMarket.deliveredAmount===48
+            &&company(buyerId).stock['PRD-R19'].q===8&&company(buyerId).stock['PRD-R19'].v===138
+            &&!acc(company(buyerId),'worldSupplierAdvances')&&!check(parsePayload(savePayload(S))).length&&audit();
+          if(!uiDispatch||!uiSettlement||!uiReceipt)throw Error('new domestic UI calendar '+JSON.stringify({uiDispatch,uiSettlement,uiReceipt,firstCargo,febFirst,febSecond,jan:januaryMarket,feb:febMarket,mar:marMarket}));
+          S=legacySnapshot;
+          delete S.worldExpansion.domesticOrders[0].settlementVersion;
           await runMonth();
           const holdsUntilNext=S.month===2&&S.worldExpansion.domesticShipments.length===0;
           await runMonth();
@@ -171,7 +210,7 @@ def main():
           const spoofed=structuredClone(manualFixture);
           spoofed.worldExpansion.domesticShipments.find(t=>t.id===failed.id).accounting.terminal++;
           const alteredRefund=denied(()=>worldValidateDomesticLogistics(spoofed));
-          return {marketOrders,marketAllocation,marketDelivery,authority,noPrematurePayments,pendingRoundTrip,reordered,holdsUntilNext,fifo,
+          return {uiDispatch,uiSettlement,uiReceipt,marketOrders,marketAllocation,marketDelivery,authority,noPrematurePayments,pendingRoundTrip,reordered,holdsUntilNext,fifo,
             rejected,funds,protectedLink,delivered,manualConsent,restoredNewFreight,alteredPosting,refundProof,alteredRefund};
         }""")
         assert all(result.values()), result
@@ -203,16 +242,23 @@ def main():
             await runMonth();
             if(S.monthCommitted!==month)throw Error('月末処理が確定しません: '+LAST_MONTH_DIAGNOSTIC?.message);
           };
-          const before=advance();
+          const before=advance(),legacy=structuredClone(S);
           await close(ym(1999,12));
-          const sameMonth=order(early.id).closedAt===ym(1999,12)&&order(early.id).status==='FILLED'
-            &&order(late.id).status==='OPEN'&&advance()>before;
+          const accepted=order(late.id),cargo=shipment(late.id);
+          const sameMonth=accepted.closedAt===ym(1999,12)&&accepted.status==='PARTIAL'&&accepted.acceptedQty===8
+            &&order(early.id).status==='REJECTED'&&order(early.id).result==='NO_ALLOCATION'
+            &&cargo?.quantity===8&&cargo.dispatchedAt===ym(1999,12)&&cargo.credit?.dueDate==='2000-02-29'
+            &&cargo.credit.paidAt===null&&advance()===before;
           await close(ym(2000,1));
-          const beforeDue=order(late.id).status==='OPEN'&&advance()===before;
+          const claim=shipment(late.id);
+          const beforeDue=claim.status==='DELIVERED'&&claim.credit.paidAt===null&&advance()===before
+            &&acc(company(manualId),'worldDomesticReceivable')===claim.prepaid
+            &&-acc(company(buyerId),'worldDomesticPayable')===claim.prepaid;
           await close(ym(2000,2));
           const t=shipment(late.id),filled=order(late.id);
-          const partial=filled.status==='PARTIAL'&&filled.acceptedQty===6&&filled.paymentTerms.dueDate==='2000-02-29'
-            &&t?.quantity===6&&t.dispatchedAt===filled.paymentTerms.dueMonth&&advance()===t.prepaid;
+          const partial=filled.status==='PARTIAL'&&filled.acceptedQty===8&&filled.paymentTerms.dueDate==='2000-02-29'
+            &&t.quantity===8&&t.credit.paidAt===ym(2000,2)&&advance()===before
+            &&acc(company(manualId),'worldDomesticReceivable')===0&&acc(company(buyerId),'worldDomesticPayable')===0;
           const balances=consolidate(S).cf.reconciled&&!check(S).length;
           const saved=parsePayload(savePayload(S));
           const restored=JSON.stringify(saved.worldExpansion.domesticOrders.find(o=>o.id===late.id))===JSON.stringify(filled);
@@ -222,10 +268,27 @@ def main():
           await close(ym(2000,3));worldReceiveDomesticShipments(S);
           const received=shipment(late.id).status==='DELIVERED'&&advance()===before&&worldValidateDomesticLogistics(S)
             &&JSON.stringify(parsePayload(savePayload(S)).worldExpansion.domesticOrders.find(o=>o.id===late.id).paymentTerms)===JSON.stringify(late.paymentTerms);
-          return {boundaries,invalid,sameMonth,beforeDue,partial,balances,restored,tamper,received};
+          // The old serialized format (before settlementVersion) retains
+          // historical payment-month dispatch and original dated memo audit.
+          S=legacy;for(const o of S.worldExpansion.domesticOrders.filter(o=>[late.id,early.id].includes(o.id)))delete o.settlementVersion;
+          await close(ym(1999,12));
+          const legacyImmediate=order(early.id).status==='FILLED'&&order(late.id).status==='OPEN'&&advance()>before;
+          await close(ym(2000,1));
+          const legacyWaiting=order(late.id).status==='OPEN'&&advance()===before;
+          await close(ym(2000,2));
+          const legacyCargo=shipment(late.id);
+          const legacyPartial=order(late.id).status==='PARTIAL'&&order(late.id).acceptedQty===6&&legacyCargo.quantity===6
+            &&legacyCargo.dispatchedAt===ym(2000,2)&&advance()===legacyCargo.prepaid;
+          const legacyBalances=consolidate(S).cf.reconciled&&!check(S).length;
+          const oldSave=parsePayload(savePayload(S)),oldOrder=oldSave.worldExpansion.domesticOrders.find(o=>o.id===late.id);
+          oldOrder.paymentTerms=worldDomesticOrderTerms(oldOrder.placedAt,30,60);
+          const legacyTamper=rejected(()=>parsePayload(savePayload(oldSave)));
+          await close(ym(2000,3));worldReceiveDomesticShipments(S);
+          const legacyReceived=shipment(late.id).status==='DELIVERED'&&advance()===before&&worldValidateDomesticLogistics(S);
+          return {boundaries,invalid,sameMonth,beforeDue,partial,balances,restored,tamper,received,legacyImmediate,legacyWaiting,legacyPartial,legacyBalances,legacyTamper,legacyReceived};
         }""")
         assert all(calendar.values()), calendar
-        print("PASS SPEC-109 domestic calendar advances: leap years, original date, partial receipt, accounting and JSON restore")
+        print("PASS SPEC-109 domestic calendar: actual new order-day FIFO, post-receipt payment, old-format advances, leap years, original date, partial fulfillment, accounting and JSON restore")
         assert not errors, errors
         browser.close()
     print("PASS Phases 2-H/2-J: independent consent, FIFO partial allocation, delivery/refund journal audit and save")
