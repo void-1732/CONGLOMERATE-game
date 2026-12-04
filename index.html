@@ -6340,7 +6340,7 @@ function bomMonthlyFactoryOutputV0263(s,f,p){
  const month=ym(s.year,s.month);
  return (f.partOperations?.productionPlans??[]).reduce((result,plan)=>{
   if(plan.plantId!==p.id||plan.last?.month!==month)return result;
-  result.attempted+=Math.max(0,plan.last.attempted||0);
+  result.attempted+=Math.max(0,plan.last.attempted||0)+(plan.last.rework?.reworked??0);
   result.good+=Math.max(0,plan.last.good||0);
   return result;
  },{attempted:0,good:0});
@@ -6395,6 +6395,23 @@ function bomLineQuantity(s,f,plan,spec){
  const {units,stock}=independentLineMarket(s,f,spec);
  return Math.min(plan.quantity,Math.max(0,units-stock));
 }
+// Provisional opt-in full-recipe rework; reuse the existing defect-rate model.
+function bomReworkScrap(initialCost,attempted,initialRejected,reworked,reworkCost,reworkRejected){
+ const portion=(v,n,d)=>Number(BigInt(v)*BigInt(n)/BigInt(d));
+ const defective=portion(initialCost,initialRejected,attempted);
+ if(!reworked)return defective;
+ const recovered=portion(defective,reworked,initialRejected);
+ return defective-recovered+portion(recovered+reworkCost,reworkRejected,reworked);
+}
+function bomReworkValid(row,amount){
+ const r=row.rework;
+ if(r===undefined)return true;
+ if(!r||![r.initialRejected,r.reworked,r.reworkRejected,r.initialCost,r.reworkCost].every(Number.isSafeInteger))return false;
+ return r.initialRejected>0&&r.initialRejected<=row.attempted&&r.reworked>0&&r.reworked<=r.initialRejected&&
+  r.reworkRejected>=0&&r.reworkRejected<=r.reworked&&r.initialCost>=row.attempted&&r.reworkCost>=r.reworked&&
+  Number.isSafeInteger(r.initialCost+r.reworkCost)&&(amount===undefined||amount===r.initialCost+r.reworkCost)&&
+  row.rejected===r.initialRejected-r.reworked+r.reworkRejected;
+}
 function produceBomParts(s){
  for(const f of s.firms){
   const plans=f.partOperations?.productionPlans??[];
@@ -6405,7 +6422,7 @@ function produceBomParts(s){
   const linesByPlant=new Map();
   for(const plan of plans){
    if(plan.last?.month===month){
-    loads[plan.plantId]=(loads[plan.plantId]??0)+plan.last.attempted;
+    loads[plan.plantId]=(loads[plan.plantId]??0)+plan.last.attempted+(plan.last.rework?.reworked??0);
     continue;
    }
    const p=f.plants.find(x=>x.id===plan.plantId);
@@ -6429,28 +6446,46 @@ function produceBomParts(s){
    if(!attempted)continue;
    const wasteRate=Math.max(0,Math.min(18,Math.floor((200-p.condition-spec.values.durability)/9))-info.tech.defect);
    const accumulated=(plan.defectCarry??0)+attempted*wasteRate;
-   const rejected=Math.floor(accumulated/100),good=attempted-rejected;
+   const initialRejected=Math.floor(accumulated/100);
    plan.defectCarry=accumulated%100;
-   let materials=0;
-   for(const [type,n] of Object.entries(recipe)){
-    const units=Math.min(f.stock[type].q,Math.round(n*attempted*1000)/1000);
-    materials+=consume(f,type,units);
-    f.stock[type].q=Math.round(f.stock[type].q*1000)/1000;
+   const consumeRecipe=count=>{
+    let cost=0;
+    for(const [type,n] of Object.entries(recipe)){
+     const units=Math.min(f.stock[type].q,Math.round(n*count*1000)/1000);
+     cost+=consume(f,type,units);
+     f.stock[type].q=Math.round(f.stock[type].q*1000)/1000;
+    }
+    return cost;
+   };
+   const initialMaterials=consumeRecipe(attempted),initialCost=initialMaterials+unitCost*attempted;
+   let reworked=0,reworkRejected=0,reworkMaterials=0;
+   if(plan.reworkPolicy==='once'&&initialRejected){
+    reworked=Math.max(0,Math.min(initialRejected,capacity-attempted,
+     Math.floor((phase7AvailableCash(s,f)-unitCost*attempted)/unitCost),
+     ...Object.entries(recipe).map(([type,n])=>Math.floor(((f.stock[type]?.q??0)+1e-8)/n))));
+    if(reworked){
+     reworkMaterials=consumeRecipe(reworked);
+     const retry=plan.defectCarry+reworked*wasteRate;
+     reworkRejected=Math.floor(retry/100);plan.defectCarry=retry%100;
+    }
    }
-   const processing=unitCost*attempted,actual=materials+processing;
-   const scrap=Math.floor(actual*rejected/attempted),value=actual-scrap;
+   const rejected=initialRejected-reworked+reworkRejected,good=attempted-rejected;
+   const materials=initialMaterials+reworkMaterials,processing=unitCost*(attempted+reworked),actual=materials+processing;
+   const reworkCost=reworkMaterials+unitCost*reworked;
+   const rework=reworked?{initialRejected,reworked,reworkRejected,initialCost,reworkCost}:undefined;
+   const scrap=reworked?bomReworkScrap(initialCost,attempted,initialRejected,reworked,reworkCost,reworkRejected):Math.floor(actual*rejected/attempted),value=actual-scrap;
    post(f,{componentStock:value,otherExpense:scrap},{materials,cash:processing},
     'BOM部品製造 '+plan.lineId+' 良品'+good+' 廃棄'+rejected,'operating',s);
    const specKey=partKey(spec);
    const lot=good?newBomPartLot(s,f,p.id,specKey,good,value,{lineId:plan.lineId}):null;
-   if(rejected){
+   if(rejected||rework){
     const journal=f.journals.at(-1);
     f.partOperations.bomInspectionFrom??=journal.id;
     journal.bomInspection={plantId:p.id,lineId:plan.lineId,specKey,attempted,rejected,
-     bookCost:scrap,goodLotId:lot?.lotId??null};
+     bookCost:scrap,goodLotId:lot?.lotId??null,...(rework?{rework}:{})};
    }
-   loads[p.id]=(loads[p.id]??0)+attempted;
-   Object.assign(stat,{attempted,good,rejected});
+   loads[p.id]=(loads[p.id]??0)+attempted+reworked;
+   Object.assign(stat,{attempted,good,rejected,...(rework?{rework}:{})});
   }
  }
 }
@@ -6636,12 +6671,12 @@ function validateBomOperations(s){
    if(journal.bomInspection===undefined)continue;
    const row=journal.bomInspection;
    const good=row?.attempted-row?.rejected,lot=lots.get(row?.goodLotId);
-   if(!row||!int(row.attempted,1)||!int(row.rejected,1)||row.rejected>row.attempted||!int(row.bookCost)
+   if(!row||!int(row.attempted,1)||!int(row.rejected,row.rework===undefined?1:0)||row.rejected>row.attempted||!int(row.bookCost)||!bomReworkValid(row,journal.amount)
     ||typeof row.plantId!=='string'||!partRecord(s,row.specKey)||journal.kind!=='operating'
     ||!s.partEconomy.aiInvestmentPlans.some(j=>j?.lineId===row.lineId&&j.plantId===row.plantId
      &&j.state==='COMPLETE'&&j.specKey===row.specKey&&j.finishedAt<=journal.when)
     ||journal.text!=='BOM部品製造 '+row.lineId+' 良品'+good+' 廃棄'+row.rejected
-    ||row.bookCost!==Math.floor(journal.amount*row.rejected/row.attempted)
+    ||row.bookCost!==(row.rework?bomReworkScrap(row.rework.initialCost,row.attempted,row.rework.initialRejected,row.rework.reworked,row.rework.reworkCost,row.rework.reworkRejected):Math.floor(journal.amount*row.rejected/row.attempted))
     ||journalAccountFlow(journal,'otherExpense')!==row.bookCost
     ||journalAccountFlow(journal,'componentStock')!==journal.amount-row.bookCost
     ||(good===0?row.goodLotId!==null:!lot||inspectedLots.has(lot.lotId)||lot.plantId!==row.plantId
@@ -6705,9 +6740,10 @@ function validateBomOperations(s){
       plans.has(x.lineId)||!int(x.quantity,1)||x.quantity>10000||
       !(x.destinationId===null||(to&&p!==to&&['assembly','integrated'].includes(to.kind)))||
       (x.managedByLineAI!==undefined&&typeof x.managedByLineAI!=='boolean')||
+      (x.reworkPolicy!==undefined&&!['discard','once'].includes(x.reworkPolicy))||
       (x.sentAt!==undefined&&!date(x.sentAt))||(x.defectCarry!==undefined&&(!int(x.defectCarry)||x.defectCarry>=100))||
       (x.last!==undefined&&(!x.last||!date(x.last.month)||!int(x.last.attempted)||!int(x.last.good)||!int(x.last.rejected)||
-       x.last.attempted!==x.last.good+x.last.rejected||typeof x.last.reason!=='string'))){
+       x.last.attempted!==x.last.good+x.last.rejected||!bomReworkValid(x.last)||typeof x.last.reason!=='string'))){
     errors.push(f.id+'：BOMのライン生産計画が不正です');continue;
    }
    plans.add(x.lineId);
@@ -6791,7 +6827,9 @@ function bomFactoryAction(action,id){
     if(destinationId!==null&&(!to||to===from||!['assembly','integrated'].includes(to.kind)))throw Error('送り先工場を確認してください');
     const prior=ops.productionPlans.find(x=>x.lineId===line.lineId);
     ops.productionPlans=ops.productionPlans.filter(x=>x.lineId!==line.lineId);
-    if(quantity)ops.productionPlans.push({...prior,plantId:id,lineId:line.lineId,quantity,destinationId,managedByLineAI:false});
+    const reworkPolicy=inputValue('bomLineRework')||prior?.reworkPolicy||'discard';
+    if(!['discard','once'].includes(reworkPolicy))throw Error('不良処理方針が不正です');
+    if(quantity)ops.productionPlans.push({...prior,plantId:id,lineId:line.lineId,quantity,destinationId,reworkPolicy,managedByLineAI:false});
    }else{
     const to=f.plants.find(p=>p.id===inputValue('bomShipmentDest'));
     dispatchBomParts(S,f,from,to,inputValue('bomShipmentSpec'),aiNumber('bomShipmentQty',1,10000));
@@ -6849,13 +6887,15 @@ function bomShopPanel(f,p,edit){
  ${edit&&lines.length?`<div class="formgrid">
   ${select('bomLine','部品ライン',lines.map(l=>bomOption(l.lineId,partName(l.specKey)+'（'+l.lineId+'）')).join(''))}
   ${number('bomLineQty','月間生産計画（0で解除）',0)}
+  ${select('bomLineRework','不良処理（再加工モデルは暫定）',bomOption('','現行方針を維持（初期値：廃棄）')+bomOption('discard','廃棄')+bomOption('once','余力で1回再加工（全材料・加工費を再投入）'))}
   ${select('bomLineDest','月次自動配送先',bomOption('','工場内で保管')+destinationsOptions)}
   ${button('bomLineSave','ライン生産計画を保存')}</div>`:''}
  ${ops.productionPlans.filter(x=>x.plantId===p.id).map(x=>{
   const line=lines.find(l=>l.lineId===x.lineId);
   const tech=partTechnologyProfile(f,partRecord(S,line.specKey).family);
   return `<div class="vitem small"><b>${esc(partName(line.specKey))}</b> ／ 計画 ${x.quantity}個 ／ ${x.destinationId?'自動配送 '+esc(f.plants.find(to=>to.id===x.destinationId)?.name):'工場内で保管'}
-   ${x.last?' ／ 良品 '+x.last.good+'個・廃棄 '+x.last.rejected+'個 '+esc(x.last.reason):''}
+    ／ ${x.reworkPolicy==='once'?'1回再加工':'廃棄'} ${x.last?' ／ 良品 '+x.last.good+'個・廃棄 '+x.last.rejected+'個 '+esc(x.last.reason):''}
+   ${x.last?.rework?' ／ 再加工 '+x.last.rework.reworked+'個・再加工不良 '+x.last.rework.reworkRejected+'個':''}
    <div class="hint">量産の研究効果：材料 −${nfmt(tech.material)}%・加工費 −${nfmt(tech.processing)}%・不良率 −${nfmt(tech.defect)}ポイント</div></div>`;
  }).join('')}
  ${edit&&stock.length&&destinations.length?`<div class="formgrid">
@@ -6877,9 +6917,9 @@ function bomShopPanel(f,p,edit){
  }).join('')}
  ${stock.map(l=>`<div class="vitem small">在庫 ${esc(l.lotId)} ／ ${esc(partName(l.specKey))} ／ ${l.quantity}個 ／ ${fnum(f,l.cost)}</div>`).join('')}
  ${inspections.length?`<details id="bomInspections"><summary>最近の不良検査・廃棄</summary><table>
-  <thead><tr><th>月・仕訳番号</th><th>部品・版</th><th>検査数</th><th>廃棄数</th><th>廃棄損失</th></tr></thead>
+  <thead><tr><th>月・仕訳番号</th><th>部品・版</th><th>初回検査数</th><th>再加工数</th><th>再加工原価</th><th>廃棄数</th><th>廃棄損失</th></tr></thead>
   <tbody>${inspections.map(j=>{const r=j.bomInspection;return `<tr><td>${partContractDate(j.when)} / ${j.id}</td>
-  <td>${esc(partName(r.specKey))}</td><td>${nfmt(r.attempted)}</td><td>${nfmt(r.rejected)}</td><td>${fnum(f,r.bookCost)}</td></tr>`;}).join('')}</tbody></table></details>`:''}
+  <td>${esc(partName(r.specKey))}</td><td>${nfmt(r.attempted)}</td><td>${nfmt(r.rework?.reworked??0)}</td><td>${fnum(f,r.rework?.reworkCost??0)}</td><td>${nfmt(r.rejected)}</td><td>${fnum(f,r.bookCost)}</td></tr>`;}).join('')}</tbody></table></details>`:''}
  ${[...inbound,...outbound].map(x=>`<div class="vitem small">${x.to===p.id?'入荷待ち':'発送済み'} ${esc(x.shipId)} ／ ${esc(partName(x.specKey))} ／ ${x.quantity}個 ／ ${partContractDate(x.due)}予定 ／ ${fnum(f,x.value)}</div>`).join('')}
  ${!stock.length&&!inbound.length&&!outbound.length?'<p class="hint">部品ロットの在庫・輸送はありません。</p>':''}</div></div></details>`;
 }
@@ -11622,11 +11662,13 @@ function saveFactoryModeV21(){try{const f=current();if(!canEdit(f))throw Error('
    corporate production headcount. Never invent separate employees. */
 /* BOM output plans must count towards factory headcount, even if the legacy
    module schedule is zero. No new employee or save field is introduced. */
+function bomReworkDemand(plan,quantity){return quantity+(plan?.reworkPolicy==='once'?Math.ceil(quantity*18/100):0);}
 function bomFactoryLineDemandV026(f,p){
  const plans=new Map((f.partOperations?.productionPlans??[])
-  .filter(plan=>plan.plantId===p.id).map(plan=>[plan.lineId,Math.max(0,Math.floor(Number(plan.quantity)||0))]));
+  .filter(plan=>plan.plantId===p.id).map(plan=>[plan.lineId,plan]));
  return (p.componentLines??[]).map(line=>{
-  const planned=Math.min(Math.max(0,Math.floor(line.capacity||0)),plans.get(line.lineId)||0);
+  const plan=plans.get(line.lineId),target=Math.max(0,Math.floor(Number(plan?.quantity)||0));
+  const planned=Math.min(Math.max(0,Math.floor(line.capacity||0)),bomReworkDemand(plan,target));
   // A worn line needs enough workers to meet its plan, up to the line's
   // physical staffing ceiling. Keep technology upgrades as a separate bonus.
   const baseEfficiency=Math.max(.01,Math.min(p.condition??100,line.condition??100)/100);
@@ -11812,7 +11854,7 @@ function factoryResourceTargetV026(f,type,s=S){
   const spec=line&&partRecord(s,line.specKey);
   if(spec){
    const recipe=bomPartRecipe(spec,partTechnologyProfile(f,spec.family));
-   demand+=Math.min(bomLineQuantity(s,f,plan,spec),line.capacity)*(recipe[type]??0);
+   demand+=Math.min(bomReworkDemand(plan,bomLineQuantity(s,f,plan,spec)),line.capacity)*(recipe[type]??0);
   }
  }
  const order=resourceOrderPointV034(f,type,s,demand);
