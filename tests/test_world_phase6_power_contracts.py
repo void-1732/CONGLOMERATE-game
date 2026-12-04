@@ -37,6 +37,11 @@ const product=out.q===2&&budget.capitalizedFuelCost===3000&&budget.usedKwh===10;
 const journal=!!worldPowerCashPairs(sav).find(x=>x.seller===sid&&x.buyer===bid&&x.fromJournal===t.costReceipt.sellerJournal);
 const tampered=structuredClone(sav);tampered.worldExpansion.powerTransfers.at(-1).amount++;
 const tamper=reject(()=>parsePayload(savePayload(tampered)));
+const validCostTrace=budget.costMeter.opening.domesticCostLayers[t.id]===t.amount-t.fuelBookCost
+ &&budget.costMeter.draws.some(draw=>draw.costField==='capitalizedFuelCost'&&draw.domesticCostLayers?.[t.id]>0)
+ &&out.domesticCostLayers?.[t.id]>0;
+const wrongCostTrace=structuredClone(sav);wrongCostTrace.worldExpansion.powerAllocations[pid].costMeter.draws[0].cost++;
+const costTraceTamper=reject(()=>parsePayload(savePayload(wrongCostTrace)));
 const clean=!check(sav).length&&!co.errors.length;
 const n=S.worldExpansion.powerTransfers.length;await close();const shortage=S.worldExpansion.powerTransfers.length===n&&S.lastReport.events.some(x=>x.includes('停電'));
 const supplier=company(sid,S),taxpayer=company(bid,S),tax=120000;
@@ -60,9 +65,12 @@ const withPublic=parsePayload(savePayload(S)),cc=consolidate(withPublic);
 const funded=withPublic.worldExpansion.publicPowerSales[0].amount===5100&&cc.cf.reconciled&&!cc.errors.length&&!check(withPublic).length;
 const falsified=structuredClone(withPublic);falsified.worldExpansion.publicPowerSales[0].lossKwh++;
 const publicTamper=reject(()=>parsePayload(savePayload(falsified)));
+const duplicated=structuredClone(withPublic);
+duplicated.worldExpansion.publicPowerSales[0].sourceDrawIndex=privateReceipt.sourceDrawIndex;
+const duplicateDrawTamper=reject(()=>parsePayload(savePayload(duplicated)));
 return {ui:panel.includes(sid+'|'+g.id+'|'+pid),pending,unauthorized,installed,limits,metered,product,journal,tamper,clean,shortage,persistent:sav.worldExpansion.powerSupplyContracts[0].status==='ACTIVE',
- publicPanel,foreign,publicAsset,publicOutage,publicBudget,powerBalanced,funded,publicTamper};}""")
-        assert len(result)==20 and all(result.values()),result
+ publicPanel,foreign,publicAsset,publicOutage,publicBudget,powerBalanced,funded,publicTamper,validCostTrace,costTraceTamper,duplicateDrawTamper};}""")
+        assert len(result)==23 and all(result.values()),result
         hospital=page.evaluate("""async()=>{
  S=newWorldGame({country:'JP',name:'Hospital priority acceptance'});VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';saveAuto=async()=>true;const root=S.playerId;
  const sub=name=>{VIEW_FIRM=root;PAGE='corporateSubsidiaries';render();document.getElementById('subName').value=name;document.getElementById('subCountry').value='JP';document.getElementById('subIndustry').value='service';document.getElementById('subCapital').value='650000';createSub();syncWorldIdentities(S);return S.firms.find(f=>f.name===name).id;};
