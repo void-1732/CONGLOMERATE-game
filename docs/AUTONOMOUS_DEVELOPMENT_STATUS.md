@@ -2,6 +2,8 @@
 
 ## 2026-12-04 JST — 製造専用設備の除却前会計検証候補
 
+- Corrected exact candidate c3f85a14a9a55ca862082341368f0a7e48a56ff6 dispatch 1926d8e3d4b3955615a0e6a99ee75b82a6dfc226, run47304891236, jobs 144945269642/144945270108/144945270139/144945270208/144945270237/144945270284/144945270287; 3 running and 4 queued at discovery, 0/7 originals verified. Historical failed job144942255058 retained; no old SHA credit. Development gate12/12,6000/6000 verified, individual semantic revalidation pending.
+
 - Exact 66a83dce run47303990446 failed job144942255058 normal retirement, original log confirms credit-normal accumulated depreciation sign mismatch. Corrected source guard and test fixture in c3f85a14a9a55ca862082341368f0a7e48a56ff6, non-force FF; three embedded JS scripts compile. No test weakening or old SHA transfer; corrected short matrix retargeted once after all prior jobs ended. Integrated a6a28f02 gate12/12,6000/6000 verified; formal30/174 unchanged pending individual review. Candidate previous six successful conclusions not all originals verified, no certification. 
 
 - Exact a6a28f02cb130639ff5ce486ae389a753b1174ab final endurance original144920153325 verified: 1900 baseline1200 months, 12 clean checkpoints, CF reconciled, no duplicates, four save checks, final115495409 bytes. Integrated gate12/12 and6000/6000 verified; individual semantic revalidation pending, formal30/174 unchanged. Candidate 66a83dce8b6f4a641b29a604fd11490f5810df20 run47303990446 verified3/7 originals,10 PASS:144942254910(1),144942255178(5),144942255189(4); remaining 144942255058/144942255203/144942255285/144942255301. No SHA transfer.
