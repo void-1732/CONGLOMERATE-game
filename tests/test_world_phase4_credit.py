@@ -365,6 +365,57 @@ for(const stage of ['send','release'])for(const boundary of [-1,0,1,2]){
 }return out;}""")
         assert len(reserved_remittance)==8 and all(all(row["checks"].values()) for row in reserved_remittance),reserved_remittance
         print("PASS international bank remittance: 8 principal/tariff reserved cash boundaries and JSON restore")
+        partial_bank=page.evaluate("""() => {
+const out=[];
+for(const kind of ['delivery','mixed','cancel-before-send','cancel-after-send']){
+ S=newWorldGame({country:'UK',name:'Bank remittance reserved cash'});VIEW_FIRM=S.playerId;
+ S.year=1913;S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
+ const buyer=company(S.playerId,S),destination=buyer.plants[0],capital=300000,payer=S.seq;
+ destination.siteId='UK-LON';post(buyer,{investment:capital},{cash:capital},'検証用設立','investing',S);
+ const seller=initFirm(S,{name:'Wellington wool exporter',country:'NZ',industry:'manufacturing',seedBase:650000,publicOwnership:false});
+ seller.owners=[{id:buyer.id,econ:1,vote:1}];
+ registerEquityLink(S,{parentId:buyer.id,childId:seller.id,ratio:1,kind:'foundation',considerationLocal:capital,buyerJournal:payer,childJournal:seller.journals.find(j=>j.text==='創業資本').id,bookEquityBase:baseFromLocal(financials(seller).equity,'NZ'),cashAcquiredBase:baseFromLocal(acc(seller,'cash'),'NZ')});
+ const port=seller.plants[0];port.siteId='NZ-WLG';
+ for(const f of [buyer,seller]){f.auto=false;f.research.tree.done=[...new Set([...f.research.tree.done,'production-1'])];}
+ for(const [firm,id,value] of [[seller,'PRD-E18',2400],[buyer,'PRD-E20',700],[buyer,'PRD-E21',900]]){post(firm,{materials:value},{cash:value},'検証用有償設備','operating',S);firm.stock[id]={q:1,v:value};}
+ syncWorldIdentities(S);
+ worldBuyRegionalSupply(S,seller.id,port.id,'NZ-WLG-WOOL',10);worldBuyRegionalSupply(S,seller.id,port.id,'NZ-WLG-BUNKER-COAL',35);
+ const profile='NZ-UK-WELLINGTON-WOOL',route=worldInternationalRegisterRoute(S,seller.id,profile),warehouse=worldInternationalInstallWarehouse(S,buyer.id,destination.id,profile);
+ const order=worldInternationalPlaceOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R21',quantity:10,cargoLitres:24,unitPriceSeller:12,maxPaymentBuyer:100000,paymentDays:90,orderDay:1});
+ worldInternationalActOrder(S,seller.id,order.id,'approve');
+ function advance(m){S.month=m;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);}
+ advance(2);worldInternationalResolveOrders(S);const cargo=S.worldExpansion.internationalShipments[0],bank=cargo.credit.remittance;
+
+ const at=m=>{S.year=Math.floor(m/12);S.month=m%12+1;S.monthCommitted=m-1;applyWorldHistory(S);syncWorldIdentities(S);};
+ const clean=()=>!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;
+ const reject=fn=>{const before=JSON.stringify(S);try{fn();return false}catch{return JSON.stringify(S)===before}};
+ const b0=acc(buyer,'cash'),s0=acc(seller,'cash');
+ const first=worldInternationalCargoPortion(cargo,0,3),rest=worldInternationalCargoPortion(cargo,3,cargo.quantity),due=cargo.credit.dueDate;
+ const early=reject(()=>worldInternationalAcceptShipment(S,buyer.id,cargo.id,1));
+ at(cargo.dueAt);worldInternationalAcceptShipment(S,buyer.id,cargo.id,3);
+ const debt=acc(seller,'worldInternationalReceivable')===first.prepaidSeller&&acc(buyer,'worldInternationalPayable')===-first.prepaidBuyer&&clean();
+ if(kind==='delivery')worldInternationalReceiveShipments(S);
+ if(kind==='cancel-before-send'){at(Math.max(cargo.dueAt+1,cargo.credit.dueMonth));worldInternationalRefundShipment(S,cargo.id);}
+ at(Math.max(ym(S.year,S.month),cargo.credit.dueMonth));worldInternationalSettleCredit(S);
+ const deposit=kind==='cancel-before-send'?first.prepaidBuyer:cargo.prepaidBuyer;
+ const sent=bank.sentAt!==null&&acc(buyer,'worldBankRemittance')===deposit&&acc(seller,'cash')===s0&&clean();
+ if(kind==='cancel-after-send'){at(Math.max(cargo.dueAt+1,ym(S.year,S.month)));worldInternationalRefundShipment(S,cargo.id);}
+ const held=clean();at(Math.max(ym(S.year,S.month),bank.sentAt+1));worldInternationalSettleCredit(S);
+ const cancelled=kind.startsWith('cancel'),expected=cancelled?first:cargo;
+ const paid=bank.returnedAt===null&&cargo.credit.paidAt!==null&&cargo.credit.dueDate===due
+  &&bank.principal===cargo.prepaidBuyer&&acc(buyer,'worldBankRemittance')===0&&acc(seller,'cash')===s0+expected.prepaidSeller
+  &&acc(buyer,'cash')===b0-expected.totalBuyer&&clean();
+ if(kind==='mixed')worldInternationalReceiveShipments(S);
+ const terminal=cargo.status===(cancelled?'REFUNDED':'DELIVERED')&&buyer.stock[cargo.productId].q===(cancelled?3:cargo.quantity)
+  &&!acc(seller,'worldShipmentStock')&&!acc(buyer,'worldSupplierAdvances')&&!acc(seller,'worldInternationalReceivable')&&!acc(buyer,'worldInternationalPayable')&&!acc(buyer,'worldInternationalDutyPayable')&&clean();
+ const bad=structuredClone(S);bad.worldExpansion.internationalShipments[0].credit.remittance.principal++;let tamper=false;
+ try{parsePayload(savePayload(bad))}catch{tamper=true}
+ const before=JSON.stringify(S);worldInternationalSettleCredit(S);worldInternationalReceiveShipments(S);
+ out.push({kind,checks:{early,debt,sent,held,paid,terminal,tamper,replay:before===JSON.stringify(S)}});
+}return out;}""")
+        assert len(partial_bank)==4 and all(all(row["checks"].values()) for row in partial_bank),partial_bank
+        for row in partial_bank:
+            print("PASS unpaid bank partial receipt",row)
         assert not errors, errors
         browser.close()
     print("PASS Phase 4: calendar and leap years, international credit, advances, inventory, foreign cash, restore")

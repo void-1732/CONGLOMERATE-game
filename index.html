@@ -10465,7 +10465,7 @@ function phase8InternationalCargoAccountsAt(t,role,journal=Infinity){
    if(role==='seller')set('worldInternationalReceivable',accepted.prepaidSeller);
    else{set('worldInternationalPayable',-accepted.prepaidBuyer);set('worldInternationalDutyPayable',-worldInternationalSettlementDuty(accepted,false));}
   }
-  if(role==='buyer'&&state.remittance)set('worldBankRemittance',t.credit.remittance.principal);
+  if(role==='buyer'&&state.remittance)set('worldBankRemittance',worldInternationalRemittanceDeposit(t));
   return out;
  }
  if(!state.terminal){
@@ -10476,7 +10476,7 @@ function phase8InternationalCargoAccountsAt(t,role,journal=Infinity){
   else{set('worldInternationalPayable',-lot.prepaidBuyer);set('worldInternationalDutyPayable',-worldInternationalSettlementDuty(t,false));}
  }else if(role==='seller')set('worldInternationalPayable',-lot.prepaidSeller);
  else set('worldInternationalReceivable',lot.prepaidBuyer);
- if(role==='buyer'&&state.remittance)set('worldBankRemittance',t.credit.remittance.principal);
+ if(role==='buyer'&&state.remittance)set('worldBankRemittance',worldInternationalRemittanceDeposit(t));
  return out;
 }
 function phase8InternationalCargoTotals(s,id,journal=Infinity){
@@ -22092,6 +22092,19 @@ function worldInternationalCreditPortions(t,journal=Infinity){
   prepaidSeller:accepted.prepaidSeller+advance.prepaidSeller,
   dutyBuyer:worldInternationalSettlementDuty(accepted,false)+worldInternationalSettlementDuty(advance,true)};
 }
+// Original remittance principal is immutable. The actual deposit is the
+// live obligation at the deposit journal; clearing returns any cancelled excess.
+function worldInternationalRemittanceDeposit(t,journal=t.credit?.remittance?.sentJournal??Infinity){
+ return t.acceptances?worldInternationalCreditPortions(t,journal).prepaidBuyer:t.prepaidBuyer;
+}
+function worldInternationalSplitPaymentSources(t,journal){
+ const p=worldInternationalCreditPortions(t,journal),r=t.credit?.remittance;
+ if(!r)return {debit:{},credit:{cash:p.prepaidBuyer+p.dutyBuyer}};
+ const deposit=worldInternationalRemittanceDeposit(t),excess=deposit-p.prepaidBuyer;
+ if(excess<0)throw Error('外部銀行預託額が履行債務を下回る');
+ const cash=p.dutyBuyer-excess;
+ return {debit:cash<0?{cash:-cash}:{},credit:{worldBankRemittance:deposit,...(cash>0?{cash}:{})}};
+}
 function worldInternationalSplitPaymentAccounts(t,journal){
  const {accepted,advance}=worldInternationalCreditPortions(t,journal);
  return {buyer:{...(accepted.quantity?worldInternationalBuyerSettlementAccounts(accepted,false):{}),
@@ -22495,7 +22508,6 @@ function worldInternationalCanPartiallyAccept(w,t){
  return t.freightSeller!==undefined&&(t.tariffBps!==undefined||t.customs?.centsPerHundredweight!=null)
   &&(!t.transfer||Number.isSafeInteger(t.transfer.boardedAt))
   &&(!t.customs||Number.isSafeInteger(t.customs.releasedAt))
-  &&(!t.credit?.remittance||worldInternationalAdvanceFunded(t))
   &&(w.internationalOrders??[]).some(o=>o.id===t.orderId&&o.paymentTerms);
 }
 function worldInternationalRecordPartialReceipt(s,t,seller,buyer,quantity){
@@ -22632,7 +22644,8 @@ function worldInternationalSettleCredit(s,events=[]){
    if(remittance.sentAt===null){
     if(phase7AvailableCash(s,buyer)<total)continue;
     remittance.sentAt=month;remittance.sentJournal=s.seq;
-    post(buyer,{worldBankRemittance:remittance.principal},{cash:remittance.principal},
+    const deposit=worldInternationalRemittanceDeposit(t);
+    post(buyer,{worldBankRemittance:deposit},{cash:deposit},
      '外部銀行の貿易送金勘定に元本を預託','operating',s);
     events.push('外部銀行が貿易送金を受託 '+t.id);
    }
@@ -22643,7 +22656,8 @@ function worldInternationalSettleCredit(s,events=[]){
   const sellerAccount=advance?'worldCustomerAdvances':'worldInternationalReceivable';
   if(portions){
    const accounts=worldInternationalSplitPaymentAccounts(t,journal);
-   post(buyer,accounts.buyer,{cash:total},'国際貨物・分割検収掛代金の決済','operating',s);
+   const sources=worldInternationalSplitPaymentSources(t,journal);
+   post(buyer,{...accounts.buyer,...sources.debit},sources.credit,'国際貨物・分割検収掛代金の決済','operating',s);
    post(seller,{cash:portions.prepaidSeller},accounts.seller,'国際貨物・分割検収掛代金の回収','operating',s);
   }else{
    post(buyer,worldInternationalBuyerSettlementAccounts(t,advance),worldInternationalBuyerPaymentSources(t,advance),
@@ -22665,7 +22679,7 @@ function worldInternationalRefundShipment(s,shipmentId){
  const paid=worldInternationalAdvanceFunded(t),month=ym(s.year,s.month),lot=worldInternationalRemainingCargo(t);
  const refundPending=paid&&phase7AvailableCash(s,seller)<lot.prepaidSeller;
  const remittance=t.credit?.remittance;
- if(!paid&&remittance?.sentAt!=null){
+ if(!paid&&remittance?.sentAt!=null&&!t.acceptances?.length){
   remittance.returnedAt=month;remittance.returnJournal=s.seq;
   post(buyer,{cash:remittance.principal},{worldBankRemittance:remittance.principal},
    '未納貨物の未決済送金を外部銀行から回収','operating',s);
@@ -22984,7 +22998,6 @@ function worldValidateInternationalLogistics(s){
      ||!Number.isSafeInteger(row.month)||row.month<when||row.month>month
      ||!Number.isSafeInteger(row.sellerJournal)||row.sellerJournal<=last||row.buyerJournal!==row.sellerJournal+2
      ||row.id!=='IPR-'+(row.buyerJournal+1)||row.buyerJournal+1>=s.seq
-     ||(t.credit?.remittance&&!worldInternationalFundedAt(t,row.sellerJournal))
      ||(worldInternationalFundedAt(t,row.sellerJournal)&&t.credit&&t.credit.paidAt>row.month))throw invalid();
     const lot=worldInternationalCargoPortion(t,accepted,accepted+row.quantity);
     if(![lot.prepaidSeller,lot.prepaidBuyer,lot.bookCost].every(v=>Number.isSafeInteger(v)&&v>0))throw invalid();
@@ -23034,13 +23047,14 @@ function worldValidateInternationalLogistics(s){
     ||(paid&&(!sent||returned||credit.paidAt<remittance.sentAt+bank.delayMonths||credit.journal<=remittance.sentJournal))
     ||(returned?(!sent||paid||!failed||remittance.returnedAt!==failureMonth||remittance.returnedAt<remittance.sentAt
        ||!Number.isSafeInteger(remittance.returnJournal)||remittance.returnJournal<=remittance.sentJournal
-       ||remittance.returnJournal!==c-1):remittance.returnJournal!==null||(failed&&sent&&!paid)))
+       ||remittance.returnJournal!==c-1||!!t.acceptances?.length):remittance.returnJournal!==null||(failed&&sent&&!paid&&!t.acceptances?.length)))
     throw Error('外部銀行の送金元本・通貨・預託状態が不正：'+t.id);
+   const deposit=worldInternationalRemittanceDeposit(t);
    if(sent)matchCargo(buyer,remittance.sentJournal,remittance.sentAt,
-    {worldBankRemittance:remittance.principal},{cash:remittance.principal});
+    {worldBankRemittance:deposit},{cash:deposit});
    if(returned)matchCargo(buyer,remittance.returnJournal,remittance.returnedAt,
     {cash:remittance.principal},{worldBankRemittance:remittance.principal});
-   if(sent&&!paid&&!returned)bankRemittances.set(currentBuyer,(bankRemittances.get(currentBuyer)??0)+remittance.principal);
+   if(sent&&!paid&&!returned)bankRemittances.set(currentBuyer,(bankRemittances.get(currentBuyer)??0)+deposit);
   }else if(credit&&Object.hasOwn(credit,'remittance'))throw Error('この区間の外部銀行は未登録です：'+t.id);
   if(credit){
    const deadline=order.paymentTerms??worldInternationalCreditDeadline(t.dispatchedAt,order.paymentDays);
@@ -23059,9 +23073,9 @@ function worldValidateInternationalLogistics(s){
    if(paid){
     const first=t.acceptances?.[0]?.sellerJournal;
     if(first!==undefined&&credit.journal>first){
-     if(remittance)throw Error('未決済外部銀行送金の分割検収は未対応です');
      const portions=worldInternationalCreditPortions(t,credit.journal),accounts=worldInternationalSplitPaymentAccounts(t,credit.journal);
-     matchCargo(buyer,credit.journal,credit.paidAt,accounts.buyer,{cash:portions.prepaidBuyer+portions.dutyBuyer},credit.buyerFx);
+     const sources=worldInternationalSplitPaymentSources(t,credit.journal);
+     matchCargo(buyer,credit.journal,credit.paidAt,{...accounts.buyer,...sources.debit},sources.credit,credit.buyerFx);
      matchCargo(seller,credit.journal+1,credit.paidAt,{cash:portions.prepaidSeller},accounts.seller,credit.sellerFx);
     }else{
      const sellerAccount=paidBeforeDelivery?'worldCustomerAdvances':'worldInternationalReceivable';
