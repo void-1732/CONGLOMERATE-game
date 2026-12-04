@@ -293,6 +293,39 @@ with sync_playwright() as p:
         f.plans[data.model]=5;
         sellMonthly=()=>{};
     }""", [buyer, data, license_id])
+    # Same real production fixture, independently cloned for every dated royalty.
+    page.evaluate("window.royaltyBaseline=structuredClone(S)")
+    for days in [0,30,60,90]:
+        page.evaluate("""([days,licenseId])=>{
+            S=structuredClone(window.royaltyBaseline);
+            S.partEconomy.licenses.find(l=>l.licenseId===licenseId).royaltyPaymentDays=days;
+        }""",[days,license_id])
+        month()
+        checks=page.evaluate("""days=>{
+ const e=S.partEconomy.tradeEvents.find(x=>x.kind==='royalty'),license=S.partEconomy.licenses.find(l=>l.licenseId===e.licenseId);
+ const b=company(e.buyer,S),a=company(e.seller,S),terms=partRoyaltyPaymentTerms(license,e.recognizedAt);
+ const clean=()=>!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;
+ const exact=e.usageDate===terms.placedDate&&e.dueDate===terms.dueDate&&e.due===terms.dueMonth&&e.royaltyPaymentDays===days;
+ const recognition=e.amount===e.quantity*license.unitRateLocal&&e.quantity===5&&(days===0?e.settlement?.month===e.recognizedAt:!e.settlement);
+ const bad=structuredClone(S);bad.partEconomy.tradeEvents.find(x=>x.kind==='royalty').dueDate='1900-01-01';
+ const invalid=structuredClone(S);invalid.partEconomy.licenses.find(l=>l.licenseId===e.licenseId).royaltyPaymentDays=31;
+ const reject=s=>{try{parsePayload(savePayload(s));return false}catch{return true}};
+ const tamper=reject(bad)&&reject(invalid),restored=clean();
+ let early=true,settled=true;
+ if(days){
+  while(ym(S.year,S.month)<e.due){settlePartClaims(S);early=early&&e.settlement===null;nextMonthDate(S);}
+  const bc=acc(b,'cash'),ac=acc(a,'cash'),money=Math.max(0,acc(b,'cash'));
+  if(money)post(b,{otherExpense:money},{cash:money},'検証用資金不足','operating',S);
+  settlePartClaims(S);early=early&&e.settlement===null;
+  post(b,{cash:e.amount},{capital:e.amount},'検証用増資','financing',S);
+  settlePartClaims(S);settled=e.settlement?.month===e.due&&acc(b,'cash')===0&&acc(a,'cash')===ac+e.amount;
+ }
+ const snapshot=JSON.stringify(S);settlePartClaims(S);
+ return {exact,recognition,tamper,restored,early,settled,replay:snapshot===JSON.stringify(S)&&clean()};
+}""",days)
+        assert all(checks.values()),(days,checks)
+        print("PASS dated nonphysical usage royalty",days,checks)
+    page.evaluate("S=structuredClone(window.royaltyBaseline);delete window.royaltyBaseline")
     month()
     royalty = page.evaluate("S.partEconomy.tradeEvents.find(x=>x.kind==='royalty')")
     batch = page.evaluate("id=>company(id,S).partOperations.vehicleLots[0]", buyer)

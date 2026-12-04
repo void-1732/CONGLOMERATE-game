@@ -5578,6 +5578,7 @@ function validatePartContracts(s){
      l.licensorFirmId===l.licenseeFirmId||!firms.has(l.licenseeFirmId)||!Object.hasOwn(PART_GRANTS,l.grant)||
      (l.unitRateLocal!==undefined&&(!int(l.unitRateLocal,0,1000000000)||(l.unitRateLocal>0&&
       (l.grant!=='designUse'||firms.get(l.licensorFirmId)?.country!==firms.get(l.licenseeFirmId)?.country))))||
+     (Object.hasOwn(l,'royaltyPaymentDays')&&(!(l.unitRateLocal>0)||l.grant!=='designUse'||!WORLD_INTERNATIONAL_PAYMENT_DAYS.has(l.royaltyPaymentDays)))||
      !(l.plantId===null||(l.grant==='manufacture'&&typeof l.plantId==='string'&&l.plantId.length>0))){
    errors.push('部品ライセンスの権利者・対象・期間が不正です');
   }else ids.add(l.licenseId);
@@ -5638,6 +5639,13 @@ function validatePartContracts(s){
  return errors;
 }
 
+// Royalties arise from individual usage, not the signature date of a
+// multi-month licence. Monthly production is recorded at the calendar month end.
+function partRoyaltyPaymentTerms(license,month){
+ if(license?.royaltyPaymentDays===undefined)return null;
+ const year=Math.floor(month/12),index=month%12,day=new Date(Date.UTC(year,index+1,0)).getUTCDate();
+ return worldDomesticOrderTerms(month,day,license.royaltyPaymentDays);
+}
 function partContractsAction(action,id){
  try{
   const f=current();
@@ -5660,8 +5668,12 @@ function partContractsAction(action,id){
    if(rate&&grant!=='designUse')throw Error('部品の実投入使用料は「車両構成への採用」に設定してください');
    if(rate&&f.country!==to.country)throw Error('有料の使用許諾は同一通貨の法人に限ります');
    const unitRateLocal=rate?Math.max(1,localFromBase(rate,f.country)):0;
+   const selectedDays=inputValue('partLicensePaymentDays');
+   const dated=rate>0&&selectedDays!==undefined&&selectedDays!==null&&selectedDays!=='';
+   const days=dated?Number(selectedDays):null;
+   if(dated&&!WORLD_INTERNATIONAL_PAYMENT_DAYS.has(days))throw Error('使用料の暦日支払条件が不正です');
    licenses.push({...pending(months),licenseId:'LIC-'+S.partEconomy.nextSerial++,specKey:key,
-    licensorFirmId:f.id,licenseeFirmId:to.id,grant,plantId,unitRateLocal});
+    licensorFirmId:f.id,licenseeFirmId:to.id,grant,plantId,unitRateLocal,...(dated?{royaltyPaymentDays:days}:{})});
   }else if(action==='partLicenseApprove'||action==='partLicenseEnd'){
    const l=licenses.find(x=>x.licenseId===id&&x.endedAt===null);
    if(!l)throw Error('操作できる許諾がありません');
@@ -5733,7 +5745,7 @@ function partContractsPanel(f,edit,specs,button,box){
   return `<div class="vitem">
    <div class="row between"><b>${esc(spec.name)} 第${spec.revision}版 · ${esc(PART_GRANTS[l.grant])}</b>${tag(state)}</div>
    <div class="small">${esc(l.licenseId)} ／ ${name(l.licensorFirmId)} → ${name(l.licenseeFirmId)}${l.grant==='manufacture'?' ／ '+esc(plantName):''}</div>
-   ${l.grant==='designUse'?`<div class="small">実投入1個につき ${fnum(company(l.licensorFirmId,S),l.unitRateLocal??0)}</div>`:''}
+   ${l.grant==='designUse'?`<div class="small">実投入1個につき ${fnum(company(l.licensorFirmId,S),l.unitRateLocal??0)}${l.royaltyPaymentDays!==undefined?' ／ 月末実投入日起算 '+l.royaltyPaymentDays+'日':''}</div>`:''}
    ${l.approvedAt!==null?`<div class="small">${partContractDate(l.approvedAt)}〜${partContractDate(contractEndMonth(l))}</div>`:''}
    ${l.endedAt===null?`<div class="row">
     ${scope&&l.approvedAt===null&&f.id===l.licenseeFirmId?button('partLicenseApprove','許諾を承認',l.licenseId):''}
@@ -5766,6 +5778,7 @@ function partContractsPanel(f,edit,specs,button,box){
  ${select('partLicensePlant','製造許諾の対象工場',option('','許可先の全工場')+peers.map(other=>
   `<optgroup label="${esc(other.name)}">${other.plants.map(p=>option(p.id,p.name)).join('')}</optgroup>`).join(''))}
  ${box('partLicenseRate','採用時の使用料（円相当／実投入1個、0で無償）','<input id="partLicenseRate" type="number" min="0" max="10000000" value="0">')}
+ ${select('partLicensePaymentDays','有償使用料の支払条件',option('','旧方式（翌月）')+[0,30,60,90].map(d=>option(String(d),d===0?'当月末決済':d+'暦日')).join(''))}
  ${term('partLicenseMonths')}${button('partLicensePropose','部品の許諾を申請')}</div>`:''}
  <div class="vlist" style="margin-top:10px">${licenseRows||'<p class="hint">当社の許諾はありません。</p>'}</div>
  <div class="sep"></div><h3>共同開発費の分担</h3>
@@ -7073,15 +7086,17 @@ function cancelPartOrder(s,o){
   settlePartOrderRefund(s,o);
  }
 }
-function accruePartClaim(s,buyer,seller,amount,account,revenue,details,order=null){
+function accruePartClaim(s,buyer,seller,amount,account,revenue,details,order=null,royaltyTerms=null){
  const eventId='EVT-'+s.partEconomy.nextSerial++,month=ym(s.year,s.month);
  const sellerJournal=s.seq;
  const advance=order?.advance;
  post(seller,{[advance?'partCustomerAdvances':'partReceivable']:amount},{[revenue]:amount},'部品取引債権 '+eventId,'operating',s);
  const buyerJournal=s.seq;
  post(buyer,{[account]:amount},{[advance?'partSupplierAdvances':'partPayable']:amount},'部品取引債務 '+eventId,'operating',s);
- const event={...details,eventId,seller:seller.id,buyer:buyer.id,amount,recognizedAt:month,due:order?.paymentTerms?.dueMonth??month+1,
-  ...(order?.paymentTerms?{dueDate:order.paymentTerms.dueDate}:{}),fxAt:balanceFxRate(s,seller),sellerJournal,buyerJournal,settlement:null};
+ const terms=order?.paymentTerms??royaltyTerms;
+ const event={...details,eventId,seller:seller.id,buyer:buyer.id,amount,recognizedAt:month,due:terms?.dueMonth??month+1,
+  ...(terms?{dueDate:terms.dueDate}:{}),...(royaltyTerms?{usageDate:royaltyTerms.placedDate,royaltyPaymentDays:royaltyTerms.paymentDays}:{}),
+  fxAt:balanceFxRate(s,seller),sellerJournal,buyerJournal,settlement:null};
  if(advance){event.prepaid=true;event.settlement={settlementId:eventId+'-PAY',month:advance.month,fromJournal:advance.buyerJournal,toJournal:advance.sellerJournal};}
  s.partEconomy.tradeEvents.push(event);
  return event;
@@ -7151,7 +7166,7 @@ function accrueAssemblyRoyalties(s,f,bom,quantity,batchId){
   const seller=company(license.licensorFirmId,s);
   const amount=quantity*rate;
   accruePartClaim(s,f,seller,amount,'wip','otherRevenue',{kind:'royalty',licenseId:license.licenseId,
-   batchId,bomId:bom.id,family,specKey:key,quantity,rate});
+   batchId,bomId:bom.id,family,specKey:key,quantity,rate},null,partRoyaltyPaymentTerms(license,ym(s.year,s.month)));
   cost+=amount;
  }
  return cost;
@@ -7350,8 +7365,13 @@ function validatePartTrading(s){
    errors.push('部品取引・使用料の債権債務が不正です');continue;
   }
   ids.add(e.eventId);
-  const component=e.kind==='component',o=component?orders.get(e.orderId):null,terms=o?.paymentTerms,advance=o?.advance;
+  const component=e.kind==='component',o=component?orders.get(e.orderId):null,advance=o?.advance;
+  let royaltyTerms=null;
+  if(!component)try{royaltyTerms=partRoyaltyPaymentTerms(economy.licenses.find(l=>l.licenseId===e.licenseId),e.recognizedAt);}catch{errors.push('使用料の暦日契約が不正です');}
+  const terms=o?.paymentTerms??royaltyTerms;
   if(e.due!==(terms?.dueMonth??e.recognizedAt+1)||(terms?e.dueDate!==terms.dueDate:Object.hasOwn(e,'dueDate'))
+   ||(royaltyTerms?(e.usageDate!==royaltyTerms.placedDate||e.royaltyPaymentDays!==royaltyTerms.paymentDays):
+      Object.hasOwn(e,'usageDate')||Object.hasOwn(e,'royaltyPaymentDays'))
    ||(advance?e.prepaid!==true:Object.hasOwn(e,'prepaid')))errors.push('部品取引の原期限・前払区分が不正です');
   if(component){
    if(!o||o.eventId!==e.eventId||eventByOrder.has(e.orderId)||o.buyer!==e.buyer||o.seller!==e.seller||
@@ -7490,7 +7510,7 @@ function partTradePanel(f,edit){
  <h3 style="margin-top:12px">実投入の使用料</h3><div class="vlist">
  ${royalties.map(e=>`<div class="vitem"><b>${esc(partRecord(S,e.specKey).name)} ／ ${e.quantity}個 ／ ${fnum(f,e.amount)}</b>
   ${tag(e.settlement?'支払済み':month>e.due?'支払期限超過':'未払')}
-  <div class="small">${esc(e.licenseId)} ／ ${esc(e.batchId)} ／ ${name(e.buyer)} → ${name(e.seller)} ／ ${partContractDate(e.recognizedAt)}</div></div>`).join('')||'<p class="hint">使用料の計上はありません。</p>'}</div>
+  <div class="small">${esc(e.licenseId)} ／ ${esc(e.batchId)} ／ ${name(e.buyer)} → ${name(e.seller)} ／ ${partContractDate(e.recognizedAt)}${e.usageDate?' ／ 実投入日 '+esc(e.usageDate)+' ／ 原期限 '+esc(e.dueDate):''}</div></div>`).join('')||'<p class="hint">使用料の計上はありません。</p>'}</div>
  </details>`;
 }
 
