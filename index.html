@@ -6677,9 +6677,18 @@ function validateBomOperations(s){
   }
   const inspectedLots=new Set(),inspectionFrom=o.bomInspectionFrom;
   if(inspectionFrom!==undefined&&(!int(inspectionFrom,1)||inspectionFrom>=s.seq))errors.push(f.id+'：BOM部品の不良検査履歴が不正です');
+  // A retained inspection must not be hidden by deleting or advancing its audit boundary.
+  const firstRetainedInspection=f.journals.find(j=>j.bomInspection!==undefined);
+  if(firstRetainedInspection&&(inspectionFrom===undefined||firstRetainedInspection.id<inspectionFrom))
+   errors.push(f.id+'：BOM部品の不良検査履歴が不正です');
   for(let i=f.journals.length-1;i>=0&&f.journals[i].id>=inspectionFrom;i--){
    const journal=f.journals[i];
-   if(journal.bomInspection===undefined)continue;
+   if(journal.bomInspection===undefined){
+    // Pre-boundary legacy journals remain valid. New rejected lots require inspection evidence.
+    if(/^BOM部品製造 .+ 良品\d+ 廃棄[1-9]\d*$/.test(journal.text))
+     errors.push(f.id+'：BOM部品の不良検査記録が欠落しています');
+    continue;
+   }
    const row=journal.bomInspection;
    const good=row?.attempted-row?.rejected,lot=lots.get(row?.goodLotId);
    if(!row||!int(row.attempted,1)||!int(row.rejected,row.rework===undefined?1:0)||row.rejected>row.attempted||!int(row.bookCost)||!bomReworkValid(row,journal.amount)
