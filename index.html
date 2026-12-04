@@ -3231,6 +3231,7 @@ function siblingMergerEligibility(s,parent,from,to,actor='player'){
  if(s.worldExpansion&&phase8DomesticDebtMoves(s,from,to)===null)throw Error('国内債権債務の承継残高または自己取引が不正');
  if(s.worldExpansion&&(phase8InsuranceMoves(s,from,to)===null||phase8CargoSellerMoves(s,from,to)===null||phase8CargoBuyerMoves(s,from,to)===null))throw Error('貨物保険の承継残高または自己取引が不正');
  if(s.worldExpansion&&(phase8MedicalClientMoves(s,from,to)===null||phase8MedicalProviderMoves(s,from,to)===null))throw Error('医療依頼の承継または自己取引が不正');
+ if(s.worldExpansion&&phase8DevelopmentMoves(s,from,to)===null)throw Error('共同開発費分担契約の承継条件が不正・未対応');
  if(s.worldExpansion&&phase8PartLicenseMoves(s,from,to)===null)throw Error('部品利用許諾の承継条件が不正・未対応');
  if(s.worldExpansion&&phase8PassengerMoves(s,from,to)===null)throw Error('鉄道出張前払の承継が不正');
  if(s.worldExpansion&&phase8PropertyMoves(s,from,to)===null)throw Error('賃貸・宿泊契約の承継または自己取引が不正');
@@ -3298,6 +3299,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const medicalClientMoves=s.worldExpansion?phase8MedicalClientMoves(s,from,to):[];
  const medicalProviderMoves=s.worldExpansion?phase8MedicalProviderMoves(s,from,to):[];
  const partLicenseMoves=s.worldExpansion?phase8PartLicenseMoves(s,from,to):[];
+ const developmentMoves=s.worldExpansion?phase8DevelopmentMoves(s,from,to):[];
  const passengerMoves=s.worldExpansion?phase8PassengerMoves(s,from,to):[];
  const propertyMoves=s.worldExpansion?phase8PropertyMoves(s,from,to):[];
  const insuranceMoves=s.worldExpansion?phase8InsuranceMoves(s,from,to):[];
@@ -3346,6 +3348,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
   if(constructionSellerMoves.length){succession.constructionSellerMoves=constructionSellerMoves;to.journals.at(-1).mergerConstructionSellerContracts=constructionSellerMoves.map(m=>({...m}));}
   if(constructionBuyerMoves.length){succession.constructionBuyerMoves=constructionBuyerMoves;to.journals.at(-1).mergerConstructionBuyerContracts=constructionBuyerMoves.map(m=>({...m}));}
   if(logisticsOrderMoves.length){succession.logisticsOrderMoves=logisticsOrderMoves;to.journals.at(-1).mergerLogisticsOrders=logisticsOrderMoves.map(m=>({...m}));}
+  if(developmentMoves.length){succession.developmentMoves=structuredClone(developmentMoves);from.journals.at(-1).mergerDevelopmentContracts=structuredClone(developmentMoves);to.journals.at(-1).mergerDevelopmentContracts=structuredClone(developmentMoves);}
   if(partLicenseMoves.length){succession.partLicenseMoves=structuredClone(partLicenseMoves);from.journals.at(-1).mergerPartLicenses=structuredClone(partLicenseMoves);to.journals.at(-1).mergerPartLicenses=structuredClone(partLicenseMoves);}
   if(passengerMoves.length){succession.passengerMoves=structuredClone(passengerMoves);from.journals.at(-1).mergerPassengerTrips=structuredClone(passengerMoves);to.journals.at(-1).mergerPassengerTrips=structuredClone(passengerMoves);}
   if(propertyMoves.length){succession.propertyMoves=structuredClone(propertyMoves);from.journals.at(-1).mergerPropertyContracts=structuredClone(propertyMoves);to.journals.at(-1).mergerPropertyContracts=structuredClone(propertyMoves);}
@@ -4935,7 +4938,7 @@ function processEngineering(s,f){
   p.status='ACTIVE';
   const candidate=openDevelopmentAgreement(s,f,p);
   if(candidate?.approvedAt!=null&&(!contractInForce(candidate,month)||
-     !partContractScope(s,candidate.groupId,candidate.shares.map(x=>x.firmId)))){
+     !partContractScope(s,candidate.groupId,developmentParticipantIds(s,candidate)))){
    p.status='ON_HOLD';
    continue;
   }
@@ -4952,7 +4955,7 @@ function processEngineering(s,f){
    else high=next-1;
   }
   let cost=cumulativeCost(low)-p.actual;
-  if(agreement&&developmentCosts(cost,agreement).some(x=>x.amount>Math.max(0,acc(company(x.firmId,s),'cash')))){
+  if(agreement&&developmentCosts(cost,agreement,s).some(x=>x.amount>(s.worldExpansion?phase7AvailableCash(s,company(x.firmId,s)):Math.max(0,acc(company(x.firmId,s),'cash'))))){
    low=p.progress;
    cost=0;
   }
@@ -5502,13 +5505,13 @@ function historicalPartUse(s,f,spec,licenseId,month,journal=Infinity){
   l.approvedAt!==null&&l.approvedAt<=month&&month<=contractEndMonth(l)&&(l.endedAt===null||month<=l.endedAt);
 }
 
-function developmentCosts(amount,agreement){
+function developmentCosts(amount,agreement,s=null,journal=Infinity){
  // Round each contributor down in local minor units and assign the remainder to the developer.
  let ownerCost=amount;
  const costs=agreement.shares.filter(x=>x.firmId!==agreement.rightOwnerFirmId).map(x=>{
   const share=Math.floor(amount*x.basisPoints/10000);
   ownerCost-=share;
-  return {firmId:x.firmId,amount:share};
+  return {firmId:s?phase8DevelopmentParticipantAt(s,agreement,x.firmId,journal):x.firmId,amount:share};
  });
  return [{firmId:agreement.rightOwnerFirmId,amount:ownerCost},...costs];
 }
@@ -5524,7 +5527,7 @@ function settleDevelopmentCost(s,f,p,agreement,month,cost){
  const settlementId=agreement.agreementId+':'+month;
  if(agreement.settlements.some(x=>x.settlementId===settlementId))throw Error('共同開発費の月次精算が重複しています');
  const payments=[];
- for(const share of developmentCosts(cost,agreement)){
+ for(const share of developmentCosts(cost,agreement,s)){
   if(share.firmId===f.id||!share.amount)continue;
   const participant=company(share.firmId,s),description='共同開発費の分担 '+settlementId;
   const payerJournal=s.seq;
@@ -5549,7 +5552,7 @@ function endPartContract(c,month,reason){
 }
 function endPartLicense(s,l,month,reason){endPartContract(l,month,reason);if(l.successionVersion===1)l.endedSequence=s.seq++;}
 function endDevelopmentAgreement(s,c,month,reason){
- endPartContract(c,month,reason);
+ endPartContract(c,month,reason);if(c.successionVersion===1)c.endedSequence=s.seq++;
  const p=company(c.rightOwnerFirmId,s).partOperations.engineering.projects.find(x=>x.id===c.projectId);
  if(c.approvedAt!==null&&p&&engineeringScheduled(p))p.status='ON_HOLD';
 }
@@ -5568,7 +5571,7 @@ function refreshPartContracts(s){
   const project=company(a.rightOwnerFirmId,s).partOperations.engineering.projects.find(p=>p.id===a.projectId);
   if(engineeringFinished(project))endDevelopmentAgreement(s,a,month,'closed');
   else if(a.approvedAt!==null&&month>contractEndMonth(a))endDevelopmentAgreement(s,a,contractEndMonth(a),'expired');
-  else if(!partContractScope(s,a.groupId,a.shares.map(x=>x.firmId)))endDevelopmentAgreement(s,a,month,'scope');
+  else if(!partContractScope(s,a.groupId,developmentParticipantIds(s,a)))endDevelopmentAgreement(s,a,month,'scope');
  }
 }
 
@@ -5615,6 +5618,7 @@ function validatePartContracts(s){
      participants.size<2||!participants.has(owner.id)||a.shares.some(x=>!firms.has(x?.firmId)||
       firms.get(x.firmId).country!==owner.country||!int(x.basisPoints,1,9999))||
      a.shares.reduce((sum,x)=>sum+x.basisPoints,0)!==10000||
+     (a.successionVersion!==undefined&&(a.successionVersion!==1||!int(a.proposedSequence,1,s.seq-1)||!Array.isArray(a.approvalReceipts)||a.approvalReceipts.length!==a.approvals?.length||a.approvalReceipts.some((r,i)=>!r||r.slot!==a.approvals[i]||!int(r.sequence,i?a.approvalReceipts[i-1].sequence+1:a.proposedSequence,s.seq-1)||r.actor!==phase8DevelopmentParticipantAt(s,a,r.slot,r.sequence))||(a.endedAt===null?a.endedSequence!==null:!int(a.endedSequence,a.approvalReceipts.at(-1).sequence+1,s.seq-1))))||
      !Array.isArray(a.approvals)||!a.approvals.includes(owner.id)||new Set(a.approvals).size!==a.approvals.length||
      a.approvals.some(id=>!participants.has(id))||(a.approvedAt!==null)!==(a.approvals.length===participants.size)||
      !int(a.maxCommittedLocal,1,ENGINEERING_MAX_COST)||!Array.isArray(a.settlements)||
@@ -5636,7 +5640,7 @@ function validatePartContracts(s){
    }
    total+=x.cost;
    settledMonths.add(projectMonth);
-   const expected=developmentCosts(x.cost,a).slice(1).filter(share=>share.amount>0);
+   const expected=developmentCosts(x.cost,a,s,x.expenseJournal).slice(1).filter(share=>share.amount>0);
    const description='共同開発費の分担 '+x.settlementId;
    if(x.payments.length!==expected.length||expected.some((share,i)=>{
     const pay=x.payments[i];
@@ -5711,15 +5715,16 @@ function partContractsAction(action,id){
    if(!shares.length||rest<1)throw Error('他法人の分担率の合計を0.01%〜99.99%にしてください。残りは開発元が負担します');
    developmentAgreements.push({...pending(months),agreementId:'DEV-'+S.partEconomy.nextSerial++,
     projectId:p.id,rightOwnerFirmId:f.id,shares:[{firmId:f.id,basisPoints:rest},...shares],
-    maxCommittedLocal:p.estimate-p.actual,approvals:[f.id],settlements:[]});
+    maxCommittedLocal:p.estimate-p.actual,approvals:[f.id],settlements:[],...(S.worldExpansion?{successionVersion:1,proposedSequence:S.seq,approvalReceipts:[{slot:f.id,actor:f.id,sequence:S.seq++}],endedSequence:null}:{})});
   }else{
    const a=developmentAgreements.find(x=>x.agreementId===id&&x.endedAt===null);
-   if(!a||!a.shares.some(x=>x.firmId===f.id))throw Error('共同開発契約の当事者を確認してください');
+   const slot=a?.shares.find(x=>phase8DevelopmentParticipantAt(S,a,x.firmId)===f.id)?.firmId;
+   if(!slot)throw Error('共同開発契約の当事者を確認してください');
    if(action==='partDevelopmentApprove'){
     const owner=company(a.rightOwnerFirmId,S),p=owner.partOperations.engineering.projects.find(x=>x.id===a.projectId);
-    if(a.approvedAt!==null||a.approvals.includes(f.id)||engineeringFinished(p)||p.actual>=p.estimate||
-       !partContractScope(S,a.groupId,a.shares.map(x=>x.firmId)))throw Error('共同開発契約を承認できません');
-    a.approvals.push(f.id);
+    if(a.approvedAt!==null||a.approvals.includes(slot)||engineeringFinished(p)||p.actual>=p.estimate||
+       !partContractScope(S,a.groupId,developmentParticipantIds(S,a)))throw Error('共同開発契約を承認できません');
+    a.approvals.push(slot);if(a.successionVersion===1)a.approvalReceipts.push({slot,actor:f.id,sequence:S.seq++});
     if(a.approvals.length===a.shares.length)a.approvedAt=month;
    }else if(action==='partDevelopmentEnd'){
     if(a.approvedAt!==null&&month>contractEndMonth(a))endDevelopmentAgreement(S,a,contractEndMonth(a),'expired');
@@ -5764,20 +5769,20 @@ function partContractsPanel(f,edit,specs,button,box){
     ${scope&&l.approvedAt===null&&f.id===parties[1]?button('partLicenseApprove','許諾を承認',l.licenseId):''}
     ${button('partLicenseEnd','許諾を終了',l.licenseId)}</div>`:''}</div>`;
  }).join('');
- const developmentRows=developmentAgreements.filter(a=>a.shares.some(x=>x.firmId===f.id)).slice().reverse().map(a=>{
+ const developmentRows=developmentAgreements.filter(a=>developmentParticipantIds(S,a).includes(f.id)).slice().reverse().map(a=>{
   const owner=company(a.rightOwnerFirmId,S),project=owner.partOperations.engineering.projects.find(p=>p.id===a.projectId);
-  const scope=partContractScope(S,a.groupId,a.shares.map(x=>x.firmId));
+  const scope=partContractScope(S,a.groupId,developmentParticipantIds(S,a));
   const spent=a.settlements.reduce((sum,x)=>sum+x.cost,0);
   const myPaid=a.settlements.reduce((sum,x)=>sum+(f.id===owner.id
    ?x.cost-x.payments.reduce((paid,p)=>paid+p.amount,0):x.payments.find(p=>p.firmId===f.id)?.amount??0),0);
-  const proportions=a.shares.map(x=>`${name(x.firmId)} ${(x.basisPoints/100).toFixed(2)}%（${a.approvals.includes(x.firmId)?'承認済み':'承認待ち'}）`).join(' ／ ');
+  const proportions=a.shares.map(x=>`${name(phase8DevelopmentParticipantAt(S,a,x.firmId))} ${(x.basisPoints/100).toFixed(2)}%（${a.approvals.includes(x.firmId)?'承認済み':'承認待ち'}）`).join(' ／ ');
   return `<div class="vitem">
    <div class="row between"><b>${esc(project.name)} · ${name(owner.id)}</b>${tag(partContractLabel(a,month,scope))}</div>
    <div class="small">${esc(a.agreementId)} ／ ${proportions}</div>
    <div class="small">精算済み ${fnum(owner,spent)} / ${fnum(owner,a.maxCommittedLocal)} ／ 当社負担 ${fnum(f,myPaid)}（${a.settlements.length}回精算）</div>
    ${a.approvedAt!==null?`<div class="small">${partContractDate(a.approvedAt)}〜${partContractDate(contractEndMonth(a))}</div>`:''}
    ${a.endedAt===null?`<div class="row">
-    ${scope&&a.approvedAt===null&&!a.approvals.includes(f.id)&&!engineeringFinished(project)?button('partDevelopmentApprove','分担率と上限を承認',a.agreementId):''}
+    ${scope&&a.approvedAt===null&&!a.approvals.includes(a.shares.find(x=>phase8DevelopmentParticipantAt(S,a,x.firmId)===f.id)?.firmId)&&!engineeringFinished(project)?button('partDevelopmentApprove','分担率と上限を承認',a.agreementId):''}
     ${button('partDevelopmentEnd','費用分担を終了',a.agreementId)}</div>`:''}</div>`;
  }).join('');
  return `<details id="partContracts" class="mk-v25-projects" style="margin-top:10px" ${PART_CONTRACTS_OPEN===f.id?'open':''}>
@@ -10708,6 +10713,47 @@ function phase8InsuranceMoves(s,from,to=null){
 // Unperformed medical services have no prepaid asset or liability. Preserve
 // the request identity; only subsequent treatment/cancellation uses the successor.
 // SPEC-119/136: retain the original parties and terms of unperformed property contracts.
+function phase8DevelopmentParticipantAt(s,a,slot,journal=Infinity){
+ let id=slot;
+ const plans=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.targetJournal<journal&&p.succession.developmentMoves?.some(m=>m.id===a.agreementId&&m.slot===slot)).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
+ for(const p of plans){if(p.fromId!==id)throw Error('共同開発分担者の承継経路が不正：'+a.agreementId);id=p.toId;}
+ return id;
+}
+function developmentParticipantIds(s,a){return a.shares.map(x=>phase8DevelopmentParticipantAt(s,a,x.firmId));}
+function phase8DevelopmentTerms(a,journal=Infinity){
+ return {groupId:a.groupId,projectId:a.projectId,rightOwnerFirmId:a.rightOwnerFirmId,shares:a.shares.map(x=>({...x})),maxCommittedLocal:a.maxCommittedLocal,termMonths:a.termMonths,proposedAt:a.proposedAt,proposedSequence:a.proposedSequence,
+  approvals:a.approvalReceipts.filter(x=>x.sequence<journal).map(x=>({...x}))};
+}
+function phase8DevelopmentMoves(s,from,to){
+ const moves=[],month=ym(s.year,s.month);
+ for(const a of s.partEconomy?.developmentAgreements??[]){
+  if(a.endedAt!==null||(a.approvedAt!==null&&month>contractEndMonth(a)))continue;
+  const parties=developmentParticipantIds(s,a);
+  if(!parties.includes(from.id))continue;
+  if(a.rightOwnerFirmId===from.id||a.successionVersion!==1||parties.includes(to.id)||!partContractScope(s,a.groupId,[...parties,to.id]))return null;
+  const slot=a.shares.find(x=>phase8DevelopmentParticipantAt(s,a,x.firmId)===from.id).firmId;
+  moves.push({id:a.agreementId,slot,terms:phase8DevelopmentTerms(a),spent:a.settlements.reduce((n,x)=>n+x.cost,0)});
+ }
+ if(moves.length&&validatePartContracts(s).length)return null;
+ return moves;
+}
+function phase8ValidateDevelopmentSuccession(s,p,from,to,fj,tj,fail){
+ const a=p.succession,rows=a.developmentMoves??[],seen=new Set(),agreements=s.partEconomy?.developmentAgreements??[];
+ if(!Array.isArray(rows)||(fj&&JSON.stringify(fj.mergerDevelopmentContracts??[])!==JSON.stringify(rows))||(tj&&JSON.stringify(tj.mergerDevelopmentContracts??[])!==JSON.stringify(rows)))throw fail();
+ for(const m of rows){
+  const d=agreements.find(x=>x.agreementId===m?.id);
+  if(!d||d.successionVersion!==1||seen.has(m.id)||Object.keys(m).length!==4||d.proposedSequence>=a.sourceJournal||d.rightOwnerFirmId===from.id
+   ||(d.endedSequence!==null&&d.endedSequence<=a.targetJournal)||!d.shares.some(x=>x.firmId===m.slot)||d.shares.some(x=>phase8DevelopmentParticipantAt(s,d,x.firmId,a.sourceJournal)===to.id)
+   ||JSON.stringify(m.terms)!==JSON.stringify(phase8DevelopmentTerms(d,a.sourceJournal))||m.spent!==d.settlements.filter(x=>x.expenseJournal<a.sourceJournal).reduce((n,x)=>n+x.cost,0)
+   ||phase8DevelopmentParticipantAt(s,d,m.slot,a.sourceJournal)!==from.id||phase8DevelopmentParticipantAt(s,d,m.slot,a.targetJournal+1)!==to.id)throw fail();
+  seen.add(m.id);
+ }
+ for(const d of agreements){
+  if(d.successionVersion!==1||d.proposedSequence>=a.sourceJournal||(d.endedSequence!==null&&d.endedSequence<a.sourceJournal))continue;
+  if(d.approvedAt!==null&&d.approvalReceipts.every(x=>x.sequence<a.sourceJournal)&&p.finishedMonth>contractEndMonth(d))continue;
+  if(d.shares.some(x=>phase8DevelopmentParticipantAt(s,d,x.firmId,a.sourceJournal)===from.id)&&!seen.has(d.agreementId))throw fail();
+ }
+}
 function phase8PartLicenseeAt(s,l,journal=Infinity,month=Infinity){
  let id=l.licenseeFirmId;
  const plans=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.targetJournal<journal&&p.finishedMonth<=month&&p.succession.partLicenseMoves?.some(m=>m.id===l.licenseId)).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
@@ -10902,6 +10948,7 @@ function phase8ValidateSuccession(s,p){
    throw Error('合併承継の人員証憑が不正');
  }
  phase8ValidatePartLicenseSuccession(s,p,from,to,fj,tj,fail);
+ phase8ValidateDevelopmentSuccession(s,p,from,to,fj,tj,fail);
  phase8ValidateLogisticsOrderSuccession(s,p,from,to,tj);
  phase8ValidateDomesticDebtSuccession(s,p,from,to,fj,tj,fail);
  const intlCargoTotals=phase8ValidateInternationalCargoSuccession(s,p,from,to,fj,tj,fail);
