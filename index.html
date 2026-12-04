@@ -8189,6 +8189,9 @@ function worldDomesticOpenBalances(s,ids,translate){
   }else if(t.status==='DELIVERED'&&!worldDomesticFunded(t)){
    result.creditAsset+=translate(t.prepaid,seller);
    result.creditLiability+=translate(t.prepaid,buyer);
+  }else if(t.status==='REFUND_PENDING'){
+   result.creditAsset+=translate(t.prepaid,buyer);
+   result.creditLiability+=translate(t.prepaid,seller);
   }
  }
  return result;
@@ -8198,7 +8201,8 @@ function worldDomesticCreditCashPairs(s){
   if(!t.credit||!worldDomesticFunded(t))return [];
   const payment={kind:'domesticTradeCash',seller:phase8CargoSellerAt(s,t,t.credit.journal+1),buyer:phase8CargoBuyerAt(s,t,t.credit.journal),
    yearMonth:t.credit.paidAt,fromJournal:t.credit.journal+1,toJournal:t.credit.journal,fromCash:t.prepaid,toCash:-t.prepaid};
-  return t.status==='REFUNDED'?[payment,{...payment,yearMonth:t.refundedAt,fromJournal:t.accounting.terminal,toJournal:t.accounting.terminal+1,fromCash:-t.prepaid,toCash:t.prepaid}]:[payment];
+  const refundJournal=t.refund?.journal??t.accounting.terminal;
+  return t.status==='REFUNDED'?[payment,{...payment,yearMonth:t.refundedAt,fromJournal:refundJournal,toJournal:refundJournal+1,fromCash:-t.prepaid,toCash:t.prepaid}]:[payment];
  });
 }
 function worldInternationalCashPairs(s){
@@ -22783,7 +22787,7 @@ function worldFinishCargoInsurance(s,cargo){
  policy.closeJournal=s.seq;
  post(client,{otherExpense:premium},{worldInsurancePrepaid:premium},'世界貨物保険料の確定','operating',s);
  post(provider,{worldInsuranceUnearned:premium},{serviceRevenue:premium},'世界貨物保険の履行収益','operating',s);
- if(cargo.status==='REFUNDED'){
+ if(cargo.status==='REFUNDED'||cargo.status==='REFUND_PENDING'){
   post(provider,{otherExpense:coverage},{worldInsuranceReserve:coverage},'世界貨物保険の実損補償','operating',s);
   post(client,{cash:coverage},{otherRevenue:coverage},'世界貨物保険金を受領','operating',s);
   policy.payout=coverage;
@@ -22793,13 +22797,23 @@ function worldFinishCargoInsurance(s,cargo){
  policy.closedAt=month;
 }
 function worldDomesticFunded(t){return !t.credit||t.credit.paidAt!==null;}
-function worldDomesticCreditOutstanding(t){return !!t.credit&&(t.status==='IN_TRANSIT'||(t.status==='DELIVERED'&&!worldDomesticFunded(t)));}
+function worldDomesticCreditOutstanding(t){return !!t.credit&&(t.status==='IN_TRANSIT'||t.status==='REFUND_PENDING'||(t.status==='DELIVERED'&&!worldDomesticFunded(t)));}
 function worldSettleDomesticCredit(s,events=[]){
  if(!s.worldExpansion)return;
  const month=ym(s.year,s.month),rows=s.worldExpansion.domesticShipments??[];
- if(!rows.some(t=>worldDomesticCreditOutstanding(t)&&!worldDomesticFunded(t)&&t.credit.dueMonth<=month))return;
+ if(!rows.some(t=>t.status==='REFUND_PENDING'||(worldDomesticCreditOutstanding(t)&&!worldDomesticFunded(t)&&t.credit.dueMonth<=month)))return;
  worldValidateDomesticLogistics(s);
  for(const t of rows){
+  if(t.status==='REFUND_PENDING'){
+   const seller=company(phase8CargoSellerAt(s,t),s),buyer=company(phase8CargoBuyerAt(s,t),s);
+   if(!seller||!buyer||phase7AvailableCash(s,seller)<t.prepaid||!Number.isSafeInteger(acc(buyer,'cash')+t.prepaid))continue;
+   const journal=s.seq;
+   post(seller,{worldDomesticPayable:t.prepaid},{cash:t.prepaid},'国内未納返金債務の決済 '+t.id,'operating',s);
+   post(buyer,{cash:t.prepaid},{worldDomesticReceivable:t.prepaid},'国内未納返金債権の回収 '+t.id,'operating',s);
+   t.refund.journal=journal;t.refundedAt=month;t.status='REFUNDED';
+   events.push('国内未納返金の決済 '+t.id);
+   continue;
+  }
   if(!worldDomesticCreditOutstanding(t)||worldDomesticFunded(t)||t.credit.dueMonth>month)continue;
   const buyer=company(phase8CargoBuyerAt(s,t),s),seller=company(phase8CargoSellerAt(s,t),s);
   if(!buyer||!seller||phase7AvailableCash(s,buyer)<t.prepaid||!Number.isSafeInteger(acc(seller,'cash')+t.prepaid))continue;
@@ -22853,17 +22867,24 @@ function worldRefundDomesticShipment(s,shipmentId){
  if(!t||t.status!=='IN_TRANSIT'||ym(s.year,s.month)<=t.dueAt)
   throw Error('納品期限超過・未検収の貨物のみ返金できます');
  const seller=company(phase8CargoSellerAt(s,t),s),buyer=company(phase8CargoBuyerAt(s,t),s);
- if(!seller||!buyer||(worldDomesticFunded(t)&&phase7AvailableCash(s,seller)<t.prepaid))
-  throw Error('未納品返金に必要な現預金が不足。債務を架空消込できません');
+ if(!seller||!buyer)throw Error('返金先法人が不正です');
+ const funded=worldDomesticFunded(t),deferred=funded&&(phase7AvailableCash(s,seller)<t.prepaid||!Number.isSafeInteger(acc(buyer,'cash')+t.prepaid));
+ // Preserve old prepaid contract behavior; versioned positive-day contracts
+ // recognize a real refund claim and loss even if the seller cannot pay yet.
+ if(deferred&&!t.credit)throw Error('未納品返金に必要な現預金が不足。債務を架空消込できません');
  if(t.accounting)t.accounting.terminal=s.seq;
- if(worldDomesticFunded(t)){
+ if(deferred){
+  post(seller,{worldCustomerAdvances:t.prepaid},{worldDomesticPayable:t.prepaid},'国内未納返金債務の確定 '+t.id,'operating',s);
+  post(buyer,{worldDomesticReceivable:t.prepaid},{worldSupplierAdvances:t.prepaid},'国内未納返金債権の確定 '+t.id,'operating',s);
+  t.refund={cancelledAt:ym(s.year,s.month),journal:null};
+ }else if(funded){
   post(seller,{worldCustomerAdvances:t.prepaid},{cash:t.prepaid},'未着物理貨物の全額返金','operating',s);
   post(buyer,{cash:t.prepaid},{worldSupplierAdvances:t.prepaid},'未着貨物の前払金返金','operating',s);
  }
  // Goods are recorded as lost on the unfulfilled journey. Never teleport
  // the goods back into a geographically distant warehouse.
  post(seller,{otherExpense:t.bookCost},{worldShipmentStock:t.bookCost},'未配達貨物の実在庫損失','operating',s);
- t.status='REFUNDED';t.refundedAt=ym(s.year,s.month);
+ t.status=deferred?'REFUND_PENDING':'REFUNDED';t.refundedAt=deferred?null:ym(s.year,s.month);
  worldFinishCargoInsurance(s,t);
  return t;
 }
@@ -23117,7 +23138,7 @@ function worldValidateDomesticShipmentPostings(s,shipments){
    const q=t.credit,now=ym(s.year,s.month);
    if(!terms||q.dueDate!==terms.dueDate||q.dueMonth!==terms.dueMonth||Object.keys(q).length!==4||
      (q.paidAt===null?q.journal!==null:!Number.isSafeInteger(q.paidAt)||q.paidAt<Math.max(when,q.dueMonth)||q.paidAt>now||!Number.isSafeInteger(q.journal)||q.journal<=sequence||q.journal+1>=s.seq)||
-     (t.status==='REFUNDED'&&q.journal!==null&&(q.journal>=c||q.paidAt>t.refundedAt)))
+     ((t.status==='REFUNDED'||t.status==='REFUND_PENDING')&&q.journal!==null&&(q.journal>=c||q.paidAt>(t.refund?.cancelledAt??t.refundedAt))))
     throw Error('国内掛取引の期限・決済履歴が不正：'+t.id);
    if(q.journal!==null){
     const advance=c===null||q.journal<c;
@@ -23137,11 +23158,21 @@ function worldValidateDomesticShipmentPostings(s,shipments){
    match(terminalSeller,c+1,t.receivedAt,{cogs:t.bookCost},{worldShipmentStock:t.bookCost});
    match(terminalBuyer,c+2,t.receivedAt,{materials:t.prepaid},{[fundedAtReceipt?'worldSupplierAdvances':'worldDomesticPayable']:t.prepaid});
   }
-  if(t.status==='REFUNDED'){
-   const funded=worldDomesticFunded(t);
-   if(funded){match(terminalSeller,c,t.refundedAt,{worldCustomerAdvances:t.prepaid},{cash:t.prepaid});
-    match(terminalBuyer,c+1,t.refundedAt,{cash:t.prepaid},{worldSupplierAdvances:t.prepaid});}
-   match(terminalSeller,c+(funded?2:0),t.refundedAt,{otherExpense:t.bookCost},{worldShipmentStock:t.bookCost});
+  if(t.status==='REFUNDED'||t.status==='REFUND_PENDING'){
+   const funded=worldDomesticFunded(t),r=t.refund,month=r?.cancelledAt??t.refundedAt;
+   if(r){
+    if(!t.credit||!funded||Object.keys(r).length!==2||!Number.isSafeInteger(month)||month<=t.dueAt||month>ym(s.year,s.month)
+     ||(t.status==='REFUND_PENDING'?r.journal!==null||t.refundedAt!==null:!Number.isSafeInteger(r.journal)||r.journal<=c+2||r.journal+1>=s.seq||t.refundedAt<month))
+      throw Error('国内未納返金の履歴が不正：'+t.id);
+    match(terminalSeller,c,month,{worldCustomerAdvances:t.prepaid},{worldDomesticPayable:t.prepaid},'国内未納返金債務の確定 '+t.id);
+    match(terminalBuyer,c+1,month,{worldDomesticReceivable:t.prepaid},{worldSupplierAdvances:t.prepaid},'国内未納返金債権の確定 '+t.id);
+    if(r.journal!==null){
+     match(terminalSeller,r.journal,t.refundedAt,{worldDomesticPayable:t.prepaid},{cash:t.prepaid},'国内未納返金債務の決済 '+t.id);
+     match(terminalBuyer,r.journal+1,t.refundedAt,{cash:t.prepaid},{worldDomesticReceivable:t.prepaid},'国内未納返金債権の回収 '+t.id);
+    }
+   }else if(funded){match(terminalSeller,c,month,{worldCustomerAdvances:t.prepaid},{cash:t.prepaid});
+    match(terminalBuyer,c+1,month,{cash:t.prepaid},{worldSupplierAdvances:t.prepaid});}
+   match(terminalSeller,c+(funded?2:0),month,{otherExpense:t.bookCost},{worldShipmentStock:t.bookCost});
   }
  }
 }
@@ -23474,8 +23505,8 @@ function worldValidateCargoInsurance(s){
    unearned.set(provider.id,(unearned.get(provider.id)??0)+p.premium);
    reserve.set(provider.id,(reserve.get(provider.id)??0)+p.coverage);
   }else{
-   const failed=cargo.status==='REFUNDED',j=p.closeJournal,month=p.closedAt;
-   if(month!==(cargo.receivedAt??cargo.refundedAt)||!Number.isSafeInteger(j)||j<=id||j+(failed?3:2)>=s.seq
+   const failed=cargo.status==='REFUNDED'||cargo.status==='REFUND_PENDING',j=p.closeJournal,month=p.closedAt;
+   if(month!==(cargo.receivedAt??cargo.refund?.cancelledAt??cargo.refundedAt)||!Number.isSafeInteger(j)||j<=id||j+(failed?3:2)>=s.seq
     ||p.payout!==(failed?p.coverage:0)
     ||!matches(client,j,month,'otherExpense','worldInsurancePrepaid',p.premium)
     ||!matches(provider,j+1,month,'worldInsuranceUnearned','serviceRevenue',p.premium)
@@ -23597,7 +23628,9 @@ function worldValidateDomesticLogistics(s){
    ||!Number.isSafeInteger(t.bookCost)||t.bookCost<1
    ||!Number.isSafeInteger(t.dispatchedAt)||t.dispatchedAt<route.installedAt
    ||t.dueAt!==t.dispatchedAt+route.transitMonths
-   ||!['IN_TRANSIT','DELIVERED','REFUNDED'].includes(t.status)
+   ||!['IN_TRANSIT','DELIVERED','REFUND_PENDING','REFUNDED'].includes(t.status)
+   ||(t.refund!=null&&(!t.credit||!t.accounting||!['REFUND_PENDING','REFUNDED'].includes(t.status)))
+   ||(t.status==='REFUND_PENDING'&&(!t.refund||!worldDomesticFunded(t)||t.receivedAt!==null||t.refundedAt!==null))
    ||(t.status==='IN_TRANSIT'&&(t.receivedAt!=null||t.refundedAt!=null))
    ||(t.status==='DELIVERED'&&(!Number.isSafeInteger(t.receivedAt)
      ||t.receivedAt<t.dueAt||t.refundedAt!=null))
@@ -23624,6 +23657,9 @@ function worldValidateDomesticLogistics(s){
   }else if(t.status==='DELIVERED'&&!worldDomesticFunded(t)){
    domesticReceivable.set(currentSeller.id,(domesticReceivable.get(currentSeller.id)??0)+t.prepaid);
    domesticPayable.set(currentBuyer.id,(domesticPayable.get(currentBuyer.id)??0)+t.prepaid);
+  }else if(t.status==='REFUND_PENDING'){
+   domesticReceivable.set(currentBuyer.id,(domesticReceivable.get(currentBuyer.id)??0)+t.prepaid);
+   domesticPayable.set(currentSeller.id,(domesticPayable.get(currentSeller.id)??0)+t.prepaid);
   }
  }
  // International freight uses the same shared title/advance accounts as
@@ -23862,7 +23898,7 @@ function worldDomesticLogisticsPanel(firm,editable){
  const rows=active.slice(-20).map(t=>{
   const year=Math.floor(t.dueAt/12),month=t.dueAt%12+1;
   return '<tr><td>'+esc(t.id)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(t.productId)?.name)+'</td>'
-   +'<td>'+nfmt(t.quantity)+' kg</td><td>'+esc(t.status)+(t.credit?' / '+esc(t.credit.dueDate)+' / '+(worldDomesticFunded(t)?'決済済':t.status==='REFUNDED'?'未払取消':'未決済'):'')+'</td><td>'+year+'年'+month+'月</td>'
+   +'<td>'+nfmt(t.quantity)+' kg</td><td>'+esc(t.status)+(t.credit?' / '+esc(t.credit.dueDate)+' / '+(t.status==='REFUND_PENDING'?'返金未払':t.status==='REFUNDED'?(worldDomesticFunded(t)?'返金済':'未払取消'):worldDomesticFunded(t)?'決済済':'未決済'):'')+'</td><td>'+year+'年'+month+'月</td>'
    +'<td>'+fnum(firm,t.freightCost)+'</td></tr>';
  }).join('');
  const warehouseRows=warehouses.map(h=>{
