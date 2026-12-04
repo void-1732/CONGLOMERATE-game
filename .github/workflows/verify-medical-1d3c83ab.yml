@@ -1,0 +1,27 @@
+name: Exact Chromium medical contracts 1d3c83ab
+on:
+  push:
+    branches: [codex/verify-medical-1d3c83ab]
+permissions:
+  contents: read
+jobs:
+  exact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [test_world_medical_contract_succession.py, test_world_phase2l_services.py]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1d3c83ab3cf93cb20a50608889fba0e848ce4df4
+          fetch-depth: 0
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "1d3c83ab3cf93cb20a50608889fba0e848ce4df4"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright
+      - run: playwright install --with-deps chromium
+      - run: python -u tests/${{ matrix.script }}
