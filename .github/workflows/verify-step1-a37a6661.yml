@@ -1,0 +1,24 @@
+name: Independent STEP1 exact Chromium a37a6661
+on:
+  push:
+    branches: [codex/verify-step1-a37a6661]
+permissions:
+  contents: read
+jobs:
+  exact:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [test_world_domestic_debt_succession.py, test_world_phase3_market_b2b.py, test_world_phase3_demand.py, test_world_phase9_replay.py, test_world_phase4_transshipment.py, test_world_phase2h.py, test_world_phase6_power_contracts.py, test_world_phase2l_products.py, test_world_phase8_competitive_bids.py, test_world_phase7_control.py, test_world_production.py, test_world_phase4_markets.py, test_world_phase4_credit.py, audit_world_freight_coverage.py, test_step10_37_pages.py, test_main_bom_factory_staffing.py, test_v029_trade.py, test_world_international_partial_receipts.py, test_world_phase4_international.py, test_world_international_partial_succession.py]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a37a6661e2a983f6d14cc647f81c344c6381b1e8
+      - run: test "$(git rev-parse HEAD)" = "a37a6661e2a983f6d14cc647f81c344c6381b1e8"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright
+      - run: playwright install --with-deps chromium
+      - run: python -u tests/${{ matrix.script }}
