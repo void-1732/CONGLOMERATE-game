@@ -23060,7 +23060,7 @@ function worldDomesticReceiptParties(s,t){
  return {seller,buyer,space};
 }
 function worldCanPartiallyAcceptDomestic(w,t){
- return !!t.accounting&&t.fuelBookCost!==undefined&&!t.credit
+ return !!t.accounting&&t.fuelBookCost!==undefined&&worldDomesticFunded(t)
   &&(w.domesticOrders??[]).some(o=>o.id===t.orderId&&o.settlementVersion===1)
   &&!(w.cargoInsurance??[]).some(p=>p.shipmentId===t.id);
 }
@@ -23375,7 +23375,8 @@ function worldValidateDomesticAcceptances(s,t,orders){
  if(!Object.hasOwn(t,'acceptances'))return;
  const rows=t.acceptances,now=ym(s.year,s.month);
  const invalid=()=>Error('国内貨物の分割検収履歴が不正：'+t.id);
- if(!Array.isArray(rows)||!rows.length||rows[0]?.quantity>=t.quantity||!t.accounting||t.credit
+ if(!Array.isArray(rows)||!rows.length||rows[0]?.quantity>=t.quantity||!t.accounting
+  ||(t.credit&&(!Number.isSafeInteger(t.credit.journal)||t.credit.journal+1>=rows[0]?.costReceipt?.sellerJournal||t.credit.paidAt>rows[0]?.month))
   ||t.fuelBookCost===undefined||t.costReceipt!==undefined||orders.get(t.orderId)?.settlementVersion!==1
   ||(s.worldExpansion.cargoInsurance??[]).some(p=>p.shipmentId===t.id))throw invalid();
  let received=0,last=Number(t.id.slice(3)),month=t.dueAt;
