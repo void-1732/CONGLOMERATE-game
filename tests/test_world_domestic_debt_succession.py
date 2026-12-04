@@ -14,7 +14,7 @@ def main():
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.set_content((ROOT / "index.html").read_text(encoding="utf-8"))
         page.wait_for_function("STORAGE_READY")
-        for kind in ["sale", "refund", "transit-receipt", "transit-advance", "transit-cancel"]:
+        for kind in ["sale", "refund", "transit-receipt", "transit-advance", "transit-cancel", "partial-delivery", "partial-refund"]:
             result = page.evaluate("""async kind=>{
  const out={},reject=fn=>{try{fn();return false}catch{return true}};
  S=newWorldGame({country:'JP',name:'Domestic debt succession'});saveAuto=async()=>true;VIEW_FIRM=S.playerId;
@@ -34,7 +34,7 @@ def main():
  put(seller,'PRD-E16',1,1200);put(seller,'PRD-E17',1,300);put(seller,'PRD-R04',8,40);put(seller,'PRD-R19',10,100);put(buyer,'PRD-E20',1,120);
  const route=worldRegisterDomesticRoute(S,seller.id,'JP-TOK','JP-YOK',29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
  const warehouse=worldInstallDomesticWarehouse(S,buyer.id,buyer.plants[0].id,'JP-YOKOHAMA-SHINKO');
- const order=worldPlaceDomesticOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R19',quantity:3,unitPrice:10,maxFreight:1000000,orderDay:1,paymentDays:kind==='refund'?0:90});
+ const order=worldPlaceDomesticOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R19',quantity:3,unitPrice:10,maxFreight:1000000,orderDay:1,paymentDays:kind==='refund'||kind.startsWith('partial-')?0:90});
  worldActOnDomesticOrder(S,seller.id,order.id,'approve');
  worldResolveDomesticOrders(S,[]);
  let t=S.worldExpansion.domesticShipments.find(t=>t.orderId===order.id);
@@ -48,6 +48,56 @@ def main():
   if(completed.status!=='completed')throw Error('merger blocked: '+completed.issue);
   return completed.id;
  };
+ if(kind.startsWith('partial-')){
+  const clean=()=>!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;
+  const refused=fn=>{const before=JSON.stringify(S);return reject(fn)&&before===JSON.stringify(S)};
+  while(ym(S.year,S.month)<t.dueAt)advance();
+  worldAcceptDomesticShipment(S,buyer.id,tid,1);
+  const receipt=structuredClone(t.acceptances[0]),first=worldDomesticCargoPortion(t,0,1),rest=worldDomesticRemainingCargo(t);
+  const move=rows=>rows?.find(m=>m.id===tid);
+  out.partial=clean()&&rest.quantity===2&&f(buyer.id).stock[t.productId].q===1;
+  out.noSelf=reject(()=>startGroupMerger(S,root.id,buyer.id,seller.id))&&reject(()=>startGroupMerger(S,root.id,seller.id,buyer.id));
+  out.candidate=move(phase8CargoBuyerMoves(S,buyer,nextBuyer))?.prepaid===rest.prepaid
+   &&move(phase8CargoBuyerMoves(S,buyer,nextBuyer))?.quantity===2
+   &&move(phase8CargoSellerMoves(S,seller,nextSeller))?.bookCost===rest.bookCost
+   &&move(phase8CargoSellerMoves(S,seller,nextSeller))?.prepaid===rest.prepaid;
+  const buyPlan=merge(buyer.id,nextBuyer.id),sellPlan=merge(seller.id,nextSeller.id);
+  t=read();
+  out.moved=acc(f(buyer.id),'worldSupplierAdvances')===0&&acc(f(seller.id),'worldShipmentStock')===0
+   &&acc(f(nextBuyer.id),'worldSupplierAdvances')===rest.prepaid&&acc(f(nextSeller.id),'worldCustomerAdvances')===-rest.prepaid
+   &&acc(f(nextSeller.id),'worldShipmentStock')===rest.bookCost&&f(nextBuyer.id).stock[t.productId].q===1
+   &&worldDomesticWarehouseReservations(S.worldExpansion,warehouse.id)===2&&clean();
+  out.oldParty=phase8CargoBuyerAt(S,t,receipt.costReceipt.buyerJournal)===buyer.id
+   &&phase8CargoSellerAt(S,t,receipt.costReceipt.sellerJournal)===seller.id
+   &&JSON.stringify(t.acceptances[0])===JSON.stringify(receipt);
+  const bad=structuredClone(S),p=groupMergerPlans(bad).find(x=>x.id===buyPlan);
+  p.succession.cargoBuyerMoves[0].quantity=3;
+  company(nextBuyer.id,bad).journals.find(j=>j.id===p.succession.targetJournal).mergerCargoBuyerContracts[0].quantity=3;
+  out.tamper=reject(()=>parsePayload(savePayload(bad)));
+  const wrong=structuredClone(S),q=groupMergerPlans(wrong).find(x=>x.id===sellPlan);
+  q.succession.cargoSellerMoves[0].bookCost=t.bookCost;
+  company(nextSeller.id,wrong).journals.find(j=>j.id===q.succession.targetJournal).mergerCargoSellerContracts[0].bookCost=t.bookCost;
+  out.wrongBasis=reject(()=>parsePayload(savePayload(wrong)));
+  S=parsePayload(savePayload(S));t=read();
+  out.oldRefused=refused(()=>worldAcceptDomesticShipment(S,buyer.id,tid,1))&&refused(()=>worldAcceptDomesticShipment(S,nextBuyer.id,tid,3));
+  if(kind==='partial-delivery'){
+   worldAcceptDomesticShipment(S,nextBuyer.id,tid,1);
+   worldReceiveDomesticShipments(S);
+   const lots=worldDomesticReceiptLots(S,t);
+   out.terminal=t.status==='DELIVERED'&&lots.length===3&&lots[0].buyerId===buyer.id&&lots.slice(1).every(l=>l.buyerId===nextBuyer.id&&l.sellerId===nextSeller.id)
+    &&f(nextBuyer.id).stock[t.productId].q===3&&f(nextBuyer.id).stock[t.productId].v===t.prepaid;
+  }else{
+   while(ym(S.year,S.month)<=t.dueAt)advance();
+   worldRefundDomesticShipment(S,tid);
+   const pair=worldDomesticCreditCashPairs(S).at(-1);
+   out.terminal=t.status==='REFUNDED'&&pair.seller===nextSeller.id&&pair.buyer===nextBuyer.id&&pair.fromCash===-rest.prepaid
+    &&f(nextBuyer.id).stock[t.productId].q===1&&f(nextBuyer.id).stock[t.productId].v===first.prepaid;
+  }
+  const before=JSON.stringify(S);worldReceiveDomesticShipments(S);worldSettleDomesticCredit(S);
+  out.clean=clean()&&before===JSON.stringify(S)&&acc(f(nextSeller.id),'worldShipmentStock')===0
+   &&acc(f(nextBuyer.id),'worldSupplierAdvances')===0&&acc(f(nextSeller.id),'worldCustomerAdvances')===0;
+  return out;
+ }
  if(kind.startsWith('transit-')){
   const original=JSON.stringify(t),value=t.prepaid,move=(moves)=>moves?.find(m=>m.id===tid);
   const clean=()=>!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;

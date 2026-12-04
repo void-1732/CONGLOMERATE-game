@@ -243,7 +243,8 @@ def main():
             const form=panel.querySelector('form[data-world-domestic="receipt"]');
             form.querySelector('input[name="quantity"]').value='1';form.requestSubmit();panel.remove();
             const firstAmount=31+Math.round(t.freightCost/3),balance=amount-firstAmount;
-            const firstReceipt=t.acceptances?.[0],refuseMerge=phase8CargoBuyerMoves(S,buyer)===null&&phase8CargoSellerMoves(S,seller)===null;
+            const firstReceipt=t.acceptances?.[0],buyerMoves=phase8CargoBuyerMoves(S,buyer),sellerMoves=phase8CargoSellerMoves(S,seller),
+              residualMerge=(buyerMoves===null||buyerMoves.some(m=>m.id===tid&&m.quantity===2&&m.prepaid===balance))&&(sellerMoves===null||sellerMoves.some(m=>m.id===tid&&m.bookCost===20&&m.prepaid===balance));
             const firstPortion=firstReceipt?.quantity===1&&t.status==='IN_TRANSIT'&&t.accounting.terminal===null
               &&buyer.stock[product].q===1&&buyer.stock[product].v===firstAmount&&acc(seller,'worldShipmentStock')===20
               &&acc(buyer,'worldSupplierAdvances')===balance&&acc(seller,'worldCustomerAdvances')===-balance
@@ -275,7 +276,7 @@ def main():
             }
             const terminal=acc(seller,'worldShipmentStock')===0&&acc(buyer,'worldSupplierAdvances')===0&&acc(seller,'worldCustomerAdvances')===0
               &&worldDomesticWarehouseReservations(S.worldExpansion,t.warehouseId)===0;
-            rows.push({kind,dispatch,initial,noDispatchReplay,beforeDue,invalid,refuseMerge,firstPortion,partialClean,tamper,observed,completed,terminal,clean:clean(),noReplay:repeat(worldReceiveDomesticShipments)});
+            rows.push({kind,dispatch,initial,noDispatchReplay,beforeDue,invalid,residualMerge,firstPortion,partialClean,tamper,observed,completed,terminal,clean:clean(),noReplay:repeat(worldReceiveDomesticShipments)});
             continue;
           }
           // Direct 1970 fixtures deliberately skip years of monthly snapshots.
