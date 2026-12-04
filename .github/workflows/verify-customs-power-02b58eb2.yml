@@ -1,0 +1,27 @@
+name: Exact Chromium customs and legacy power 02b58eb2
+on:
+  push:
+    branches: [codex/verify-customs-power-02b58eb2]
+permissions:
+  contents: read
+jobs:
+  exact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [test_world_phase4_markets.py, test_world_legacy_power_enrollment.py, test_world_phase6_power_contracts.py]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 02b58eb28cf1766800623b202f328e78b97fb147
+          fetch-depth: 0
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "02b58eb28cf1766800623b202f328e78b97fb147"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright
+      - run: playwright install --with-deps chromium
+      - run: python -u tests/${{ matrix.script }}
