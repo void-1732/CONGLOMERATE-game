@@ -273,10 +273,34 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
           // The actual finite generation receipt is shared by initial BOM manufacture
           // and rework; a registered but unpowered factory cannot consume materials.
           const powered=[];
+          // Use a fresh 2020 world and real month-end commissioning instead of
+          // jumping fifty years over the prior fixture's accounting periods.
+          S=newWorldGame({era:2020,country:'JP',name:'BOM real metering'});
+          VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';
+          const powerFirm=current();
+          powerFirm.auto=false;powerFirm.delegate.mode='manual';
+          powerFirm.staff.production=powerFirm.staffTarget.production=172;powerFirm.staff.designEngineers=12;
+          for(const m of powerFirm.models)powerFirm.plans[m.id]=0;
+          submitPartProject(S,powerFirm,{family:'electronics',name:'電力検証部品',values:{...PART_FAMILIES.electronics.defaults},parent:null,output:null});
+          const project2=powerFirm.partOperations.engineering.projects.at(-1);
+          project2.status='APPROVED';project2.budget=project2.estimate;
+          await close();await close();
+          const pf=current(),ps=S.partEconomy.specs.find(x=>x.family==='electronics');
+          const pp={...structuredClone(pf.plants[0]),id:'P-POWER-BOM',name:'実電力BOM工場',kind:'components',capacity:120,
+            condition:100,construction:null,renovation:null,paused:false,componentLines:[],assetTracked:0};
+          pf.plants.push(pp);syncPlant(pf);
+          approveLineJob(S,pf,proposeLineJob(S,pf,pp,'ADD_LINE','',partKey(ps),10));
+          for(let i=0;i<4;i++)await close();
+          const ready=current(),rp=ready.plants.find(p=>p.id===pp.id);
+          ready.partOperations.productionPlans=[{plantId:rp.id,lineId:rp.componentLines[0].lineId,quantity:10,destinationId:null,managedByLineAI:false}];
+          for(const key of SUPPLY_TYPES){
+            post(ready,{materials:30000},{cash:30000},'検証用実物購入','operating',S);
+            ready.stock[key].q+=200;ready.stock[key].v+=30000;
+          }
+          const powerBase=savePayload(S);
           for(const fuel of [0,1]){
-            const s=parsePayload(savePayload(S)),f=company(s.playerId,s),plan=f.partOperations.productionPlans[0],
+            const s=parsePayload(powerBase),f=company(s.playerId,s),plan=f.partOperations.productionPlans[0],
               p=f.plants.find(p=>p.id===plan.plantId);
-            s.year=1950;s.month=4;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);syncWorldIdentities(s);
             p.condition=100;f.factoryOps.staffAssignments[p.id]=20;plan.quantity=10;plan.defectCarry=99;plan.reworkPolicy='once';
             if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');
             const buy=(key,q,v)=>{post(f,{materials:v},{cash:v},'電力試験実物購入','operating',s);const st=f.stock[key]??={q:0,v:0};st.q+=q;st.v+=v};
@@ -289,10 +313,13 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
             let tamper=true;
             if(b){const bad=structuredClone(s);bad.worldExpansion.powerAllocations[p.id].manufacturingDraws[0].cost++;
               try{parsePayload(savePayload(bad));tamper=false}catch(e){tamper=e.message.includes('製造電力')}}
-            powered.push({fuel,attempted:last.attempted,used:b?.usedKwh??0,
-              valid:(fuel?last.attempted>0&&b.usedKwh===last.attempted+(last.rework?.reworked??0)&&b.usedKwh<=b.capacityKwh&&b.manufacturingDraws.length>0:
-                last.attempted===0&&last.reason.includes('実電力')&&before===JSON.stringify(f.stock)&&seq===s.seq)
-                &&tamper&&!check(loaded).length&&!consolidate(loaded).errors.length&&consolidate(loaded).cf.reconciled});
+            const physical=fuel?last.attempted>0&&b.usedKwh===last.attempted+(last.rework?.reworked??0)&&b.usedKwh<=b.capacityKwh&&b.manufacturingDraws.length>0:
+                last.attempted===0&&last.reason.includes('実電力')&&before===JSON.stringify(f.stock)&&seq===s.seq;
+            const preErrors=check(loaded),preGroup=consolidate(loaded).errors;
+            S=loaded;await close();
+            const co=consolidate(S),postErrors=check(S);
+            powered.push({fuel,attempted:last.attempted,used:b?.usedKwh??0,physical,tamper,preErrors,preGroup,postErrors,postGroup:co.errors,cf:co.cf.reconciled,
+              valid:physical&&tamper&&!preErrors.length&&!preGroup.length&&!postErrors.length&&!co.errors.length&&co.cf.reconciled});
           }
           return {results,reworkCases,powered};
         }""")
