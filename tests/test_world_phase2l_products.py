@@ -45,14 +45,22 @@ def main():
               if(!f.research.tree.done.includes(recipe.tech))f.research.tree.done.push(recipe.tech);
               if(!worldRecipeUnlocked(f,recipe,s.year)||worldRecipeUnlocked(f,recipe,recipe.year-1))
                 throw Error('release year or research failed');
+              const power=recipe.powerKwh||(s.year>=1915?1:0);
+              let energy=0;
+              if(power){
+                if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');
+                put(s,f,'PRD-E04',1,300);worldInstallGenerator(s,f.id,plant.id);
+              }
               for(const [id,qty] of recipe.inputs)put(s,f,id,qty,100*qty);
               worldPlanSave(f,plant,recipe.id,1);
               const noProduction=()=>produceWorldSupplemental(s,[]);
-              if(recipe.powerKwh){
-                noProduction();
-                if(f.stock[recipe.id]?.q)throw Error('production without power');
-                s.worldExpansion.powerAllocations[plant.id]={plantId:plant.id,source:'TEST_FIXTURE',
-                  receiptId:'TEST-2L',month:ym(s.year,s.month),capacityKwh:recipe.powerKwh,usedKwh:0};
+              if(power){
+                const stopped=JSON.stringify(s);noProduction();
+                if(stopped!==JSON.stringify(s))throw Error('production without power');
+                const fuel=Math.ceil(power/9);
+                put(s,f,'PRD-R04',fuel,100*fuel);
+                const receipt=worldGeneratePower(s,f.id,plant.id,fuel);
+                energy=Math.floor(power*receipt.fuelBookCost/receipt.deliveredKwh);
               }
               if(recipe.equipment){
                 noProduction();
@@ -72,10 +80,10 @@ def main():
               const cash=acc(f,'cash');
               produceWorldSupplemental(s,[]);
               const result=f.stock[recipe.id];
-              if(result?.q!==1||result.v!==expectedCost+conversion||acc(f,'cash')!==cash-conversion)
+              if(result?.q!==1||result.v!==expectedCost+conversion+energy||acc(f,'cash')!==cash-conversion)
                 throw Error('quantity, cash or cost mismatch');
               if(before.some(([id,qty,q])=>f.stock[id].q!==q-qty))throw Error('inputs not consumed once');
-              if(recipe.powerKwh&&s.worldExpansion.powerAllocations[plant.id].usedKwh!==recipe.powerKwh)
+              if(power&&(s.worldExpansion.powerAllocations[plant.id].usedKwh!==power||s.worldExpansion.powerAllocations[plant.id].capitalizedFuelCost!==energy))
                 throw Error('power not consumed exactly');
               produceWorldSupplemental(s,[]);
               if(result.q!==1||check(s).length)throw Error('duplicate production or book imbalance');
@@ -351,6 +359,12 @@ def main():
   s.month=1;p.kind=recipe.plantKind??'integrated';p.lastProduced=0;p.componentLines=[];p.wirePlan=0;
   f.staff.production=mode==='labor'?0:300;syncPlant(f);
   if(!f.research.tree.done.includes(recipe.tech))f.research.tree.done.push(recipe.tech);
+  const power=recipe.powerKwh||(s.year>=1915?1:0);
+  if(power){
+   if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');
+   put(s,f,'PRD-E04',1,300);worldInstallGenerator(s,f.id,p.id);
+   if(mode!=='power'){const fuel=Math.ceil(power/9);put(s,f,'PRD-R04',fuel,100*fuel);worldGeneratePower(s,f.id,p.id,fuel);}
+  }
   // Steel and rubber may already be present in the initial game inventory.
   if(mode==='material'&&f.stock[inputId]?.q){
    const cost=consume(f,inputId,f.stock[inputId].q);
@@ -364,9 +378,7 @@ def main():
    if(!f.research.tree.done.includes(tool.tech))f.research.tree.done.push(tool.tech);
    put(s,f,tool.id,1,900);worldInstallManufacturingTool(s,f.id,p.id,tool.id);
   }
-  // Synthetic metering boundary; separate Phase 2-D tests prove actual electricity delivery.
-  if(recipe.powerKwh)s.worldExpansion.powerAllocations[p.id]={plantId:p.id,source:'TEST_FIXTURE',receiptId:'TEST-094',
-   month:ym(s.year,s.month),capacityKwh:mode==='power'?recipe.powerKwh-1:recipe.powerKwh,usedKwh:0};
+  // Use actual generator receipts. The power boundary deliberately has no current receipt.
   worldPlanSave(f,p,recipe.id,1);return {s,f,p};
  }
  for(const recipe of WORLD_SUPPLEMENTAL_RECIPES){
