@@ -1,4 +1,14 @@
 # CONGLOMERATE STEP 1 — autonomous development status and standing instructions
+
+## 2026-12-04 JST — 2adbe4c8 exact acceptance checkpoint
+
+- 開発HEAD `2adbe4c84d3f805d12edbe6c74a7dc15aefd740a`。主ブランチ `61ac0f640d9e99a6d6f93aa49f95048070b76fc5`。PR #29はOpen・Draft・未マージ。試験用マージ `970fde899b67bf6df7a7f6d66895bef6c58441e3` と開発HEADのファイル差分は0。
+- 開発HEADの12/12系統を原本照合。Push 47275207883/144847179447、PR 47275214319/144847200325はいずれもPASS 1,150行、Reload 47275214326/144847199632は12件合格。実IndexedDB 47275214316/144847199898は300か月・62,553,513バイト、再読込・前世代復旧・連結CF合格。
+- 耐久run 47275214394の5試験 144847200025・144847200333・144847200347・144847200383・144847200506は各1,200か月合格。最終検算で状態・連結エラーと重複仕訳IDが0、CF整合、JSON保存復元一致。世界経済シナリオは40市場、国際現物検収3件。
+- 既存24件を個別再認定。新認定はSPEC-084（増資）。正式25/174（14.367816%）、審査待ち99、未解決50、計149残。SPEC-102は整数配分の証拠を確認済み。ソースに暫定表記のある都市比率と原資料の照合を継続。STEP 2移行不可。
+- 独立候補 `deb81ce9586cc770b6c680fc18269c4c58a8b7a3` の run 47275240099は16/16。既存の独立CIを次の `6902c9784346bd69cdd4c32b8d701ea1c8ee6506` に切替済み（記録コミット `11cf56bb4b90bb42a0f7d0a3edf884f5222b3a63`、run 47280214139）。後続を既定順で確認する。
+- 今回は添付開発指示とリポジトリの部分仕様・設計・正式台帳を使用。参照会話の本文、初期全開発命令、原始のマスター・継続指示書、174項目原本、v0.1/v1.0、都市候補JSONは取得できず、今回の資料照合には含めていない。
+
 Updated 2026-12-03 JST. This is a continuation record, not release approval.
 
 ## Standing instructions — carry into every continuation
