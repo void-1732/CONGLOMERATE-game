@@ -23004,6 +23004,11 @@ function worldBuyCargoInsurance(s,clientId,providerId,shipmentId,coverage,premiu
  (w.cargoInsurance??=[]).push(policy);
  return policy;
 }
+// Coverage is a ceiling, not a payment for already accepted goods.
+function worldCargoInsurancePayout(policy,cargo){
+ return cargo.status==='REFUNDED'||cargo.status==='REFUND_PENDING'
+  ?Math.min(policy.coverage,worldDomesticRemainingCargo(cargo).bookCost):0;
+}
 function worldFinishCargoInsurance(s,cargo){
  const policy=s.worldExpansion?.cargoInsurance?.find(t=>t.shipmentId===cargo.id&&t.closedAt===null);
  if(!policy||cargo.status==='IN_TRANSIT')return;
@@ -23012,13 +23017,13 @@ function worldFinishCargoInsurance(s,cargo){
  policy.closeJournal=s.seq;
  post(client,{otherExpense:premium},{worldInsurancePrepaid:premium},'世界貨物保険料の確定','operating',s);
  post(provider,{worldInsuranceUnearned:premium},{serviceRevenue:premium},'世界貨物保険の履行収益','operating',s);
- if(cargo.status==='REFUNDED'||cargo.status==='REFUND_PENDING'){
-  post(provider,{otherExpense:coverage},{worldInsuranceReserve:coverage},'世界貨物保険の実損補償','operating',s);
-  post(client,{cash:coverage},{otherRevenue:coverage},'世界貨物保険金を受領','operating',s);
-  policy.payout=coverage;
- }else{
-  post(provider,{cash:coverage},{worldInsuranceReserve:coverage},'世界貨物保険の準備金解除','investing',s);
- }
+ const payout=worldCargoInsurancePayout(policy,cargo);
+  if(payout){
+   post(provider,{otherExpense:payout},{worldInsuranceReserve:payout},'世界貨物保険の実損補償','operating',s);
+   post(client,{cash:payout},{otherRevenue:payout},'世界貨物保険金を受領','operating',s);
+  }
+  if(coverage>payout)post(provider,{cash:coverage-payout},{worldInsuranceReserve:coverage-payout},'世界貨物保険の準備金解除','investing',s);
+  policy.payout=payout;
  policy.closedAt=month;
 }
 function worldDomesticFunded(t){return !t.credit||t.credit.paidAt!==null;}
@@ -23062,8 +23067,7 @@ function worldDomesticReceiptParties(s,t){
 }
 function worldCanPartiallyAcceptDomestic(w,t){
  return !!t.accounting&&t.fuelBookCost!==undefined&&worldDomesticFunded(t)
-  &&(w.domesticOrders??[]).some(o=>o.id===t.orderId&&o.settlementVersion===1)
-  &&!(w.cargoInsurance??[]).some(p=>p.shipmentId===t.id);
+  &&(w.domesticOrders??[]).some(o=>o.id===t.orderId&&o.settlementVersion===1);
 }
 function worldRecordDomesticReceipt(s,t,parties,quantity,split){
  const {seller,buyer,space}=parties,accepted=worldDomesticAcceptedQty(t),month=ym(s.year,s.month);
@@ -23103,7 +23107,7 @@ function worldAcceptDomesticShipment(s,buyerId,shipmentId,quantity){
  if(!t||t.status!=='IN_TRANSIT'||ym(s.year,s.month)<t.dueAt||!worldCanPartiallyAcceptDomestic(w,t)
   ||!Number.isSafeInteger(quantity)||quantity<1||quantity>t.quantity-worldDomesticAcceptedQty(t)
   ||phase8CargoBuyerAt(s,t)!==buyerId||!controller(s,buyerId))
-  throw Error('到着済みの前払・無保険貨物を残量の範囲内で検収してください');
+  throw Error('到着済みの決済済貨物を残量の範囲内で検収してください');
  worldValidateDomesticLogistics(s);
  const parties=worldDomesticReceiptParties(s,t);
  if(!parties)throw Error('受入先または輸送設備が停止しています');
@@ -23378,8 +23382,7 @@ function worldValidateDomesticAcceptances(s,t,orders){
  const invalid=()=>Error('国内貨物の分割検収履歴が不正：'+t.id);
  if(!Array.isArray(rows)||!rows.length||rows[0]?.quantity>=t.quantity||!t.accounting
   ||(t.credit&&(!Number.isSafeInteger(t.credit.journal)||t.credit.journal+1>=rows[0]?.costReceipt?.sellerJournal||t.credit.paidAt>rows[0]?.month))
-  ||t.fuelBookCost===undefined||t.costReceipt!==undefined||orders.get(t.orderId)?.settlementVersion!==1
-  ||(s.worldExpansion.cargoInsurance??[]).some(p=>p.shipmentId===t.id))throw invalid();
+  ||t.fuelBookCost===undefined||t.costReceipt!==undefined||orders.get(t.orderId)?.settlementVersion!==1)throw invalid();
  let received=0,last=Number(t.id.slice(3)),month=t.dueAt;
  for(const row of rows){
   const sale=row?.costReceipt?.sellerJournal,buy=row?.costReceipt?.buyerJournal;
@@ -23802,13 +23805,14 @@ function worldValidateCargoInsurance(s){
    unearned.set(provider.id,(unearned.get(provider.id)??0)+p.premium);
    reserve.set(provider.id,(reserve.get(provider.id)??0)+p.coverage);
   }else{
-   const failed=cargo.status==='REFUNDED'||cargo.status==='REFUND_PENDING',j=p.closeJournal,month=p.closedAt;
-   if(month!==(cargo.receivedAt??cargo.refund?.cancelledAt??cargo.refundedAt)||!Number.isSafeInteger(j)||j<=id||j+(failed?3:2)>=s.seq
-    ||p.payout!==(failed?p.coverage:0)
-    ||!matches(client,j,month,'otherExpense','worldInsurancePrepaid',p.premium)
-    ||!matches(provider,j+1,month,'worldInsuranceUnearned','serviceRevenue',p.premium)
-    ||!matches(provider,j+2,month,failed?'otherExpense':'cash','worldInsuranceReserve',p.coverage)
-    ||(failed&&!matches(client,j+3,month,'cash','otherRevenue',p.coverage)))
+   const payout=worldCargoInsurancePayout(p,cargo),release=p.coverage-payout,j=p.closeJournal,month=p.closedAt;
+    if(month!==(cargo.receivedAt??cargo.refund?.cancelledAt??cargo.refundedAt)||!Number.isSafeInteger(j)||j<=id||j+(payout?(release?4:3):2)>=s.seq
+     ||p.payout!==payout
+     ||!matches(client,j,month,'otherExpense','worldInsurancePrepaid',p.premium)
+     ||!matches(provider,j+1,month,'worldInsuranceUnearned','serviceRevenue',p.premium)
+     ||(payout&&(!matches(provider,j+2,month,'otherExpense','worldInsuranceReserve',payout)
+       ||!matches(client,j+3,month,'cash','otherRevenue',payout)))
+     ||(release&&!matches(provider,j+(payout?4:2),month,'cash','worldInsuranceReserve',release)))
     throw Error('貨物保険の履行・補償精算仕訳が不正：'+p.id);
   }
   covered.add(cargo.id);seq=id;

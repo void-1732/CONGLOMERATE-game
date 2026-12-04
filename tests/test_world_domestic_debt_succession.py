@@ -14,7 +14,7 @@ def main():
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.set_content((ROOT / "index.html").read_text(encoding="utf-8"))
         page.wait_for_function("STORAGE_READY")
-        for kind in ["sale", "refund", "transit-receipt", "transit-advance", "transit-cancel", "partial-delivery", "partial-refund", "partial-credit-delivery", "partial-credit-refund"]:
+        for kind in ["sale", "refund", "transit-receipt", "transit-advance", "transit-cancel", "partial-delivery", "partial-refund", "partial-credit-delivery", "partial-credit-refund", "insured-delivery", "insured-refund", "insured-low-refund"]:
             result = page.evaluate("""async kind=>{
  const out={},reject=fn=>{try{fn();return false}catch{return true}};
  S=newWorldGame({country:'JP',name:'Domestic debt succession'});saveAuto=async()=>true;VIEW_FIRM=S.playerId;
@@ -34,7 +34,7 @@ def main():
  put(seller,'PRD-E16',1,1200);put(seller,'PRD-E17',1,300);put(seller,'PRD-R04',8,40);put(seller,'PRD-R19',10,100);put(buyer,'PRD-E20',1,120);
  const route=worldRegisterDomesticRoute(S,seller.id,'JP-TOK','JP-YOK',29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
  const warehouse=worldInstallDomesticWarehouse(S,buyer.id,buyer.plants[0].id,'JP-YOKOHAMA-SHINKO');
- const order=worldPlaceDomesticOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R19',quantity:3,unitPrice:10,maxFreight:1000000,orderDay:1,paymentDays:kind.startsWith('partial-credit-')?30:kind==='refund'||kind.startsWith('partial-')?0:90});
+ const order=worldPlaceDomesticOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R19',quantity:3,unitPrice:10,maxFreight:1000000,orderDay:1,paymentDays:kind.startsWith('partial-credit-')?30:kind==='refund'||kind.startsWith('partial-')||kind.startsWith('insured-')?0:90});
  worldActOnDomesticOrder(S,seller.id,order.id,'approve');
  worldResolveDomesticOrders(S,[]);
  let t=S.worldExpansion.domesticShipments.find(t=>t.orderId===order.id);
@@ -48,6 +48,32 @@ def main():
   if(completed.status!=='completed')throw Error('merger blocked: '+completed.issue);
   return completed.id;
  };
+ if(kind.startsWith('insured-')){
+  const clean=()=>!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;
+  const coverage=kind==='insured-low-refund'?1:t.bookCost;
+  const policy=worldBuyCargoInsurance(S,seller.id,nextSeller.id,tid,coverage,1);
+  while(ym(S.year,S.month)<t.dueAt)advance();
+  const before=JSON.stringify(S);
+  out.over=reject(()=>worldAcceptDomesticShipment(S,buyer.id,tid,4))&&before===JSON.stringify(S);
+  worldAcceptDomesticShipment(S,buyer.id,tid,1);
+  const remaining=worldDomesticRemainingCargo(t);
+  out.pending=policy.closedAt===null&&policy.payout===0&&acc(nextSeller,'worldInsuranceReserve')===coverage&&clean();
+  S=parsePayload(savePayload(S));t=read();
+  const p=S.worldExpansion.cargoInsurance.find(x=>x.id===policy.id);
+  if(kind==='insured-delivery')worldReceiveDomesticShipments(S);
+  else{while(ym(S.year,S.month)<=t.dueAt)advance();worldRefundDomesticShipment(S,tid);}
+  const expected=kind==='insured-delivery'?0:Math.min(coverage,remaining.bookCost);
+  out.payout=p.payout===expected&&p.closedAt!==null&&acc(f(nextSeller.id),'worldInsuranceReserve')===0
+   &&acc(f(seller.id),'worldInsurancePrepaid')===0&&acc(f(nextSeller.id),'worldInsuranceUnearned')===0;
+  out.goods=f(buyer.id).stock[t.productId].q===(kind==='insured-delivery'?3:1)&&acc(f(seller.id),'worldShipmentStock')===0;
+  out.journals=expected===0||f(seller.id).journals.some(j=>j.id===p.closeJournal+3&&j.dr.some(([k,v])=>k==='cash'&&v===expected));
+  out.release=coverage===expected||f(nextSeller.id).journals.some(j=>j.id===p.closeJournal+(expected?4:2)&&j.dr.some(([k,v])=>k==='cash'&&v===coverage-expected));
+  const bad=structuredClone(S);bad.worldExpansion.cargoInsurance.find(x=>x.id===p.id).payout++;
+  out.tamper=reject(()=>parsePayload(savePayload(bad)));
+  const snapshot=JSON.stringify(S);worldReceiveDomesticShipments(S);worldSettleDomesticCredit(S);worldFinishCargoInsurance(S,t);
+  out.replay=snapshot===JSON.stringify(S)&&clean();
+  return out;
+ }
  if(kind.startsWith('partial-')){
   const clean=()=>!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;
   const refused=fn=>{const before=JSON.stringify(S);return reject(fn)&&before===JSON.stringify(S)};
