@@ -52,7 +52,7 @@ def main(observe_receipts=None):
             quantity:2,unitPriceSeller:500,maxPaymentBuyer:100000};
 
  if(kind==='dispatch'&&boundary===-1){
-  for(const [qty,value,take] of [[3,4503599627370493,3],[5,4503599627370494,5],[3,100,1]]){
+  for(const [qty,value,take] of [[3,4503599627370493,3],[5,4503599627370494,5],[3,4503599627370494,2],[5,4503599627370496,2],[3,100,1]]){
    const trial=structuredClone(S),f=company(seller.id,trial),r=trial.worldExpansion.internationalRoutes[route.id],product='PRD-R19';
    const old=consume(f,product,f.stock[product].q);
    post(f,{cogs:old},{materials:old},'検証用の在庫払出','operating',trial);
@@ -60,7 +60,7 @@ def main(observe_receipts=None):
    post(f,{materials:value},{cash:value},'検証用の境界貨物','operating',trial);
    f.stock[product]={q:qty,v:value};
    const quote=worldInternationalQuote(trial,r,product,take,500,buyer.id,30);
-   const expected=take===qty?value:Math.round(value*take/qty);
+   const expected=Number((2n*BigInt(value)*BigInt(take)+BigInt(qty))/(2n*BigInt(qty)));
    if(quote.problem||quote.bookCost!==expected)throw Error('国際貨物見積簿価 '+JSON.stringify(quote));
    const actual=consume(f,product,take,{});
    const fuel=consume(f,'PRD-R04',quote.fuelRequired,{});
@@ -92,7 +92,7 @@ def main(observe_receipts=None):
  results.push({kind,boundary,fee,error,checks});
  }return results;}""")
         assert len(reserved_credit)==12 and all(all(row["checks"].values()) for row in reserved_credit),reserved_credit
-        print("PASS international full-lot exact quote: 3 actual quote and consumption boundaries")
+        print("PASS international full/partial-lot exact quote: 5 actual quote and consumption boundaries")
         print("PASS international trade reserved cash: 12 dispatch/credit/refund boundaries, deferred claims, repayment and JSON restore")
         partial = page.evaluate("""()=>{
           S=newWorldGame({country:'UK',name:'International partial fulfillment'});
