@@ -1,5 +1,13 @@
 # CONGLOMERATE STEP 1 — autonomous development status and standing instructions
 
+## 2026-12-04 JST — 国内債務候補の統合と実装バッチの独立検証
+
+- 正式 a6a28f02cb130639ff5ce486ae389a753b1174ab 32/174、審査待ち93、未解決49。313724a6 は耐久 run 47321252815 の5原本すべてが各1200か月を完走し、計6000/6000。状態・連結エラーなし、CF再照合・セーブ復元合格、重複仕訳0。統合計10/12、旧Cape試験失敗2本は保持。
+- 382cdc6b run 47322498708 と2a0e9389 run 47323228113 はそれぞれ14/15合格。旧 086b01bb の 145001172939 も原本を確認。2a0e9389 の失敗は返金債務の合法承継を拒否と期待する旧アサーション2件。bac2e735ccab6d1ddae081a5128c217adc4fdf1f で正当な承継額・承継方向・自己取引拒否に更新。run 47333790785 の独立原本15/15、874 PASS行、すべて同一checkout SHA。
+- 全原本確認と旧開発ジョブ終了後、313724a6 → bac2e735 を非強制FF。PR29 Draftのまま、main 61ac0f640d9e99a6d6f93aa49f95048070b76fc5。PR合成 ff9e1689534e76091b1011d1da3d09381e591841 のツリーは同一。統合12系統のうち原本8本を確認。耐久 run 47335779643 の5ジョブは各1200か月で開始。正式認定は保留。
+- 別候補 6c85ac813ae9b8a050c2d069506447c0e8b64a08 を codex/step1-domestic-transit-credit にプッシュ。7a4d5c7 は国内輸送中の掛取引の法人承継、元期限と輸送在庫および実在する前払のみ承継。572553d は前払・無保険の国内貨物を数量指定で部分検収し、期別実績・原価層・残余返金と返金債権を照合。6c85ac8 はBOM主材料修理・再検査、同一拠点の管理下サービス会社から専用設備保守、ガソリンと重油の暫定共同精製を追加。部分検収中の法人承継、保険・掛取引の部分検収、設備保守の外部取引や歴史的な精製歩留まりは対象外。
+- 実Chromiumで候補の異常系・再実行・保存・連結・37画面とHTTP IndexedDB、旧経路の回帰を確認。候補の独立16ジョブ run 47336143342 を開始し、最初の原本4本を確認。統合中のbac2e735とは別のSHAとして原本確認を続ける。094/102/103/109/136の個別審査所見はbac2e735台帳。リポジトリの進捗3文書・174行基準・ソース対応表・SHA台帳を再照合。私有原始資料・過去スレッド本文は今回の環境から取得不可。STEP 2へ進めず、健全なジョブは継続。
+
 ## 2026-12-04 JST — 非強制FF統合・国内債権債務承継の実装と暦日回帰修正
 
 - Formal a6a28f02cb130639ff5ce486ae389a753b1174ab 32/174 (18.390805%), pending93, open49, remaining142; no formal increase, no main change, no STEP2. c69 exact final endurance144976219692 1200 closes, zero state/conso/CF errors, save consistent, duplicates0, 106472897 bytes; total6000/6000,10/12 success including endurance, prior two failures retained. Wire88de8e69 final144991529514 756 PASS,15/15 821 PASS. 313724 exact final five originals 144993530107(4),144993530270(2),144993530284(756),144993530309(8),144993530338(1), total15/15 822 PASS. All prior healthy jobs finished before nonforced FF c69→313724a6598285ae2babc0b456668a95d7615a72 on codex/world-economy-full.
