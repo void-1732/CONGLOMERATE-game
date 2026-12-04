@@ -215,11 +215,13 @@ def main():
  const old=stale.worldExpansion.physicalDeliveries[0];
  worldCancelLocalSupplyPlan(stale,ids.seller,ids.deposit);
  const history=old.supplyDepositId===ids.deposit&&!stale.worldExpansion.localSupplyPlans[ids.deposit];
- S=structuredClone(s);company(ids.buyer,S).plants[0].paused=true;
+ S=structuredClone(s);const pausedBuyer=company(ids.buyer,S);pausedBuyer.plants[0].paused=true;
+ syncPlant(pausedBuyer); // Match the actual factory pause action's aggregate capacity update.
+ const pausedFixtureClean=pausedBuyer.plants[0].paused&&!check(S).length&&!consolidate(S).errors.length;
  VIEW_FIRM=ids.seller;VIEW_COUNTRY='JP';PAGE='facilityProduction';saveAuto=async()=>true;render();
- return {wrong,corrupt,history,ids};
+ return {wrong,corrupt,history,pausedFixtureClean,ids};
 }""")
-        assert all(cancellation[k] for k in ("wrong","corrupt","history")),cancellation
+        assert all(cancellation[k] for k in ("wrong","corrupt","history","pausedFixtureClean")),cancellation
         page.locator('[data-world-supply-cancel="'+cancellation["ids"]["deposit"]+'"]').click()
         page.wait_for_function("!SAVE_BUSY")
         cancelled=page.evaluate("""({seller,buyer,deposit})=>{
