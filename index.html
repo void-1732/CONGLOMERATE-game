@@ -4049,7 +4049,7 @@ function marketDemandSnapshotV031(s,code){
 function marketVehicleContendersV031(s,code){
  const contenders=[];
  for(const f of s.firms){
-  if(f.lifecycle?.phase==='withdrawn'||f.reorgStatus==='integrated'||!f.marketPresence.includes(code)||!['auto','manufacturing'].includes(f.industry))continue;
+  if(f.lifecycle?.phase==='withdrawn'||f.reorgStatus==='integrated'||!f.marketPresence.includes(code)||!['auto','manufacturing'].includes(f.industry)||worldHistoricalTradePolicy(s,f.country,code))continue;
   for(const m of f.models.filter(m=>m.status==='active'||(m.status==='legacy'&&(f.goods[m.id]?.q||0)>0)))contenders.push({f,m});
  }
  return contenders;
@@ -4067,6 +4067,7 @@ function largestRemainderV031(eligible,total){
  return rows;
 }
 function salesRoomV031(s,x,code,remaining){
+ if(worldHistoricalTradePolicy(s,x.f.country,code))return 0;
  const inventory=Math.max(0,Math.floor(x.f.goods[x.m.id]?.q||0));
  const channel=exportChannel(x.f,code,s);
  const already=x.f._shipmentsThisMonth?.[code]||0;
@@ -11294,6 +11295,11 @@ function phase8ValidateSuccession(s,p){
  const a=p.succession,from=company(p.fromId,s),to=company(p.toId,s),fail=()=>Error('合併承継の仕訳・融資参照が不正');
  if(!s.worldExpansion||p.status!=='completed'||!from||!to||from.country!==to.country||from.reorgStatus!=='integrated'||from.integrationInto!==to.id||!a||!Array.isArray(a.loanMoves)||!Number.isSafeInteger(a.sourceJournal)||a.sourceJournal<1||a.targetJournal!==a.sourceJournal+1||a.targetJournal>=s.seq||!Number.isSafeInteger(a.restricted)||a.restricted<0)throw fail();
  const fj=from.journals.find(j=>j.id===a.sourceJournal),tj=to.journals.find(j=>j.id===a.targetJournal);
+ const external=a.externalLoanMoves??[];
+ if(!Array.isArray(external)||(fj&&JSON.stringify(fj.mergerExternalLoans??[])!==JSON.stringify(external))||(tj&&JSON.stringify(tj.mergerExternalLoans??[])!==JSON.stringify(external)))throw fail();
+ const externalIds=new Set();for(const m of external){const r=(s.worldExpansion.externalLoanReceipts??[]).find(t=>t.id===m.id);if(!r||!Array.isArray(r.events)||externalIds.has(m.id)||worldExternalLoanOwnerAt(s,r,a.sourceJournal)!==from.id||worldExternalLoanOwnerAt(s,r,a.targetJournal+1)!==to.id)throw fail();externalIds.add(m.id);
+  let principal=r.principal,interest=0;for(const e of r.events.filter(e=>e.journal<a.sourceJournal)){if(e.kind==='principal')principal-=e.amount;else if(e.kind==='accrual')interest+=e.amount;else if(e.kind==='interest')interest-=e.amount;}
+  if(m.principal!==principal||m.interest!==interest||principal<0||interest<0)throw fail();}
  const archived=(f,id)=>f.journals.length===10000&&id<f.journals[0].id;
  if(!fj&&!archived(from,a.sourceJournal)||!tj&&!archived(to,a.targetJournal))throw fail();
  if(fj&&(fj.when!==p.finishedMonth||fj.kind!=='investing'||fj.text!=='完全子会社間吸収統合・資産負債移管'))throw fail();
@@ -11522,7 +11528,8 @@ function phase8ValidateSuccession(s,p){
  if(!Number.isSafeInteger(clientTotal)||!Number.isSafeInteger(bankTotal)||(fj&&(journalAccountFlow(fj,'worldBankDeposits')!==-clientTotal||journalAccountFlow(fj,'worldBankReserve')!==-bankTotal||journalAccountFlow(fj,'worldDemandDeposits')!==bankTotal||JSON.stringify(fj.mergerDepositFunding??[])!==JSON.stringify(fundingMoves.map(m=>({...m,direction:'out'})))))||(tj&&(journalAccountFlow(tj,'worldBankDeposits')!==clientTotal||journalAccountFlow(tj,'worldBankReserve')!==bankTotal||journalAccountFlow(tj,'worldDemandDeposits')!==-bankTotal||JSON.stringify(tj.mergerDepositFunding??[])!==JSON.stringify(fundingMoves.map(m=>({...m,direction:'in'}))))))throw fail();
  const ids=new Set();let principal=0,interest=0;
  for(const l of a.loanMoves){const r=(s.worldExpansion.bankLoans??[]).find(r=>r.id===l?.id);if(!r||ids.has(l.id)||phase8LoanLenderAt(s,r,a.sourceJournal)===to.id||phase8LoanLenderAt(s,r,a.sourceJournal)===from.id||(r.infrastructureContractId!==undefined&&(!phase8InfrastructureLenderEligible(s,r)||!a.infrastructureMoves?.some(m=>m.loanId===r.id)))||r.country!==from.country||phase8LoanBorrowerAt(s,r,a.sourceJournal)!==from.id||phase8LoanBorrowerAt(s,r,a.targetJournal+1)!==to.id||!Number.isSafeInteger(l.principal)||l.principal<0||!Number.isSafeInteger(l.interest)||l.interest<0||r.principal-r.payments.filter(x=>x.kind==='principal'&&x.borrowerJournal<a.sourceJournal).reduce((n,x)=>n+x.amount,0)!==l.principal)throw fail();ids.add(l.id);principal+=l.principal;interest+=l.interest;}
- if(ids.size&&((fj&&(journalAccountFlow(fj,'debt')!==principal||journalAccountFlow(fj,'interestDue')!==interest))||(tj&&(journalAccountFlow(tj,'debt')!==-principal||journalAccountFlow(tj,'interestDue')!==-interest))))throw fail();
+ const knownPrincipal=principal+external.reduce((n,m)=>n+m.principal,0),knownInterest=interest+external.reduce((n,m)=>n+m.interest,0);
+ if((ids.size||external.length)&&((fj&&(journalAccountFlow(fj,'debt')<knownPrincipal||journalAccountFlow(fj,'interestDue')<knownInterest))||(tj&&(-journalAccountFlow(tj,'debt')<knownPrincipal||-journalAccountFlow(tj,'interestDue')<knownInterest))))throw fail();
  const im=a.infrastructureMoves??[],pm=a.powerBuyerMoves??[],sm=a.powerSellerMoves??[];
  if(!Array.isArray(im)||!Array.isArray(pm)||!Array.isArray(sm)||(tj&&JSON.stringify(tj.mergerPowerSellerContracts??[])!==JSON.stringify(sm))||(tj&&JSON.stringify(tj.mergerInfrastructureAssets??[])!==JSON.stringify(im))||(tj&&JSON.stringify(tj.mergerPowerBuyerContracts??[])!==JSON.stringify(pm)))throw fail();
  const powerIds=new Set();
@@ -22858,6 +22865,15 @@ function worldInternationalProfile(id,s=S){
 function worldInternationalOpeningMonth(profile,evidence){
  return Math.max(profile.opensAt,evidence?.fromMonth??profile.opensAt);
 }
+// Historical policy restrictions on new, ordinary commercial transactions.
+// July 26 1941 freezing order subjected bilateral transactions to licensing;
+// the engine does not yet model special licenses. August 1941–August 1945
+// is a conservative scenario window, not a claim of exact legal repeal date.
+const WORLD_HISTORICAL_TRADE_POLICIES=Object.freeze([Object.freeze({id:'US-JP-1941-FREEZE',countries:Object.freeze(['US','JP']),fromMonth:ym(1941,8),untilMonth:ym(1945,9),mode:'LICENSE_REQUIRED',source:'https://history.state.gov/historicaldocuments/frus1931-41v02/d184',effectSource:'https://history.state.gov/historicaldocuments/frus1931-41v02/d237',name:'日米資産凍結・通常通商制限'})]);
+function worldHistoricalTradePolicy(s,from,to,month=ym(s.year,s.month)){
+ if(!s.worldExpansion||s.config?.history!=='historical'||from===to)return null;
+ return WORLD_HISTORICAL_TRADE_POLICIES.find(p=>p.countries.includes(from)&&p.countries.includes(to)&&month>=p.fromMonth&&month<p.untilMonth)??null;
+}
 function worldInternationalRouteAvailable(s,id){
  const p=worldDomesticProfile(WORLD_INTERNATIONAL_CORRIDORS,id);
  const evidence=worldDomesticProfile(WORLD_INTERNATIONAL_ROUTE_EVIDENCE,id);
@@ -22867,8 +22883,8 @@ function worldInternationalRouteAvailable(s,id){
   ||(evidence.sailingMonths&&!evidence.sailingMonths.includes(s.month)))return false;
  // Do not allow a new route, warehouse or dispatch to reach the monthly
  // close with a missing destination tariff dictionary entry.
- return !!s.world?.[findSite(p.from)?.country]
-  &&worldInternationalImportTariffAvailable(s,findSite(p.to)?.country);
+ const from=findSite(p.from)?.country,to=findSite(p.to)?.country;
+ return !!s.world?.[from]&&worldInternationalImportTariffAvailable(s,to)&&!worldHistoricalTradePolicy(s,from,to);
 }
 function worldInternationalTransferWarehouse(s,firm,profile,warehouseId=null){
  if(!profile.transfer||!firm)return null;
@@ -23267,6 +23283,7 @@ function worldInternationalQuote(s,route,productId,quantity,unitPriceSeller,buye
   cargo=seller?.stock?.[productId],fuel=seller?.stock?.[profile.fuel];
  if(!seller||!buyer||!worldInternationalImportTariffAvailable(s,buyer.country))
   return {problem:'輸入国の関税制度が未接続です'};
+ const restriction=worldHistoricalTradePolicy(s,seller.country,buyer.country);if(restriction)return {problem:restriction.name+'：許可制度未実装のため新規取引不可'};
  const load=worldInternationalLoad(profile,quantity,cargoLitres);
  const fuelRequired=worldInternationalFuelRequired(profile,load.loadKg);
  if(!worldInternationalValidVolume(cargoLitres)||!cargo||cargo.q<quantity||!cargo.v||!fuel||fuel.q<fuelRequired||!fuel.v
