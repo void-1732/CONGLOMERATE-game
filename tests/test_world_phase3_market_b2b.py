@@ -270,7 +270,11 @@ def main():
           const early=kind==='advance'||kind==='paid-refund'||kind==='deferred-refund';
           const funded=worldDomesticFunded(t);
           const earlyCorrect=funded===(early||!days)&&acc(buyer,'cash')===b0-(funded?amount:0)&&acc(buyer,'worldSupplierAdvances')===(funded?amount:0);
-          const protectedMerger=days?phase8CargoBuyerMoves(S,buyer)===null&&phase8CargoSellerMoves(S,seller)===null:true;
+          const expectedAdvance=funded?amount:0;
+           const protectedMerger=phase8CargoBuyerMoves(S,buyer,seller)===null&&phase8CargoSellerMoves(S,seller,buyer)===null
+             &&phase8CargoBuyerMoves(S,buyer)?.some(m=>m.id===t.id&&m.prepaid===expectedAdvance&&m.quantity===t.quantity)
+             &&phase8CargoSellerMoves(S,seller)?.some(m=>m.id===t.id&&m.prepaid===expectedAdvance&&m.bookCost===t.bookCost)
+             &&phase8DomesticDebtMoves(S,buyer)?.length===0&&phase8DomesticDebtMoves(S,seller)?.length===0;
           if(kind==='deferred-refund'||kind==='immediate-deferred'){
            const cash=acc(seller,'cash');post(seller,{otherExpense:cash},{cash},'検証用返金資金不足','operating',S);
            date(3);worldRefundDomesticShipment(S,t.id);
