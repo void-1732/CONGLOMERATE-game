@@ -16917,15 +16917,19 @@ function produceWorldWire(s,events){
    const inputKey=plant.wireInputStockKey??recipe.inputStockKey;
    if(![recipe.inputStockKey,recipe.inputProductId].includes(inputKey))throw Error('銅線の原料台帳が不正です');
    const copper=firm.stock[inputKey]?.q??0;
+   // Registered factories must draw real electricity, like other catalog
+   // manufacturing. The transitional coefficient is one modelled kWh/kg.
+   const powerLimit=worldManufacturingPowerLimit(s,plant);
    const quantity=Math.min(plant.wirePlan,staffedProductionCapacity(firm,capacity,people),Math.floor(copper/recipe.inputPerUnit),
-    Math.floor(phase7AvailableCash(s,firm)/unitCost));
+    Math.floor(phase7AvailableCash(s,firm)/unitCost),powerLimit);
    if(quantity<=0)continue;
    const processingCost=quantity*unitCost;
    const provenance={};
    const inputCost=consume(firm,inputKey,quantity*recipe.inputPerUnit,provenance);
    post(firm,{materials:processingCost},{cash:processingCost},'銅線の加工費・'+plant.name,'operating',s);
+   const energyCost=powerLimit===Infinity?0:worldConsumePower(s,plant.id,quantity,provenance);
    const output=firm.stock[recipe.productId]??={q:0,v:0};
-   output.q+=quantity;output.v+=inputCost+processingCost;
+   output.q+=quantity;output.v+=inputCost+processingCost+energyCost;
    worldMergeCostLayers(output,provenance.domesticCostLayers);
    worldMergeInternationalLayers(output,provenance.internationalCostLayers);
    plant.wireProductionMonth=month;
@@ -16957,7 +16961,7 @@ function worldProductionPanel(firm,editable){
    ${editable?'':'disabled'}>目標を保存</button>
  </div>`).join('');
  return `<section class="panel" style="margin-top:16px"><h2>${esc(WORLD_PRODUCT_BY_ID.get(WIRE_RECIPE.productId).name)}の試作生産</h2>
-  <p>車両を生産していない工場で、選択した銅在庫、配属人員、加工資金の範囲で生産します。現物銅と旧銅在庫は自動で混用・代替しません。</p>
+  <p>車両を生産していない工場で、選択した銅在庫、配属人員、加工資金の範囲で生産します。実電力設備に登録済みの工場では供給枠も必要です（暫定1 kWh/kg）。現物銅と旧銅在庫は自動で混用・代替しません。</p>
   ${rowstat('銅線在庫',nfmt(wire.q)+' kg')}${rowstat('在庫原価',fnum(firm,wire.v))}
   ${controls||'<p>総合完成車工場または組立工場が必要です。</p>'}
   <h3>商品候補</h3><p>銅線の試作レシピを接続済み。その他の個別レシピ・解禁・販売条件は監査待ちです。</p>

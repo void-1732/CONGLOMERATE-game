@@ -546,6 +546,39 @@ for(const kind of ['wire','supplemental'])for(const variant of ['valid','previou
         assert powered_retry['target']['retry']>0 and powered_retry['energy']>0 and all(powered_retry[key] for key in ('qty','cost','tamper','missingInspection','missingBoundary','bothMissing','wrongLink','exactInteger','idempotent','clean','exactPower','journalTamper')),assembly_retry
         assert assembly_retry['exactCost'],assembly_retry
         print('PASS: six registered manufacturing paths capitalize self-generated unlayered power exactly, including failed rework and assembly, with journal tamper rejection')
+        wire_power=page.evaluate("""()=>{
+          const cases=[];
+          for(const key of ['copper','PRD-M05']){
+            S=newWorldGame({era:2020,country:'JP',name:'銅線実電力'});VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';
+            saveAuto=async()=>true;render=()=>{};
+            const f=current(),p=f.plants[0],pid=p.id;
+            f.auto=false;f.delegate.mode='manual';f.staff.production=f.staffTarget.production=100;
+            for(const m of f.models)f.plans[m.id]=0;
+            if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');
+            const buy=(id,q,v)=>{post(f,{materials:v},{cash:v},'実物購入・銅線試験','operating',S);const st=f.stock[id]??={q:0,v:0};st.q+=q;st.v+=v;};
+            buy(key,10,1000);buy('PRD-E04',1,300);worldInstallGenerator(S,f.id,pid);
+            setWireProductionPlan(f,p,3,key);
+            const before=JSON.stringify(f.stock),cash0=acc(f,'cash'),seq0=S.seq,journal0=f.journals.length;
+            produceWorldWire(S,[]);
+            const stopped=before===JSON.stringify(f.stock)&&cash0===acc(f,'cash')&&seq0===S.seq&&journal0===f.journals.length;
+            buy('PRD-R04',1,19000);worldGeneratePower(S,f.id,pid,1);
+            const b=S.worldExpansion.powerAllocations[pid],raw=f.stock[key].v,q0=f.stock[key].q,
+              cash=acc(f,'cash'),materials=acc(f,'materials'),expense=acc(f,'otherExpense');
+            produceWorldWire(S,[]);
+            const out=f.stock['PRD-M06'],energy=b.capitalizedFuelCost,qty=out?.q??0;
+            const resumed=qty===3&&b.usedKwh===qty&&q0-f.stock[key].q===qty;
+            const exactCost=energy>0&&expense-acc(f,'otherExpense')===energy&&
+              out?.v===raw-f.stock[key].v+cash-acc(f,'cash')+energy&&
+              acc(f,'materials')-materials===cash-acc(f,'cash')+energy;
+            const once=JSON.stringify(S);produceWorldWire(S,[]);
+            const loaded=parsePayload(savePayload(S)),co=consolidate(loaded);
+            cases.push({key,stopped,resumed,exactCost,idempotent:once===JSON.stringify(S),
+              restored:company(f.id,loaded).stock['PRD-M06']?.q===3,clean:!check(loaded).length&&!co.errors.length&&co.cf.reconciled});
+          }
+          return cases;
+        }""")
+        assert len(wire_power)==2 and all(all(v for k,v in row.items() if k!='key') for row in wire_power),wire_power
+        print("PASS: registered copper-wire factories stop without actual power, resume with metered fuel, conserve both input ledgers and cost")
         assert not errors, errors
         browser.close()
     print("PASS: 150 provisional products, copper-wire planning, monthly material/conversion accounting, and save")
