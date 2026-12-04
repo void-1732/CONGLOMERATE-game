@@ -2,6 +2,8 @@
 
 ## 2026-12-04 JST — 製造専用設備の除却前会計検証候補
 
+- Exact 66a83dce run47303990446 failed job144942255058 normal retirement, original log confirms credit-normal accumulated depreciation sign mismatch. Corrected source guard and test fixture in c3f85a14a9a55ca862082341368f0a7e48a56ff6, non-force FF; three embedded JS scripts compile. No test weakening or old SHA transfer; corrected short matrix retargeted once after all prior jobs ended. Integrated a6a28f02 gate12/12,6000/6000 verified; formal30/174 unchanged pending individual review. Candidate previous six successful conclusions not all originals verified, no certification. 
+
 - Exact a6a28f02cb130639ff5ce486ae389a753b1174ab final endurance original144920153325 verified: 1900 baseline1200 months, 12 clean checkpoints, CF reconciled, no duplicates, four save checks, final115495409 bytes. Integrated gate12/12 and6000/6000 verified; individual semantic revalidation pending, formal30/174 unchanged. Candidate 66a83dce8b6f4a641b29a604fd11490f5810df20 run47303990446 verified3/7 originals,10 PASS:144942254910(1),144942255178(5),144942255189(4); remaining 144942255058/144942255203/144942255285/144942255301. No SHA transfer.
 
 - Exact candidate 66a83dce8b6f4a641b29a604fd11490f5810df20 matrix dispatch 82183e3d2e3b6576b5c1b450409e9ea4e549c776, run47303990446, jobs 144942254910/144942255058/144942255178/144942255189/144942255203/144942255285/144942255301; four running and three queued at discovery, 0/7 originals verified. Staged prompt collection and city JSON also re-read. No new formal credit, no earlier SHA transfer.
