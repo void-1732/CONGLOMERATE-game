@@ -172,6 +172,95 @@ def main():
         }""")
         assert len(ordered) == 9 and all(ordered.values()), ordered
         print("PASS domestic B2B FIFO, 5/3/2 partial fulfillment and historical pending quantities")
+        credit = page.evaluate("""()=>{
+          const rows=[];
+          for(const kind of ['post','advance','same-month','immediate','unpaid-refund','paid-refund','arrears','mixed']){
+          S=newWorldGame({country:'JP',name:'Domestic credit lifecycle'});
+          const year=1970,product='PRD-R23';
+          const date=month=>{
+            S.year=year;S.month=month;S.monthCommitted=ym(year,month)-1;
+            applyWorldHistory(S);syncWorldIdentities(S);
+          };
+          date(1);
+          const seller=company(S.playerId,S),origin=seller.plants[0];
+          const put=(firm,id,q,v)=>{
+            post(firm,{materials:v},{cash:v},'検証用現物購入','operating',S);
+            firm.stock[id]={q,v};
+          };
+          const capital=localFromBase(5000000,'JP',S);
+          post(seller,{cash:capital*2},{capital:capital*2},'検証用の払込資本','financing',S);
+          const buyers=['First buyer','Second buyer'].map(name=>{
+            post(seller,{investment:capital},{cash:capital},'検証用子会社の設立','investing',S);
+            const buyerJournal=seller.journals.at(-1).id;
+            const {seedBase}=worldFoundationCapital(S,seller,'JP',capital);
+            const firm=initFirm(S,{name,country:'JP',industry:'manufacturing',seedBase,
+              size:.7,strategy:'balanced',publicOwnership:false});
+            firm.owners=[{id:seller.id,econ:1,vote:1}];
+            registerEquityLink(S,{parentId:seller.id,childId:firm.id,ratio:1,kind:'foundation',
+              considerationLocal:capital,buyerJournal,childJournal:firm.journals.find(j=>j.text==='創業資本').id,
+              bookEquityBase:baseFromLocal(capital,'JP',S),cashAcquiredBase:baseFromLocal(acc(firm,'cash'),'JP',S)});
+            firm.plants[0].siteId='JP-YOK';
+            if(!firm.research.tree.done.includes('production-1'))firm.research.tree.done.push('production-1');
+            put(firm,'PRD-E20',1,240);syncPlant(firm);
+            return firm;
+          });
+          origin.siteId='JP-TOK';syncPlant(seller);syncWorldIdentities(S);
+          if(!seller.research.tree.done.includes('production-1'))seller.research.tree.done.push('production-1');
+          for(const [id,q,v] of [['PRD-E16',1,1200],['PRD-E17',1,300],['PRD-R04',10,100],[product,3,30]])
+            put(seller,id,q,v);
+          const route=worldRegisterDomesticRoute(S,seller.id,'JP-TOK','JP-YOK',29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
+
+          const warehouses=buyers.map(buyer=>worldInstallDomesticWarehouse(S,buyer.id,buyer.plants[0].id,'JP-YOKOHAMA-SHINKO'));
+          const days=kind==='immediate'?0:kind==='advance'||kind==='paid-refund'?30:kind==='same-month'?30:90;
+          const day=kind==='advance'||kind==='paid-refund'?1:15;
+          const place=(i,term,d)=>worldPlaceDomesticOrder(S,buyers[i].id,{routeId:route.id,warehouseId:warehouses[i].id,productId:product,quantity:5,unitPrice:31,maxFreight:100000,orderDay:d,paymentDays:term});
+          const first=place(0,days,day),second=kind==='mixed'?place(1,0,15):null;
+          if(second)worldActOnDomesticOrder(S,seller.id,second.id,'approve');
+          worldActOnDomesticOrder(S,seller.id,first.id,'approve');
+          const buyer=buyers[0],b0=acc(buyer,'cash'),s0=acc(seller,'cash'),rev=acc(seller,'sales');
+          worldResolveDomesticOrders(S);
+          const t=S.worldExpansion.domesticShipments[0],amount=t?.prepaid;
+          if(!t)throw Error('no credit cargo '+kind+' '+JSON.stringify(first));
+          const dispatch=first.status==='PARTIAL'&&first.acceptedQty===3&&(!second||second.status==='REJECTED')&&t.status==='IN_TRANSIT'&&acc(seller,'worldShipmentStock')===30&&acc(seller,'sales')===rev&&(!buyer.stock[product]?.q);
+          const initial=acc(buyer,'cash')===b0-(days?0:amount)&&acc(seller,'cash')===s0+(days?0:amount)&&Boolean(t.credit)===Boolean(days);
+          const repeat=fn=>{const before=JSON.stringify(S);fn(S);return before===JSON.stringify(S);};
+          const noDispatchReplay=repeat(worldResolveDomesticOrders);
+          const clean=()=>{const saved=parsePayload(savePayload(S)),g=consolidate(saved);return !check(saved).length&&!g.errors.length&&g.cf.reconciled;};
+          const startClean=clean();
+          const reject=(mutate)=>{const saved=structuredClone(S);mutate(saved,saved.worldExpansion.domesticShipments[0]);try{parsePayload(savePayload(saved));return false}catch{return true}};
+          const tamper=days?reject((s,t)=>t.credit.dueDate='1970-12-31')&&reject((s,t)=>delete t.credit):true;
+          worldSettleDomesticCredit(S);
+          const early=kind==='advance'||kind==='paid-refund';
+          const funded=worldDomesticFunded(t);
+          const earlyCorrect=funded===(early||!days)&&acc(buyer,'cash')===b0-(funded?amount:0)&&acc(buyer,'worldSupplierAdvances')===(funded?amount:0);
+          const protectedMerger=days?phase8CargoBuyerMoves(S,buyer)===null&&phase8CargoSellerMoves(S,seller)===null:true;
+          if(kind==='paid-refund'||kind==='unpaid-refund'){
+           date(3);worldRefundDomesticShipment(S,t.id);
+           const refunded=t.status==='REFUNDED'&&acc(seller,'worldShipmentStock')===0&&acc(buyer,'worldSupplierAdvances')===0&&acc(seller,'worldCustomerAdvances')===0&&acc(buyer,'cash')===b0&&acc(seller,'cash')===s0&&acc(seller,'sales')===rev;
+           rows.push({kind,dispatch,initial,noDispatchReplay,startClean,tamper,earlyCorrect,protectedMerger,refunded,clean:clean(),replay:repeat(worldSettleDomesticCredit)});
+           continue;
+          }
+          date(2);worldReceiveDomesticShipments(S);
+          const delivered=t.status==='DELIVERED'&&buyer.stock[product].q===3&&buyer.stock[product].v===amount&&acc(seller,'worldShipmentStock')===0&&acc(seller,'sales')===rev-worldDomesticSale(t)&&acc(buyer,'worldSupplierAdvances')===0;
+          const debt=acc(seller,'worldDomesticReceivable')===(funded?0:amount)&&-acc(buyer,'worldDomesticPayable')===(funded?0:amount);
+          const receiptClean=clean(),noReceiptReplay=repeat(worldReceiveDomesticShipments);
+          if(kind==='arrears'){
+           const cash=acc(buyer,'cash');post(buyer,{otherExpense:cash},{cash},'検証用現金不足','operating',S);
+           date(4);worldSettleDomesticCredit(S);
+           if(t.credit.paidAt!==null||-acc(buyer,'worldDomesticPayable')!==amount)throw Error('fabricated payment');
+           post(buyer,{cash:amount},{otherRevenue:amount},'検証用回収資金','operating',S);
+           date(5);
+          }else if(days===90)date(4);
+          worldSettleDomesticCredit(S);
+          const settled=worldDomesticFunded(t)&&acc(seller,'worldDomesticReceivable')===0&&acc(buyer,'worldDomesticPayable')===0&&acc(seller,'cash')===s0+amount&&(kind==='arrears'?acc(buyer,'cash')===0:acc(buyer,'cash')===b0-amount);
+          const paymentDate=days?(t.credit.paidAt===(early?ym(year,1):kind==='arrears'?ym(year,5):days===90?ym(year,4):ym(year,2))):true;
+          const paymentTamper=days?reject((s,t)=>t.credit.journal++):true;
+          rows.push({kind,dispatch,initial,noDispatchReplay,startClean,tamper,earlyCorrect,protectedMerger,delivered,debt,receiptClean,noReceiptReplay,settled,paymentDate,paymentTamper,clean:clean(),replay:repeat(worldSettleDomesticCredit)});
+          }
+          return {rows,calendar:worldDomesticOrderTerms(ym(1900,1),31,30).dueDate==='1900-03-02'&&worldDomesticOrderTerms(ym(2000,1),31,30).dueDate==='2000-03-01'&&worldDomesticOrderTerms(ym(1900,12),31,90).dueDate==='1901-03-31'};
+        }""")
+        assert credit["calendar"] and len(credit["rows"]) == 8 and all(all(v for k,v in row.items() if k!="kind") for row in credit["rows"]),credit
+        print("PASS domestic credit: mixed-term FIFO, advance, same-month receipt, post-acceptance receivable, overdue recovery, paid/unpaid cancellation, calendar and restore")
         landed_cost = page.evaluate("""()=>{
           S=newWorldGame({country:'JP',name:'Landed cost comparison'});
           S.year=1970;S.month=1;S.monthCommitted=ym(1970,1)-1;
