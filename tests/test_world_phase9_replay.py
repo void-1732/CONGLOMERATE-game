@@ -53,6 +53,33 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
 }""")
         assert all(opening.values()), opening
         print("PASS initial world firm and facility allocation:", len(opening), flush=True)
+        diffusion = page.evaluate("""()=>{
+const s=newWorldGame({country:'JP',name:'Technology diffusion'}),source=company(s.playerId,s);
+const local=s.firms.find(f=>f!==source&&f.country==='JP'),foreign=s.firms.find(f=>f.country==='US');
+const tech=TECH_NODES.find(n=>!n.special&&!source.research.tree.done.includes(n.id)
+ &&n.prereq.every(id=>source.research.tree.done.includes(id)));
+s.year=Math.max(1900,tech.year);s.month=1;
+applyWorldHistory(s);syncWorldIdentities(s);
+source.research.tree.active=[{id:tech.id,progress:tech.cost-.001}];
+source.rnd.budgetBase=10000;
+progressTechTree(s,source,[]);
+const earned=s.worldExpansion.technologyAdoptions[tech.id].JP.firmId===source.id;
+const early=worldTechnologyLearningBoost(s,local,tech)===0;
+s.year+=2;
+const domestic=worldTechnologyLearningBoost(s,local,tech)===.2;
+s.year+=3;
+foreign.marketPresence=foreign.marketPresence.filter(code=>code!=='JP');
+const disconnected=worldTechnologyLearningBoost(s,foreign,tech)===0;
+foreign.marketPresence.push('JP');
+const overseas=worldTechnologyLearningBoost(s,foreign,tech)===.1;
+const inconsistent=structuredClone(s);
+inconsistent.worldExpansion.technologyAdoptions[tech.id].JP.firmId=foreign.id;
+let rejectsWrongOrigin=false;
+try{worldValidateTechnologyAdoptions(inconsistent)}catch(e){rejectsWrongOrigin=true}
+return {earned,early,domestic,disconnected,overseas,rejectsWrongOrigin};
+}""")
+        assert all(diffusion.values()), diffusion
+        print("PASS technology diffusion: actual research completion, domestic and foreign timing, and origin audit")
         macro_inputs = page.evaluate("""()=>{
 const s=newWorldGame({country:'JP',name:'Macro integration'}),f=company(s.playerId,s);
 const before=worldMacroInputs(s),initial=structuredClone(s),q=worldPhase3ConsumerQuote(s,'MKT-14','PRD-C01');

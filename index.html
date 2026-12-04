@@ -1240,18 +1240,56 @@ function autoSelectTech(f,s){ensureResearchTree(f);if(!f.staff.research||!f.rnd.
   if(!best)break;act.push({id:best.id,progress:0});activeSet.add(best.id);
  }
 }
-function progressTechTree(s,f,events){ensureResearchTree(f);const list=f.research.tree.active;
- if(!list.length||!f.staff.research||!f.rnd.budgetBase)return;
- const budget=Math.max(0,f.rnd.budgetBase),researchers=Math.max(0,f.staff.research);
+// Use observed industry practice for mature common technologies. Accepting
+// a design licence and finishing a firm's own research use separate ledgers.
+function worldTechnologyLearningBoost(s,f,tech){
+ if(tech.special||tech.year>s.year)return 0;
+ const adopters=s.worldExpansion?.technologyAdoptions?.[tech.id];
+ if(!adopters)return 0;
+ const month=ym(s.year,s.month),local=adopters[f.country];
+ if(local&&local.firmId!==f.id&&month-local.month>=24)return .2;
+ const foreign=Object.entries(adopters).some(([code,record])=>code!==f.country&&month-record.month>=60
+  &&s.world[code]&&f.marketPresence?.includes(code)&&!worldHistoricalTradePolicy(s,code,f.country,month));
+ return foreign?0.1:0;
+}
+function worldValidateTechnologyAdoptions(s){
+ const observations=s.worldExpansion.technologyAdoptions;
+ if(observations===undefined)return;
+ if(!observations||typeof observations!=='object'||Array.isArray(observations))
+  throw Error('技術普及台帳の形式が不正です');
+ const month=ym(s.year,s.month),firms=new Map(s.firms.map(f=>[f.id,f])),credentials=new Map();
+ for(const [id,adopters] of Object.entries(observations)){
+  if(!Object.hasOwn(TECH_BY_ID,id)||TECH_BY_ID[id].special||!adopters||Array.isArray(adopters)
+   ||typeof adopters!=='object')throw Error('技術普及台帳の技術が不正です：'+id);
+  for(const [country,record] of Object.entries(adopters)){
+   const origin=firms.get(record?.firmId);
+   if(origin&&!credentials.has(origin.id))credentials.set(origin.id,{
+    done:new Set(origin.research?.tree?.done??[]),rights:new Set(origin.researchRights??[])
+   });
+   const earned=credentials.get(origin?.id);
+   if(!s.world[country]||origin?.country!==country||!earned?.done.has(id)
+    ||!earned.rights.has(id)||!Number.isSafeInteger(record.month)||record.month<WORLD_START_MONTH||record.month>month)
+    throw Error('技術普及台帳の実用化記録が不正です：'+id);
+  }
+ }
+}
+function progressTechTree(s,f,events,fundedBudgetBase=f.rnd.budgetBase){ensureResearchTree(f);const list=f.research.tree.active;
+ if(!list.length||!f.staff.research||!fundedBudgetBase)return;
+ const budget=Math.max(0,fundedBudgetBase),researchers=Math.max(0,f.staff.research);
  const benefit=(1+enterpriseSynergy(s,f).researchBoost);
  const capacity=(researchers/5)*6*(budget/(10000*eraCostFactor(s.year)))*(.6+f.tech*.3)*benefit;
- for(const p of [...list]){const n=TECH_BY_ID[p.id];const points=capacity/list.length/techPenalty(s,n);
+ for(const p of [...list]){const n=TECH_BY_ID[p.id];const points=capacity/list.length/techPenalty(s,n)*(1+worldTechnologyLearningBoost(s,f,n));
   p.progress=Math.min(n.cost,p.progress+points);if(p.progress+1e-6<n.cost)continue;
   f.research.tree.done.push(n.id);f.research.tree.active=f.research.tree.active.filter(x=>x!==p);
   f.research.levels[n.domain]=(f.research.levels[n.domain]||0)+1;
   f.tech=Math.round((f.tech+.065)*1000)/1000;
   f.research.completed.push({month:ym(s.year,s.month),topic:n.domain,level:f.research.levels[n.domain],techId:n.id});
   if(f.research.completed.length>140)f.research.completed.shift();f.researchRights.push(n.id);
+  if(s.worldExpansion&&!n.special){
+   const observations=s.worldExpansion.technologyAdoptions??={};
+   const adopters=observations[n.id]??={};
+   adopters[f.country]??={firmId:f.id,month:ym(s.year,s.month)};
+  }
   for(const m of f.models.filter(x=>x.status==='active')){
    if(['powertrain','energy'].includes(n.domain))m.performance=clamp(m.performance+2,1,100);
    if(['production','environment'].includes(n.domain))m.performance=clamp(m.performance+1,1,100);
@@ -1283,6 +1321,7 @@ function researchTreePanel(f,edit){
  const nextNodes=TECH_NODES.filter(n=>n.prereq.includes(select.id)).slice(0,12);
  const nextButtons=nextNodes.length?nextNodes.map(n=>`<button type="button" class="tech-prereq ${n.domain!==select.domain?'foreign':''}" data-tech-select="${n.id}">${esc(n.name)}${n.domain!==select.domain?'（'+esc(RND_DOMAINS[n.domain].name)+'）':''}</button>`).join(''):'派生研究なし';
  const available=ns.filter(n=>readySet.has(n.id)&&!doneSet.has(n.id)&&!activeMap.has(n.id));
+ const diffusion=worldTechnologyLearningBoost(S,f,select);
  return `<section class="panel span12" id="researchTreePanel"><div class="row between"><div><h2>研究開発 — 統合技術ツリー ${TECH_NODES.length}技術</h2><p class="hint">車両系には4分野。各分野は2〜3の基礎系統から複数の専門枝へ分岐・合流し、電子・知能・生産分野の前提技術にも接続します。</p></div>${tag('研究枠 '+t.active.length+'/'+slots+'・空き '+freeSlots+'（年代上限 '+eraCap+'）',freeSlots?'good':'warn')}</div>
  <div class="tech-family-tabs" role="navigation" aria-label="研究の上位3カテゴリ">${families}</div><div class="tech-domain-tabs" role="navigation" aria-label="統合ツリー内の分野へ移動">${domainTabs}</div>
  <div class="tech-focus-row"><label for="researchFocus"><b>自動研究の重点</b></label><select id="researchFocus" ${edit?'':'disabled'}>${focuses}</select><button class="btn sm" data-action="researchFocusSave" ${edit?'':'disabled'}>研究重点を保存</button><span class="hint">高級車／軽量車／スポーツなどの特化研究を自動優先。手動研究も可能。</span></div>
@@ -1292,7 +1331,7 @@ function researchTreePanel(f,edit){
  <div class="note" style="margin:7px 0 12px"><b>同月内に複数研究を開始可能：</b>空き枠 ${freeSlots} 件。${freeSlots?'下記の研究可能技術から連続して開始できます。':'枠が満杯です。研究を中止するか、次月の完成を待ってください。'} 研究者・予算と年代によって枠数が変わります。自動ロードマップが枠を使用している場合もあります。</div>
  <div class="tech-progress-summary"><span>表示カテゴリ：${esc(family.name)}</span><span>表示技術：${ns.length}</span><span>時代費用指数：×${nfmt(eraCostFactor(S.year))}</span><span>研究済：${t.done.length}/${TECH_NODES.length}</span></div>
  <div class="tech-key">${tag('実用化済','good')} ${tag('研究中')} ${tag('前提不足','warn')} <span>● 基礎・共通技術　◆ 高級化・軽量化など専門枝　／ 横線は同分野、点線は分野横断の前提関係</span></div>
- <div class="tech-workspace"><div class="tech-board" id="techBoard" tabindex="0" aria-label="統合技術ツリー、縦横にスクロール可能"><div class="tech-canvas" style="width:${layout.width}px;height:${layout.height}px"><svg width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" aria-hidden="true">${paths}</svg>${labels}${nodes}</div></div><div class="tech-detail"><h3>${esc(select.name)}</h3><div class="tech-tiny">${esc(RND_DOMAINS[select.domain].name)} / ${esc(select.subfield)} / ${select.special?'専門枝':'基礎枝'} / 基準${select.year}年</div><div class="sep"></div>${rowstat('研究成果',TECH_EFFECT_LABELS[select.effect])}${rowstat('効果の増加幅',Object.hasOwn(TECH_EFFECT_STEP,select.effect)?'1研究あたり＋'+nfmt(TECH_EFFECT_STEP[select.effect]*100)+'ポイント（累積上限'+nfmt(TECH_EFFECT_CAPS[select.effect]*100)+'%）':'基本性能・研究水準を向上')}${rowstat('進行状態',done?'研究済み':running?'進行中':'未着手')}${rowstat('要求研究点',nfmt(select.cost))}${rowstat('前倒し研究倍率',nfmt(techPenalty(S,select))+'倍')}${rowstat('研究費用指数',nfmt(eraCostFactor(S.year))+'倍')}${rowstat('研究者',nfmt(f.staff.research)+'人')}<div class="tech-tiny">前提技術（他の上位カテゴリの研究も含む）：</div><div class="tech-dependencies">${prereq}</div><div class="tech-tiny">この研究から派生・合流する技術：</div><div class="tech-dependencies">${nextButtons}</div><div class="progress"><span style="width:${running?Math.round(running.progress/select.cost*100):done?100:0}%"></span></div><p class="tech-tiny">${esc(RND_DOMAINS[select.domain].info)}。高級車・軽量車・スポーツ車などに適した枝の研究で、用途に応じた製品品質・市場訴求・工場効率が変化します。各値は上限付きの試作係数です。</p><button class="btn primary" data-action="startTech" data-tech-id="${select.id}" ${edit&&ready&&!done&&!running&&t.active.length<slots?'':'disabled'}>この技術を研究する</button><div class="sep"></div><h3>研究可能な技術（表示カテゴリ内）</h3><p class="tech-tiny">空き枠があれば、1か月に何件でも枠上限まで着手できます。</p><div class="tech-quick-list">${available.slice(0,24).map(n=>`<div class="tech-quick-row"><button type="button" data-tech-select="${n.id}" class="tech-quick-name">${esc(n.name)}</button><button type="button" class="btn sm" data-action="startTech" data-tech-id="${n.id}" ${edit&&freeSlots?'':'disabled'}>開始</button></div>`).join('')||'<div class="hint">このカテゴリには着手可能な未開始技術がありません。</div>'}</div><div class="sep"></div><h3>研究中の技術</h3>${t.active.map(p=>{const n=TECH_BY_ID[p.id];return `<div class="tech-quick-row"><button type="button" class="tech-quick-name" data-tech-select="${p.id}">${esc(n.name)}（${nfmt(100*p.progress/n.cost)}%）</button><button type="button" class="btn sm" data-action="cancelTech" data-tech-id="${p.id}" ${edit?'':'disabled'}>中止</button></div>`}).join('')||'<div class="hint">研究中の技術はありません。</div>'}<p class="footnote">研究枠は年代により1→7へ増加。研究者・実質予算も必要です。未来技術の前倒しは非常に高コストで、研究前提も省略できません。</p></div></div>
+ <div class="tech-workspace"><div class="tech-board" id="techBoard" tabindex="0" aria-label="統合技術ツリー、縦横にスクロール可能"><div class="tech-canvas" style="width:${layout.width}px;height:${layout.height}px"><svg width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" aria-hidden="true">${paths}</svg>${labels}${nodes}</div></div><div class="tech-detail"><h3>${esc(select.name)}</h3><div class="tech-tiny">${esc(RND_DOMAINS[select.domain].name)} / ${esc(select.subfield)} / ${select.special?'専門枝':'基礎枝'} / 基準${select.year}年</div><div class="sep"></div>${rowstat('研究成果',TECH_EFFECT_LABELS[select.effect])}${rowstat('効果の増加幅',Object.hasOwn(TECH_EFFECT_STEP,select.effect)?'1研究あたり＋'+nfmt(TECH_EFFECT_STEP[select.effect]*100)+'ポイント（累積上限'+nfmt(TECH_EFFECT_CAPS[select.effect]*100)+'%）':'基本性能・研究水準を向上')}${rowstat('進行状態',done?'研究済み':running?'進行中':'未着手')}${rowstat('要求研究点',nfmt(select.cost))}${rowstat('前倒し研究倍率',nfmt(techPenalty(S,select))+'倍')}${diffusion?rowstat('既存技術の普及による研究効率','+'+nfmt(diffusion*100)+'%'):''}${rowstat('研究費用指数',nfmt(eraCostFactor(S.year))+'倍')}${rowstat('研究者',nfmt(f.staff.research)+'人')}<div class="tech-tiny">前提技術（他の上位カテゴリの研究も含む）：</div><div class="tech-dependencies">${prereq}</div><div class="tech-tiny">この研究から派生・合流する技術：</div><div class="tech-dependencies">${nextButtons}</div><div class="progress"><span style="width:${running?Math.round(running.progress/select.cost*100):done?100:0}%"></span></div><p class="tech-tiny">${esc(RND_DOMAINS[select.domain].info)}。高級車・軽量車・スポーツ車などに適した枝の研究で、用途に応じた製品品質・市場訴求・工場効率が変化します。各値は上限付きの試作係数です。</p><button class="btn primary" data-action="startTech" data-tech-id="${select.id}" ${edit&&ready&&!done&&!running&&t.active.length<slots?'':'disabled'}>この技術を研究する</button><div class="sep"></div><h3>研究可能な技術（表示カテゴリ内）</h3><p class="tech-tiny">空き枠があれば、1か月に何件でも枠上限まで着手できます。</p><div class="tech-quick-list">${available.slice(0,24).map(n=>`<div class="tech-quick-row"><button type="button" data-tech-select="${n.id}" class="tech-quick-name">${esc(n.name)}</button><button type="button" class="btn sm" data-action="startTech" data-tech-id="${n.id}" ${edit&&freeSlots?'':'disabled'}>開始</button></div>`).join('')||'<div class="hint">このカテゴリには着手可能な未開始技術がありません。</div>'}</div><div class="sep"></div><h3>研究中の技術</h3>${t.active.map(p=>{const n=TECH_BY_ID[p.id];return `<div class="tech-quick-row"><button type="button" class="tech-quick-name" data-tech-select="${p.id}">${esc(n.name)}（${nfmt(100*p.progress/n.cost)}%）</button><button type="button" class="btn sm" data-action="cancelTech" data-tech-id="${p.id}" ${edit?'':'disabled'}>中止</button></div>`}).join('')||'<div class="hint">研究中の技術はありません。</div>'}<p class="footnote">研究枠は年代により1→7へ増加。研究者・実質予算も必要です。未来技術の前倒しは非常に高コストで、研究前提も省略できません。</p></div></div>
  <div class="formgrid" style="margin-top:12px"><div class="field"><label>月次研究予算（円相当）</label><input type="number" id="rndBudget" min="0" max="100000000" value="${f.rnd.budgetBase}" ${edit?'':'disabled'}></div><button class="btn primary" data-action="changeBudget" ${edit?'':'disabled'}>予算を更新</button></div></section>`;
 }
 function chooseTech(id){if(!TECH_BY_ID[id])return;const n=TECH_BY_ID[id],oldFamily=TECH_FAMILY;TECH_DOMAIN=n.domain;TECH_FAMILY=TECH_FAMILY_OF[n.domain];TECH_SELECTED=id;redrawResearchPanel({detailOnly:oldFamily===TECH_FAMILY,centerSelected:oldFamily!==TECH_FAMILY});}
@@ -1432,7 +1471,14 @@ function segmentCompatibility(f,m,seg,s,code){const def=MARKET_SEGMENTS[seg],d=m
  affinity*=appearance[d.exterior||'balanced']?.[seg]||1;
  const priceTerm=Math.pow(7500/Math.max(100,m.priceBase),def.elasticity);
  const score=(.36+derived.performance/100*def.performance+derived.quality/100*def.quality)*derived.desirability*affinity*priceTerm*modelAgeFactor(m)*(.2+(f.brand[code]||0)/100)*(.2+(f.dealers[code]||0)/100);
- return Math.max(.0001,score);
+ if(!s.worldExpansion)return Math.max(.0001,score);
+ const channel=f.distribution?.contracts?.[code],transit=vehicleTransitMonths(f.country,code);
+ const waiting=(f.distribution?.outbound??[]).reduce((q,t)=>q+(t.country===code?t.qty:0),0);
+ const lead=transit+Math.min(2,waiting/Math.max(1,channel?.capacity??1));
+ const partnerId=channel?.channel==='subsidiary'?f.distribution.salesCorporations?.[code]:channel?.dealerId;
+ const partner=partnerId?company(partnerId,s):null;
+ const coverage=partnerId?(isActiveCorporateFirm(partner)&&partner.country===code?1.08:.92):1;
+ return Math.max(.0001,score*coverage/(1+.08*lead));
 }
 function segmentMarketPanel(){const code=VIEW_COUNTRY,w=S.world[code],f=current(),count=Math.max(0,Math.round(w.demand*(1+w.cycle)*(w.war?.6:1))),groups=segmentedDemandUnits(S,code,count),last=f?.marketHistory?.at(-1),segments=last?.markets?.[code]?.segments||{};
  return `<section class="panel span12" id="segmentMarketPanel"><h2>購買層別・国別自動車需要</h2><p class="hint">${NAMES[code]}の月間推定需要を6購買層に分割。世帯所得と年代で構成比率が変化します。価格の効き方、品質・走行性能の重み、車両グレードとの相性を層ごとに別計算します。実販売は販売網と在庫で制限されます。</p><div class="scroll"><table><thead><tr><th>購買層</th><th class="num">潜在需要</th><th class="num">市場構成比</th><th class="num">値上げへの反応</th><th class="num">自社の前回実販売</th></tr></thead><tbody>${Object.entries(MARKET_SEGMENTS).map(([key,v])=>`<tr><td>${esc(v.label)}</td><td class="num">${nfmt(groups[key])}台</td><td class="num">${(100*groups[key]/Math.max(1,count)).toFixed(1)}%</td><td class="num">${v.elasticity.toFixed(2)}</td><td class="num">${nfmt(segments[key]?.units||0)}台</td></tr>`).join('')}</tbody></table></div><p class="footnote">値上げへの反応は価格スコアの指数（大きいほど価格に敏感）。販売比率は他社の在庫・広告・ブランド・販売網でも変動します。仮想モデルの試作数値です。</p></section>`;
@@ -2439,6 +2485,7 @@ function procureNetwork(s,events){
 }
 
 function exportChannel(f,code,s=S){ensureNetwork(f,s);return f.distribution.contracts[code]}
+function vehicleTransitMonths(from,to){return from===to?0:from==='US'||to==='US'?2:1;}
 function distributionPages(){const f=current();ensureNetwork(f);const edit=canEdit(f);const month=ym(S.year,S.month);return titlePage('販売店網・輸出・地域販売法人','販売店の契約先をゲーム内企業で指定できます。買収・新設した現地子会社も選択可能です。',tag('契約・物流・出荷'))+(!edit?noaccess():'')+`<div class="grid"><section class="panel span8"><h2>国別販売ネットワーク</h2><div class="scroll"><table><thead><tr><th>市場</th><th>販売方式</th><th>契約先企業</th><th class="num">月間出荷上限</th><th class="num">輸送月数</th><th class="num">現地販売法人</th></tr></thead><tbody>${Object.keys(S.world).map(code=>{const c=exportChannel(f,code),agency=f.distribution.salesCorporations[code];return `<tr><td><b>${NAMES[code]}</b></td><td><select id="channel_${code}" ${edit?'':'disabled'}>${[['direct','直接販売'],['dealer','販売店契約'],['distributor','地域販売網'],['subsidiary','地域販売法人代理']].map(([v,label])=>`<option value="${v}" ${c.channel===v?'selected':''} ${v==='subsidiary'&&!agency?'disabled':''}>${label}</option>`).join('')}</select></td><td><select id="dealer_${code}" ${edit?'':'disabled'}>
  <option value="">最終顧客への直接販売</option>${S.firms.filter(x=>x.country===code&&x.id!==f.id&&x.lifecycle?.phase!=='withdrawn'&&x.reorgStatus!=='integrated').map(x=>`<option value="${esc(x.id)}" ${c.dealerId===x.id?'selected':''}>${esc(x.name)}${controller(S,x.id)?'【グループ】':''}</option>`).join('')}</select></td><td class="num"><input id="capacity_${code}" type="number" min="1" max="10000" value="${c.capacity}" style="width:86px" ${edit?'':'disabled'}></td><td class="num">${code===f.country?0:code==='US'||f.country==='US'?2:1}</td><td>${agency?esc(company(agency)?.name||agency):'なし'}</td></tr>`}).join('')}</tbody></table></div><div class="row" style="margin-top:15px"><button class="btn primary" data-action="saveDistribution" ${edit?'':'disabled'}>販売網の契約条件を設定</button></div><p class="footnote">海外出荷は輸送中資産に振替後、到着月に外部売上を計上します。出荷費用は契約方式・輸送距離により変動。国内販売は当月引渡しです。販路の新設・出荷能力増加には投資資金が必要です。</p></section>
  <section class="panel span4"><h2>地域販売法人の設立</h2><div class="field"><label>設立国（自国以外）</label><select id="salesCorpCountry" ${edit?'':'disabled'}>${Object.keys(S.world).filter(c=>c!==f.country&&!f.distribution.salesCorporations[c]).map(c=>`<option value="${c}">${NAMES[c]}</option>`).join('')||'<option value="">設立できる市場なし</option>'}</select></div><p class="hint">現地販売会社を資本金払込で設立します。別法人・別帳簿として保有し、輸出先の販売活動を支援します。契約先企業は国別一覧で選択します。自動的なグループ内現金移動はありません。</p><button class="btn" data-action="establishSalesCorp" ${edit?'':'disabled'}>現地販売法人を設立（450,000円相当）</button><p class="footnote">試作版は現地販売法人が代理店として販売能力を支援し、最終顧客への売上は製造元に帰属します。商品所有権移転を伴うグループ内卸売・移転価格調整は未実装です。</p></section>
@@ -2545,7 +2592,7 @@ function exportShipment(s,f,key,qty,unitPrice,code,events,segment=null){
  spendExpense(f,'otherExpense',localFromBase(transportBase,f.country,s),'国際輸送・通関・販売チャネル費用','operating',s);
  f.distribution.outbound.push({id:'EXP'+s.seq++,key,qty,country:code,unitPriceBase:unitPrice*(1-.04),bookCost:cost,...(batches?{bomSources:batches}:{}),...provenance,
   ...(s.worldExpansion?{tradePolicyVersion:1}:{}),transportBase,dealerFirmId:channel.dealerId||null,segment,
-  due:ym(s.year,s.month)+(code==='US'||f.country==='US'?2:1)});
+  due:ym(s.year,s.month)+vehicleTransitMonths(f.country,code)});
 }
 
 function recordVehicleProfit(f,key,code,q,gross,cost,s=S){
@@ -4067,9 +4114,13 @@ function laborAndPlant(s,events,industry=null){for(const f of s.firms){if(indust
   if(upkeep)spendExpense(f,'otherExpense',localFromBase(upkeep,f.country,s),'車種維持・設計改修・型式管理費','operating',s);
  }
  if(f.research.roadmap?.auto&&f.research.roadmap.targets.length)autoSelectTech(f,s);
- const research=localFromBase(f.rnd.budgetBase,f.country,s);spendExpense(f,'rndExpense',research,'研究開発予算：'+RND_DOMAINS[f.research.topic].name,'operating',s);
- if(f.rnd.budgetBase>0&&f.staff.research>0){
-  progressTechTree(s,f,events);
+ const autonomous=s.worldExpansion&&f.auto&&!f.player&&!controller(s,f.id);
+ const requestedResearch=localFromBase(f.rnd.budgetBase,f.country,s);
+ const research=autonomous?Math.min(requestedResearch,Math.max(0,phase7AvailableCash(s,f)-worldNpcOperatingReserve(s,f))):requestedResearch;
+ spendExpense(f,'rndExpense',research,'研究開発予算：'+RND_DOMAINS[f.research.topic].name,'operating',s);
+ if(f.rnd.budgetBase>0&&f.staff.research>0&&(!autonomous||research>0)){
+  const funded=research===requestedResearch?f.rnd.budgetBase:baseFromLocal(research,f.country,s)/100;
+  progressTechTree(s,f,events,funded);
  }
  recordResearchMonth(s,f);
  for(const p of f.projects){p.left--;if(p.left<=0&&p.status!=='complete'){
@@ -16866,6 +16917,7 @@ function validateWorldExpansion(s){
   if(w.industrial!==undefined&&(!Number.isFinite(w.industrial)||w.industrial<.2||w.industrial>20))throw Error('産業指数が不正です');
  }
  worldValidateMacroHistory(s);
+ worldValidateTechnologyAdoptions(s);
  const registryVersion=world.marketRegistryVersion??0;
  if(!Number.isSafeInteger(registryVersion)||registryVersion<0||registryVersion>WORLD_MARKET_REGISTRY_VERSION)
   throw Error('世界市場レジストリの版が不正です');
@@ -24627,7 +24679,7 @@ function worldPlanDomesticPurchases(s,events=[]){
   const inbound=(w.domesticShipments??[]).filter(t=>phase8CargoBuyerAt(s,t)===buyerId&&t.status==='IN_TRANSIT');
   const commitment=open.reduce((sum,o)=>sum+o.requestedQty*o.unitPrice+o.maxFreight,0);
   // A provisional 10% budget forecasts the next turn. Actual cash is checked again at dispatch.
-  let budget=Math.floor(phase7AvailableCash(s,buyer)/10)-commitment;
+  let budget=Math.floor(Math.max(0,phase7AvailableCash(s,buyer)-worldNpcOperatingReserve(s,buyer))/10)-commitment;
   for(const [productId,need] of byProduct){
    const ordered=open.reduce((sum,o)=>sum+(o.productId===productId?o.requestedQty:0),0);
    const shipping=inbound.reduce((sum,t)=>sum+(t.productId===productId?t.quantity-worldDomesticAcceptedQty(t):0),0);
@@ -24656,14 +24708,16 @@ function worldPlanDomesticPurchases(s,events=[]){
       const quote=worldDomesticQuote(cargo,quantity,unitPrice,s);
       if(quote.problem||quote.prepay>budget||quote.freight>100000000)continue;
       // Compare the actual total per delivered unit, inclusive of freight.
-      if(!best||BigInt(quote.prepay)*BigInt(best.quote.quantity)<BigInt(best.quote.prepay)*BigInt(quote.quantity))
-       best={index,cargo,quote};
+      const compare=best?BigInt(quote.prepay)*BigInt(best.quote.quantity)-BigInt(best.quote.prepay)*BigInt(quote.quantity):-1n;
+      if(compare<0n||(compare===0n&&cargo.route.transitMonths<best.cargo.route.transitMonths))best={index,cargo,quote};
       break;
      }
     }
     if(!best)break;
     const {cargo,quote}=best;
-    const order=worldQueueDomesticOrder(s,cargo,quote.quantity,quote.unitPrice,quote.freight,'AI');
+    const closingDay=new Date(Date.UTC(s.year,s.month,0)).getUTCDate();
+    const terms=worldDomesticOrderTerms(cargo.month,closingDay,0);
+    const order=worldQueueDomesticOrder(s,cargo,quote.quantity,quote.unitPrice,quote.freight,'AI',terms);
     budget-=quote.prepay;missing-=quote.quantity;
     sources.splice(best.index,1);
     events.push('国内B2B '+order.id+' 生産用原料を発注');
