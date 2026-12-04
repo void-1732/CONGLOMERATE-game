@@ -222,6 +222,40 @@ with sync_playwright() as playwright:
     assert actual["produced"] > 0 and actual["utilization"] > 0, actual
     assert not actual["errors"] and not actual["group"] and actual["cf"], actual
 
+    page.evaluate("""id=>{
+        const f=current(),p=f.plants.find(x=>x.id===id);
+        p.condition=55;f.factoryOps.plans[id]=0;
+        f.factoryOps.staffAssignments[id]=20;
+        for(const type of SUPPLY_TYPES){
+            post(f,{materials:2000},{cash:2000},'不良検査用原材料','operating',S);
+            f.stock[type].q+=200;f.stock[type].v+=2000;
+        }
+        f.partOperations.productionPlans.push({plantId:id,lineId:p.componentLines[0].lineId,
+            quantity:10,destinationId:null,managedByLineAI:false,defectCarry:99});
+        PAGE='facilityProduction';FACTORY_UI.selected=id;BOM_PANEL_OPEN=id;render();
+    }""", fixture["id"])
+    previous = page.evaluate("S.monthCommitted")
+    page.evaluate("async()=>await runMonth()")
+    assert page.evaluate("S.monthCommitted") == previous + 1
+    inspection = page.evaluate("""id=>{
+        const f=current(),j=f.journals.findLast(j=>j.bomInspection?.plantId===id),r=j?.bomInspection;
+        if(!r)throw Error(JSON.stringify(f.partOperations.productionPlans.find(p=>p.plantId===id)?.last));
+        const lot=f.partOperations.inventoryLots.find(l=>l.lotId===r.goodLotId);
+        const saved=parsePayload(savePayload(S)),restored=company(f.id,saved);
+        const savedJournal=restored.journals.find(candidate=>candidate.id===j.id);
+        savedJournal.bomInspection.bookCost++;
+        let denied=false;try{parsePayload(savePayload(saved))}catch(e){denied=e.message.includes('不良検査・廃棄')}
+        return {logged:r.rejected>0&&j.when===S.monthCommitted,quantity:lot.initialQty+r.rejected===r.attempted,
+            basis:lot.initialCost+r.bookCost===j.amount&&journalAccountFlow(j,'otherExpense')===r.bookCost,
+            restored:savedJournal.bomInspection.rejected===r.rejected,denied,clean:!check(S).length};
+    }""", fixture["id"])
+    assert all(inspection.values()), inspection
+    page.evaluate("id=>{PAGE='facilityProduction';FACTORY_UI.selected=id;BOM_PANEL_OPEN=id;render()}", fixture["id"])
+    page.locator('[data-factory-view-v026="production"]').click()
+    page.locator("#bomInspections > summary").click()
+    assert page.locator("#bomInspections tbody tr").first.is_visible()
+    print("PASS: actual BOM rejects preserve inspection quantity and write-off cost in the UI and JSON")
+
     raw = page.evaluate("savePayload(S)")
     assert page.evaluate("data=>restore(data)", raw)
     assert not page.evaluate("check(S)"), page.evaluate("check(S)")

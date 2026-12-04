@@ -6436,7 +6436,14 @@ function produceBomParts(s){
    const scrap=Math.floor(actual*rejected/attempted),value=actual-scrap;
    post(f,{componentStock:value,otherExpense:scrap},{materials,cash:processing},
     'BOM部品製造 '+plan.lineId+' 良品'+good+' 廃棄'+rejected,'operating',s);
-   if(good)newBomPartLot(s,f,p.id,partKey(spec),good,value,{lineId:plan.lineId});
+   const specKey=partKey(spec);
+   const lot=good?newBomPartLot(s,f,p.id,specKey,good,value,{lineId:plan.lineId}):null;
+   if(rejected){
+    const journal=f.journals.at(-1);
+    f.partOperations.bomInspectionFrom??=journal.id;
+    journal.bomInspection={plantId:p.id,lineId:plan.lineId,specKey,attempted,rejected,
+     bookCost:scrap,goodLotId:lot?.lotId??null};
+   }
    loads[p.id]=(loads[p.id]??0)+attempted;
    Object.assign(stat,{attempted,good,rejected});
   }
@@ -6616,6 +6623,28 @@ function validateBomOperations(s){
     errors.push(f.id+'：製造ロットのライン・部品版が不正です');
    }
    ids.add(lot.lotId);lots.set(lot.lotId,lot);stock+=lot.cost;
+  }
+  const inspectedLots=new Set(),inspectionFrom=o.bomInspectionFrom;
+  if(inspectionFrom!==undefined&&(!int(inspectionFrom,1)||inspectionFrom>=s.seq))errors.push(f.id+'：BOM部品の不良検査履歴が不正です');
+  for(let i=f.journals.length-1;i>=0&&f.journals[i].id>=inspectionFrom;i--){
+   const journal=f.journals[i];
+   if(journal.bomInspection===undefined)continue;
+   const row=journal.bomInspection;
+   const good=row?.attempted-row?.rejected,lot=lots.get(row?.goodLotId);
+   if(!row||!int(row.attempted,1)||!int(row.rejected,1)||row.rejected>row.attempted||!int(row.bookCost)
+    ||typeof row.plantId!=='string'||!partRecord(s,row.specKey)||journal.kind!=='operating'
+    ||!s.partEconomy.aiInvestmentPlans.some(j=>j?.lineId===row.lineId&&j.plantId===row.plantId
+     &&j.state==='COMPLETE'&&j.specKey===row.specKey&&j.finishedAt<=journal.when)
+    ||journal.text!=='BOM部品製造 '+row.lineId+' 良品'+good+' 廃棄'+row.rejected
+    ||row.bookCost!==Math.floor(journal.amount*row.rejected/row.attempted)
+    ||journalAccountFlow(journal,'otherExpense')!==row.bookCost
+    ||journalAccountFlow(journal,'componentStock')!==journal.amount-row.bookCost
+    ||(good===0?row.goodLotId!==null:!lot||inspectedLots.has(lot.lotId)||lot.plantId!==row.plantId
+      ||lot.specKey!==row.specKey||lot.origin.lineId!==row.lineId||lot.createdAt!==journal.when
+      ||lot.initialQty!==good||lot.initialCost!==journal.amount-row.bookCost)){
+    errors.push(f.id+'：BOM部品の不良検査・廃棄仕訳が不一致です');continue;
+   }
+   if(lot)inspectedLots.add(lot.lotId);
   }
   for(const tx of s.partEconomy.shipments.filter(x=>x?.firmId===f.id)){
    if(!id(tx.shipId,'SHIP-')||!partRecord(s,tx.specKey)||!int(tx.quantity,1)||!int(tx.freight)||!int(tx.value)||
@@ -6802,7 +6831,8 @@ function bomShopPanel(f,p,edit){
  const stock=ops.inventoryLots.filter(l=>l.plantId===p.id&&l.quantity>0);
  const outbound=S.partEconomy.shipments.filter(x=>x.firmId===f.id&&x.arrivedAt===null&&x.from===p.id);
  const assembly=ops.approvedModels.filter(x=>x.plantId===p.id);
- if(!lines.length&&!stock.length&&!inbound.length&&!outbound.length&&!assembly.length)return '';
+ const inspections=f.journals.filter(j=>j.bomInspection?.plantId===p.id).slice(-12).reverse();
+ if(!lines.length&&!stock.length&&!inbound.length&&!outbound.length&&!assembly.length&&!inspections.length)return '';
  const destinations=f.plants.filter(to=>to!==p&&['integrated','assembly'].includes(to.kind));
  const partName=key=>{const x=partRecord(S,key);return x?x.name+' 第'+x.revision+'版':key;};
  const select=(id,label,options)=>`<div class="field"><label for="${id}">${label}</label><select id="${id}">${options}</select></div>`;
@@ -6841,6 +6871,10 @@ function bomShopPanel(f,p,edit){
    }).join('')}</div>`;
  }).join('')}
  ${stock.map(l=>`<div class="vitem small">在庫 ${esc(l.lotId)} ／ ${esc(partName(l.specKey))} ／ ${l.quantity}個 ／ ${fnum(f,l.cost)}</div>`).join('')}
+ ${inspections.length?`<details id="bomInspections"><summary>最近の不良検査・廃棄</summary><table>
+  <thead><tr><th>月・仕訳番号</th><th>部品・版</th><th>検査数</th><th>廃棄数</th><th>廃棄損失</th></tr></thead>
+  <tbody>${inspections.map(j=>{const r=j.bomInspection;return `<tr><td>${partContractDate(j.when)} / ${j.id}</td>
+  <td>${esc(partName(r.specKey))}</td><td>${nfmt(r.attempted)}</td><td>${nfmt(r.rejected)}</td><td>${fnum(f,r.bookCost)}</td></tr>`;}).join('')}</tbody></table></details>`:''}
  ${[...inbound,...outbound].map(x=>`<div class="vitem small">${x.to===p.id?'入荷待ち':'発送済み'} ${esc(x.shipId)} ／ ${esc(partName(x.specKey))} ／ ${x.quantity}個 ／ ${partContractDate(x.due)}予定 ／ ${fnum(f,x.value)}</div>`).join('')}
  ${!stock.length&&!inbound.length&&!outbound.length?'<p class="hint">部品ロットの在庫・輸送はありません。</p>':''}</div></div></details>`;
 }
