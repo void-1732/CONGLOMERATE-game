@@ -1,0 +1,27 @@
+name: Exact Chromium customs declaration edcd857b
+on:
+  push:
+    branches: [codex/verify-customs-number-edcd857b]
+permissions:
+  contents: read
+jobs:
+  exact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [test_world_phase4_markets.py, test_world_international_partial_receipts.py, test_world_international_partial_succession.py]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: edcd857bc24473aede04cae69206795656aa551a
+          fetch-depth: 0
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "edcd857bc24473aede04cae69206795656aa551a"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright
+      - run: playwright install --with-deps chromium
+      - run: python -u tests/${{ matrix.script }}
