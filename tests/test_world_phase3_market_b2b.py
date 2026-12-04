@@ -172,11 +172,11 @@ def main():
         }""")
         assert len(ordered) == 9 and all(ordered.values()), ordered
         print("PASS domestic B2B FIFO, 5/3/2 partial fulfillment and historical pending quantities")
-        credit = page.evaluate("""()=>{
+        credit = page.evaluate("""async()=>{
           const rows=[];
-          for(const kind of ['post','advance','same-month','immediate','unpaid-refund','paid-refund','arrears','mixed']){
-          S=newWorldGame({country:'JP',name:'Domestic credit lifecycle'});
-          const year=1970,product='PRD-R23';
+          for(const kind of ['post','advance','same-month','immediate','unpaid-refund','paid-refund','arrears','mixed','sixty','monthly']){
+          const year=kind==='monthly'?2020:1970,product='PRD-R23';
+          S=newWorldGame({country:'JP',name:'Domestic credit lifecycle',era:kind==='monthly'?2020:1900});
           const date=month=>{
             S.year=year;S.month=month;S.monthCommitted=ym(year,month)-1;
             applyWorldHistory(S);syncWorldIdentities(S);
@@ -211,7 +211,7 @@ def main():
           const route=worldRegisterDomesticRoute(S,seller.id,'JP-TOK','JP-YOK',29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
 
           const warehouses=buyers.map(buyer=>worldInstallDomesticWarehouse(S,buyer.id,buyer.plants[0].id,'JP-YOKOHAMA-SHINKO'));
-          const days=kind==='immediate'?0:kind==='advance'||kind==='paid-refund'?30:kind==='same-month'?30:90;
+          const days=kind==='immediate'?0:kind==='advance'||kind==='paid-refund'?30:kind==='same-month'?30:kind==='sixty'?60:90;
           const day=kind==='advance'||kind==='paid-refund'?1:15;
           const place=(i,term,d)=>worldPlaceDomesticOrder(S,buyers[i].id,{routeId:route.id,warehouseId:warehouses[i].id,productId:product,quantity:5,unitPrice:31,maxFreight:100000,orderDay:d,paymentDays:term});
           const first=place(0,days,day),second=kind==='mixed'?place(1,0,15):null;
@@ -225,7 +225,43 @@ def main():
           const initial=acc(buyer,'cash')===b0-(days?0:amount)&&acc(seller,'cash')===s0+(days?0:amount)&&Boolean(t.credit)===Boolean(days);
           const repeat=fn=>{const before=JSON.stringify(S);fn(S);return before===JSON.stringify(S);};
           const noDispatchReplay=repeat(worldResolveDomesticOrders);
-          const clean=()=>{const saved=parsePayload(savePayload(S)),g=consolidate(saved);return !check(saved).length&&!g.errors.length&&g.cf.reconciled;};
+          // Direct 1970 fixtures deliberately skip years of monthly snapshots.
+          // A missing opening balance must not masquerade as a reconciled CF.
+          // The separate 2020 monthly case below requires real committed CF.
+          const clean=()=>{
+            const saved=parsePayload(savePayload(S)),g=consolidate(saved),issues=check(saved);
+            const st=saved.worldExpansion.domesticShipments[0],seller=company(st.sellerId,saved),buyer=company(st.buyerId,saved);
+            const advance=st.status==='IN_TRANSIT'&&worldDomesticFunded(st)?st.prepaid:0;
+            const debt=st.status==='DELIVERED'&&!worldDomesticFunded(st)?st.prepaid:0;
+            const pairs=worldDomesticCreditCashPairs(saved);
+            const validPairs=pairs.length===(st.credit&&worldDomesticFunded(st)?st.status==='REFUNDED'?2:1:0)
+              &&pairs.every(p=>cashOfJournal(company(p.seller,saved).journals.find(j=>j.id===p.fromJournal))===p.fromCash
+                &&cashOfJournal(company(p.buyer,saved).journals.find(j=>j.id===p.toJournal))===p.toCash&&p.fromCash+p.toCash===0);
+            const ok=!issues.length&&!g.errors.length&&validPairs
+              &&g.adjustments.domesticAdvanceEliminated===baseFromLocal(advance,buyer.country,saved)
+              &&g.adjustments.domesticCreditEliminated===baseFromLocal(debt,seller.country,saved)
+              &&g.spot.domesticInternalAdvances===Math.round(advance*balanceFxRate(saved,buyer))
+              &&g.spot.domesticInternalCredit===Math.round(debt*balanceFxRate(saved,seller))
+              &&(g.cf.openingCash===null?g.cf.unreconciled===null&&!g.cf.reconciled:g.cf.reconciled);
+            if(!ok)throw Error('domestic credit audit '+kind+' '+JSON.stringify({issues,errors:g.errors,cf:g.cf,validPairs,advance,debt,adjustments:g.adjustments,spot:g.spot}));
+            return ok;
+          };
+          if(kind==='monthly'){
+            const shipmentId=t.id;
+            const snapshots=[];
+            for(let i=1;i<=4;i++){
+              await runMonth();
+              const closed=ym(year,i),current=S.worldExpansion.domesticShipments.find(x=>x.id===shipmentId);
+              const g=consolidate(S),snapshot=S.consoHistory.find(x=>x.month===closed);
+              if(S.monthCommitted!==closed||!snapshot?.cf?.reconciled||!g.cf.reconciled||check(S).length||g.errors.length)
+                throw Error('actual domestic monthly close '+i+' '+JSON.stringify({diagnostic:LAST_MONTH_DIAGNOSTIC,cf:g.cf,errors:g.errors}));
+              snapshots.push(i===1?current.status==='IN_TRANSIT'&&!worldDomesticFunded(current):
+                i<4?current.status==='DELIVERED'&&!worldDomesticFunded(current)&&acc(company(current.sellerId,S),'worldDomesticReceivable')===current.prepaid:
+                current.status==='DELIVERED'&&worldDomesticFunded(current)&&acc(company(current.sellerId,S),'worldDomesticReceivable')===0);
+            }
+            rows.push({kind,dispatch,initial,noDispatchReplay,actualMonthly:snapshots.every(Boolean),restore:!check(parsePayload(savePayload(S))).length});
+            continue;
+          }
           const startClean=clean();
           const reject=(mutate)=>{const saved=structuredClone(S);mutate(saved,saved.worldExpansion.domesticShipments[0]);try{parsePayload(savePayload(saved));return false}catch{return true}};
           const tamper=days?reject((s,t)=>t.credit.dueDate='1970-12-31')&&reject((s,t)=>delete t.credit):true;
@@ -250,17 +286,17 @@ def main():
            if(t.credit.paidAt!==null||-acc(buyer,'worldDomesticPayable')!==amount)throw Error('fabricated payment');
            post(buyer,{cash:amount},{otherRevenue:amount},'検証用回収資金','operating',S);
            date(5);
-          }else if(days===90)date(4);
+          }else if(days===90)date(4);else if(days===60)date(3);
           worldSettleDomesticCredit(S);
           const settled=worldDomesticFunded(t)&&acc(seller,'worldDomesticReceivable')===0&&acc(buyer,'worldDomesticPayable')===0&&acc(seller,'cash')===s0+amount&&(kind==='arrears'?acc(buyer,'cash')===0:acc(buyer,'cash')===b0-amount);
-          const paymentDate=days?(t.credit.paidAt===(early?ym(year,1):kind==='arrears'?ym(year,5):days===90?ym(year,4):ym(year,2))):true;
+          const paymentDate=days?(t.credit.paidAt===(early?ym(year,1):kind==='arrears'?ym(year,5):days===90?ym(year,4):days===60?ym(year,3):ym(year,2))):true;
           const paymentTamper=days?reject((s,t)=>t.credit.journal++):true;
           rows.push({kind,dispatch,initial,noDispatchReplay,startClean,tamper,earlyCorrect,protectedMerger,delivered,debt,receiptClean,noReceiptReplay,settled,paymentDate,paymentTamper,clean:clean(),replay:repeat(worldSettleDomesticCredit)});
           }
           return {rows,calendar:worldDomesticOrderTerms(ym(1900,1),31,30).dueDate==='1900-03-02'&&worldDomesticOrderTerms(ym(2000,1),31,30).dueDate==='2000-03-01'&&worldDomesticOrderTerms(ym(1900,12),31,90).dueDate==='1901-03-31'};
         }""")
-        assert credit["calendar"] and len(credit["rows"]) == 8 and all(all(v for k,v in row.items() if k!="kind") for row in credit["rows"]),credit
-        print("PASS domestic credit: mixed-term FIFO, advance, same-month receipt, post-acceptance receivable, overdue recovery, paid/unpaid cancellation, calendar and restore")
+        assert credit["calendar"] and len(credit["rows"]) == 10 and all(all(v for k,v in row.items() if k!="kind") for row in credit["rows"]),credit
+        print("PASS domestic credit: 0/30/60/90 days, mixed FIFO, actual monthly CF, fixed/spot open balance elimination, exact cash legs, overdue, cancellation, calendar and restore")
         landed_cost = page.evaluate("""()=>{
           S=newWorldGame({country:'JP',name:'Landed cost comparison'});
           S.year=1970;S.month=1;S.monthCommitted=ym(1970,1)-1;
