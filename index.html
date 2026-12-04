@@ -17501,7 +17501,9 @@ const WORLD_PHASE2L_SOURCES=Object.freeze({
  cooling:'https://www.energy.gov/articles/history-air-conditioning',
  pc:'https://www.computerhistory.org/timeline/networking-the-web/',
  phone:'https://www.computerhistory.org/timeline/1983/',
- smart:'https://www.si.edu/object/ibm-simon-cellular-phone%3Anmah_1191542'
+ smart:'https://www.si.edu/object/ibm-simon-cellular-phone%3Anmah_1191542',
+ dynamo:'https://www.ndl.go.jp/exposition/e/s2/2.html',
+ steamGenerator:'https://www.asme.org/about-asme/engineering-history/landmarks/49-marine-type-triple-expansion-engine-driven'
 });
 const WORLD_SUPPLEMENTAL_RECIPES=Object.freeze([
  {id:'PRD-M03',year:1900,tech:'materials-1',cost:12,unit:'kg',inputs:[['steel',2]]},
@@ -17509,7 +17511,7 @@ const WORLD_SUPPLEMENTAL_RECIPES=Object.freeze([
  {id:'PRD-M08',year:1905,tech:'materials-5',cost:18,unit:'kg',inputs:[['aluminum',2]]},
  {id:'PRD-M21',year:1930,tech:'materials-6',cost:18,unit:'kg',inputs:[['chemicals',2]]},
  {id:'PRD-M22',year:1940,tech:'materials-6',cost:19,unit:'kg',inputs:[['chemicals',1],['rubber',1]]},
- {id:'PRD-M31',year:1910,tech:'energy-1',cost:35,unit:'個',inputs:[['PRD-M06',2],['steel',1]]},
+ {id:'PRD-M31',year:1900,tech:'energy-1',cost:35,unit:'個',inputs:[['PRD-M06',2],['steel',1]],source:'dynamo'},
  {id:'PRD-M32',year:1900,tech:'materials-1',cost:10,unit:'個',inputs:[['steel',2]]},
  {id:'PRD-M33',year:1900,tech:'production-1',cost:15,unit:'個',inputs:[['steel',2]]},
  {id:'PRD-M34',year:1900,tech:'production-1',cost:14,unit:'個',inputs:[['steel',3]]},
@@ -17524,7 +17526,7 @@ const WORLD_SUPPLEMENTAL_RECIPES=Object.freeze([
  {id:'PRD-M20',year:1900,tech:'materials-1',cost:20,unit:'kg',inputs:[['chemicals',2]]},
  {id:'PRD-M35',year:1900,tech:'production-1',cost:13,unit:'kg',inputs:[['chemicals',2]]},
  {id:'PRD-M37',year:1940,tech:'materials-6',cost:19,unit:'kg',inputs:[['PRD-M21',2]]},
- {id:'PRD-E04',year:1915,tech:'energy-1',cost:110,unit:'台',inputs:[['PRD-M31',2],['steel',2]]},
+ {id:'PRD-E04',year:1900,tech:'energy-1',cost:110,unit:'台',inputs:[['PRD-M31',2],['steel',2]],source:'steamGenerator'},
  {id:'PRD-E05',year:1910,tech:'energy-1',cost:90,unit:'台',inputs:[['PRD-M06',3],['PRD-M03',2]]},
  {id:'PRD-E07',year:1905,tech:'production-1',cost:100,unit:'台',inputs:[['PRD-M03',3],['PRD-M33',2]]},
  {id:'PRD-E08',year:1900,tech:'production-1',cost:75,unit:'台',inputs:[['PRD-M03',3],['PRD-M32',2]]},
@@ -18576,7 +18578,7 @@ function validateWorldPhysicalDeliveries(s){
    per unit of coal and 10% generation loss. Equipment becomes PPE. */
 // Historical availability gates; conversion coefficients are provisional game parameters.
 const WORLD_GENERATOR_PROFILES=Object.freeze({
- coal:Object.freeze({label:'石炭火力',fuelProductId:'PRD-R04',kwhPerFuel:10,lossBps:1000,year:1915}),
+ coal:Object.freeze({label:'石炭火力',fuelProductId:'PRD-R04',kwhPerFuel:10,lossBps:1000,year:1900,source:'https://americanhistory.si.edu/collections/object/nmah_712587'}),
  oil:Object.freeze({label:'重油火力',fuelProductId:'PRD-M17',kwhPerFuel:12,lossBps:1000,year:1944,source:'https://api.parliament.uk/historic-hansard/written-answers/1946/apr/02/steam-power-stations-fuel'}),
  gas:Object.freeze({label:'天然ガス火力',fuelProductId:'PRD-R06',kwhPerFuel:15,lossBps:1000,year:1949,source:'https://www.asme.org/about-asme/engineering-history/landmarks/100-belle-isle-gas-turbine'})
 });
@@ -18698,7 +18700,7 @@ function worldGeneratePower(s,firmId,plantId,fuelQty){
  validateWorldPowerAllocations(s);
  const f=company(firmId,s),p=f?.plants.find(p=>p.id===plantId),g=s.worldExpansion.powerGenerators?.[plantId];
  if(!isActiveCorporateFirm(f)||!p||!g||g.ownerCompanyId!==firmId||g.retiredAt!=null||p.construction||p.paused||p.renovation
-  ||s.year<1915||!f.research?.tree?.done.includes('energy-1'))
+  ||s.year<(worldGeneratorProfile(g.generationKind??'coal')?.year??Infinity)||!f.research?.tree?.done.includes('energy-1'))
   throw Error('稼働中の所有発電機、研究または年代の条件が不正');
  const month=ym(s.year,s.month),prev=s.worldExpansion.powerAllocations?.[plantId];
  if(prev?.month===month||(s.worldExpansion.energyReceipts??[]).some(r=>r.plantId===plantId&&r.month===month))
@@ -18734,11 +18736,10 @@ function worldEnrollManufacturingPower(s,firmId,plantId){
 }
 function worldManufacturingPowerLimit(s,p){
  const w=s.worldExpansion;
- // From the existing first generator technology year, every factory production
- // pathway must draw physical electricity, including old uncommissioned sites.
- // Earlier years retain the historical transitional manufacturing pathway until
- // a documented pre-1915 supply model is installed; never mint electricity.
- const mandatory=s.year>=WORLD_GENERATOR_PROFILES.coal.year&&(['integrated','assembly'].includes(p.kind)||!!v21ModuleType(p));
+ // The existing mandatory transition remains 1915. Earlier documented
+ // steam dynamos can be made and installed using actual pre-transition stock.
+ // Sites that have installed a generator must draw its real output even earlier.
+ const mandatory=s.year>=1915&&(['integrated','assembly'].includes(p.kind)||!!v21ModuleType(p));
  if(!w||(!mandatory&&!p.worldPowerRequired&&!w.powerGenerators?.[p.id]&&!w.powerLines?.[p.id]))return Infinity;
  const b=w.powerAllocations?.[p.id];
  return b&&b.source!=='TEST_FIXTURE'?worldPowerAvailable(s,p.id):0;
