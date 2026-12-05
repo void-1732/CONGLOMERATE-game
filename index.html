@@ -4223,6 +4223,15 @@ function worldMacroInputs(s){
   // as a different region's import/export.
   if(!rows[t.fromCode]||!rows[t.toCode])continue;
   rows[t.fromCode].goodsExports+=amount;rows[t.toCode].goodsImports+=amount;
+  // Explicit seller-provided freight is earned at the same accepted delivery as goods.
+  // It is not a second merchandise export, nor a separate cash settlement.
+  // Legacy fuel reimbursement has no separately booked service price.
+  if(t.freightSeller!==undefined){
+   if(!Number.isSafeInteger(t.freightSeller)||t.freightSeller<0)throw Error('マクロ運賃額が不正');
+   const freight=Number((BigInt(t.freightSeller)*BigInt(t.sellerRate)+50000n)/100000n);
+   if(!Number.isSafeInteger(freight)||!Number.isSafeInteger(rows[t.fromCode].serviceExports+freight)||!Number.isSafeInteger(rows[t.toCode].serviceImports+freight))throw Error('マクロ運賃額の上限超過');
+   rows[t.fromCode].serviceExports+=freight;rows[t.toCode].serviceImports+=freight;
+  }
  }
  // Cross-border cash equity payments, not offers or noncash exchanges.
  const seen=new Set();
@@ -4248,7 +4257,7 @@ function worldMacroInputs(s){
   seen.add(journalId);
   rows[payer.country][outgoing]+=amount;rows[recipient.country][incoming]+=amount;
  }
- // Only settled bilateral service receipts enter external cash flows.
+ // Other bilateral services enter external flows on verified cash settlement; freight above follows goods acceptance.
  // Merchandise, power, deposit principal and dividends are not service fees.
  const service=(payer,provider,payJournal,receiveJournal)=>crossBorderCash(payer,provider,payJournal,receiveJournal,'serviceImports','serviceExports');
  const w=s.worldExpansion;
@@ -18636,7 +18645,7 @@ function phase8TradeByJurisdiction(s,fromMonth,toMonth,raw=false){
   rows.push({id:t.id,status:t.status,month:t.receivedAt,from:jurisdictionAt(a?.territoryId,t.receivedAt),
    to:jurisdictionAt(b?.territoryId,t.receivedAt),
    fromCode:WORLD_ENGINE_BY_TERRITORY.get(a?.territoryId),toCode:WORLD_ENGINE_BY_TERRITORY.get(b?.territoryId),
-   goodsSeller:t.goodsSeller,sellerRate:t.sellerRate});
+   goodsSeller:t.goodsSeller,sellerRate:t.sellerRate,...(t.freightSeller===undefined?{}:{freightSeller:t.freightSeller})});
  }
  for(const t of [...(w.vehicleExportReceipts??[]),...(w.commercialExportReceipts??[])]){
   if(t.month<fromMonth||t.month>toMonth)continue;

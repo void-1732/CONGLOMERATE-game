@@ -44,6 +44,13 @@ def main():
  const clean=()=>!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;
  const accept=q=>worldInternationalAcceptShipment(S,buyer.id,id,q);
  out.early=refused(()=>accept(1));
+ const freightMacroMatches=()=>{
+  const month=ym(S.year,S.month),m=worldMacroInputs(S),rows=worldInternationalReceiptLots(S,read()).filter(r=>r.receivedAt===month);
+  const value=(r,k)=>Number((BigInt(r[k])*BigInt(r.sellerRate)+50000n)/100000n);
+  const goods=rows.reduce((n,r)=>n+value(r,'goodsSeller'),0),freight=rows.reduce((n,r)=>n+value(r,'freightSeller'),0);
+  return m.FR.goodsExports===goods&&m.UK.goodsImports===goods&&m.FR.serviceExports===freight&&m.UK.serviceImports===freight&&m.FR.trade===goods+freight&&m.UK.trade===-(goods+freight);
+ };
+ out.noPrematureMacroFreight=freightMacroMatches();
  while(ym(S.year,S.month)<t.dueAt)advance();
  if(t.credit&&!kind.startsWith('unpaid-')){
   while(ym(S.year,S.month)<t.credit.dueMonth)advance();
@@ -65,6 +72,7 @@ def main():
   &&-acc(f(buyer.id),'worldInternationalDutyPayable')===(unpaid?lot.dutyBuyer:0)
   &&worldInternationalWarehouseReservations(S.worldExpansion,warehouse.id)===rest.loadKg&&clean();
  out.immutable=['quantity','goodsSeller','prepaidSeller','prepaidBuyer','dutyBuyer','sellerRate','buyerRate','bookCost','freightSeller','fuelCost'].every(k=>t[k]===original[k]);
+ out.acceptedMacroFreight=lot.freightSeller>0&&freightMacroMatches();
  const lots=worldInternationalReceiptLots(S,t),first=lots[0];
  out.receipt=lots.length===1&&first.id.startsWith('IPR-')&&first.quantity===qty&&first.totalBuyer===lot.totalBuyer
   &&f(buyer.id).stock[t.productId].internationalCostLayers?.[first.id]===worldInternationalMargin(lot);
@@ -72,6 +80,7 @@ def main():
  const missing=structuredClone(S);delete missing.worldExpansion.internationalShipments[0].acceptances;
  out.tamper=reject(()=>parsePayload(savePayload(bad)))&&reject(()=>parsePayload(savePayload(missing)));
  S=parsePayload(savePayload(S));t=read();
+ out.restoredMacroFreight=freightMacroMatches();
  if(kind==='unpaid-mixed'){
   while(ym(S.year,S.month)<t.credit.dueMonth)advance();
   worldInternationalSettleCredit(S);
@@ -119,6 +128,7 @@ def main():
   &&acc(f(buyer.id),'worldInternationalReceivable')===0&&acc(f(seller.id),'worldInternationalPayable')===0
   &&acc(f(seller.id),'worldInternationalReceivable')===0&&acc(f(buyer.id),'worldInternationalPayable')===0&&acc(f(buyer.id),'worldInternationalDutyPayable')===0
   &&worldInternationalWarehouseReservations(S.worldExpansion,warehouse.id)===0;
+ out.terminalMacroFreight=freightMacroMatches();
  const before=JSON.stringify(S);worldInternationalReceiveShipments(S);worldInternationalSettleCredit(S);
  out.replay=before===JSON.stringify(S)&&clean();
  return out;
