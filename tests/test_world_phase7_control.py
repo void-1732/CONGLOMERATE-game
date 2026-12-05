@@ -387,6 +387,27 @@ try{
 }""")
         assert len(reserve)==10 and all(reserve.values()),reserve
         print("PASS Phase 7 SPEC-128: ten reservation, settlement, release and integrity checks")
+        treasury=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Working capital recovery'}),f=company(s.playerId,s);
+ const target=s.firms.find(other=>other.id!==f.id&&other.country==='JP'&&other.owners.every(o=>o.id==='PUBLIC'));
+ const month=ym(s.year,s.month);
+ post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ const r=phase7ProposeMA(s,f.id,target.id,30,2.5),spendable=phase7AvailableCash(s,f);
+ post(f,{otherExpense:spendable+300},{payable:spendable+300},'検証用支払','operating',s);
+ f.payables.push({amount:spendable+300,due:month,account:'payable',note:'検証用支払'});
+ post(f,{ar:200},{sales:200},'検証用債権','operating',s);
+ f.receivables.push({amount:200,due:month,note:'検証用債権'});
+ const finance=()=>{for(const row of s.firms){row._profitStart=financials(row).profit;row._salesNow=0;row._unitsNow=0;}financeMonthly(s,[]);};
+ finance();
+ const reserveIntact=acc(f,'cash')===r.amountLocal&&phase7AvailableCash(s,f)===0;
+ const underpaid=-acc(f,'payable')===100&&acc(f,'ar')===0&&f.distress.months===1;
+ phase7CancelMA(s,f.id,r.id);
+ s.month++;
+ finance();
+ const restored=acc(f,'cash')===r.amountLocal-100&&acc(f,'payable')===0&&f.distress.stage===0&&f.distress.months===0;
+ return {reserveIntact,underpaid,restored};
+}""")
+        assert all(treasury.values()),treasury
         reservation_quantity=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Reservation quantity audit'}),buyer=company(s.playerId,s);
  const target=s.firms.find(f=>f.id!==buyer.id&&f.country==='JP'&&f.owners.every(o=>o.id==='PUBLIC'));

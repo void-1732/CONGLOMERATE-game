@@ -75,11 +75,14 @@ def main():
           const used=worldLaborEmployed(S,'JP');worldLaborCapacity=(s,code)=>code==='JP'?used+2:realCap(s,code);
           for(const f of S.firms){f.lifecycle.growthStreak=0;f.monthly.profit=0}
           rival.lifecycle.growthStreak=5;rival.lifecycle.investmentMonth=-1;rival.monthly.profit=100;
+          rival.history=Array.from({length:6},()=>({profit:100}));
+          rival.modelEconomics={[rival.models[0].id]:{units:25,sales:200000000,cogs:50000000}};
+          rp.lastUtilization=.9;
           const policy=ensureCompetitionPolicy(rival,S);policy.annualCapexBudgetBase=100000000;policy.reserveBase=0;policy.spentThisYearBase=0;
           const reserve=localFromBase(3000000,rival.country,S);
           if(acc(rival,'cash')<reserve)post(rival,{cash:reserve},{capital:reserve},'検証用追加資本','financing',S);
           S.competition.lastEntry=ym(S.year,S.month);competitorEvolution(S,[]);
-          const aiExpansion=rp.capacity===capacity+8&&rival.staff.production===staff+2&&worldLaborAvailable(S,'JP')===0;
+          const aiExpansion=rp.capacity===capacity+3&&rival.staff.production===staff+2&&worldLaborAvailable(S,'JP')===0;
           const n=S.firms.length,entries=S.competition.entryCount??0,caps=Object.fromEntries(Object.keys(S.world).map(code=>[code,worldLaborEmployed(S,code)]));
           worldLaborCapacity=(s,code)=>caps[code]??realCap(s,code);
           S.competition.lastEntry=ym(S.year,S.month)-20;S.competition.maxFirms=S.firms.length+10;
