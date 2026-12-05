@@ -10115,18 +10115,36 @@ function phase8PlannedOutputs(s,f){
   .map(p=>WORLD_SUPPLEMENTAL_BY_ID.get(p.worldPlan.productId))
   .filter(r=>r&&worldRecipeUnlocked(f,r,s.year)).map(r=>r.id));
 }
-function phase8StrategicInputs(s,buyer,target,buyerVal,peers){
- const valuation=maValuation(s,target);
- const ownTech=new Set(buyer.research?.tree?.done??[]);
- const novelTech=[...new Set(target.research?.tree?.done??[])].filter(id=>TECH_BY_ID[id]&&!ownTech.has(id)).length;
+// A review-local profile is built once per evaluated company. Keep the
+// direct implementation as an oracle; discard the cache before any deal.
+function phase8StrategicProfile(s,f){
+ const inputs=new Map(),outputs=new Set();
+ for(const p of f.plants??[]){
+  const plan=p.worldPlan,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
+  if(!plan?.quantity||!recipe||!worldRecipeUnlocked(f,recipe,s.year)||!worldDomesticSiteActive(p,p.siteId))continue;
+  outputs.add(recipe.id);
+  // Preserve the first input per product in each recipe, as in the direct calculation.
+  const seen=new Set();
+  for(const [id,qty] of recipe.inputs){
+   if(seen.has(id))continue;seen.add(id);
+   inputs.set(id,(inputs.get(id)??0)+Math.min(plan.quantity,p.capacity)*qty);
+  }
+ }
+ return {valuation:maValuation(s,f),tech:new Set(f.research?.tree?.done??[]),inputs,outputs};
+}
+function phase8StrategicInputs(s,buyer,target,buyerVal,peers,profiles=null){
+ const bp=profiles?.get(buyer.id),tp=profiles?.get(target.id);
+ const valuation=tp?.valuation??maValuation(s,target);
+ const ownTech=bp?.tech??new Set(buyer.research?.tree?.done??[]);
+ const novelTech=[...(tp?.tech??new Set(target.research?.tree?.done??[]))].filter(id=>TECH_BY_ID[id]&&!ownTech.has(id)).length;
  // Use reported same-country, same-industry company revenues as a proxy,
  // not total national market share; no observations means zero.
  const targetRevenue=Math.max(0,target.monthly?.sales??0);
  const total=peers.get(target.country+'|'+target.industry)??0;
  const vertical=new Set();
- for(const [producer,consumer] of [[target,buyer],[buyer,target]])
-  for(const product of phase8PlannedOutputs(s,producer))
-   if(worldDomesticPlannedInput(s,consumer,product)>0)vertical.add(producer.id+'|'+product);
+ for(const [producer,consumer,p1,p2] of [[target,buyer,tp,bp],[buyer,target,bp,tp]])
+  for(const product of p1?.outputs??phase8PlannedOutputs(s,producer))
+   if((p2?(p2.inputs.get(product)??0):worldDomesticPlannedInput(s,consumer,product))>0)vertical.add(producer.id+'|'+product);
  return {sameCountry:buyer.country===target.country,sameIndustry:buyer.industry===target.industry,
   buyerValue:buyerVal.reference,targetValue:valuation.reference,profit:valuation.profit,sales:valuation.sales,
   novelTech,marketShare:total>0?targetRevenue/total:0,verticalMatches:vertical.size};
@@ -11483,15 +11501,16 @@ function phase8PlanWhollyOwnedMergers(s,events=[]){
  return started;
 }
 function phase8ReviewIndependentBids(s,events,pool,month,controlledCompanies){
- const proposals=[],peers=new Map(),aggregate=worldIndustryAggregate(s);
+ const proposals=[],peers=new Map(),profiles=new Map(),aggregate=worldIndustryAggregate(s);
+ const profile=f=>{if(!profiles.has(f.id))profiles.set(f.id,phase8StrategicProfile(s,f));return profiles.get(f.id);};
  for(const [code,row] of Object.entries(aggregate))for(const [industry,group] of Object.entries(row.groups))
   peers.set(code+'|'+industry,group.small.revenue+group.large.revenue);
  for(const buyer of pool.slice(0,7)){
-  const buyerVal=maValuation(s,buyer);
+  const buyerVal=profile(buyer).valuation;
   if(random(s)>.45)continue;
   const candidates=s.firms.filter(t=>t.id!==buyer.id&&!t.player&&isActiveCorporateFirm(t)
     &&!controlledCompanies.has(t.id)&&!controller(s,buyer.id,t.id)&&(t.maCooldown||-200)<month-12)
-   .map(t=>({t,score:phase8StrategicScore(phase8StrategicInputs(s,buyer,t,buyerVal,peers))}))
+   .map(t=>{profile(t);return {t,score:phase8StrategicScore(phase8StrategicInputs(s,buyer,t,buyerVal,peers,profiles))};})
    .sort((a,b)=>b.score-a.score).slice(0,6);
   for(const {t:target,score} of candidates){
    try{
@@ -22032,8 +22051,9 @@ function worldPhase3MarketPressureIndex(s){
  }
  for(const g of groups.values())for(const [id,n] of g.supply)add(supply,key(g.country,id),n);
  const addOrder=o=>{
-  const buyer=firms.get(o.buyerId);
-  if(o.status==='OPEN'&&buyer){add(group(buyer).orders,o.productId,o.requestedQty);add(orders,key(buyer.country,o.productId),o.requestedQty);}
+  if(o.status!=='OPEN')return;
+  const buyer=firms.get(phase8LogisticsOrderPartyAt(s,o,'buyer'));
+  if(buyer){add(group(buyer).orders,o.productId,o.requestedQty);add(orders,key(buyer.country,o.productId),o.requestedQty);}
  };
  for(const o of s.worldExpansion.domesticOrders??[])addOrder(o);
  return {supply,orders,groups,key,addOrder};

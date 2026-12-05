@@ -30,6 +30,29 @@ def main():
             actual = page.evaluate("(x) => phase8StrategicScore(x)", {**base, **patch})
             assert (actual > baseline) - (actual < baseline) == sign, (name, actual, baseline)
         print("Phase 8 strategic scoring: 6/6 passed")
+        profile_audit=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Strategic profile audit'}),a=company(s.playerId,s);
+ const b=initFirm(s,{name:'Supply chain target',country:'JP',industry:'manufacturing',seedBase:2000000});
+ const p=a.plants[0],q=b.plants[0];
+ for(const f of [a,b])for(const id of ['production-1','materials-1'])if(!f.research.tree.done.includes(id))f.research.tree.done.push(id);
+ p.worldPlan={productId:'PRD-C02',quantity:4};q.worldPlan={productId:'PRD-M12',quantity:2};
+ const before=JSON.stringify(s),profiles=new Map(),peers=new Map();
+ for(const f of s.firms)if(isActiveCorporateFirm(f)){
+  profiles.set(f.id,phase8StrategicProfile(s,f));
+  const key=f.country+'|'+f.industry;peers.set(key,(peers.get(key)??0)+Math.max(0,f.monthly?.sales??0));
+ }
+ const firms=[...profiles.keys()].map(id=>company(id,s));
+ let pairs=0,exact=true;
+ for(const x of firms.slice(0,7))for(const y of firms){if(x===y)continue;
+  const v=maValuation(s,x),plain=phase8StrategicInputs(s,x,y,v,peers),cached=phase8StrategicInputs(s,x,y,v,peers,profiles);
+  exact&&=JSON.stringify(plain)===JSON.stringify(cached);pairs++;
+ }
+ const recipe=WORLD_SUPPLEMENTAL_BY_ID.get(p.worldPlan.productId);
+ const inputs=recipe.inputs.every(([id])=>profiles.get(a.id).inputs.get(id)===worldDomesticPlannedInput(s,a,id));
+ return {exact,pairs:pairs>100,inputs,readOnly:JSON.stringify(s)===before};
+}""")
+        assert all(profile_audit.values()),profile_audit
+        print("PASS strategic acquisition profile equivalence:",len(profile_audit),flush=True)
         # Exact additional voting shares, including group ownership and treasury.
         control_cases = [[100,0,[["PUBLIC",100,100]],["A"],70],[100,0,[["A",30,30],["PUBLIC",70,70]],["A"],40],[100,0,[["A",20,20],["B",25,25],["PUBLIC",55,55]],["A","B"],25],[100,10,[["A",20,20],["PUBLIC",70,70]],["A"],43],[100,0,[["A",30,40],["PUBLIC",70,60]],["A"],35],[100,0,[["A",30,30],["B",40,40],["PUBLIC",30,30]],["A"],0],[100,0,[["A",70,70],["PUBLIC",30,30]],["A"],0],[3,0,[["A",1,1],["PUBLIC",2,2]],["A"],2]]
         for issued, treasury, owners, group, expected in control_cases:

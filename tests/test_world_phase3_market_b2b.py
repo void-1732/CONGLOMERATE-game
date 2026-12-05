@@ -135,6 +135,24 @@ def main():
 }""")
         assert all(hierarchy.values()),hierarchy
         print("PASS country/industry/size physical market hierarchy:",len(hierarchy),flush=True)
+        succession_pressure = page.evaluate("""()=>{
+ // Isolated lineage fixture exercises the real resolver; not a fabricated live save.
+ const s=newWorldGame({country:'JP',name:'Market pressure succession audit'});
+ const a=initFirm(s,{name:'Original buyer',country:'JP',industry:'manufacturing',size:.5,seedBase:2000000});
+ const b=initFirm(s,{name:'Successor buyer',country:'JP',industry:'manufacturing',size:2,seedBase:5000000});
+ const id='PRD-R23',o={id:'DO-TEST-PRESSURE',status:'OPEN',buyerId:a.id,productId:id,requestedQty:7};
+ s.worldExpansion.domesticOrders.push(o);
+ const before=worldPhase3MarketPressureIndex(s);
+ const old=before.groups.get('JP|manufacturing|small')?.orders.get(id)===7;
+ a.reorgStatus='integrated';
+ s.groupMergerPlans=[{status:'completed',fromId:a.id,toId:b.id,succession:{targetJournal:100,logisticsOrderMoves:[{id:o.id,role:'buyer'}]}}];
+ const snapshot=JSON.stringify(s),after=worldPhase3MarketPressureIndex(s);
+ const next=after.groups.get('JP|manufacturing|large')?.orders.get(id)===7;
+ const noOld=!after.groups.get('JP|manufacturing|small')?.orders.get(id);
+ return {old,next,noOld,total:after.orders.get(after.key('JP',id))===7,readOnly:JSON.stringify(s)===snapshot};
+}""")
+        assert all(succession_pressure.values()),succession_pressure
+        print("PASS market pressure follows successor legal buyer:",len(succession_pressure),flush=True)
         demand = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Demand production aggregate'}),f=initFirm(s,{name:'Independent producer',country:'JP',industry:'manufacturing',seedBase:5000000});
  const p=f.plants[0],recipe=WORLD_SUPPLEMENTAL_BY_ID.get('PRD-C02'),raw='PRD-R23';
