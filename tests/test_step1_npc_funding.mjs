@@ -125,3 +125,12 @@ ds.year=2021;assert.equal(demandCtx.worldConsumerHistoryFactor(ds,'JP'),.9);
 ds.year=1900;assert.equal(demandCtx.worldConsumerHistoryEvidence(ds,'JP').status,'missing');
 ds.year=2020;ds.config.history='alternate';assert.equal(demandCtx.worldConsumerHistoryFactor(ds,'JP'),1);
 console.log('PASS: unchanged demand equation, lagged observed GDP, contraction cap, missing and alternate history');
+
+// Existing grouped FX response: direction, cap and base numeraire inputs.
+const group={scale:100,trade:0,capital:0,rate:5,inflation:2},baseFx={...group};
+assert.equal(policyCtx.worldMacroFxShock(group,baseFx),0);
+for(const key of ['trade','capital','rate'])assert.ok(policyCtx.worldMacroFxShock({...group,[key]:group[key]+10},baseFx)>0);
+assert.ok(policyCtx.worldMacroFxShock({...group,inflation:12},baseFx)<0);
+assert.equal(policyCtx.worldMacroFxShock({...group,trade:1000,capital:1000,rate:1000},baseFx),.008);
+assert.equal(policyCtx.worldMacroFxShock({...group,trade:-1000,capital:-1000,inflation:1000},baseFx),-.008);
+console.log('PASS: unchanged grouped exchange-rate response and bounds');

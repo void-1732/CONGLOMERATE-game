@@ -4421,6 +4421,11 @@ function worldMacroPolicyResponse(cycle,rate,inflation,industrial,war,stress,inv
  const growth=clamp(.0005+.004*investment+.003*research+.008*cycle+.002*foreign+.001*fiscal-(war?.003:0)-shock*.35,-.012,.012);
  return {cycle,inflation,rate,industrial:clamp(industrial*(1+growth),.2,20),growth};
 }
+// SPEC-027: retain the existing FX response, with the same bounds and inputs.
+function worldMacroFxShock(g,base){
+ return clamp(.003*clamp(g.trade/g.scale,-1,1)+.003*clamp(g.capital/g.scale,-1,1)
+  +.018*(g.rate/g.scale-base.rate/base.scale)-.018*(g.inflation/g.scale-base.inflation/base.scale),-.008,.008);
+}
 function worldMacroApply(s,inputs){
  const groups=new Map();
  for(const [code,w] of Object.entries(s.world)){
@@ -4443,13 +4448,14 @@ function worldMacroApply(s,inputs){
  }
  const base=groups.get('JP');if(!base)return;
  // JPY is the numeraire. Existing currency union and peg rules remain.
+ const evidence=new Map();
  for(const [code,g] of groups){
-  if(code==='JP'||!s.world[code])continue;
-  const w=s.world[code],reference=worldReferenceFx(code,s);
-  const shock=clamp(.003*clamp(g.trade/g.scale,-1,1)+.003*clamp(g.capital/g.scale,-1,1)
-   +.018*(g.rate/g.scale-base.rate/base.scale)-.018*(g.inflation/g.scale-base.inflation/base.scale),-.008,.008);
-  w.fx=clamp(w.fx*(1+shock),reference*.25,reference*5);
+  const w=s.world[code],before=w?.fx??null,reference=w?worldReferenceFx(code,s):null;
+  const shock=code==='JP'||!w?0:worldMacroFxShock(g,base);
+  if(code!=='JP'&&w)w.fx=clamp(w.fx*(1+shock),reference*.25,reference*5);
+  evidence.set(code,[code,g.scale,g.trade,g.capital,g.rate,g.inflation,before,shock,reference,w?.fx??null]);
  }
+ for(const code of Object.keys(s.world))inputs[code].fxEvidence=evidence.get(worldMacroCurrencyRoot(s,code));
 }
 
 function settleScheduledReceivables(f,s){
@@ -19290,8 +19296,53 @@ function worldRecordMacroHistory(s,inputs=null){
  const tradeFinance=inputs?rows.map(([code])=>[code,...WORLD_MACRO_TRADE_FINANCE_FIELDS.map(k=>inputs[code][k]??0)]):undefined;
  const labor=inputs?rows.map(([code])=>{const v=inputs[code];return [code,v.wagesPaid??0,v.wagesAccrued??0,v.wagesCapitalized??0,v.wageArrearsPaid??0,worldLaborCapacity(s,code),v.activeEmployment??0];}):undefined;
  const policy=inputs&&rows.every(([code])=>Array.isArray(inputs[code].policyEvidence))?rows.map(([code])=>[code,...inputs[code].policyEvidence]):undefined;
- frames.push({month,registryVersion:w.marketRegistryVersion??0,rows,gdp,...(flows?{flows,external,operating,income,fiscal,finance,tradeFinance,labor}:{ }),...(policy?{policy}:{})});
+ const fxPolicy=policy&&rows.every(([code])=>Array.isArray(inputs[code].fxEvidence))?{
+  modern:worldUsesModernCurrency(s)?1:0,euro:w.euroFxUnified?1:0,independent:w.modernIndependentCurrencyVersion===1?1:0,
+  groups:[...new Map(rows.map(([code])=>[inputs[code].fxEvidence[0],inputs[code].fxEvidence])).values()]
+ }:undefined;
+ frames.push({month,registryVersion:w.marketRegistryVersion??0,rows,gdp,...(flows?{flows,external,operating,income,fiscal,finance,tradeFinance,labor}:{ }),...(policy?{policy}:{}),...(fxPolicy?{fxPolicy}:{})});
  if(frames.length>WORLD_MACRO_HISTORY_LIMIT)frames.splice(0,frames.length-WORLD_MACRO_HISTORY_LIMIT);
+}
+function worldMacroFxModel(p){
+ return {worldExpansion:{...(p.modern?{modernCurrencyVersion:1}:{}),...(p.euro?{euroFxUnified:true}:{}),...(p.independent?{modernIndependentCurrencyVersion:1}:{})}};
+}
+function worldMacroLinkedFx(model,code,rootRate){
+ if(worldUsesModernCurrency(model))return code==='SA'?rootRate/3.75:rootRate;
+ const ref=WORLD_MARKET_ONBOARDING[code];
+ return ref?.ledgerFxReference||ref?.pegFxReference?rootRate*(ref.pegFxScale??1):rootRate;
+}
+// Validate the exact monetary response from the same recorded policy/flow inputs.
+function worldValidateMacroFxPolicy(frame,responses){
+ const p=frame.fxPolicy;
+ if(!p||![p.modern,p.euro,p.independent].every(x=>x===0||x===1)||!Array.isArray(p.groups)||!frame.income)
+  throw Error('為替制度の月次実績が不正');
+ const model=worldMacroFxModel(p),rows=new Map(frame.rows.map(r=>[r[0],r])),flows=new Map(frame.flows.map(r=>[r[0],r])),incomes=new Map(frame.income.map(r=>[r[0],r])),groups=new Map();
+ const near=(a,b)=>typeof a==='number'&&typeof b==='number'&&Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=64*Number.EPSILON*Math.max(1,Math.abs(a),Math.abs(b));
+ for(const r of frame.policy){
+  const code=r[0],scale=r[1],f=flows.get(code),i=incomes.get(code),v=responses.get(code),root=worldMacroCurrencyRoot(model,code);
+  if(!f||!i||!v)throw Error('為替実績に対応する収支が不明');
+  const g=groups.get(root)??{scale:0,trade:0,capital:0,rate:0,inflation:0};
+  g.scale+=scale;g.trade+=f[6]+i[1]-i[2]+i[3]-i[4];g.capital+=f[7];g.rate+=v.rate*scale;g.inflation+=v.inflation*scale;groups.set(root,g);
+ }
+ if(!groups.has('JP')||p.groups.length!==groups.size)throw Error('為替グループの国別実績が不正');
+ const seen=new Map();
+ for(const r of p.groups){
+  if(!Array.isArray(r)||r.length!==10||seen.has(r[0])||!groups.has(r[0]))throw Error('為替グループが不正');
+  const [root,scale,trade,capital,rate,inflation,before,shock,reference,after]=r,g=groups.get(root);
+  if(![scale,trade,capital,rate,inflation].every((x,i)=>near(x,[g.scale,g.trade,g.capital,g.rate,g.inflation][i]))||scale<1)throw Error('為替グループ収支・金利・物価が不一致');
+  const recorded={scale,trade,capital,rate,inflation},jp=p.groups.find(x=>x[0]==='JP');
+  const expected=root==='JP'||!rows.has(root)?0:worldMacroFxShock(recorded,{scale:jp[1],trade:jp[2],capital:jp[3],rate:jp[4],inflation:jp[5]});
+  if(!near(shock,expected))throw Error('為替政策反応が不一致');
+  if(rows.has(root)){
+   if(!Number.isFinite(before)||before<=0||!near(reference,worldReferenceFx(root,model))||reference<=0||!near(after,root==='JP'?before:clamp(before*(1+shock),reference*.25,reference*5))||root==='JP'&&after!==1)
+    throw Error('為替反応前後のレートが不一致');
+  }else if(before!==null||reference!==null||after!==null)throw Error('未開放為替基準の実績が不正');
+  seen.set(root,r);
+ }
+ for(const [code,row] of rows){
+  const root=worldMacroCurrencyRoot(model,code),r=seen.get(root);
+  if(!r||r[9]!==null&&!near(row[7],worldMacroLinkedFx(model,code,r[9])))throw Error('通貨制度と確定為替が不一致：'+code);
+ }
 }
 function worldValidateMacroHistory(s){
  const h=s.worldExpansion?.macroHistory;
@@ -19373,7 +19424,9 @@ function worldValidateMacroHistory(s){
     flows.delete(r[0]);
    }
   }
+  if(frame.fxPolicy!==undefined&&frame.policy===undefined)throw Error('為替実績に対応する政策履歴がありません');
   if(frame.policy!==undefined){
+   const responses=new Map();
    if(!frame.flows||!frame.operating||!frame.fiscal||!Array.isArray(frame.policy)||frame.policy.length!==seen.size)throw Error('政策実績の国別台帳が不正');
    const left=new Set(seen),flows=new Map(frame.flows.map(r=>[r[0],r])),operating=new Map(frame.operating.map(r=>[r[0],r])),fiscal=new Map(frame.fiscal.map(r=>[r[0],r])),observed=new Map(frame.rows.map(r=>[r[0],r]));
    const same=(a,b)=>Math.abs(a-b)<=1e-10,rounded=(a,b)=>Math.abs(a-b)<=.00000051;
@@ -19385,7 +19438,9 @@ function worldValidateMacroHistory(s){
       ||!same(financial,clamp(o[2]/scale*4,0,1))||!same(supply,clamp(o[4]/Math.max(1,o[3]),0,1))||!same(recession,clamp(-cycle*5,0,1)))throw Error('政策実績と危機指標が不一致');
     const result=worldMacroPolicyResponse(cycle,rate,inflation,industrial,!!war,{historical,financial,supply,recession},clamp(f[2]/scale,0,1),clamp(f[3]/scale,0,1),clamp(f[6]/scale,-1,1),clamp(-cash[4]/scale,-1,1));
     if(!same(afterCycle,result.cycle)||!same(growth,result.growth)||!rounded(row[4],result.inflation)||!rounded(row[6],result.rate))throw Error('政策実績と反応が不一致');
+    if(frame.fxPolicy!==undefined)responses.set(code,result);
    }
+   if(frame.fxPolicy!==undefined)worldValidateMacroFxPolicy(frame,responses);
   }
   if(frame.fiscal!==undefined){
    if(!frame.flows||!frame.operating||!Array.isArray(frame.fiscal)||frame.fiscal.length!==seen.size)throw Error('財政実績の国別台帳が不正');
@@ -19445,7 +19500,8 @@ function worldMacroSeries(s,code,limit=120){
   const row=f.rows.find(r=>r[0]===code),flow=f.flows?.find(r=>r[0]===code),external=f.external?.find(r=>r[0]===code);
   const gdp=f.gdp?.find(r=>r[0]===code)?.[1],operating=f.operating?.find(r=>r[0]===code),income=f.income?.find(r=>r[0]===code);
   const fiscal=f.fiscal?.find(r=>r[0]===code),finance=f.finance?.find(r=>r[0]===code),tradeFinance=f.tradeFinance?.find(r=>r[0]===code),policy=f.policy?.find(r=>r[0]===code),labor=f.labor?.find(r=>r[0]===code);
-  return row?[{month:f.month,row,...(flow?{flow}:{}),...(external?{external}:{}),...(operating?{operating}:{}),...(income?{income}:{}),...(fiscal?{fiscal}:{}),...(finance?{finance}:{}),...(tradeFinance?{tradeFinance}:{}),...(policy?{policy}:{}),...(labor?{labor}:{}),...(gdp!==undefined?{gdp}:{})}]:[];
+  const fx=f.fxPolicy?{group:f.fxPolicy.groups.find(g=>g[0]===worldMacroCurrencyRoot(worldMacroFxModel(f.fxPolicy),code)),ledger:worldLedgerCurrencyId(worldMacroFxModel(f.fxPolicy),code)}:null;
+  return row?[{month:f.month,row,...(fx?.group?{fx}:{}),...(flow?{flow}:{}),...(external?{external}:{}),...(operating?{operating}:{}),...(income?{income}:{}),...(fiscal?{fiscal}:{}),...(finance?{finance}:{}),...(tradeFinance?{tradeFinance}:{}),...(policy?{policy}:{}),...(labor?{labor}:{}),...(gdp!==undefined?{gdp}:{})}]:[];
  });
 }
 function worldMacroHistoryPanel(s,code,series=worldMacroSeries(s,code,120),trade=null){
@@ -19518,6 +19574,11 @@ function worldMacroHistoryPanel(s,code,series=worldMacroSeries(s,code,120),trade
  const financePanel=financeRows?'<h3>国別銀行実績（登録契約・円相当）</h3><p class="hint">融資・返済・利息は当月実績、貸出元本・引当・預金は月末処理時点の残高（基準換算レート）。中央銀行や銀行外金融を含みません。</p><div class="scroll"><table><thead><tr><th>月</th><th>融資実行</th><th>元本回収</th><th>利息回収</th><th>貸出残高</th><th>損失引当</th><th>預金残高</th></tr></thead><tbody>'+financeRows+'</tbody></table></div>':'';
  const tradeFinanceRows=series.slice(-12).reverse().filter(x=>x.tradeFinance).map(({month,tradeFinance})=>'<tr><td>'+date(month)+'</td>'+tradeFinance.slice(1).map(v=>'<td class="num">'+baseMoney(v)+'</td>').join('')+'</tr>').join('');
  const tradeFinancePanel=tradeFinanceRows?'<h3>国際貿易金融・未決済元本残高（円相当）</h3><p class="hint">検収済掛債権・前払金・返金債権と対応債務。出荷時の売主記録レートで両国に同額を記録し、商品・運賃の収益や融資実行と二重計上しません。関税債務と銀行預託は含みません。</p><div class="scroll"><table><thead><tr><th>月</th><th>検収済掛債権</th><th>検収済掛債務</th><th>前払債権</th><th>前受債務</th><th>返金債権</th><th>返金債務</th></tr></thead><tbody>'+tradeFinanceRows+'</tbody></table></div>':'';
+ const fxRows=series.slice(-12).reverse().filter(x=>x.fx).map(({month,row,fx})=>{
+  const g=fx.group,h=worldHistoricalMonetaryReference(WORLD_ENGINE_TERRITORY[code],month);
+  return '<tr><td>'+date(month)+'</td><td>'+esc(fx.ledger??'未設定')+'</td><td>'+esc(h?.currencyId??'史料未接続')+'</td><td>'+esc(NAMES[g[0]]??g[0])+'</td><td class="num">'+baseMoney(g[2])+'</td><td class="num">'+baseMoney(g[3])+'</td><td class="num">'+percent(g[4]/g[1])+'</td><td class="num">'+percent(g[5]/g[1])+'</td><td class="num">'+(g[9]===null?'―':percent(g[7]))+'</td><td class="num">'+nfmt(row[7])+'</td></tr>';
+ }).join('');
+ const fxPanel=fxRows?'<h3>通貨グループの為替反応（月次実績）</h3><p class="hint">グループ内の対象経常・資本取引と規模加重の金利・物価。為替変化は基礎更新後の追加モデル反応であり、史料上の通貨・実勢レートとは別です。通貨連動は既存の帳簿制度に従います。</p><div class="scroll"><table><thead><tr><th>月</th><th>帳簿通貨</th><th>史料参照通貨</th><th>変動基準国</th><th>対象経常収支</th><th>資本収支</th><th>加重金利</th><th>加重物価上昇率</th><th>追加為替変動</th><th>確定レート</th></tr></thead><tbody>'+fxRows+'</tbody></table></div>':'';
  const policyRows=series.slice(-12).reverse().filter(x=>x.policy).map(({month,row,policy:p,fiscal:f})=>'<tr><td>'+date(month)+'</td>'+[p[11],p[7],p[8],p[9],p[10],row[6]-p[3],row[4]-p[4],f?-f[4]/p[1]:0,p[12]].map(v=>'<td class="num">'+percent(v)+'</td>').join('')+'</tr>').join('');
  const policyPanel=policyRows?'<h3>景気・危機・政策反応（月次モデル実績）</h3><p class="hint">既存の計算式による危機反応と産業成長率。政策金利・物価変化は月次基礎更新後の追加反応、財政刺激は対象取引資金収支÷規模（符号反転、上限適用前）。史実の政策金利そのものではありません。</p><div class="scroll"><table><thead><tr><th>月</th><th>景気指数</th><th>史料GDP縮小</th><th>金融ストレス</th><th>電力不足</th><th>景気後退</th><th>金利追加変化</th><th>物価追加変化</th><th>財政刺激</th><th>産業成長率</th></tr></thead><tbody>'+policyRows+'</tbody></table></div>':'';
  const currentRows=series.slice(-12).reverse().filter(x=>x.flow&&x.income).map(({month,flow,income})=>{
@@ -19525,7 +19586,7 @@ function worldMacroHistoryPanel(s,code,series=worldMacroSeries(s,code,120),trade
   return '<tr><td>'+date(month)+'</td>'+[flow[6],investmentIncome,flow[6]+investmentIncome].map(v=>'<td class="num">'+baseMoney(v)+'</td>').join('')+'</tr>';
  }).join('');
  const currentPanel=currentRows?'<h3>経常取引の部分収支（円相当）</h3><p class="hint">記録済の商品・サービス収支と投資所得の合計。移転所得など未接続の項目を含む正式な国際収支ではありません。</p><div class="scroll"><table><thead><tr><th>月</th><th>商品・サービス純収支</th><th>投資所得純収支</th><th>対象経常取引純収支</th></tr></thead><tbody>'+currentRows+'</tbody></table></div>':'';
- return '<section class="panel span12" data-world-macro-history><h2>'+esc(NAMES[code]??code)+'：月次マクロ履歴</h2><p class="hint">最大100年保存・直近10年グラフ。オレンジ：インフレ、青：失業率、緑：政策金利。生産規模指数は人口×相対所得×産業指数によるモデル値（基準100）です。</p>'+charts+'<div class="scroll"><table><thead><tr><th>確定月</th><th>当時の管轄</th><th>人口（百万人）</th><th>生産規模指数</th><th>インフレ</th><th>失業率</th><th>政策金利</th><th>商品貿易収支（管轄国・円相当）</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+flowPanel+externalPanel+incomePanel+operatingPanel+fiscalPanel+financePanel+tradeFinancePanel+currentPanel+policyPanel+laborPanel+'</section>';
+ return '<section class="panel span12" data-world-macro-history><h2>'+esc(NAMES[code]??code)+'：月次マクロ履歴</h2><p class="hint">最大100年保存・直近10年グラフ。オレンジ：インフレ、青：失業率、緑：政策金利。生産規模指数は人口×相対所得×産業指数によるモデル値（基準100）です。</p>'+charts+'<div class="scroll"><table><thead><tr><th>確定月</th><th>当時の管轄</th><th>人口（百万人）</th><th>生産規模指数</th><th>インフレ</th><th>失業率</th><th>政策金利</th><th>商品貿易収支（管轄国・円相当）</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+flowPanel+externalPanel+incomePanel+operatingPanel+fiscalPanel+financePanel+tradeFinancePanel+currentPanel+policyPanel+laborPanel+fxPanel+'</section>';
 }
 function phase8TradePanel(s,trade=null){
  if(!s.worldExpansion)return '';
