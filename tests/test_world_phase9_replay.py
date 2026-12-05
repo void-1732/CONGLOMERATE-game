@@ -193,6 +193,23 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
         assert all(sector_feedback.values()),sector_feedback
         print("PASS sector income, price and capital feedback:",len(sector_feedback),flush=True)
         print("PASS provisional sector entry:",len(sectors),flush=True)
+        sector_knowledge=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Sector acquired knowledge',era:2020}),code='JP';
+ const f=s.firms.find(q=>q.country===code&&isActiveCorporateFirm(q)&&q.research?.tree);
+ if(!f)throw Error('No active technology fixture');
+ f.research.tree.done=[];
+ const before=worldIndustryAggregate(s),score=worldIndependentSectorScores(s,code,before);
+ const ids=Object.keys(TECH_BY_ID).filter(id=>TECH_BY_ID[id].year<=s.year).slice(0,20);
+ f.research.tree.done=ids;
+ const after=worldIndustryAggregate(s),next=worldIndependentSectorScores(s,code,after);
+ const sum=g=>g.small.knowledge+g.large.knowledge;
+ return {known:ids.length>0&&sum(after[code].groups[f.industry])-sum(before[code].groups[f.industry])===ids.length,
+  actual:next[f.industry]>score[f.industry],
+  other:V09_INDUSTRIES.filter(k=>k!==f.industry).every(k=>next[k]===score[k]),
+  supply:after[code].active===before[code].active};
+}""")
+        assert all(sector_knowledge.values()),sector_knowledge
+        print("PASS sector entry responds to actual acquired technology:",len(sector_knowledge),flush=True)
         aggregate = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Aggregate employment'});
  const before=JSON.stringify(s),rows=worldIndustryAggregate(s);
@@ -252,7 +269,15 @@ const g=structuredClone(initial);g.world.JP.industrial=1.5;
 const bad=structuredClone(b);bad.world.JP.consumerPriceIndex=0;
 let rejected=false;try{parsePayload(savePayload(bad))}catch(e){rejected=e.message.includes('消費物価指数')}
 const restored=parsePayload(savePayload(b));
-return {research:inputs.JP.research-before.JP.research===1000,investment:inputs.JP.investment-before.JP.investment===2000,tax:inputs.JP.tax-before.JP.tax===300,
+const neutral=structuredClone(initial),rich=structuredClone(initial),poor=structuredClone(initial);
+for(const state of [neutral,rich,poor])state.world.JP.demand=100000;
+const strong=structuredClone(baseInputs),weak=structuredClone(baseInputs);
+strong.JP.investment+=1e12;strong.JP.research+=1e12;
+weak.JP.trade-=1e12;weak.JP.tax+=1e12;
+worldMacroApply(neutral,baseInputs);worldMacroApply(rich,strong);worldMacroApply(poor,weak);
+const income=rich.world.JP.wealth>neutral.world.JP.wealth&&poor.world.JP.wealth<neutral.world.JP.wealth
+ &&rich.world.JP.demand>neutral.world.JP.demand&&poor.world.JP.demand<neutral.world.JP.demand;
+return {income,research:inputs.JP.research-before.JP.research===1000,investment:inputs.JP.investment-before.JP.investment===2000,tax:inputs.JP.tax-before.JP.tax===300,
 industry:b.world.JP.industrial>a.world.JP.industrial,priceIndex:b.world.JP.consumerPriceIndex>1,priceDemand:expensive.nationalQuantity<q.nationalQuantity&&expensive.referencePrice>q.referencePrice,
 industryDemand:worldPhase3ConsumerQuote(g,'MKT-14','PRD-C01').nationalQuantity>q.nationalQuantity,surplus:surplus.world.US.fx>noShock.world.US.fx,deficit:deficit.world.US.fx<noShock.world.US.fx,capital:inflow.world.US.fx>noShock.world.US.fx,rate:highRate.world.US.fx>noShock.world.US.fx,inflation:highInflation.world.US.fx<noShock.world.US.fx,
 currency:WORLD_EURO_MEMBERS.every(code=>!b.world[code]||b.world[code].fx===b.world.FR.fx)&&(!b.world.SA||b.world.SA.fx===b.world.US.fx/3.75),restore:restored.world.JP.consumerPriceIndex===b.world.JP.consumerPriceIndex&&restored.world.JP.industrial===b.world.JP.industrial,rejected,legacy:!check(initial).length};

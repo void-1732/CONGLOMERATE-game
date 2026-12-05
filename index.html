@@ -1902,11 +1902,18 @@ function worldIndustryAggregate(s){
   row.active++;row.employment+=staff;
   row.sectors[f.industry]=(row.sectors[f.industry]??0)+weight;
   // A read-only hierarchy, never a replacement for firm-owned balances or transactions.
-  const group=row.groups[f.industry]??={small:{count:0,capacity:0,employment:0,weight:0,revenue:0},large:{count:0,capacity:0,employment:0,weight:0,revenue:0}};
+  const group=row.groups[f.industry]??={small:{count:0,capacity:0,employment:0,weight:0,revenue:0,knowledge:0},large:{count:0,capacity:0,employment:0,weight:0,revenue:0,knowledge:0}};
   const bucket=group[worldFirmSizeBucket(f,staff)];
   bucket.count++;bucket.capacity+=capacity;bucket.employment+=staff;bucket.weight+=weight;bucket.revenue+=Math.max(0,f.monthly?.sales??0);
+  bucket.knowledge+=(f.research?.tree?.done??[]).reduce((n,id)=>n+(TECH_BY_ID[id]?.year<=s.year?1:0),0);
  }
  return rows;
+}
+function worldSectorKnowledgeFactor(group){
+ if(!group)return 1;
+ const count=group.small.count+group.large.count;
+ const knowledge=(group.small.knowledge??0)+(group.large.knowledge??0);
+ return 1+.10*knowledge/Math.max(1,knowledge+20*count);
 }
 function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s)){
  const w=s.world[code],local=aggregate[code];
@@ -1929,7 +1936,7 @@ function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s)
  const scores={};
  for(const industry of V09_INDUSTRIES){
   const group=local.groups[industry],supply=group?group.small.weight+group.large.weight:0;
-  scores[industry]=weights[industry]/(1+supply);
+  scores[industry]=weights[industry]*worldSectorKnowledgeFactor(group)/(1+supply);
  }
  return scores;
 }
@@ -4143,6 +4150,14 @@ function worldMacroCurrencyRoot(s,code){
  const p=WORLD_MARKET_ONBOARDING[code];
  return p?.ledgerFxReference??p?.pegFxReference??code;
 }
+// Provisional real-income feedback from settled/booked structural flows.
+// Baseline population and cycle trends remain in updateWorld.
+function worldMacroRealIncomeFeedback(w,investment,research,foreign,fiscal){
+ const prior=w.wealth;
+ const shock=clamp(.002*investment+.0015*research+.001*foreign+.0005*fiscal,-.002,.003);
+ w.wealth=clamp(prior*(1+shock),.2,20);
+ if(prior>0)w.demand=Math.max(10,Math.round(w.demand*Math.pow(w.wealth/prior,.66)));
+}
 function worldMacroApply(s,inputs){
  const groups=new Map();
  for(const [code,w] of Object.entries(s.world)){
@@ -4154,6 +4169,7 @@ function worldMacroApply(s,inputs){
   const foreign=clamp(r.trade/scale,-1,1),fiscal=clamp((r.grant-r.tax)/scale,-1,1);
   const growth=clamp(.0005+.004*investment+.003*research+.008*w.cycle+.002*foreign+.001*fiscal-(w.war?.003:0),-.012,.012);
   w.industrial=clamp((w.industrial??1)*(1+growth),.2,20);
+  worldMacroRealIncomeFeedback(w,investment,research,foreign,fiscal);
   if(Number.isSafeInteger(r.employment)&&r.employment>=0){
    const previous=w.simulatedEmployment??r.employment;
    w.unemployment=clamp(w.unemployment-.02*clamp((r.employment-previous)/Math.max(1,previous),-.1,.1),.01,.3);

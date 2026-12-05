@@ -328,7 +328,15 @@ def main():
  f._salesNow=0;f._unitsNow=0;f.marketThisMonth={};
  review.recognition=80;
  let at=plan.finishedMonth+3;while(![1,4,7,10].includes(at%12+1))at++;
- date(at);sellGoods(s,f,m.id,qty,100000,f.country,[]);
+ date(at);
+ // Exercise real retirement before any inherited-model sales, separately from retain/integrate.
+ const weak=structuredClone(s),wf=company(f.id,weak),wp=groupMergerPlans(weak).find(p=>p.id===id);
+ wp.postMerger.recognition=10;wf.modelEconomics={};wf.monthly.profit=10000;
+ const wc=acc(wf,'cash');phase8ReviewPostMerger(weak,[]);
+ const wr=wp.postMerger.brandReviews[0],wm=wf.models.find(q=>q.id===m.id);
+ const retired=wr?.decision==='retire'&&wr.journal===null&&wm.mergerBrandRecognition===null
+  &&acc(wf,'cash')===wc&&!check(parsePayload(savePayload(weak))).length;
+ sellGoods(s,f,m.id,qty,100000,f.country,[]);
  f.monthly.profit=10000;ensureCompetitionPolicy(f,s);f.competitive.annualCapexBudgetBase=100000000;f.competitive.reserveBase=0;
  const cash=acc(f,'cash');phase8ReviewPostMerger(s,[]);
  const first=review.brandReviews[0],paid=first?.decision==='retain'&&first.sales>0&&cash-acc(f,'cash')===first.cost&&first.journal!==null&&m.mergerBrandRecognition===80;
@@ -341,7 +349,7 @@ def main():
  let reject=false;try{parsePayload(savePayload(forged))}catch(e){reject=e.message.includes('ブランド再編仕訳')}
  const archived=structuredClone(saved),af=company(f.id,archived),j=af.journals.find(q=>q.id===first.journal);
  phase7ArchiveFunding(archived,af,[j]);const archive=phase8PMIJournalMatches(af.phase7FundingArchive.pmiJournals[first.journal],first.month,'承継ブランド維持費：'+id,'operating',{advert:first.cost},{cash:first.cost});
- return {paid,once,integrated,restore,reject,archive,panel:phase8PostMergerPanel(s).includes('維持費累計')};
+ return {paid,once,integrated,retired,restore,reject,archive,panel:phase8PostMergerPanel(s).includes('維持費累計')};
 }""")
         assert all(brand_receipts.values()),brand_receipts
         print("PASS actual inherited brand sales, paid review, integration and receipt audit:",len(brand_receipts),flush=True)
