@@ -169,6 +169,27 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
 }""")
         assert all(learned.values()), learned
         print("PASS independent historical production learning:",len(learned),flush=True)
+        price_learning=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Independent quarterly price learning'});
+ const f=s.firms.find(q=>q.auto&&!q.player&&!controller(s,q.id)&&q.models.some(m=>m.status==='active'));
+ if(!f)throw Error('No independent price fixture');
+ const id=f.id,model=f.models.find(m=>m.status==='active').id,month=ym(s.year,s.month);
+ const base=structuredClone(s),weak=structuredClone(s),strong=structuredClone(s),manual=structuredClone(s);
+ for(const [state,sales,profit,auto] of [[base,[],10,true],[weak,[100,100,100,20,20,20],-10,true],[strong,[20,20,20,100,100,100],10,true],[manual,[100,100,100,20,20,20],-10,false]]){
+  const q=company(id,state),c=ensureCompetitionPolicy(q,state);
+  q.auto=auto;q.history=sales.map((n,i)=>({date:'1899/'+(i+1),sales:n,profit}));
+  c.lastPriceMonth=month-3;c.lastNewModelMonth=month;
+  const m=q.models.find(x=>x.id===model),cost=productCostQuote(q,m.design||DESIGN_DEFAULT,state).unitCost;
+  m.priceBase=Math.min(400000,Math.max(10000,Math.ceil(cost*2)));
+ }
+ const price=state=>company(id,state).models.find(m=>m.id===model).priceBase;
+ const before=price(manual);
+ for(const state of [base,weak,strong,manual])rivalMonthlyStrategy(state,company(id,state),[]);
+ const once=price(weak);rivalMonthlyStrategy(weak,company(id,weak),[]);
+ return {weak:price(weak)<price(base),strong:price(strong)>price(base),manual:price(manual)===before,once:price(weak)===once};
+}""")
+        assert all(price_learning.values()),price_learning
+        print("PASS independent quarterly realized-history price learning:",len(price_learning),flush=True)
         sectors=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Sector entry'}),code='JP';
  s.world[code].cycle=0;s.world[code].unemployment=.03;s.world[code].rate=.02;s.world[code].war=false;

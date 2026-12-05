@@ -55,7 +55,10 @@ def main():
           worldPlanDomesticPurchases(empty);
           const noPhantom=noDemand&&empty.worldExpansion.domesticOrders.length===0;
           const initialCash=acc(buyer,'cash');
+          const sectorBefore=worldIndependentSectorScores(S,'JP');
           worldPlanDomesticPurchases(S);
+          const sectorOrdered=worldIndependentSectorScores(S,'JP');
+          const sectorPressure=sectorOrdered.resource>sectorBefore.resource&&['auto','manufacturing','trade','service'].every(k=>sectorOrdered[k]===sectorBefore[k]);
           const order=S.worldExpansion.domesticOrders[0];
           const openIndex=worldDomesticProcurementCommitments(S,[buyer.id]).get(buyer.id);
           const indexedOpen=openIndex.ordered.get('PRD-R23')===order.requestedQty&&openIndex.commitment===order.requestedQty*order.unitPrice+order.maxFreight;
@@ -96,7 +99,8 @@ def main():
           const tamper=(()=>{try{parsePayload(savePayload(corrupted));return false}catch{return true}})();
           const closedIndex=worldDomesticProcurementCommitments(S,[buyer.id]).get(buyer.id);
           const indexedClosed=!closedIndex.shipping.size&&!closedIndex.ordered.size&&closedIndex.commitment===0;
-          return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed};
+          const sectorCleared=worldIndependentSectorScores(S,'JP').resource===worldIndependentSectorScores(S,'JP',worldIndustryAggregate(S),{...worldPhase3MarketPressureIndex(S),orders:new Map()}).resource;
+          return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed,sectorPressure,sectorCleared};
         }""")
         assert all(result.values()), result
         pressure = page.evaluate("""()=>{

@@ -1915,16 +1915,20 @@ function worldSectorKnowledgeFactor(group){
  const knowledge=(group.small.knowledge??0)+(group.large.knowledge??0);
  return 1+.10*knowledge/Math.max(1,knowledge+20*count);
 }
-function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s)){
+function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s),pressure=worldPhase3MarketPressureIndex(s)){
  const w=s.world[code],local=aggregate[code];
  const weights={auto:0,manufacturing:0,trade:0,resource:0,service:0};
+ const unmet={auto:0,manufacturing:0,trade:0,resource:0,service:0};
  for(const product of WORLD_PRODUCTS){
   const recipe=WORLD_SUPPLEMENTAL_BY_ID.get(product.id);
   if(recipe&&s.year<Math.max(recipe.year,TECH_BY_ID[recipe.tech]?.year??recipe.year))continue;
-  if(product.category==='resource')weights.resource++;
-  else if(product.category==='service')weights.service++;
-  else {weights.manufacturing++;if(product.category==='consumer')weights.trade++;}
+  const sectors=product.category==='resource'?['resource']:product.category==='service'?['service']:product.category==='consumer'?['manufacturing','trade']:['manufacturing'];
+  const key=pressure.key(code,product.id),orders=pressure.orders.get(key)??0,supply=pressure.supply.get(key)??0;
+  // Dimensionless pressure per product: never add tonnes, litres and pieces together.
+  const shortage=orders>0?orders/(orders+Math.max(0,supply)):0;
+  for(const sector of sectors){weights[sector]++;unmet[sector]+=shortage;}
  }
+ const pressureFactors=Object.fromEntries(Object.keys(weights).map(k=>[k,1+.25*unmet[k]/Math.max(1,weights[k])]));
  // Provisional real-income, capital intensity and price feedback for the five engine sectors.
  // Product availability above still gates the era-specific catalog; this is not historical GDP calibration.
  const income=Math.sqrt(clamp(w.wealth/COUNTRIES[code].wealth,.25,4)),industrial=Math.sqrt(clamp(w.industrial??1,.2,20)),prices=Math.sqrt(clamp(w.consumerPriceIndex??1,.05,1000));
@@ -1936,7 +1940,7 @@ function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s)
  const scores={};
  for(const industry of V09_INDUSTRIES){
   const group=local.groups[industry],supply=group?group.small.weight+group.large.weight:0;
-  scores[industry]=weights[industry]*worldSectorKnowledgeFactor(group)/(1+supply);
+  scores[industry]=weights[industry]*pressureFactors[industry]*worldSectorKnowledgeFactor(group)/(1+supply);
  }
  return scores;
 }
@@ -1956,7 +1960,8 @@ function rivalMonthlyStrategy(s,f,events){
   for(const model of f.models.filter(m=>m.status==='active')){
    const margin=productCostQuote(f,model.design||DESIGN_DEFAULT,s).unitCost;
    const inventory=f.goods[model.id]?.q||0,plan=f.plans[model.id]||0;
-   const move=(strategy==='growth'?-.025:strategy==='profit'?.025:strategy==='quality'?.010:strategy==='tech'?.006:-.008)+(inventory>plan*2?-.012:0);
+   const learned=s.worldExpansion?clamp((worldIndependentHistoryFactor(f)-1)*.10,-.025,.010):0;
+   const move=(strategy==='growth'?-.025:strategy==='profit'?.025:strategy==='quality'?.010:strategy==='tech'?.006:-.008)+(inventory>plan*2?-.012:0)+learned;
    model.priceBase=Math.round(clamp(model.priceBase*(1+move),Math.max(150,margin*.85),500000));
   }
   c.priceMoves++;c.lastPriceMonth=month;
