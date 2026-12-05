@@ -5476,7 +5476,7 @@ async function runMonth(){
   step('LEGACY_RECEIPTS',()=>deliverInterplant(trial,events));
   step('MODULE_RECEIPTS',()=>deliverModulesV21(trial,events));
   step('BOM_RECEIPTS',()=>{dispatchExternalPartOrders(trial);receiveBomParts(trial);acceptPartOrders(trial)});
-  step('WORLD_GRID_DISPATCH',()=>{worldPlanAiEquipmentSupply(trial,events,true);worldDispatchGrid(trial,events);worldPerformAiMedicalServices(trial,events)});
+  step('WORLD_GRID_DISPATCH',()=>{worldPlanAiEquipmentSupply(trial,events,true);worldPlanNpcCatalog(trial,events,true);worldDispatchGrid(trial,events);worldPerformAiMedicalServices(trial,events)});
   step('BOM_PARTS',()=>produceBomParts(trial));
   step('LEGACY_PARTS',()=>produceSupportParts(trial,events));
   step('MODULE_PRODUCTION',()=>produceModulesV21(trial,events));
@@ -21437,17 +21437,62 @@ function worldClearNpcCatalogPlans(s){
   delete p.aiCatalogPlan;delete p.worldPlan;
  }
 }
-function worldPlanNpcCatalog(s,events){
+// Protect planned internal consumption before offering inventory to another NPC.
+function worldNpcCatalogInputReserve(s,f,id,exceptPlant=null){
+ let reserved=worldAiPowerSellerReserve(s,f,id);
+ for(const p of activeFactories(f)){
+  if(p===exceptPlant)continue;
+  const plan=p.worldPlan,r=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
+  if(r&&plan.quantity>0&&worldRecipeUnlocked(f,r,s.year)&&(!r.plantKind||r.plantKind===p.kind)){
+   const n=r.inputs.filter(x=>x[0]===id).reduce((sum,x)=>sum+x[1],0);
+   reserved+=Math.min(p.capacity,plan.quantity)*n;
+  }
+  if(p.wirePlan>0&&p.wireInputStockKey===id)reserved+=Math.min(p.capacity,p.wirePlan)*WIRE_RECIPE.inputPerUnit;
+ }
+ return Math.max(0,Math.ceil(reserved));
+}
+// Quote finite local stock only; do not create material or assume delivery.
+function worldNpcCatalogInputOffers(s,f,p,id){
+ if(!WORLD_PRODUCT_BY_ID.has(id)||WORLD_PRODUCT_BY_ID.get(id).category==='service')return [];
+ const offers=[];
+ for(const seller of s.firms){
+  if(seller===f||seller.country!==f.country||!seller.auto||seller.player||controller(s,seller.id)||!isActiveCorporateFirm(seller)||(seller.distress?.stage??0)>=3)continue;
+  const sp=seller.plants.find(x=>worldDomesticSiteActive(x,p.siteId)),st=seller.stock[id];
+  if(!sp||!Number.isSafeInteger(st?.q)||st.q<1||!Number.isSafeInteger(st.v)||st.v<1)continue;
+  const available=Math.max(0,st.q-worldNpcCatalogInputReserve(s,seller,id)),price=Math.max(1,Math.ceil(st.v/st.q*1.05));
+  if(available&&price<=10000000&&acc(seller,'materials')>=worldStockBookPortion(st,available))offers.push({seller,sp,available,price});
+ }
+ return offers.sort((a,b)=>a.price-b.price||a.seller.id.localeCompare(b.seller.id));
+}
+function worldNpcCatalogQuote(s,f,p,r,q,unit,budget,inputs){
+ let cash=q*unit,cost=cash;const purchases=[];
+ for(const input of inputs){
+  const {id,n,stock,available,offers}=input,need=q*n,own=Math.min(need,available);
+  cost+=own*(stock?.q>0?Math.ceil(stock.v/stock.q):0);
+  let missing=need-own;
+  if(missing>Math.max(0,Math.floor(p.capacity*10)-(stock?.q??0)))return null;
+  for(const o of offers){
+   const qty=Math.min(missing,o.available);
+   if(qty<=0)continue;
+   cash+=qty*o.price;cost+=qty*o.price;purchases.push({id,qty,...o});missing-=qty;
+   if(!missing)break;
+  }
+  if(missing||cash>budget)return null;
+ }
+ return cash<=budget?{q,cash,cost,purchases}:null;
+}
+function worldPlanNpcCatalog(s,events,allowProcurement=false){
  if(!s.worldExpansion)return;
  const demand=worldNpcCatalogDemand(s);
  if(!demand.size)return;
  for(const f of s.firms){
   if(!f.auto||f.player||controller(s,f.id)||!isActiveCorporateFirm(f)||f.distress?.stage>0||!['auto','manufacturing'].includes(f.industry))continue;
   if(phase8CrisisFactor(s.world[f.country])<.75)continue;
+  if(f.plants.some(p=>p.aiCatalogPlan===true))continue;
   const labor=factoryLaborPlanV026(f).byId;
   let budget=Math.floor(worldNpcSpendableCash(s,f)/5);
   for(const p of activeFactories(f)){
-   if(p.worldPlan?.quantity||p.wirePlan||p.componentLines?.length||p.aiPowerSupplyPlan||!(labor[p.id]?.assigned>0)
+   if(!canPlanWireProduction(p)||p.worldPlan?.quantity||p.wirePlan||p.componentLines?.length||p.aiPowerSupplyPlan||!(labor[p.id]?.assigned>0)
     ||(f.partOperations?.productionPlans??[]).some(x=>x.plantId===p.id&&x.quantity>0))continue;
    const options=[];
    for(const r of WORLD_SUPPLEMENTAL_RECIPES){
@@ -21457,21 +21502,34 @@ function worldPlanNpcCatalog(s,events){
     const quantity=Math.max(0,need.reduce((n,x)=>n+x.q,0)-(f.stock[r.id]?.q??0));
     if(!quantity)continue;
     const unit=Math.max(1,localFromBase(r.cost*eraCostFactor(s.year),f.country,s));
-    let q=Math.min(quantity,staffedProductionCapacity(f,worldCatalogFactoryCapacity(f,p),labor[p.id].assigned),Math.floor(budget/unit));
-    let cost=unit;
-    for(const [input,n] of r.inputs){
-     const st=f.stock[input];q=Math.min(q,Math.floor((st?.q??0)/n));
-     if(st?.q>0)cost+=Math.ceil(st.v/st.q*n);
+    const tool=r.equipment?worldManufacturingTool(s,f.id,p.id,r.equipment):null;
+    const cap=Math.min(100000,quantity,staffedProductionCapacity(f,worldCatalogFactoryCapacity(f,p,tool),labor[p.id].assigned),Math.floor(budget/unit));
+    if(cap<1)continue;
+    const requirements=new Map();
+    for(const [id,n] of r.inputs)requirements.set(id,(requirements.get(id)??0)+n);
+    const inputs=[...requirements].map(([id,n])=>{
+     const stock=f.stock[id],available=Math.max(0,(stock?.q??0)-worldNpcCatalogInputReserve(s,f,id,p));
+     return {id,n,stock,available,offers:allowProcurement&&available<cap*n?worldNpcCatalogInputOffers(s,f,p,id):[]};
+    });
+    let low=1,high=cap,quote=null;
+    while(low<=high){
+     const q=Math.floor((low+high)/2),candidate=worldNpcCatalogQuote(s,f,p,r,q,unit,budget,inputs);
+     if(candidate){quote=candidate;low=q+1;}else high=q-1;
     }
-    if(q<1||cost>9500000)continue;
-    const price=Math.max(1,Math.ceil(cost*1.12));
-    if(!need.some(x=>worldNpcSpendableCash(s,x.buyer)>=price))continue;
-    options.push({r,q,unit,score:q*(price-cost),need});
+    if(!quote)continue;
+    const cost=Math.ceil(quote.cost/quote.q),price=Math.max(1,Math.ceil(cost*1.12));
+    if(cost>9500000||price>10000000||!need.some(x=>worldNpcSpendableCash(s,x.buyer)>=price))continue;
+    options.push({r,q:quote.q,unit,score:quote.q*(price-cost),need,quote});
    }
    const best=options.sort((a,b)=>b.score-a.score||a.r.id.localeCompare(b.r.id))[0];
    if(!best)continue;
+   // The quote includes processing cash, so purchased inputs cannot consume it.
+   for(const o of best.quote.purchases){
+    const receipt=worldLocalPhysicalDelivery(s,o.seller.id,o.sp.id,f.id,p.id,o.id,o.qty,o.price);
+    events.push('AI商品原料検収：'+o.seller.name+' → '+f.name+' '+receipt.quantity);
+   }
    worldPlanSave(f,p,best.r.id,best.q);p.aiCatalogPlan=true;p.lastProduced=0;
-   budget-=best.q*best.unit;
+   budget-=best.quote.cash;
    events.push('AI商品生産：'+f.name+' '+WORLD_PRODUCT_BY_ID.get(best.r.id).name+' '+best.q);
    break;
   }
@@ -21491,7 +21549,8 @@ function worldSettleNpcCatalog(s,events){
    for(const row of demand.get(p.siteId+'|'+id)??[]){
     if(row.buyer===f||row.buyer.country!==f.country||row.q<1||!st.q)continue;
     const space=Math.max(0,Math.floor(row.plant.capacity*10)-(row.buyer.stock[id]?.q??0));
-    const q=Math.min(st.q,row.q,space,Math.floor(worldNpcSpendableCash(s,row.buyer)/price));
+    const surplus=Math.max(0,st.q-worldNpcCatalogInputReserve(s,f,id));
+    const q=Math.min(surplus,row.q,space,Math.floor(worldNpcSpendableCash(s,row.buyer)/price));
     if(q<1||acc(f,'materials')<worldStockBookPortion(st,q))continue;
     const receipt=worldLocalPhysicalDelivery(s,f.id,p.id,row.buyer.id,row.plant.id,id,q,price);
     row.q-=receipt.quantity;events.push('AI商品検収：'+f.name+' → '+row.buyer.name+' '+receipt.quantity);
