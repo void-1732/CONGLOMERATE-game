@@ -39,6 +39,30 @@ def main():
  out.physical=deliveries.some(x=>x.productId==='PRD-E04')&&deliveries.some(x=>x.productId===fuel)&&deliveries.every(x=>x.amount>0&&x.bookCost>0);
  const n=(w.energyReceipts??[]).length;worldDispatchGrid(S,events);out.noDuplicate=(w.energyReceipts??[]).length===n;
  out.persist=!check(parsePayload(savePayload(S))).length;
+ // Isolated workload fixture: no synthetic contracts are saved or counted
+ // as actual service transactions. Exercise the staffing decision itself.
+ const trial=structuredClone(S),service=initFirm(trial,{name:'NPC committed service',country:'JP',industry:'service',seedBase:6500000});
+ syncWorldIdentities(trial);
+ ensureCompetitionPolicy(service,trial);
+ const sw=trial.worldExpansion,month=ym(trial.year,trial.month);
+ service.staff.production=4;service.staff.sales=6;service.monthly.profit=-1;
+ service.marketHistory=[{month:month-1,markets:{JP:{units:0}}}];
+ sw.constructionContracts=[{id:'FIX-C',sellerId:service.id,buyerId:buyer.id,status:'ACTIVE',workers:4}];
+ sw.propertyContracts=[{id:'FIX-P',providerId:service.id,status:'ACCEPTED',month:month+1,leaseMonths:1,productId:'PRD-S12',quantity:2}];
+ sw.medicalClinics={'FIX-M':{ownerCompanyId:service.id,workers:2,retiredAt:null}};
+ sw.telephoneExchanges={'FIX-T':{ownerCompanyId:service.id,retiredAt:null}};
+ const workload=worldNpcServiceWorkload(trial,service);
+ worldNpcServiceStaffing(trial,service,.5,1);
+ worldNpcServiceStaffing(trial,service,.5,1);
+ out.contractStaffFloor=workload.productionFloor===4&&workload.salesFloor===5&&service.staff.production===4&&service.staff.sales===5;
+ service.staff.sales=4;
+ const excess=acc(service,'cash');if(excess)post(service,{otherExpense:excess},{cash:excess},'検証用資金制限','operating',trial);
+ worldNpcServiceStaffing(trial,service,1,10);
+ out.noUnfundedHire=service.staff.sales===4&&worldNpcHireAllowance(trial,service)===0;
+ const payroll=worldNpcOperatingReserve(trial,service,3)+3*worldNpcWage(trial,service);
+ post(service,{cash:payroll},{capital:payroll},'検証用雇用資金','financing',trial);
+ worldNpcServiceStaffing(trial,service,1,10);
+ out.fundedContractHire=service.staff.sales===5&&service.staff.production===4;
  return out;
 }""")
         assert all(v is True for v in result.values()),result

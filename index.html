@@ -4112,9 +4112,12 @@ function planAI(f,s){ensureGameplayV07(f);
 function planAILegacy(f,s){if(!f.auto)return;const runway=acc(f,'cash')/(Math.max(1,(f.staff.production+f.staff.research+f.staff.sales+engineers(f))*localFromBase(s.world[f.country].wage,f.country,s)));const target=f.plant.capacity*(runway<1?.4:.83);for(const m of f.models.filter(m=>m.status==='active'))f.plans[m.id]=Math.round(target/Math.max(1,f.models.filter(m=>m.status==='active').length));if(f.strategy==='tech')f.rnd.budgetBase=16000;else if(f.strategy==='profit')f.rnd.budgetBase=5000;else if(f.strategy==='growth')f.rnd.budgetBase=9500;else f.rnd.budgetBase=8000;if(f.competitive&&f.lifecycle?.phase==='active')f.rnd.budgetBase=f.strategy==='tech'?18000:f.strategy==='quality'?13000:f.strategy==='profit'?4500:8000;if(s.worldExpansion&&!f.player&&!controller(s,f.id))worldApplyNpcOperatingPlan(s,f);autoSelectTech(f,s);}
 // Autonomous operating decisions are constrained by actual liquid funds and stock.
 // Coefficients are provisional game policy, not historical wage or demand data.
-function worldNpcPayroll(s,f){
- const wage=Math.max(1,localFromBase(s.world[f.country].wage*eraCostFactor(s.year)*(1+(f.hr?.payPremium??0)),f.country,s));
- return worldLaborHeadcount(f)*wage;
+function worldNpcWage(s,f){
+ return Math.max(1,localFromBase(s.world[f.country].wage*eraCostFactor(s.year)*(1+(f.hr?.payPremium??0)),f.country,s));
+}
+function worldNpcPayroll(s,f){return worldLaborHeadcount(f)*worldNpcWage(s,f);}
+function worldNpcHireAllowance(s,f){
+ return Math.max(0,Math.min(worldLaborAvailable(s,f.country),Math.floor(worldNpcSpendableCash(s,f,3)/(3*worldNpcWage(s,f)))));
 }
 function worldNpcOperatingReserve(s,f,months=1){
  const arrears=Math.max(0,-acc(f,'wagesDue'))+Math.max(0,-acc(f,'payable'))
@@ -4180,7 +4183,37 @@ function worldApplyNpcOperatingPlan(s,f){
  }
  f.rnd.budgetBase=Math.max(0,Math.min(Math.floor(f.rnd.budgetBase*crisis),Math.floor(baseFromLocal(discretionary,f.country,s)/100*.15)));
 }
+// Contracted service labor is not inferred from the legacy consumer market.
+// Current and next month lease occupancy, installed medical/phone equipment and
+// accepted construction labor create floors for the appropriate departments.
+function worldNpcServiceWorkload(s,f){
+ const w=s.worldExpansion,month=ym(s.year,s.month),id=f.id;
+ const leases=(w.propertyContracts??[]).filter(t=>t.status==='ACCEPTED'&&phase8PropertyPartyAt(s,t,'provider')===id);
+ const occupancy=Math.max(...[month,month+1].map(m=>Math.ceil(leases.filter(t=>worldPropertyCoversMonth(t,m))
+  .reduce((n,t)=>n+worldPropertyUsage(t,m),0)/worldPropertyDays(m))));
+ const exchanges=Object.values(w.telephoneExchanges??{}).filter(t=>t.ownerCompanyId===id&&t.retiredAt==null).length;
+ const medical=worldMedicalAssignedWorkers(s,id);
+ const construction=(w.constructionContracts??[]).filter(c=>c.status==='ACTIVE'&&phase8ConstructionSellerAt(s,c)===id).reduce((n,c)=>n+c.workers,0);
+ const repairs=(w.toolServiceReceipts??[]).filter(t=>t.providerId===id&&t.month===month-1).length;
+ const history=f.marketHistory?.at(-1);
+ const sales=history?.month===month-1?Object.values(history.markets??{}).reduce((n,r)=>n+Math.max(0,Number(r.units)||0),0):null;
+ const salesFloor=Math.max(1,medical+occupancy+exchanges),productionFloor=Math.max(1,construction);
+ return {salesFloor,productionFloor,salesTarget:Math.max(salesFloor,Math.ceil((sales??0)/2)),
+  productionTarget:Math.max(productionFloor,construction+repairs),observed:sales!==null||repairs>0};
+}
+function worldNpcServiceStaffing(s,f,crisis,runway){
+ const work=worldNpcServiceWorkload(s,f);
+ const capacity=f.plants.reduce((n,p)=>n+(worldDomesticSiteActive(p,p.siteId)?p.capacity:0),0);
+ for(const [field,floor,target] of [['production',work.productionFloor,work.productionTarget],['sales',work.salesFloor,work.salesTarget]]){
+  const current=f.staff[field],binding=current<floor;
+  if(binding&&worldNpcHireAllowance(s,f)>0)f.staff[field]++;
+  else if((crisis<.8||runway<2)&&f.monthly.profit<=0&&work.observed&&current>Math.max(floor,target))f.staff[field]--;
+  else if(crisis>=.9&&runway>=4&&f.monthly.profit>0&&current<target&&current<capacity&&worldNpcHireAllowance(s,f)>0)f.staff[field]++;
+  if(current!==f.staff[field])recordRivalAction(s,f,'staff',(field==='production'?'建設・保守人員':'診療・賃貸・通信・営業人員')+' '+current+' → '+f.staff[field]+'（履行実績・契約・給与資金）');
+ }
+}
 function worldNpcCommercialStaffing(s,f,crisis,runway){
+ if(f.industry==='service'){worldNpcServiceStaffing(s,f,crisis,runway);return;}
  const resource=f.industry==='resource',field=resource?'production':'sales',current=f.staff[field],month=ym(s.year,s.month);
  const history=f.marketHistory?.at(-1);
  if(history?.month!==month-1)return;
@@ -4189,17 +4222,11 @@ function worldNpcCommercialStaffing(s,f,crisis,runway){
  if(resource){
   if(f.plants.some(p=>p.worldMiningPlan?.quantity>0||p.worldExplorationFacility))return;
   target=Math.ceil(40*Math.max(sales,f._produced??0)/Math.max(1,f.plant.capacity));
- }else if(f.industry==='service'){
-  const leases=(s.worldExpansion.propertyContracts??[]).filter(t=>t.status==='ACCEPTED'&&worldPropertyCoversMonth(t,month)
-   &&phase8PropertyPartyAt(s,t,'provider')===f.id);
-  const occupancy=leases.reduce((n,t)=>n+worldPropertyUsage(t,month),0);
-  minimum=Math.max(1,worldMedicalAssignedWorkers(s,f.id),Math.ceil(occupancy/worldPropertyDays(month)));
-  target=Math.ceil(sales/2);
  }else target=Math.ceil(sales/3);
  const capacity=f.plants.reduce((n,p)=>n+(worldDomesticSiteActive(p,p.siteId)?p.capacity:0),0);
  if((crisis<.8||runway<2)&&f.monthly.profit<=0&&current>Math.max(minimum,target))f.staff[field]--;
  else if(crisis>=.9&&runway>=4&&f.monthly.profit>0&&target>=Math.max(1,current)&&current<capacity
-  &&worldLaborAvailable(s,f.country)>0)f.staff[field]++;
+  &&worldNpcHireAllowance(s,f)>0)f.staff[field]++;
  if(f.staff[field]!==current){
   const department=resource?'生産人員':'営業・サービス人員';
   recordRivalAction(s,f,'staff',department+' '+current+' → '+f.staff[field]+'（実績・契約・資金）');
@@ -4220,7 +4247,7 @@ function worldAdjustNpcStaff(s,f,events){
  if(!special&&(crisis<.8||runway<2)&&previous>7&&target<previous*.8){
   f.staff.production=Math.max(7,previous-Math.max(1,Math.floor(previous*.05)));
  }else if(!special&&crisis>=.9&&runway>=4&&f.monthly.profit>0&&target>previous&&f.plants.some(p=>!p.paused&&!p.construction&&!p.renovation&&p.lastUtilization>=.8)){
-  f.staff.production+=Math.min(3,target-previous,worldLaborAvailable(s,f.country));
+  f.staff.production+=Math.min(3,target-previous,worldNpcHireAllowance(s,f));
  }
  if(f.staff.production!==previous)recordRivalAction(s,f,'staff','生産人員 '+previous+' → '+f.staff.production+'（資金・稼働・景気）');
  const trainingLimit=Math.floor(baseFromLocal(worldNpcSpendableCash(s,f,2),f.country,s)/100*.02);
