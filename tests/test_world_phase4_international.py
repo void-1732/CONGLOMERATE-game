@@ -469,7 +469,7 @@ def main(observe_receipts=None):
           put(buyer,'PRD-E20',1,200);put(buyer,'PRD-E21',1,200);
           const route=worldInternationalRegisterRoute(S,seller.id,profile),h=worldInternationalInstallWarehouse(S,buyer.id,bp.id,profile);
           worldPurchaseMiningLand(S,seller.id,'FR-MAR');
-          const d=worldClaimKnownDeposit(S,seller.id,sp.id,'FR-PROVENCE-BAUXITE'),id=d.productId;
+          const d=worldClaimKnownDeposit(S,seller.id,sp.id,'FR-MAR'),id=d.productId;
           const q=worldExtractFromDeposit(S,seller.id,sp.id,d.id,2,190);
           if(q!==2)throw Error('mineral fixture extraction '+q);
           const full=worldInternationalQuote(S,route,id,2,1000,buyer.id),partial=worldInternationalQuote(S,route,id,1,1000,buyer.id);
