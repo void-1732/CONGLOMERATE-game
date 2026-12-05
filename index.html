@@ -1821,6 +1821,16 @@ function phase8CrisisFactor(w){
 }
 // SPEC-025/095: independent AI responds to realized results, not forecast sales.
 // Bounded and reversible planning, preserving manual group management.
+// SPEC-025: bounded learning from six completed financial closes, not a new ledger.
+function worldIndependentHistoryFactor(f){
+ const history=(f.history??[]).slice(-6).filter(h=>Number.isFinite(h?.profit)&&Number.isFinite(h?.sales)&&h.sales>=0);
+ if(history.length<3)return 1;
+ const losses=history.filter(h=>h.profit<0).length/history.length;
+ const split=Math.floor(history.length/2),mean=rows=>rows.reduce((n,h)=>n+h.sales,0)/rows.length;
+ const prior=mean(history.slice(0,split)),recent=mean(history.slice(split));
+ const trend=clamp((recent-prior)/Math.max(1,prior,recent),-1,1);
+ return clamp(1-.15*losses+.10*trend,.75,1.10);
+}
 function worldIndependentOperatingFactor(s,f){
  if(!s.worldExpansion||f.player||controller(s,f.id))return 1;
  const active=f.models.filter(m=>m.status==='active');
@@ -1828,7 +1838,7 @@ function worldIndependentOperatingFactor(s,f){
  const capacity=Math.max(1,f.plant.capacity);
  const loss=(f.monthly?.profit??0)<0;
  const stockPressure=clamp(inventory/capacity-1,0,2);
- return Math.max(.25,phase8CrisisFactor(s.world[f.country])*(1-.20*stockPressure)*(loss?.85:1));
+ return Math.max(.25,phase8CrisisFactor(s.world[f.country])*(1-.20*stockPressure)*(loss?.85:1)*worldIndependentHistoryFactor(f));
 }
 // Cut only demonstrably idle production workers, with no reserved organizational
 // or specialist staffing or live construction commitment. Never alter player HR.

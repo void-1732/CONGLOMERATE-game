@@ -147,6 +147,28 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
 }""")
         assert all(adaptive.values()), adaptive
         print("PASS independent adaptive production, workforce and entry:",len(adaptive),flush=True)
+        learned = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Independent history learning'}),f=s.firms.find(x=>!x.player&&!controller(s,x.id)&&x.models.some(m=>m.status==='active')&&x.plant.capacity>0);
+ if(!f)throw Error('No independent producer');
+ f.auto=true;f.monthly.profit=100;
+ const w=s.world[f.country];Object.assign(w,{cycle:0,rate:.02,unemployment:.03,war:false});
+ const make=(sales,profits)=>sales.map((v,i)=>({date:'1899/'+(i+1),sales:v,profit:profits[i],cash:100,equity:100,produced:1}));
+ const units=()=>f.models.filter(m=>m.status==='active').reduce((n,m)=>n+(f.plans[m.id]??0),0);
+ f.history=[];planAILegacy(f,s);const baseline=units(),normal=worldIndependentOperatingFactor(s,f);
+ f.history=make([100,100,100,40,40,40],[-10,-10,-10,-10,-10,-10]);
+ const snapshot=JSON.stringify(f.history),decline=worldIndependentOperatingFactor(s,f);planAILegacy(f,s);const reduced=units();
+ const readOnly=snapshot===JSON.stringify(f.history);
+ f.history=make([40,40,40,100,100,100],[10,10,10,10,10,10]);
+ const growth=worldIndependentOperatingFactor(s,f);planAILegacy(f,s);const recovered=units();
+ f.history=make([1,1,1,10,10,10,10,10,10],[-10,-10,-10,10,10,10,10,10,10]);
+ const forgotten=worldIndependentHistoryFactor(f)===1;
+ f.history=make([10,10],[1,-1]);const cold=worldIndependentHistoryFactor(f)===1;
+ const player=company(s.playerId,s),old=player.history;player.history=make([100,100,100,40,40,40],[-10,-10,-10,-10,-10,-10]);
+ const manual=worldIndependentOperatingFactor(s,player)===1;player.history=old;
+ return {decline:decline<normal&&reduced<=baseline,growth:growth>normal&&recovered>=baseline,forgotten,cold,readOnly,manual};
+}""")
+        assert all(learned.values()), learned
+        print("PASS independent historical production learning:",len(learned),flush=True)
         sectors=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Sector entry'}),code='JP';
  s.world[code].cycle=0;s.world[code].unemployment=.03;s.world[code].rate=.02;s.world[code].war=false;
