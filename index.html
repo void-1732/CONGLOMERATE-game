@@ -21377,13 +21377,33 @@ function worldPlanAiPublicPower(s,events=[]){
 function monthlyReportEvents(events){return events.filter((event,i)=>i<40||/^(発電燃料・設備不足|公共電力不足・停電|電力供給不足・停電)：/.test(event));}
 // Autonomous power investment is limited to real stocks, active same-site
 // counterparties and the existing domestic physical accounting paths.
-function worldAiPowerEligible(s,f,p){
+function worldIndependentOperatingPlant(s,f,p){
  return !!s.worldExpansion&&!!f?.auto&&!f.player&&!controller(s,f.id)&&isActiveCorporateFirm(f)
-  &&(f.distress?.stage??0)<3&&f.plants.includes(p)&&worldDomesticSiteActive(p,p.siteId)
-  &&!!findSite(p.siteId)&&siteVisibleInGame(findSite(p.siteId),s)
-  &&!!f.research?.tree?.done?.includes('energy-1');
+  &&(f.distress?.stage??0)<3&&!!p&&f.plants.includes(p)&&worldDomesticSiteActive(p,p.siteId)
+  &&!!findSite(p.siteId)&&siteVisibleInGame(findSite(p.siteId),s);
+}
+function worldAiPowerEligible(s,f,p){
+ return worldIndependentOperatingPlant(s,f,p)&&!!f.research?.tree?.done?.includes('energy-1');
+}
+function worldAiServicePowerDemand(s,f,p){
+ if(!s.worldExpansion||f.industry!=='service'||!worldDomesticSiteActive(p,p.siteId))return 0;
+ const w=s.worldExpansion,month=ym(s.year,s.month);let demand=0;
+ for(const c of Object.values(w.medicalClinics??{})){
+  if(c.ownerCompanyId!==f.id||c.plantId!==p.id||c.retiredAt!=null||!worldMedicalNeedsPower(s,c))continue;
+  const capacity=Math.min(c.workers*WORLD_MEDICAL_PROFILE.patientsPerWorker,Math.floor(WORLD_MEDICAL_PROFILE.patientsPerDevice*(c.condition??100)/100));
+  const open=(w.medicalRequests??[]).filter(r=>r.clinicId===c.id&&['OPEN','PARTIAL'].includes(r.status)&&r.month<=month).reduce((n,r)=>n+Math.max(0,r.quantity-r.performedQuantity),0);
+  const completed=(w.medicalTreatments??[]).filter(r=>r.clinicId===c.id&&r.month===month).reduce((n,r)=>n+r.quantity,0);
+  demand+=Math.min(capacity,open+completed);
+ }
+ for(const t of Object.values(w.telephoneExchanges??{})){
+  if(t.ownerCompanyId!==f.id||t.plantId!==p.id||t.retiredAt!=null||!f.staff.sales)continue;
+  const previous=(w.telephoneCalls??[]).filter(r=>r.exchangeId===t.id&&r.month===month-1).length;
+  demand+=Math.min(Math.floor(WORLD_TELEPHONE_PROFILE.callsPerMonth*(t.condition??100)/100),Math.max(1,previous));
+ }
+ return Math.max(0,Math.floor(demand));
 }
 function worldAiManufacturingPowerDemand(s,f,p){
+ if(f.industry==='service')return worldAiServicePowerDemand(s,f,p);
  if(!['auto','manufacturing'].includes(f.industry)||!(['integrated','assembly'].includes(p.kind)||v21ModuleType(p)))return 0;
  const plan=p.worldPlan,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
  const tool=recipe?.equipment?worldManufacturingTool(s,f.id,p.id,recipe.equipment):null;
@@ -21415,7 +21435,7 @@ function worldNpcCatalogDemand(s){
    if(!r||!plan.quantity||!worldRecipeUnlocked(f,r,s.year)||(r.plantKind&&r.plantKind!==p.kind))continue;
    for(const [id,n] of r.inputs){
     if(!WORLD_SUPPLEMENTAL_BY_ID.has(id))continue;
-    const q=Math.min(p.capacity,plan.quantity)*n;
+    const q=worldPhase3ConsumerProductionLimit(s,f,p,r,Math.min(p.capacity,plan.quantity))*n;
     if(q<=0)continue;
     const a=own.get(id)??[];a.push({buyer:f,plant:p,id,q});own.set(id,a);
    }
@@ -21453,7 +21473,7 @@ function worldNpcCatalogInputReserve(s,f,id,exceptPlant=null){
 }
 // Quote finite local stock only; do not create material or assume delivery.
 function worldNpcCatalogInputOffers(s,f,p,id){
- if(!WORLD_PRODUCT_BY_ID.has(id)||WORLD_PRODUCT_BY_ID.get(id).category==='service')return [];
+ if(!worldIndependentOperatingPlant(s,f,p)||!WORLD_PRODUCT_BY_ID.has(id)||WORLD_PRODUCT_BY_ID.get(id).category==='service')return [];
  const offers=[];
  for(const seller of s.firms){
   if(seller===f||seller.country!==f.country||!seller.auto||seller.player||controller(s,seller.id)||!isActiveCorporateFirm(seller)||(seller.distress?.stage??0)>=3)continue;
@@ -21462,7 +21482,13 @@ function worldNpcCatalogInputOffers(s,f,p,id){
   const available=Math.max(0,st.q-worldNpcCatalogInputReserve(s,seller,id)),price=Math.max(1,Math.ceil(st.v/st.q*1.05));
   if(available&&price<=10000000&&acc(seller,'materials')>=worldStockBookPortion(st,available))offers.push({seller,sp,available,price});
  }
- return offers.sort((a,b)=>a.price-b.price||a.seller.id.localeCompare(b.seller.id));
+ const usage=worldRegionalSupplyUsage(s.worldExpansion),month=ym(s.year,s.month);
+ for(const [supplyId,o] of WORLD_REGIONAL_SUPPLY_BY_SITE_PRODUCT.get(p.siteId+'|'+id)??[]){
+  if(!worldRegionalSupplyOpen(o,month)||findSite(o.siteId)?.country!==f.country)continue;
+  const available=o.quantity-(usage.get(supplyId)??0),price=worldRegionalSupplyPrice(o,s.year,f.country,s);
+  if(available>0&&Number.isSafeInteger(price)&&price>0&&price<=10000000)offers.push({supplyId,available,price});
+ }
+ return offers.sort((a,b)=>a.price-b.price||String(a.seller?.id??a.supplyId).localeCompare(String(b.seller?.id??b.supplyId)));
 }
 function worldNpcCatalogQuote(s,f,p,r,q,unit,budget,inputs){
  let cash=q*unit,cost=cash;const purchases=[];
@@ -21499,7 +21525,7 @@ function worldPlanNpcCatalog(s,events,allowProcurement=false){
     if(r.plantKind&&r.plantKind!==p.kind||!worldRecipeUnlocked(f,r,s.year)||r.equipment&&!worldManufacturingTool(s,f.id,p.id,r.equipment))continue;
     const need=(demand.get(p.siteId+'|'+r.id)??[]).filter(x=>x.buyer!==f&&x.buyer.country===f.country);
     if(!need.length)continue;
-    const quantity=Math.max(0,need.reduce((n,x)=>n+x.q,0)-(f.stock[r.id]?.q??0));
+    const quantity=Math.max(0,need.reduce((n,x)=>n+x.q,0)-Math.max(0,(f.stock[r.id]?.q??0)-worldNpcCatalogInputReserve(s,f,r.id,p)));
     if(!quantity)continue;
     const unit=Math.max(1,localFromBase(r.cost*eraCostFactor(s.year),f.country,s));
     const tool=r.equipment?worldManufacturingTool(s,f.id,p.id,r.equipment):null;
@@ -21525,8 +21551,8 @@ function worldPlanNpcCatalog(s,events,allowProcurement=false){
    if(!best)continue;
    // The quote includes processing cash, so purchased inputs cannot consume it.
    for(const o of best.quote.purchases){
-    const receipt=worldLocalPhysicalDelivery(s,o.seller.id,o.sp.id,f.id,p.id,o.id,o.qty,o.price);
-    events.push('AI商品原料検収：'+o.seller.name+' → '+f.name+' '+receipt.quantity);
+    const receipt=o.supplyId?worldBuyRegionalSupply(s,f.id,p.id,o.supplyId,o.qty,true):worldLocalPhysicalDelivery(s,o.seller.id,o.sp.id,f.id,p.id,o.id,o.qty,o.price);
+    events.push('AI商品原料検収：'+(o.seller?.name??'地域供給')+' → '+f.name+' '+receipt.quantity);
    }
    worldPlanSave(f,p,best.r.id,best.q);p.aiCatalogPlan=true;p.lastProduced=0;
    budget-=best.quote.cash;
@@ -21647,7 +21673,7 @@ function worldAiPowerSellerReserve(s,f,id){
 function worldAiPowerProcureLocal(s,f,p,id,quantity,budget){
  // Legacy material keys (e.g. steel) are supplied by the existing procurement
  // network, not the catalog's physical delivery API.
- if(!WORLD_PRODUCT_BY_ID.has(id)||WORLD_PRODUCT_BY_ID.get(id).category==='service'||!worldAiPowerEligible(s,f,p)||!Number.isSafeInteger(quantity)||quantity<=0||budget<1)return 0;
+ if(!WORLD_PRODUCT_BY_ID.has(id)||WORLD_PRODUCT_BY_ID.get(id).category==='service'||!worldIndependentOperatingPlant(s,f,p)||!Number.isSafeInteger(quantity)||quantity<=0||budget<1)return 0;
  const stock=f.stock[id],room=Math.floor(p.capacity*10)-(stock?.q??0);
  let remaining=Math.min(quantity,Math.max(0,room)),spent=0;
  const sources=[];
@@ -21655,7 +21681,7 @@ function worldAiPowerProcureLocal(s,f,p,id,quantity,budget){
   if(seller===f||seller.country!==f.country||!seller.auto||seller.player||controller(s,seller.id)||!isActiveCorporateFirm(seller)||(seller.distress?.stage??0)>=3)continue;
   const sp=seller.plants.find(x=>worldDomesticSiteActive(x,p.siteId)),st=seller.stock[id];
   if(!sp||!Number.isSafeInteger(st?.q)||st.q<=0||!Number.isSafeInteger(st.v)||st.v<=0)continue;
-  const available=Math.max(0,st.q-worldAiPowerSellerReserve(s,seller,id)),price=Math.max(1,Math.ceil(st.v/st.q*1.05));
+  const available=Math.max(0,st.q-worldNpcCatalogInputReserve(s,seller,id)),price=Math.max(1,Math.ceil(st.v/st.q*1.05));
   if(available&&price<=10000000&&acc(seller,'materials')>=worldStockBookPortion(st,available))sources.push({seller,sp,available,price});
  }
  sources.sort((a,b)=>a.price-b.price||a.seller.id.localeCompare(b.seller.id));
@@ -22375,7 +22401,7 @@ function worldBuyRegionalSupply(s,actorId,plantId,supplyId,quantity,ai=false){
  const w=s.worldExpansion,offer=worldDomesticProfile(WORLD_REGIONAL_SUPPLY,supplyId),
   buyer=company(actorId,s),plant=buyer?.plants.find(p=>p.id===plantId),month=ym(s.year,s.month);
  if(!w||!offer||!worldRegionalSupplyOpen(offer,month))throw Error('この仕入枠の取扱期間外です');
- if(!isActiveCorporateFirm(buyer)||!(ai?worldAiPowerEligible(s,buyer,plant):controller(s,actorId))||!siteVisibleInGame(findSite(offer.siteId),s)||buyer.country!==findSite(offer.siteId)?.country
+ if(!isActiveCorporateFirm(buyer)||!(ai?worldIndependentOperatingPlant(s,buyer,plant):controller(s,actorId))||!siteVisibleInGame(findSite(offer.siteId),s)||buyer.country!==findSite(offer.siteId)?.country
   ||!worldDomesticSiteActive(plant,offer.siteId))
   throw Error('仕入地点に稼働中の所有施設が必要です');
  if(!Number.isSafeInteger(quantity)||quantity<1)throw Error('仕入数量が不正です');
