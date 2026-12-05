@@ -5491,7 +5491,7 @@ async function runMonth(){
   step('INTERNATIONAL_PAYMENTS',()=>{worldSettleDomesticCredit(trial,events);worldInternationalSettleCredit(trial,events)});
   step('EXPORTS',()=>deliverExports(trial,events));
   step('WARRANTIES',()=>{for(const f of trial.firms)processWarrantyMonth(trial,f,events)});
-  step('SALES',()=>{sellMonthly(trial,events);settleRegionalSalesAgentsV035(trial,events)});
+  step('SALES',()=>{sellMonthly(trial,events);worldSettleNpcRetailSales(trial,events);settleRegionalSalesAgentsV035(trial,events)});
   step('PROPERTY_SERVICES',()=>worldSettlePropertyServices(trial,events));
   step('GROUP_ADMIN',()=>chargeGroupAdministration(trial,events));
   step('MA',()=>processMAMonth(trial,events));
@@ -18195,7 +18195,7 @@ function worldPhase3PreviewForEngine(s,market,code){
  const cities=quotes[0].cities
   .map(c=>`<li>${esc(c.name)}：${(c.shareBps/100).toFixed(2)}%</li>`).join('');
  return `<section data-phase3-market="${market.id}" data-phase3-country="${esc(code)}"><h4>Phase 3：${referenceArea}国別消費需要・都市固定配分（暫定）</h4>
-  <p class="hint">${referenceArea}30消費財の参考推計。価格は当地通貨の参考値で、受注・実在庫・売上・入金には反映しません。係数はPROVISIONALです。</p>
+  <p class="hint">${referenceArea}30消費財の参考推計。単一拠点の独立NPCは現物在庫と営業人員の範囲で小売販売します。係数はPROVISIONALです。</p>
   <ul>${cities}</ul>
   <div class="scroll"><table><thead><tr><th>消費財（例）</th><th>国別月間推計</th><th>参考市場価格</th></tr></thead><tbody>${rows}</tbody></table></div>
   <p class="hint">推計対象 ${quotes.length}品目／登場済み ${quotes.filter(q=>q.available).length}品目。保存状態から決定的に再計算します。</p>
@@ -21509,10 +21509,56 @@ function worldNpcCatalogQuote(s,f,p,r,q,unit,budget,inputs){
  }
  return cash<=budget?{q,cash,cost,purchases}:null;
 }
+// Firm-wide catalog stock has no per-site lot ledger yet. Only a firm
+// whose entire facility footprint is one known site may use local retail.
+function worldNpcRetailSite(s,f){
+ if(!f.auto||f.player||controller(s,f.id)||!isActiveCorporateFirm(f)||(f.distress?.stage??0)>=3
+  ||!['auto','manufacturing','trade','sales'].includes(f.industry)||!(f.staff?.sales>0)||!f.marketPresence?.includes(f.country))return null;
+ const sites=new Set(f.plants.map(p=>p.siteId));
+ if(sites.size!==1)return null;
+ const siteId=[...sites][0],cityId=WORLD_SITE_CITIES[siteId],site=findSite(siteId);
+ if(!cityId||site?.country!==f.country||!f.plants.some(p=>worldIndependentOperatingPlant(s,f,p)))return null;
+ return {siteId,cityId};
+}
+function worldNpcRetailQuote(s,f,loc,id,cache){
+ const marketId=WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY[f.country])?.marketId;
+ const market=WORLD_MARKET_BY_ID.get(marketId);
+ if(!market||s.worldExpansion.openMarkets[marketId]==null||WORLD_PRODUCT_BY_ID.get(id)?.category!=='consumer')return null;
+ const key=f.country+'|'+id;
+ if(!cache.has(key))cache.set(key,worldPhase3ConsumerQuoteForEngine(s,market,id,f.country));
+ const q=cache.get(key);
+ if(!q.available)return null;
+ return q.cities.find(c=>c.cityId===loc.cityId)??null;
+}
+function worldNpcRetailSurplus(s,f,id){
+ const committed=[...(s.worldExpansion.domesticOrders??[]),...(s.worldExpansion.internationalOrders??[])]
+  .filter(o=>o.status==='OPEN'&&o.sellerId===f.id&&o.productId===id)
+  .reduce((n,o)=>n+Math.max(0,o.requestedQty??o.quantity??0),0);
+ return Math.max(0,(f.stock[id]?.q??0)-worldNpcCatalogInputReserve(s,f,id)-committed);
+}
+function worldNpcRetailDemand(s,f,p,id,cache,planned){
+ const loc=worldNpcRetailSite(s,f);
+ if(!loc||p.siteId!==loc.siteId)return null;
+ const quote=worldNpcRetailQuote(s,f,loc,id,cache);
+ if(!quote?.quantity||!quote.referencePrice)return null;
+ const key=f.country+'|'+loc.cityId+'|'+id;
+ if(!planned.has(key)){
+  let supply=0;
+  for(const peer of s.firms){
+   if(peer.country!==f.country)continue;
+   const site=worldNpcRetailSite(s,peer);
+   if(site?.cityId!==loc.cityId)continue;
+   supply+=worldNpcRetailSurplus(s,peer,id);
+   for(const pp of activeFactories(peer))if(pp.worldPlan?.productId===id)supply+=Math.max(0,pp.worldPlan.quantity);
+  }
+  planned.set(key,Math.max(0,quote.quantity-supply));
+ }
+ const quantity=Math.min(planned.get(key),Math.max(0,Math.floor(f.staff.sales*3)-worldNpcRetailSurplus(s,f,id)));
+ return quantity>0?{key,quantity,quote}:null;
+}
 function worldPlanNpcCatalog(s,events,allowProcurement=false){
  if(!s.worldExpansion)return;
- const demand=worldNpcCatalogDemand(s);
- if(!demand.size)return;
+ const demand=worldNpcCatalogDemand(s),retailQuotes=new Map(),retailPlanned=new Map();
  for(const f of s.firms){
   if(!f.auto||f.player||controller(s,f.id)||!isActiveCorporateFirm(f)||f.distress?.stage>0||!['auto','manufacturing'].includes(f.industry))continue;
   if(phase8CrisisFactor(s.world[f.country])<.75)continue;
@@ -21526,8 +21572,9 @@ function worldPlanNpcCatalog(s,events,allowProcurement=false){
    for(const r of WORLD_SUPPLEMENTAL_RECIPES){
     if(r.plantKind&&r.plantKind!==p.kind||!worldRecipeUnlocked(f,r,s.year)||r.equipment&&!worldManufacturingTool(s,f.id,p.id,r.equipment))continue;
     const need=(demand.get(p.siteId+'|'+r.id)??[]).filter(x=>x.buyer!==f&&x.buyer.country===f.country);
-    if(!need.length)continue;
-    const quantity=Math.max(0,need.reduce((n,x)=>n+x.q,0)-Math.max(0,(f.stock[r.id]?.q??0)-worldNpcCatalogInputReserve(s,f,r.id,p)));
+    const retail=WORLD_PRODUCT_BY_ID.get(r.id)?.category==='consumer'?worldNpcRetailDemand(s,f,p,r.id,retailQuotes,retailPlanned):null;
+    const b2b=Math.max(0,need.reduce((n,x)=>n+x.q,0)-Math.max(0,(f.stock[r.id]?.q??0)-worldNpcCatalogInputReserve(s,f,r.id,p)));
+    const quantity=b2b+(retail?.quantity??0);
     if(!quantity)continue;
     const unit=Math.max(1,localFromBase(r.cost*eraCostFactor(s.year),f.country,s));
     const tool=r.equipment?worldManufacturingTool(s,f.id,p.id,r.equipment):null;
@@ -21546,8 +21593,10 @@ function worldPlanNpcCatalog(s,events,allowProcurement=false){
     }
     if(!quote)continue;
     const cost=Math.ceil(quote.cost/quote.q),price=Math.max(1,Math.ceil(cost*1.12));
-    if(cost>9500000||price>10000000||!need.some(x=>worldNpcSpendableCash(s,x.buyer)>=price))continue;
-    options.push({r,q:quote.q,unit,score:quote.q*(price-cost),need,quote});
+    const canRetail=retail&&price<=retail.quote.quantity*retail.quote.referencePrice;
+    if(cost>9500000||price>10000000||(!canRetail&&!need.some(x=>worldNpcSpendableCash(s,x.buyer)>=price)))continue;
+    if(!canRetail&&quote.q>b2b)continue;
+    options.push({r,q:quote.q,unit,score:quote.q*(price-cost),need,quote,retail});
    }
    const best=options.sort((a,b)=>b.score-a.score||a.r.id.localeCompare(b.r.id))[0];
    if(!best)continue;
@@ -21558,6 +21607,7 @@ function worldPlanNpcCatalog(s,events,allowProcurement=false){
    }
    worldPlanSave(f,p,best.r.id,best.q);p.aiCatalogPlan=true;p.lastProduced=0;
    budget-=best.quote.cash;
+   if(best.retail)retailPlanned.set(best.retail.key,Math.max(0,retailPlanned.get(best.retail.key)-best.q));
    events.push('AI商品生産：'+f.name+' '+WORLD_PRODUCT_BY_ID.get(best.r.id).name+' '+best.q);
    break;
   }
@@ -21585,6 +21635,93 @@ function worldSettleNpcCatalog(s,events){
    }
   }
  }
+}
+// Household demand clears only against existing stock and sales labor.
+// B2B fulfillment has already run; pending orders and internal input
+// requirements retain priority. No stock is created by the demand estimate.
+function worldCatalogRetailMemo(t){
+ return '世界消費財小売 '+t.id+' '+t.country+' '+t.cityId+' '+t.siteId+' '+t.productId+' '+t.quantity+' × '+t.price+' / '+t.marketDemand+' @ '+t.referencePrice;
+}
+function worldSettleNpcRetailSales(s,events=[]){
+ const w=s.worldExpansion;if(!w)return;
+ const month=ym(s.year,s.month),cache=new Map(),markets=new Map(),labor=new Map();
+ for(const f of s.firms){
+  const loc=worldNpcRetailSite(s,f);if(!loc)continue;
+  const capacity=Math.max(0,Math.floor(f.staff.sales*3)-Math.max(0,f._unitsNow??0));
+  if(!capacity)continue;
+  labor.set(f.id,capacity);
+  for(const [productId,stock] of Object.entries(f.stock)){
+   if(WORLD_PRODUCT_BY_ID.get(productId)?.category!=='consumer'||!Number.isSafeInteger(stock.q)||stock.q<1||!Number.isSafeInteger(stock.v)||stock.v<1)continue;
+   const quantity=worldNpcRetailSurplus(s,f,productId);
+   if(quantity<1)continue;
+   const quote=worldNpcRetailQuote(s,f,loc,productId,cache);
+   if(!quote?.quantity||!quote.referencePrice)continue;
+   const price=Math.max(1,Math.ceil(stock.v/stock.q*1.12));
+   if(!Number.isSafeInteger(price)||price>10000000)continue;
+   const key=f.country+'|'+loc.cityId+'|'+productId;
+   const market=markets.get(key)??{quote,offers:[]};
+   market.offers.push({f,loc,productId,price});
+   markets.set(key,market);
+  }
+ }
+ const existing=new Map();
+ for(const t of w.catalogRetailReceipts??[])if(t.month===month){
+  const key=t.country+'|'+t.cityId+'|'+t.productId;
+  const totals=existing.get(key)??{quantity:0,amount:0};
+  totals.quantity+=t.quantity;totals.amount+=t.amount;existing.set(key,totals);
+ }
+ for(const [key,market] of [...markets].sort((a,b)=>a[0].localeCompare(b[0]))){
+  const {quote,offers}=market,prior=existing.get(key);
+  let remaining=quote.quantity-(prior?.quantity??0);
+  let money=Math.min(Number.MAX_SAFE_INTEGER,quote.quantity*quote.referencePrice)-(prior?.amount??0);
+  for(const o of offers.sort((a,b)=>a.price-b.price||a.f.id.localeCompare(b.f.id))){
+   const {f,loc,productId,price}=o,stock=f.stock[productId];
+   const quantity=Math.floor(Math.min(remaining,Math.floor(money/price),labor.get(f.id)??0,worldNpcRetailSurplus(s,f,productId)));
+   if(quantity<1)continue;
+   const amount=quantity*price,bookCost=worldStockBookPortion(stock,quantity);
+   if(!Number.isSafeInteger(amount)||!Number.isSafeInteger(bookCost)||bookCost<1||amount<bookCost||acc(f,'materials')<bookCost
+    ||!Number.isSafeInteger(acc(f,'cash')+amount)||!Number.isSafeInteger(acc(f,'sales')-amount)||!Number.isSafeInteger(acc(f,'cogs')+bookCost))continue;
+   const journal=s.seq,t={id:'WRS-'+(journal+2),journal,costJournal:journal+1,month,firmId:f.id,country:f.country,
+    siteId:loc.siteId,cityId:loc.cityId,productId,quantity,price,amount,bookCost,marketDemand:quote.quantity,referencePrice:quote.referencePrice};
+   const memo=worldCatalogRetailMemo(t);
+   consume(f,productId,quantity);
+   post(f,{cash:amount},{sales:amount},memo,'operating',s);
+   post(f,{cogs:bookCost},{materials:bookCost},memo+' 原価','operating',s);
+   s.seq++;(w.catalogRetailReceipts??=[]).push(t);
+   f._salesNow=(f._salesNow??0)+amount;f._unitsNow=(f._unitsNow??0)+quantity;
+   registerMarketSale(f,f.country,productId,quantity,amount,s);
+   remaining-=quantity;money-=amount;labor.set(f.id,labor.get(f.id)-quantity);
+   events.push('AI消費財小売：'+f.name+' '+WORLD_PRODUCT_BY_ID.get(productId).name+' '+quantity);
+  }
+ }
+}
+function worldValidateCatalogRetail(s){
+ const rows=s.worldExpansion.catalogRetailReceipts;
+ if(rows===undefined)return;
+ if(!Array.isArray(rows))throw Error('世界消費財小売台帳の形式が不正');
+ const matcher=worldServiceJournalMatcher(s),totals=new Map(),linked=new Set();
+ let previous=0;
+ for(const t of rows){
+  const f=company(t?.firmId,s),number=Number(t?.id?.slice(4));
+  if(!f||f.country!==t.country||findSite(t.siteId)?.country!==t.country||WORLD_SITE_CITIES[t.siteId]!==t.cityId
+   ||!WORLD_CITIES.has(t.cityId)||WORLD_PRODUCT_BY_ID.get(t.productId)?.category!=='consumer'
+   ||!/^WRS-\d+$/.test(t.id)||!Number.isSafeInteger(number)||number<=previous||number>=s.seq
+   ||t.journal!==number-2||t.costJournal!==number-1
+   ||!Number.isSafeInteger(t.month)||t.month<WORLD_START_MONTH||t.month>ym(s.year,s.month)
+   ||!['quantity','price','amount','bookCost','marketDemand','referencePrice'].every(k=>Number.isSafeInteger(t[k])&&t[k]>0)
+   ||t.quantity*t.price!==t.amount||t.bookCost>t.amount||t.price>10000000)throw Error('世界消費財小売の数量・所在地・原価が不正：'+t?.id);
+  const key=t.month+'|'+t.country+'|'+t.cityId+'|'+t.productId;
+  const m=totals.get(key)??{quantity:0,amount:0,demand:t.marketDemand,price:t.referencePrice};
+  m.quantity+=t.quantity;m.amount+=t.amount;
+  if(m.demand!==t.marketDemand||m.price!==t.referencePrice||m.quantity>m.demand
+   ||m.amount>Math.min(Number.MAX_SAFE_INTEGER,m.demand*m.price))throw Error('都市別消費財の需要または予算超過：'+t.id);
+  totals.set(key,m);
+  const memo=worldCatalogRetailMemo(t);
+  if(!matcher(f,t.journal,t.month,t.amount,'cash','sales','operating',memo)
+   ||!matcher(f,t.costJournal,t.month,t.bookCost,'cogs','materials','operating',memo+' 原価'))throw Error('世界消費財小売の仕訳が不正：'+t.id);
+  linked.add(t.journal);linked.add(t.costJournal);previous=number;
+ }
+ for(const f of s.firms)for(const j of f.journals??[])if(j.text.startsWith('世界消費財小売 ')&&!linked.has(j.id))throw Error('世界消費財小売の証憑欠落：'+j.id);
 }
 function worldAiEquipmentDemand(s){
  const demand=new Map(),w=s.worldExpansion;
@@ -28200,6 +28337,7 @@ function worldValidateExternalLoans(s){
  }
 }
 function validateWorldSupplemental(state){
+ worldValidateCatalogRetail(state);
  worldValidateAgencyServices(state);
  worldValidateTrainingServices(state);
  worldValidateExternalLoans(state);
