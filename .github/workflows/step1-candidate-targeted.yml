@@ -4,6 +4,7 @@ on:
     branches: [codex/step1-customs-number-batch]
     paths:
       - tests/test_step1_candidate_month.py
+      - tests/test_step1_macro_actuals.py
       - tests/test_world_phase7_control.py
       - tests/test_world_international_partial_receipts.py
       - tests/test_step1_guard.py
@@ -13,7 +14,7 @@ on:
     inputs:
       suite:
         type: choice
-        options: [browser, guard, both, phase7, international]
+        options: [browser, guard, both, phase7, international, macro]
         default: both
         required: true
 permissions:
@@ -29,6 +30,7 @@ jobs:
       browser: ${{ steps.select.outputs.browser }}
       phase7: ${{ steps.select.outputs.phase7 }}
       international: ${{ steps.select.outputs.international }}
+      macro: ${{ steps.select.outputs.macro }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,12 +47,14 @@ jobs:
             [ "$SUITE" = browser ] || [ "$SUITE" = both ] && echo 'browser=true' >> "$GITHUB_OUTPUT"
             if [ "$SUITE" = phase7 ]; then echo 'phase7=true' >> "$GITHUB_OUTPUT"; fi
             if [ "$SUITE" = international ]; then echo 'international=true' >> "$GITHUB_OUTPUT"; fi
+            if [ "$SUITE" = macro ]; then echo 'macro=true' >> "$GITHUB_OUTPUT"; fi
             exit 0
           fi
           if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- scripts/step1_guard.py tests/test_step1_guard.py; then echo 'guard=true' >> "$GITHUB_OUTPUT"; fi
           if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- tests/test_step1_candidate_month.py; then echo 'browser=true' >> "$GITHUB_OUTPUT"; fi
           if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- tests/test_world_phase7_control.py; then echo 'phase7=true' >> "$GITHUB_OUTPUT"; fi
           if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- tests/test_world_international_partial_receipts.py; then echo 'international=true' >> "$GITHUB_OUTPUT"; fi
+          if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- tests/test_step1_macro_actuals.py; then echo 'macro=true' >> "$GITHUB_OUTPUT"; fi
   guard:
     needs: changes
     if: needs.changes.outputs.guard == 'true'
@@ -115,3 +119,20 @@ jobs:
           python -m pip install playwright
           python -m playwright install --with-deps chromium
       - run: python -u -B tests/test_world_international_partial_receipts.py
+
+  macro:
+    needs: changes
+    if: needs.changes.outputs.macro == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - run: python -u -B tests/test_step1_macro_actuals.py
