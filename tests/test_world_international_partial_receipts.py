@@ -43,6 +43,19 @@ def main():
  const out={},reject=fn=>{try{fn();return false}catch{return true}},refused=fn=>{const snap=JSON.stringify(S);return reject(fn)&&JSON.stringify(S)===snap};
  const clean=()=>!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;
  const accept=q=>worldInternationalAcceptShipment(S,buyer.id,id,q);
+ // Trade counts only merchandise receipts, not advances, freight or duties.
+ // The statistics are geographical and must not resolve historical cargo owners.
+ const trade=()=>{
+  const partyAt=phase8InternationalCargoPartyAt;
+  try{
+   phase8InternationalCargoPartyAt=()=>{throw Error('Trade must not resolve cargo parties');};
+   return phase8TradeByJurisdiction(S,ym(1900,1),ym(S.year,S.month));
+  }finally{phase8InternationalCargoPartyAt=partyAt;}
+ };
+ const converted=q=>Number((BigInt(q*t.unitPriceSeller)*BigInt(t.sellerRate)+50000n)/100000n);
+ const tradeMatches=(rows,expected)=>rows.reduce((n,r)=>n+r.exports,0)===expected
+  &&rows.reduce((n,r)=>n+r.imports,0)===expected;
+ out.noTradeBeforeReceipt=trade().length===0;
  out.early=refused(()=>accept(1));
  while(ym(S.year,S.month)<t.dueAt)advance();
  if(t.credit){
@@ -57,6 +70,7 @@ def main():
  out.ui=worldInternationalTradePanel(buyer,true).includes('国際貨物を数量指定で検収');
  S.world.FR.fx*=1.2;worldMatchLedgerCurrencyRates(S);
  accept(qty);
+ out.partialTrade=tradeMatches(trade(),converted(qty));
  out.first=f(buyer.id).stock[t.productId].q===qty&&f(buyer.id).stock[t.productId].v===lot.totalBuyer
   &&acc(f(seller.id),'worldShipmentStock')===rest.bookCost&&acc(f(buyer.id),'worldSupplierAdvances')===rest.prepaidBuyer
   &&-acc(f(seller.id),'worldCustomerAdvances')===rest.prepaidSeller&&acc(f(buyer.id),'worldImportDutyPrepaid')===rest.dutyBuyer
@@ -91,12 +105,14 @@ def main():
    &&f(buyer.id).stock[t.productId].v===original.totalBuyer
    &&['quantity','goodsSeller','bookCost','fuelCost','freightSeller','prepaidSeller','prepaidBuyer','dutyBuyer','totalBuyer'].every(k=>rows.reduce((n,r)=>n+r[k],0)===original[k]);
  }
+ const expectedTrade=converted(qty)+(kind.endsWith('refund')||qty===original.quantity?0:converted(original.quantity-qty));
+ out.finalTrade=tradeMatches(trade(),expectedTrade);
  out.closed=acc(f(seller.id),'worldShipmentStock')===0&&acc(f(buyer.id),'worldSupplierAdvances')===0
   &&acc(f(seller.id),'worldCustomerAdvances')===0&&acc(f(buyer.id),'worldImportDutyPrepaid')===0
   &&acc(f(buyer.id),'worldInternationalReceivable')===0&&acc(f(seller.id),'worldInternationalPayable')===0
   &&worldInternationalWarehouseReservations(S.worldExpansion,warehouse.id)===0;
  const before=JSON.stringify(S);worldInternationalReceiveShipments(S);worldInternationalSettleCredit(S);
- out.replay=before===JSON.stringify(S)&&clean();
+ out.replay=before===JSON.stringify(S)&&clean()&&tradeMatches(trade(),expectedTrade);
  return out;
 }""",kind)
             assert all(v is True for v in result.values()),(kind,result)
