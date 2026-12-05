@@ -448,6 +448,58 @@ def main(observe_receipts=None):
           return {settled,cashLegs,rateTamper,turnoverTamper,legacyCashLegs,serviceFlows};
         }""")
         assert all(agency.values()),agency
+        origin=page.evaluate("""()=>{
+          S=newWorldGame({country:'UK',name:'TCA mineral origin',era:2020});
+          const buyer=company(S.playerId),capital=300000000;
+          post(buyer,{cash:capital},{capital:capital},'検証用出資原資','financing',S);
+          const pj=S.seq;post(buyer,{investment:capital},{cash:capital},'検証用海外法人設立','investing',S);
+          const seller=initFirm(S,{name:'French titled mineral exporter',country:'FR',industry:'resource',seedBase:6500000,publicOwnership:false});
+          seller.owners=[{id:buyer.id,econ:1,vote:1}];
+          registerEquityLink(S,{parentId:buyer.id,childId:seller.id,ratio:1,kind:'foundation',considerationLocal:capital,buyerJournal:pj,
+            childJournal:seller.journals.find(j=>j.text==='創業資本').id,bookEquityBase:baseFromLocal(capital,'UK'),cashAcquiredBase:baseFromLocal(acc(seller,'cash'),'FR')});
+          const date=(year,month)=>{S.year=year;S.month=month;S.monthCommitted=ym(year,month)-1;applyWorldHistory(S);syncWorldIdentities(S);};
+          date(2022,1);
+          const sp=seller.plants[0],bp=buyer.plants[0],profile='FR-UK-SEA-1900';
+          sp.siteId='FR-MAR';sp.siteCountry='FR';bp.siteId='UK-LIV';bp.siteCountry='UK';
+          seller.staff.production=20;seller.staffTarget.production=20;
+          for(const f of [seller,buyer])if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');
+          syncPlant(seller);syncPlant(buyer);syncWorldIdentities(S);
+          const put=(f,id,q,v)=>{post(f,{materials:v},{cash:v},'検証用現物取得','operating',S);f.stock[id]={q,v};};
+          put(seller,'PRD-E18',1,2500);put(seller,'PRD-R04',10,100);
+          put(buyer,'PRD-E20',1,200);put(buyer,'PRD-E21',1,200);
+          const route=worldInternationalRegisterRoute(S,seller.id,profile),h=worldInternationalInstallWarehouse(S,buyer.id,bp.id,profile);
+          worldPurchaseMiningLand(S,seller.id,'FR-MAR');
+          const d=worldClaimKnownDeposit(S,seller.id,sp.id,'FR-PROVENCE-BAUXITE'),id=d.productId;
+          const q=worldExtractFromDeposit(S,seller.id,sp.id,d.id,2,190);
+          if(q!==2)throw Error('mineral fixture extraction '+q);
+          const full=worldInternationalQuote(S,route,id,2,1000,buyer.id),partial=worldInternationalQuote(S,route,id,1,1000,buyer.id);
+          const ordinary=structuredClone(S),ordinarySeller=company(seller.id,ordinary);
+          delete ordinarySeller.stock[id].mineralOrigin;
+          const fallback=worldInternationalQuote(ordinary,ordinary.worldExpansion.internationalRoutes[route.id],id,2,1000,buyer.id);
+          const mixed=structuredClone(S),mixedSeller=company(seller.id,mixed);
+          post(mixedSeller,{materials:190},{cash:190},'検証用別原産地の現物取得','operating',mixed);
+          mixedSeller.stock[id].q++;mixedSeller.stock[id].v+=190;
+          const mixedQuote=worldInternationalQuote(mixed,mixed.worldExpansion.internationalRoutes[route.id],id,2,1000,buyer.id);
+          const terms=full.originClaim?.criterion==='WHOLLY_OBTAINED_MINERAL'&&full.tariffBps===0&&full.dutyBuyer===0
+            &&partial.tariffBps===250&&!partial.originClaim&&fallback.tariffBps===250&&!fallback.originClaim
+            &&mixedQuote.tariffBps===250&&!mixedQuote.originClaim;
+          const order=worldInternationalPlaceOrder(S,buyer.id,{routeId:route.id,warehouseId:h.id,productId:id,quantity:2,unitPriceSeller:1000,maxPaymentBuyer:1000000,orderDay:1});
+          worldInternationalActOrder(S,seller.id,order.id,'approve');worldInternationalResolveOrders(S);
+          const cargo=S.worldExpansion.internationalShipments.at(-1);
+          const dispatched=cargo?.originClaim?.extractionId===S.worldExpansion.mineralExtractionReceipts.at(-1).id
+            &&cargo.customs?.originCountry==='FR'&&cargo.customs.originStatementId===cargo.originClaim.statementId
+            &&cargo.dutyBuyer===0&&seller.stock[id].q===0&&!seller.stock[id].mineralOrigin;
+          worldValidateMineralOrigins(S);worldValidateInternationalLogistics(S);
+          const bad=structuredClone(S);bad.worldExpansion.internationalShipments.at(-1).originClaim.country='UK';
+          let rejected=false;try{worldValidateMineralOrigins(bad);}catch(e){rejected=true;}
+          date(2022,3);worldInternationalReceiveShipments(S);
+          const held=cargo.status==='IN_TRANSIT'&&cargo.customs.arrivalAt===ym(2022,3);
+          date(2022,4);worldInternationalReceiveShipments(S);
+          const delivered=cargo.status==='DELIVERED'&&buyer.stock[id].q===2&&buyer.stock[id].v===cargo.prepaidBuyer;
+          const saved=parsePayload(savePayload(S));worldValidateMineralOrigins(saved);worldValidateInternationalLogistics(saved);
+          return {terms,dispatched,rejected,held,delivered,restored:saved.worldExpansion.internationalShipments.at(-1).customs.originCountry==='FR'};
+        }""")
+        assert all(origin.values()),origin
         browser.close()
     print("PASS Phase 4: cross-border physical assets, partial delivery, FX prepayment, "
           "title, customs, revenue, refund, tamper rejection and restore")

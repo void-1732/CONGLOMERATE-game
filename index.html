@@ -19700,11 +19700,20 @@ function worldMineralExtractionIndex(s){
  for(const r of rows){
   const d=w.resourceDeposits?.[r?.depositId],f=company(r?.firmId,s),site=findSite(r?.siteId),title=w.miningLandTitles?.[r?.siteId];
   const origin=d&&worldDepositOrigin(s,d),prior=byDeposit.get(r?.depositId),id=r?.journal;
+  let extractionPlant=origin?.plantId,extractionOwner=origin?.firmId;
+  for(const move of title?.transfers??[]){
+   const seq=Number(move.id.slice(4));
+   if(seq<=Number(origin?.id?.split('-').at(-1))||seq>=id)continue;
+   const detail=(move.deposits??[]).find(x=>x.depositId===r.depositId);
+   if(!detail||move.from!==extractionOwner||detail.fromPlantId!==extractionPlant)
+    throw Error('鉱物原産地の鉱床承継経路が不正：'+r?.id);
+   extractionPlant=detail.toPlantId;extractionOwner=move.to;
+  }
   if(!r||!Number.isSafeInteger(id)||id<=last||id>=s.seq||r.id!=='MEX-'+id
    ||!d||!['MODEL_KNOWN','MODEL_DISCOVERED'].includes(d.status)||!f||f.industry!=='resource'||!site
    ||r.country!==site.country||r.country!==f.country||d.locationId!=='LOC-'+site.id||r.productId!==d.productId
    ||!origin||Number(origin.id.split('-').at(-1))>=id||!worldMiningLandSupportsAction(s,r,id,site.id)
-   ||typeof r.plantId!=='string'||!title||typeof r.singleLot!=='boolean'
+   ||typeof r.plantId!=='string'||r.plantId!==extractionPlant||r.firmId!==extractionOwner||!title||typeof r.singleLot!=='boolean'
    ||!Number.isSafeInteger(r.month)||r.month<origin.month||r.month>ym(s.year,s.month)
    ||!Number.isSafeInteger(r.quantity)||r.quantity<1||r.quantity>100000
    ||!Number.isSafeInteger(r.extractedBefore)||r.extractedBefore<0||r.extractedBefore+r.quantity>d.extracted
@@ -24669,7 +24678,7 @@ function worldInternationalDeclaration(rule,t,arrivalAt=null,releasedAt=null,num
 // legal succession. Recheck its tariff basis, original importer and chronology
 // before moving any outstanding cargo; never substitute the current owner.
 function worldInternationalCustomsEvidenceValid(s,rule,t,profile,month){
- if(!rule)return !Object.hasOwn(t,'customs')&&!Object.hasOwn(t,'channelCustomsIntake');
+ if(!rule)return !Object.hasOwn(t,'customs')&&!Object.hasOwn(t,'channelCustomsIntake')&&!Object.hasOwn(t,'originClaim');
  if(!profile||!t.customs||typeof t.customs!=='object'||Array.isArray(t.customs))return false;
  const {arrivalAt,releasedAt}=t.customs;
  const intake=t.channelCustomsIntake,numbered=rule.channelCustoms||t.journals.dispatch>=s.worldExpansion.customsDeclarationFromSeq;
