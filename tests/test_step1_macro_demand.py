@@ -65,6 +65,26 @@ def main():
  out.historicalUnchanged=JSON.stringify(worldConsumerHistoryEvidence(histMode,'JP'))===JSON.stringify(evidence);
  const copyOriginal=S;S=grow;out.simulatedGDPPanel=worldPhase3PreviewForEngine(S,market,'JP').includes('確定済みモデルGDP・前年比');S=copyOriginal;
 
+ // Real cash wage proxy: only confirmed year-on-year comparable records.
+ const wageFixture=(paid,arrears,cpi=1,pop=100,offset=12)=>copy((w,s)=>{
+  s.config.history='alternate';const m=ym(s.year,s.month);
+  const frame=(month,p,a,c,n)=>({month,rows:[['JP',null,n],['US',null,100]],
+   flows:[['JP',0,0,0,0,0,0,0,c],['US',0,0,0,0,0,0,0,1]],
+   labor:[['JP',p,999999,999999,a],['US',1000,0,0,0]]});
+  s.worldExpansion.macroHistory={version:1,frames:[frame(m-1-offset,1000,0,1,100),frame(m-1,paid,arrears,cpi,pop),frame(m,0,0,1,100)]};
+ });
+ const wageUp=wageFixture(1100,100),wageDown=wageFixture(800,0),wagePrice=wageFixture(1200,0,1.2),wagePop=wageFixture(1200,0,1,120);
+ const we=s=>worldConsumerWageEvidence(s,'JP');
+ out.wageEvidence=we(wageUp).status==='simulated'&&we(wageUp).latest===12&&we(wageUp).previous===10&&Math.abs(we(wageUp).factor-1.05)<1e-12&&Math.abs(we(wageDown).factor-.95)<1e-12;
+ out.wageDemand=vehicle(wageUp).demand>vehicle(alt).demand&&vehicle(wageDown).demand<vehicle(alt).demand
+  &&quotes(wageUp).some((q,i)=>q.available&&q.nationalQuantity>altQuotes[i].nationalQuantity)
+  &&quotes(wageDown).some((q,i)=>q.available&&q.nationalQuantity<altQuotes[i].nationalQuantity);
+ out.wageFallback=we(wageFixture(1200,0,1,100,11)).factor===1&&we(wagePrice).factor===1&&we(wagePop).factor===1
+  &&worldConsumerWageEvidence(wageUp,'US').factor===1&&worldConsumerWageEvidence(wageUp,'DE').factor===1
+  &&we(wageFixture(0,0)).factor===.95&&we(S).factor===1;
+ const wh=structuredClone(wageUp);wh.config.history='historical';
+ out.wageHistorical=we(wh).factor===1;
+ out.wagePanel=worldPhase3PreviewForEngine(wageUp,market,'JP').includes('確定済み実績・前年比、基準通貨換算');
  // No-seller fixture runs the actual allocation entry point, not a second forecast.
  const allocation=structuredClone(S);allocation.firms=[];allocation.marketDeliveryV031=null;
  sellMonthly(allocation,[]);

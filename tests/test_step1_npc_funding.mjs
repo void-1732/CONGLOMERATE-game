@@ -132,6 +132,21 @@ assert.equal(demandCtx.worldConsumerHistoryFactor(ds,'US'),1);
 ds.worldExpansion.macroHistory.frames[0].month=m-12;
 assert.equal(demandCtx.worldConsumerHistoryFactor(ds,'JP'),1);
 console.log('PASS: unchanged demand equation, lagged observed/model GDP, contraction cap, market isolation, no lookahead and missing comparison');
+const wf=(month,paid,arrears,cpi,pop)=>({month,rows:[['JP',null,pop]],flows:[['JP',0,0,0,0,0,0,0,cpi]],labor:[['JP',paid,999999,999999,arrears]]});
+ds.worldExpansion.macroHistory.frames=[wf(m-13,1000,0,1,100),wf(m-1,1100,100,1,100),wf(m,0,0,1,100)];
+const wage=demandCtx.worldConsumerWageEvidence(ds,'JP');
+assert.equal(wage.latest,12);assert.equal(wage.previous,10);assert.equal(wage.factor,1.05);
+assert.equal(demandCtx.worldConsumerWageEvidence(ds,'US').factor,1);
+const neutralQuantity=Math.round(w.pop*100*w.wealth*(1-w.unemployment)*(1+w.cycle)*Math.sqrt(12/recipe.cost)*Math.sqrt(w.industrial)/Math.sqrt(w.consumerPriceIndex)/(1+w.inflation));
+assert.equal(demandCtx.worldConsumerBaseQuantity(ds,'JP',recipe),Math.round(w.pop*100*w.wealth*(1-w.unemployment)*(1+w.cycle)*Math.sqrt(12/recipe.cost)*Math.sqrt(w.industrial)/Math.sqrt(w.consumerPriceIndex)/(1+w.inflation)*1.05));
+ds.worldExpansion.macroHistory.frames[1]=wf(m-1,1200,0,1.2,100);
+assert.equal(demandCtx.worldConsumerWageEvidence(ds,'JP').factor,1);
+assert.equal(demandCtx.worldConsumerBaseQuantity(ds,'JP',recipe),neutralQuantity);
+ds.worldExpansion.macroHistory.frames[1]=wf(m-1,0,0,1,100);
+assert.equal(demandCtx.worldConsumerWageEvidence(ds,'JP').factor,.95);
+ds.worldExpansion.macroHistory.frames[0].month=m-12;
+assert.equal(demandCtx.worldConsumerWageEvidence(ds,'JP').factor,1);
+console.log('PASS: lagged real corporate cash wage proxy, arrears cash, CPI, cap and missing comparison');
 
 // Existing grouped FX response: direction, cap and base numeraire inputs.
 const group={scale:100,trade:0,capital:0,rate:5,inflation:2},baseFx={...group};

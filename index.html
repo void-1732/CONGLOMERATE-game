@@ -5051,7 +5051,7 @@ function worldVehicleDemandV031(s,code){
  const w=s.world[code],base=w.demand*(1+w.cycle)*(w.war?.6:1);
  if(!s.worldExpansion)return Math.max(0,Math.round(base));
  const b=worldConsumerDemandBasis(s,code);
- return Math.max(0,Math.round(base*b.employment*Math.sqrt(b.industry)/Math.sqrt(b.cpi)/b.inflation*b.history.factor));
+ return Math.max(0,Math.round(base*b.employment*Math.sqrt(b.industry)/Math.sqrt(b.cpi)/b.inflation*b.history.factor*b.wage.factor));
 }
 function marketDemandSnapshotV031(s,code){
  const demand=worldVehicleDemandV031(s,code);
@@ -18591,18 +18591,45 @@ function worldConsumerHistoryEvidence(s,code){
   factor:observed?1+.5*clamp(latest/previous-1,-.2,.2):1};
 }
 function worldConsumerHistoryFactor(s,code){return worldConsumerHistoryEvidence(s,code).factor;}
+// Lagged corporate cash compensation per resident, deflated by the recorded CPI.
+ // Base-valued journal amounts are a model proxy, not national disposable income.
+ // Keep the historical demand equation and legacy/missing-data saves unchanged.
+function worldConsumerWageEvidence(s,code){
+ const neutral={status:'missing',latest:null,previous:null,factor:1};
+ if(s.config?.history==='historical')return {...neutral,status:'historical'};
+ const month=ym(s.year,s.month),frames=s.worldExpansion?.macroHistory?.frames??[];
+ let last=null,prior=null;
+ for(let i=frames.length-1;i>=0;i--){
+  const f=frames[i];if(f.month>=month)continue;
+  if(!last){last=f;continue;}
+  if(f.month===last.month-12){prior=f;break;}
+  if(f.month<last.month-12)break;
+ }
+ const observe=f=>{
+  const row=f?.rows?.find(r=>r[0]===code),flow=f?.flows?.find(r=>r[0]===code),labor=f?.labor?.find(r=>r[0]===code);
+  const pop=row?.[2],cpi=flow?.[8],paid=labor?.[1],arrears=labor?.[4];
+  if(!Number.isFinite(pop)||pop<=0||!Number.isFinite(cpi)||cpi<=0||
+   !Number.isSafeInteger(paid)||paid<0||!Number.isSafeInteger(arrears)||arrears<0||!Number.isSafeInteger(paid+arrears))return null;
+  const real=(paid+arrears)/pop/cpi;
+  return Number.isFinite(real)?real:null;
+ };
+ const latest=observe(last),previous=observe(prior);
+ if(latest===null||previous===null||previous<=0)return neutral;
+ return {status:'simulated',latest,previous,latestMonth:last.month,previousMonth:prior.month,
+  factor:1+.25*clamp(latest/previous-1,-.2,.2)};
+}
 function worldConsumerDemandBasis(s,code){
  const w=s.world[code];
  return {population:Math.max(0,w.pop),income:Math.max(.1,w.wealth),
   employment:1-clamp(w.unemployment??0,0,.9),cycle:1+clamp(w.cycle??0,-.5,.5),
   industry:w.industrial??1,cpi:w.consumerPriceIndex??1,inflation:Math.max(.5,1+(w.inflation??0)),
-  history:worldConsumerHistoryEvidence(s,code)};
+  history:worldConsumerHistoryEvidence(s,code),wage:worldConsumerWageEvidence(s,code)};
 }
 function worldConsumerBaseQuantity(s,code,recipe){
  const b=worldConsumerDemandBasis(s,code);
  // Preserve the prior equation, operation order and provisional coefficients.
  return Math.max(0,Math.round(b.population*100*b.income*b.employment*b.cycle*
-  Math.sqrt(12/recipe.cost)*Math.sqrt(b.industry)/Math.sqrt(b.cpi)/b.inflation*b.history.factor));
+  Math.sqrt(12/recipe.cost)*Math.sqrt(b.industry)/Math.sqrt(b.cpi)/b.inflation*b.history.factor*b.wage.factor));
 }
 function worldConsumerPhoneTechnologyTrend(s,code,productId){
  const basic='PRD-C28',smart='PRD-C29';
@@ -18751,7 +18778,7 @@ function worldPhase3PreviewForEngine(s,market,code){
  };
  const rows=sample.map(renderQuote).join(''),allRows=quotes.map(renderQuote).join('');
  const hist=history.status==='observed'?history.previousYear+'年 '+nfmt(history.previous)+' → '+history.latestYear+'年 '+nfmt(history.latest)+'（百万国際ドル）':history.status==='simulated'?Math.floor(history.previousMonth/12)+'年'+(history.previousMonth%12+1)+'月 → '+Math.floor(history.latestMonth/12)+'年'+(history.latestMonth%12+1)+'月（確定済みモデルGDP・前年比）':history.status==='alternate'?'仮想歴史：比較可能なモデルGDPなし、補正なし':'参照年の史料不足：補正なし';
- const factors=`<p class="hint" data-consumer-demand-basis>需要算定入力（モデル）：相対所得 ${nfmt(basis.income)} ／ 産業規模 ${nfmt(basis.industry)} ／ CPI ${nfmt(basis.cpi*100)} ／ 就業補正 ${nfmt(basis.employment*100)}% ／ 景気補正 ${nfmt(basis.cycle*100)}% ／ 過年度GDP補正 ${(history.factor*100).toFixed(2)}%（${esc(hist)}）。実際の給与総額・実測GDPそのものではありません。</p>`;
+ const factors=`<p class="hint" data-consumer-demand-basis>需要算定入力（モデル）：相対所得 ${nfmt(basis.income)} ／ 産業規模 ${nfmt(basis.industry)} ／ CPI ${nfmt(basis.cpi*100)} ／ 就業補正 ${nfmt(basis.employment*100)}% ／ 景気補正 ${nfmt(basis.cycle*100)}% ／ 過年度GDP補正 ${(history.factor*100).toFixed(2)}%（${esc(hist)}）。企業の現金給与・未払給与弁済の人口・物価調整補正 ${(basis.wage.factor*100).toFixed(2)}%（${basis.wage.status==='simulated'?'確定済み実績・前年比、基準通貨換算':'比較なし、補正なし'}）。国民可処分所得・実測GDPではありません。</p>`;
  const trades=worldPhase3B2BMarketSnapshot(s,market.id,ym(s.year,s.month)-1,code);
  const physical=trades.filter(x=>x.acceptedQty||x.deliveredQty).slice(0,5);
  const physicalRows=physical.map(t=>{
