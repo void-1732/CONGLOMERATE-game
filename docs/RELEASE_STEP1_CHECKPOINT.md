@@ -1,5 +1,13 @@
 # STEP 1 release checkpoint — INCOMPLETE
 
+## 2026-12-05 JST — 加工全投入・契約資金留保・小売競争・医療代替・拠点サービス（未試験）
+
+- 最新候補 2380eb786267739c69a9634a1227cd5c47ee9fc3、直前候補 b3fdac62a068dc660aa097b03f6a4eae2136537a。index.html の実変更を候補ブランチへ反映。
+- All supplemental processing batches now record every input including fully unknown provenance, with separate evidence status (no preferential origin); independent NPC liquidity includes contracted storage and future lease fees; retail rankings use provisional brand/distress weights while actual price remains unchanged; repeat medical requests can select independent alternative clinics; site service report links eight categories of receipts to actual revenue journals and separates unknown direct costs. Not tested; full legal, origin, electricity and all-industry coverage remain open.
+- 正式32/174、審査待ち93、未解決49（完全解消の認定なし）、累計128実装群未試験。個別試験・手動CI・待機・強制push・main統合・STEP2なし。
+- 台帳：`docs/RELEASE_STEP1_ACCEPTANCE_2380eb78.json`。全残件の完成・正式受入・公開版反映は未達。
+
+
 ## 2026-12-05 JST — 追加一括：独立NPCの貨物保険・国内国際検収の拠点別利益（未試験）
 
 - 最新候補 b3fdac62a068dc660aa097b03f6a4eae2136537a、直前候補 ebb1c45e50f4b8c61ae13047fcc356a2003842e6、直前記録 975ef0f6101a112ad88ee962c214425dde2c1eab。祖先 e9682aedf1369a9d082a546ff606035036efc815 に対し GitHub compare ahead137/behind0。
