@@ -1747,7 +1747,7 @@ function siteInvestmentQuote(siteId,scale,kind,s=S){
  if(!site||!siteVisibleInGame(site,s)||!FACTORY_SCALES[scale]||!FACTORY_KINDS[kind])return null;
  const factory=FACTORY_SCALES[scale],base=factory.price*(kind==='integrated'?1.25:kind==='assembly'?1:.8);
  const cityId=s?.worldExpansion&&WORLD_SITE_CITIES[siteId];
- const land=site.land*(cityId?worldCityLandFactor(worldCityCompletedInvestment(s,cityId).base):1);
+ const land=site.land*(cityId?worldCityEffectiveLandFactor(s,cityId):1);
  return Math.round(base*(.40+.60*land)*eraCostFactor(s?.year||1900));
 }
 function sitePayrollFactor(f,s){
@@ -4160,23 +4160,17 @@ function worldMacroInputs(s){
    if(debit('investment')>0&&credit('cash')>0)currentJournals.set(j.id,{firm:f,amount:value(Math.min(debit('investment'),credit('cash')))});
   }
  }
- const byJurisdiction=new Map();
- for(const code of codes){
-  const id=s.worldExpansion.territoryJurisdictions[WORLD_ENGINE_TERRITORY[code]];
-  if(id){const group=byJurisdiction.get(id)??[];group.push(code);byJurisdiction.set(id,group);}
- }
- // Allocate each jurisdiction's recorded merchandise legs once, conserving both gross flows.
- for(const t of phase8TradeByJurisdiction(s,month,month)){
-  const group=byJurisdiction.get(t.jurisdictionId)??[];
-  const weights=group.map(code=>Math.max(.001,s.world[code].pop*s.world[code].wealth));
-  const total=weights.reduce((n,x)=>n+x,0);
-  for(const [field,value] of [['goodsExports',t.exports],['goodsImports',t.imports]]){
-   let remaining=value;
-   group.forEach((code,i)=>{
-    const amount=i===group.length-1?remaining:Math.floor(value*weights[i]/total);
-    rows[code][field]+=amount;remaining-=amount;
-   });
-  }
+ // Attribute settled goods to the actual dispatch/receipt engine regions.
+ // A shared sovereign jurisdiction can contain several economic regions;
+ // do not distribute actual receipts by unrelated population weights.
+ for(const t of phase8TradeByJurisdiction(s,month,month,true)){
+  if(t.from===t.to)continue;
+  const amount=Number((BigInt(t.goodsSeller)*BigInt(t.sellerRate)+50000n)/100000n);
+  if(!Number.isSafeInteger(amount)||amount<0)throw Error('マクロ貿易額の上限超過');
+  // A catalog route without an open economic engine cannot be fabricated
+  // as a different region's import/export.
+  if(!rows[t.fromCode]||!rows[t.toCode])continue;
+  rows[t.fromCode].goodsExports+=amount;rows[t.toCode].goodsImports+=amount;
  }
  // Cross-border cash equity payments, not offers or noncash exchanges.
  const seen=new Set();
@@ -5461,7 +5455,7 @@ async function runMonth(){
    for(const f of trial.firms)recordDelegationPerformance(trial,f);
    const totals={};for(const f of trial.firms){const t=totals[f.country]??={sales:0,prod:0,employed:0};t.sales+=f.monthly.units||0;t.prod+=f._produced||0;t.employed+=f.staff.production+f.staff.research+f.staff.sales+engineers(f);}
    updateWorld(trial,totals);
-   if(trial.worldExpansion){const inputs=worldMacroInputs(trial);worldMacroApply(trial,inputs);worldMatchLedgerCurrencyRates(trial);worldRecordMacroHistory(trial,inputs);}
+   if(trial.worldExpansion){const inputs=worldMacroInputs(trial);worldMacroApply(trial,inputs);worldMatchLedgerCurrencyRates(trial);worldRecordMacroHistory(trial,inputs);worldRecordCityGrowth(trial);}
    evolveMaterialMarkets(trial);
    for(const f of trial.firms){f.marketHistory??=[];f.marketHistory.push({month:ym(trial.year,trial.month),markets:structuredClone(f.marketThisMonth),demand:Object.fromEntries(Object.entries(trial.world).map(([code,w])=>[code,trial.marketAllocationV031?.[code]?.demand??w.demand]))});if(f.marketHistory.length>60)f.marketHistory.shift();}
   });
@@ -14973,12 +14967,80 @@ function worldCityLandFactor(investmentBase){
  // A bounded local estimate using the value of commissioned facilities.
  return 1+.35*investmentBase/(investmentBase+cents(1000000));
 }
+// SPEC-039/077. Monthly local economic activity is measured in the game,
+ // independently of the fixed household demand shares (SPEC-102).
+function worldCityGrowthNext(prior,workers,previousWorkers,investment,dispatches,receipts){
+ const employment=clamp((workers-previousWorkers)/Math.max(20,previousWorkers),-1,1);
+ const capital=investment/(investment+cents(1000000));
+ const traffic=(dispatches+receipts)/(dispatches+receipts+20);
+ return Math.round(clamp(prior*(1+.008*employment+.006*capital+.002*traffic),.5,3)*1000000)/1000000;
+}
+function worldCityEffectiveLandFactor(s,cityId){
+ const commissioned=worldCityCompletedInvestment(s,cityId).base;
+ const growth=s.worldExpansion.cityGrowth?.rows?.[cityId]?.index??1;
+ return worldCityLandFactor(commissioned)*clamp(1+.25*(growth-1),.875,1.5);
+}
+function worldRecordCityGrowth(s){
+ const w=s.worldExpansion,month=ym(s.year,s.month),previous=w.cityGrowth;
+ if(previous&&previous.month>=month)throw Error('都市成長の二重確定');
+ const rows={};
+ const at=site=>{
+  const id=WORLD_SITE_CITIES[site];
+  if(!id||!worldCityLocation(s,id).marketOpen)return null;
+  return rows[id]??={workers:0,investment:0,dispatches:0,receipts:0};
+ };
+ for(const f of s.firms){
+  if(!isActiveCorporateFirm(f))continue;
+  const labor=factoryLaborPlanV026(f);
+  for(const p of f.plants??[]){
+   if(p.construction||p.paused||p.renovation)continue;
+   const r=at(p.siteId);if(r)r.workers+=labor.byId[p.id]?.assigned??0;
+  }
+ }
+ const contracts=new Map((w.constructionContracts??[]).map(c=>[c.id,c]));
+ for(const receipt of w.constructionReceipts??[]){
+  if(receipt.month!==month)continue;
+  const contract=contracts.get(receipt.contractId),buyer=company(receipt.buyerId,s);
+  if(!contract||contract.status!=='COMPLETE'||contract.receiptId!==receipt.id||!buyer)continue;
+  const terms=worldConstructionTerms(s,contract.kind,contract.profileId),r=terms&&at(terms.site);
+  if(r)r.investment+=Math.round(receipt.amount*worldReferenceFx(buyer.country,s));
+ }
+ for(const [shipments,routes,profiles] of [[w.domesticShipments,w.domesticRoutes,WORLD_DOMESTIC_CORRIDORS],
+  [w.internationalShipments,w.internationalRoutes,WORLD_INTERNATIONAL_CORRIDORS]]){
+  for(const t of shipments??[]){
+   const profile=profiles[routes?.[t.routeId]?.profileId];if(!profile)continue;
+   if(t.dispatchedAt===month){const r=at(profile.from);if(r)r.dispatches++;}
+   const receipts=t.acceptances?t.acceptances.filter(a=>a.month===month).length:t.status==='DELIVERED'&&t.receivedAt===month?1:0;
+   if(receipts){const r=at(profile.to);if(r)r.receipts+=receipts;}
+  }
+ }
+ for(const id of Object.keys(previous?.rows??{})){
+  if(worldCityLocation(s,id).marketOpen)rows[id]??={workers:0,investment:0,dispatches:0,receipts:0};
+ }
+ for(const [id,r] of Object.entries(rows)){
+  const prior=previous?.rows[id];
+  r.previousIndex=prior?.index??1;r.previousWorkers=prior?.workers??r.workers;
+  r.index=worldCityGrowthNext(r.previousIndex,r.workers,r.previousWorkers,r.investment,r.dispatches,r.receipts);
+ }
+ w.cityGrowth={version:1,month,rows};
+}
+function worldValidateCityGrowth(s){
+ const g=s.worldExpansion?.cityGrowth;if(g===undefined)return;
+ if(g?.version!==1||!Number.isSafeInteger(g.month)||g.month!==s.monthCommitted||!g.rows||Array.isArray(g.rows)||typeof g.rows!=='object')
+  throw Error('都市成長の確定月・形式が不正');
+ for(const [id,r] of Object.entries(g.rows)){
+  if(!WORLD_CITIES.has(id)||!r||!['workers','previousWorkers','investment','dispatches','receipts'].every(k=>Number.isSafeInteger(r[k])&&r[k]>=0)
+   ||!Number.isFinite(r.previousIndex)||r.previousIndex<.5||r.previousIndex>3
+   ||r.index!==worldCityGrowthNext(r.previousIndex,r.workers,r.previousWorkers,r.investment,r.dispatches,r.receipts))
+   throw Error('都市成長の観測値・算式が不正：'+id);
+ }
+}
 function worldCityEconomicActivity(s,cityId){
  const loc=worldCityLocation(s,cityId),w=s.worldExpansion;
  const investment=worldCityCompletedInvestment(s,cityId);
  const result={cityId,connected:loc.marketOpen,operatingFacilities:0,buildingFacilities:0,
   inactiveFacilities:0,fixedProductionWorkers:0,automaticProductionWorkers:0,completedInfrastructure:investment.count,
-  completedInvestmentBase:investment.base,landFactor:worldCityLandFactor(investment.base),
+  completedInvestmentBase:investment.base,landFactor:worldCityEffectiveLandFactor(s,cityId),growth:s.worldExpansion.cityGrowth?.rows?.[cityId]?.index??1,
   domesticReceipts:0,internationalReceipts:0,lastClosedMonthReceipts:0,
   domesticDispatches:0,internationalDispatches:0,lastClosedMonthDispatches:0};
  const isLocal=site=>WORLD_SITE_CITIES[site]===cityId;
@@ -15033,6 +15095,7 @@ function worldCityEconomicActivityPanel(s,cityId){
   +rowstat('自動配属の製造人員（現時点の配分）',nfmt(a.automaticProductionWorkers)+'人')
   +rowstat('竣工済みインフラ工事（累計）',nfmt(a.completedInfrastructure)+'件')
   +rowstat('竣工設備の取得額（累計）',baseMoney(a.completedInvestmentBase))
+  +rowstat('都市成長指数（ゲーム内推計・基準100）',nfmt(a.growth*100))
   +rowstat('新設時の地価指数（ゲーム内推計）',nfmt(a.landFactor*100))
   +rowstat('国内貨物出荷（累計）',nfmt(a.domesticDispatches)+'件')
   +rowstat('国際貨物出荷（累計）',nfmt(a.internationalDispatches)+'件')
@@ -15040,7 +15103,7 @@ function worldCityEconomicActivityPanel(s,cityId){
   +rowstat('国内貨物受領（累計）',nfmt(a.domesticReceipts)+'件')
   +rowstat('国際貨物受領（累計）',nfmt(a.internationalReceipts)+'件')
   +rowstat('最終確定月の貨物受領',nfmt(a.lastClosedMonthReceipts)+'件')
-  +'<p class="hint">地価指数は登録立地で竣工した設備の取得額から算出し、新設工場の土地費に反映します。貨物受領は分割検収ごとに集計します。</p></div>';
+  +'<p class="hint">都市成長は確定月の配属人員変動・竣工設備・実貨物出荷と検収から計算します。地価は竣工額と都市成長を新設工場の土地費へ反映し、既存の固定需要配分は変更しません。</p></div>';
 }
 function worldMapCityDetail(s,city){
  if(!city)return '';
@@ -17778,6 +17841,7 @@ function validateWorldExpansion(s){
   if(w.industrial!==undefined&&(!Number.isFinite(w.industrial)||w.industrial<.2||w.industrial>20))throw Error('産業指数が不正です');
  }
  worldValidateMacroHistory(s);
+ worldValidateCityGrowth(s);
  worldValidateTechnologyAdoptions(s);
  const registryVersion=world.marketRegistryVersion??0;
  if(!Number.isSafeInteger(registryVersion)||registryVersion<0||registryVersion>WORLD_MARKET_REGISTRY_VERSION)
@@ -18059,7 +18123,7 @@ function phase8AggregateTrade(rows){
  }
  return [...totals.values()].sort((a,b)=>a.month-b.month||a.jurisdictionId.localeCompare(b.jurisdictionId));
 }
-function phase8TradeByJurisdiction(s,fromMonth,toMonth){
+function phase8TradeByJurisdiction(s,fromMonth,toMonth,raw=false){
  const w=s.worldExpansion;if(!w)return [];
  const history=new Map(),rows=[];
  function jurisdictionAt(territoryId,month){
@@ -18077,6 +18141,7 @@ function phase8TradeByJurisdiction(s,fromMonth,toMonth){
   const a=WORLD_LOCATIONS.get('LOC-'+profile.from),b=WORLD_LOCATIONS.get('LOC-'+profile.to);
   rows.push({id:t.id,status:t.status,month:t.receivedAt,from:jurisdictionAt(a?.territoryId,t.receivedAt),
    to:jurisdictionAt(b?.territoryId,t.receivedAt),
+   fromCode:WORLD_ENGINE_BY_TERRITORY.get(a?.territoryId),toCode:WORLD_ENGINE_BY_TERRITORY.get(b?.territoryId),
    goodsSeller:t.goodsSeller,sellerRate:t.sellerRate});
  }
  for(const t of [...(w.vehicleExportReceipts??[]),...(w.commercialExportReceipts??[])]){
@@ -18085,9 +18150,10 @@ function phase8TradeByJurisdiction(s,fromMonth,toMonth){
   const from=jurisdictionAt(WORLD_ENGINE_TERRITORY[seller?.country],t.month),to=jurisdictionAt(WORLD_ENGINE_TERRITORY[t.country],t.month);
   if(t.product!==undefined&&(!from||!to))continue;
   rows.push({id:(t.product===undefined?'EV-':'EC-')+t.journal,status:'DELIVERED',month:t.month,
-   from,to,goodsSeller:t.goodsSeller,sellerRate:t.sellerRate});
+   from,to,fromCode:seller?.country,toCode:t.country,goodsSeller:t.goodsSeller,sellerRate:t.sellerRate});
  }
- return phase8AggregateTrade(rows);
+ const aggregate=phase8AggregateTrade(rows);
+ return raw?rows:aggregate;
 }
 function worldValidateVehicleExportReceipts(s){
  worldValidateMerchandiseExportReceipts(s,s.worldExpansion.vehicleExportReceipts??[],false);
