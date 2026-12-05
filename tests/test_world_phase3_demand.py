@@ -201,6 +201,43 @@ def main():
 }""")
         assert all(player_sale.values()),player_sale
         print("PASS opt-in via factory UI, real manufacturing, household settlement and shared catalog:",len(player_sale),flush=True)
+        merchant_id=page.evaluate("""()=>{
+ S=newWorldGame({country:'JP',name:'Retail trade subsidiary'});render=window.phase3RetailRender;
+ const parent=company(S.playerId,S),capital=60000000,payer=S.seq;
+ post(parent,{investment:capital},{cash:capital},'検証用商社設立','investing',S);
+ const merchant=initFirm(S,{name:'City retailer',country:'JP',industry:'trade',seedBase:600000,publicOwnership:false});
+ merchant.owners=[{id:parent.id,econ:1,vote:1}];
+ registerEquityLink(S,{parentId:parent.id,childId:merchant.id,ratio:1,kind:'foundation',
+  considerationLocal:capital,buyerJournal:payer,childJournal:merchant.journals.find(j=>j.text==='創業資本').id,
+  bookEquityBase:baseFromLocal(capital,'JP'),cashAcquiredBase:baseFromLocal(acc(merchant,'cash'),'JP')});
+ const supplier=initFirm(S,{name:'Wholesale supplier',country:'JP',industry:'manufacturing',seedBase:2000000}),id='PRD-C02';
+ for(const f of [merchant,supplier])f.plants[0].siteId='JP-TOK';
+ merchant.auto=false;merchant.staff.sales=10;merchant.marketPresence=['JP'];
+ post(supplier,{materials:6},{cash:6},'検証用消費財','operating',S);supplier.stock[id]={q:6,v:6};
+ syncWorldIdentities(S);ensureMAState(S);
+ worldLocalPhysicalDelivery(S,supplier.id,supplier.plants[0].id,merchant.id,merchant.plants[0].id,id,6,2);
+ VIEW_FIRM=merchant.id;PAGE='facilityProduction';render();
+ return merchant.id;
+}""")
+        merchant=page.locator('[data-household-outlet]').first
+        merchant.get_by_label('商品').select_option('PRD-C02')
+        merchant.get_by_label('月間販売上限').fill('4')
+        merchant.get_by_role('button',name='販売計画を保存').click()
+        assert merchant.get_by_label('月間販売上限').input_value()=='4'
+        resale=page.evaluate("""async(id)=>{
+ const f=company(id,S),plan=f.plants[0].householdOutlet,saved=parsePayload(savePayload(S));
+ const enabled=company(id,saved).plants[0].householdOutlet.quantity===4&&plan.productId==='PRD-C02'&&!f.plants[0].worldPlan;
+ const p=structuredClone(S);company(id,p).plants[0].paused=true;worldClearHouseholdMarkets(p,[]);
+ const paused=!(p.worldExpansion.householdSales??[]).some(r=>r.sellerId===id);
+ const old=S.monthCommitted;render=()=>{};await runMonth();
+ const firm=company(id,S),receipt=S.worldExpansion.householdSales?.find(r=>r.sellerId===id),delivery=S.worldExpansion.physicalDeliveries.find(r=>r.buyerId===id);
+ return {enabled,paused,close:S.monthCommitted===old+1&&!LAST_MONTH_DIAGNOSTIC,
+  sold:receipt?.quantity===4&&receipt.bookCost===8&&firm.stock['PRD-C02']?.q===2&&!firm._produced,
+  linked:delivery?.quantity===6&&firm.stock['PRD-C02']?.domesticCostLayers?.[delivery.id]===2,
+  restored:!check(parsePayload(savePayload(S))).length};
+}""",merchant_id)
+        assert all(resale.values()),resale
+        print("PASS wholesale to household resale by a controlled merchant:",len(resale),flush=True)
         integer_boundaries=page.evaluate("""()=>{const s=newWorldGame({country:'JP',name:'SPEC102 audit'});let count=0,fail=[],extremeCount=0,extremeFail=[];const exact=(qty,area)=>{const shares=worldPhase3CityShares(area),n=BigInt(qty),a=shares.map((x,i)=>({i,q:n*BigInt(x.shareBps)/10000n,r:n*BigInt(x.shareBps)%10000n}));const remaining=Number(n-a.reduce((v,x)=>v+x.q,0n));for(const x of [...a].sort((x,y)=>x.r===y.r?x.i-y.i:x.r>y.r?-1:1).slice(0,remaining))x.q++;return a.map(x=>Number(x.q))};
 for(const year of [1900,1925,1970,2020]){s.year=year;s.month=1;applyWorldHistory(s);syncWorldIdentities(s);for(const market of WORLD_MARKETS){if(s.worldExpansion.openMarkets[market.id]==null)continue;for(const country of worldMarketEngineCodes(s,market)){const area=worldEngineMarketArea(s,market,country);for(const qty of [0,1,2,7,9999,10000,10001,123456789,Number.MAX_SAFE_INTEGER-1,Number.MAX_SAFE_INTEGER]){const isExtreme=qty>1000000000000;let ok,error=null;try{const a=worldPhase3AllocateQuantity(qty,area),e=exact(qty,area);ok=JSON.stringify(a.map(x=>x.quantity))===JSON.stringify(e)&&a.reduce((n,x)=>n+x.quantity,0)===qty&&a.every(x=>Number.isSafeInteger(x.quantity)&&x.quantity>=0)}catch(e){ok=false;error=e.message}if(isExtreme){extremeCount++;if(!ok)extremeFail.push({year,country,qty,error})}else{count++;if(!ok)fail.push({year,country,qty,error})}}}}}return {count,fail,extremeCount,extremeFails:extremeFail.length,example:extremeFail.slice(0,8)};}""")
         assert integer_boundaries["count"]>=1000 and integer_boundaries["extremeCount"]>=300,integer_boundaries

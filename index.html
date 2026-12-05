@@ -10183,15 +10183,21 @@ function phase7MAReviewDue(s){return (s.worldExpansion?[1,4,7,10]:[1,7]).include
 }
 // SPEC-111/116: score realized operating results and actual technology/recipe
 // links; weights are PROVISIONAL, not historical market or regulatory data.
-function phase8StrategicScore({sameCountry,sameIndustry,buyerValue,targetValue,profit,sales,novelTech,marketShare,verticalMatches}){
- const scale=Math.max(1,buyerValue);
- const ratio=Math.max(0,targetValue)/scale;
- const size=20*Math.min(1,ratio/.15)*Math.max(0,1-ratio/2);
+function phase8StrategicScore({sameCountry,sameIndustry,buyerValue,targetValue,buyerWorkers,targetWorkers,profit,sales,novelTech,marketShare,verticalMatches}){
+ const fit=ratio=>Math.min(1,ratio/.15)*Math.max(0,1-ratio/2);
+ const valueFit=fit(Math.max(0,targetValue)/Math.max(1,buyerValue));
+ const operationsFit=buyerWorkers>0?fit(Math.max(0,targetWorkers??0)/buyerWorkers):valueFit;
+ const size=12*valueFit+8*operationsFit;
  const yieldScore=15*Math.max(-1,Math.min(1,profit/Math.max(1,targetValue)*5));
  const salesScore=10*Math.min(1,Math.max(0,sales)/Math.max(1,targetValue));
  return (sameCountry?8:0)+(sameIndustry?5:0)+size+yieldScore+salesScore
   +Math.min(20,Math.max(0,novelTech)*2)+15*Math.max(0,Math.min(1,marketShare))
   +Math.min(20,Math.max(0,verticalMatches)*10);
+}
+function phase8PriceAdjustedBidScore(strategy,quote){
+ // The quote already passed the buyer's legal and funding limits.
+ // Among different targets, prefer a similar business case with more cash headroom.
+ return strategy+10*(1-clamp(quote.total/(quote.available*.47),0,1));
 }
 function phase8PlannedOutputs(s,f){
  return new Set((f.plants??[]).filter(p=>p.worldPlan?.quantity>0&&worldDomesticSiteActive(p,p.siteId))
@@ -10213,7 +10219,7 @@ function phase8StrategicProfile(s,f){
    inputs.set(id,(inputs.get(id)??0)+Math.min(plan.quantity,p.capacity)*qty);
   }
  }
- return {valuation:maValuation(s,f),tech:new Set(f.research?.tree?.done??[]),inputs,outputs};
+ return {valuation:maValuation(s,f),workers:worldLaborHeadcount(f),tech:new Set(f.research?.tree?.done??[]),inputs,outputs};
 }
 function phase8StrategicInputs(s,buyer,target,buyerVal,peers,profiles=null){
  const bp=profiles?.get(buyer.id),tp=profiles?.get(target.id);
@@ -10229,7 +10235,8 @@ function phase8StrategicInputs(s,buyer,target,buyerVal,peers,profiles=null){
   for(const product of p1?.outputs??phase8PlannedOutputs(s,producer))
    if((p2?(p2.inputs.get(product)??0):worldDomesticPlannedInput(s,consumer,product))>0)vertical.add(producer.id+'|'+product);
  return {sameCountry:buyer.country===target.country,sameIndustry:buyer.industry===target.industry,
-  buyerValue:buyerVal.reference,targetValue:valuation.reference,profit:valuation.profit,sales:valuation.sales,
+  buyerValue:buyerVal.reference,targetValue:valuation.reference,buyerWorkers:bp?.workers??worldLaborHeadcount(buyer),
+  targetWorkers:tp?.workers??worldLaborHeadcount(target),profit:valuation.profit,sales:valuation.sales,
   novelTech,marketShare:total>0?targetRevenue/total:0,verticalMatches:vertical.size};
 }
 // SPEC-121/126: buy only the additional whole shares needed for 70% of votes.
@@ -11613,7 +11620,8 @@ function phase8ReviewIndependentBids(s,events,pool,month,controlledCompanies){
      for(const multiplier of factors){
       const q=maQuote(s,buyer,target,percent,multiplier);
       if(!q.accepted||q.total>q.available*.47*phase8CrisisFactor(s.world[buyer.country]))continue;
-      proposals.push({buyerId:buyer.id,targetId:target.id,score,percent,multiplier,shareQuantity:q.shareQuantity,total:q.total,available:q.available,accepted:q.accepted});
+      proposals.push({buyerId:buyer.id,targetId:target.id,score:phase8PriceAdjustedBidScore(score,q),
+       percent,multiplier,shareQuantity:q.shareQuantity,total:q.total,available:q.available,accepted:q.accepted});
       break offer;
      }
     }
@@ -17774,7 +17782,7 @@ function worldProductionPanel(firm,editable){
   ${rowstat('銅線在庫',nfmt(wire.q)+' kg')}${rowstat('在庫原価',fnum(firm,wire.v))}
   ${controls||'<p>総合完成車工場または組立工場が必要です。</p>'}
   <h3>商品候補</h3><p>銅線の試作レシピを接続済み。その他の個別レシピ・解禁・販売条件は監査待ちです。</p>
-  ${worldSupplementalPanel(firm,editable)}${worldResourceAndPowerPanel(firm,editable)}${worldDomesticLogisticsPanel(firm,editable)}${items}</section>`;
+  ${worldSupplementalPanel(firm,editable)}${worldHouseholdOutletPanel(firm,editable)}${worldResourceAndPowerPanel(firm,editable)}${worldDomesticLogisticsPanel(firm,editable)}${items}</section>`;
 }
 
 document.addEventListener('click',event=>{
@@ -22244,11 +22252,17 @@ function worldClearHouseholdMarkets(s,events=[]){
    ||!(f.staff.sales>0)||!f.marketPresence.includes(f.country))continue;
   const market=WORLD_MARKET_BY_ID.get(WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY[f.country])?.marketId);
   if(!market||w.openMarkets[market.id]==null)continue;
+  const merchant=f.industry==='trade';
   for(const p of f.plants){
-   const plan=p.worldPlan,productId=plan?.productId,cityId=WORLD_SITE_CITIES[p.siteId],r=WORLD_SUPPLEMENTAL_BY_ID.get(productId);
-   if(!plan?.quantity||(manual&&!plan.householdRetail)||!cityId||!r||WORLD_PRODUCT_BY_ID.get(productId)?.category!=='consumer'||!f.stock[productId]?.q
-    ||!worldDomesticSiteActive(p,p.siteId)||findSite(p.siteId)?.country!==f.country||!worldRecipeUnlocked(f,r,s.year)
-    ||r.plantKind&&r.plantKind!==p.kind)continue;
+   const plan=merchant?p.householdOutlet:p.worldPlan;
+   const productId=plan?.productId,cityId=WORLD_SITE_CITIES[p.siteId];
+   if(!plan?.quantity||!cityId||WORLD_PRODUCT_BY_ID.get(productId)?.category!=='consumer'||!f.stock[productId]?.q
+    ||!worldDomesticSiteActive(p,p.siteId)||findSite(p.siteId)?.country!==f.country)continue;
+   if(!merchant){
+    const recipe=WORLD_SUPPLEMENTAL_BY_ID.get(productId);
+    if((manual&&!plan.householdRetail)||!recipe||!worldRecipeUnlocked(f,recipe,s.year)
+     ||(recipe.plantKind&&recipe.plantKind!==p.kind))continue;
+   }
    const target=Math.min(plan.quantity,Math.floor(p.capacity*p.condition/100));
    if(target<1)continue;
    const k=key(f.id,productId),sites=outlets.get(k)??new Map(),id=key(f.id,p.siteId);
@@ -22358,29 +22372,48 @@ function worldHouseholdMarketIndex(s,month=ym(s.year,s.month)-1,from=month){
 function worldPhase3MarketPressureIndex(s){
  const supply=new Map(),orders=new Map(),bookValue=new Map(),groups=new Map(),firms=new Map(s.firms.map(f=>[f.id,f]));
  const key=(code,id)=>code+'|'+id;
- const add=(map,k,n)=>map.set(k,(map.get(k)??0)+n);
- const group=f=>{
-  const k=f.country+'|'+f.industry+'|'+worldFirmSizeBucket(f);
-  if(!groups.has(k))groups.set(k,{country:f.country,industry:f.industry,size:worldFirmSizeBucket(f),supply:new Map(),orders:new Map()});
-  return groups.get(k);
+ const add=(map,k,n)=>{
+  const next=(map.get(k)??0)+n;
+  if(next===0)map.delete(k);
+  else map.set(k,next);
  };
- // Small and large firms contribute to the same market totals, but retain separate ledgers.
+ const byFirm=new Map();
+ const group=f=>{
+  if(byFirm.has(f.id))return byFirm.get(f.id);
+  const size=worldFirmSizeBucket(f),k=f.country+'|'+f.industry+'|'+size;
+  const row=groups.get(k)??{country:f.country,industry:f.industry,size,supply:new Map(),bookValue:new Map(),orders:new Map()};
+  groups.set(k,row);byFirm.set(f.id,row);
+  return row;
+ };
+ const addStock=(g,productId,quantity,value)=>{
+  const k=key(g.country,productId);
+  add(g.supply,productId,quantity);add(supply,k,quantity);
+  add(g.bookValue,productId,value);add(bookValue,k,value);
+ };
+ // Scan each active firm once. Use its settled stock deltas for later dispatch quotes.
  for(const f of s.firms){
   if(!isActiveCorporateFirm(f))continue;
   const g=group(f);
-  for(const [id,stock] of Object.entries(f.stock??{}))if(stock?.q){
-   add(g.supply,id,stock.q);
-   if(Number.isSafeInteger(stock.v)&&stock.v>0)add(bookValue,key(f.country,id),stock.v);
-  }
+  for(const [id,stock] of Object.entries(f.stock??{}))if(stock?.q)
+   addStock(g,id,stock.q,Number.isSafeInteger(stock.v)&&stock.v>0?stock.v:0);
  }
- for(const g of groups.values())for(const [id,n] of g.supply)add(supply,key(g.country,id),n);
+ const recordReceipt=receipt=>{
+  const {sellerId,buyerId,productId,quantity,bookCost,amount}=receipt;
+  // This path is called only after a receipt between two active firms.
+  const seller=byFirm.get(sellerId),buyer=byFirm.get(buyerId);
+  const destination=firms.get(buyerId).stock[productId];
+  // Old stock records can carry value even at zero quantity. A first receipt
+  // makes that value part of available inventory, as in a full rebuild.
+  addStock(seller,productId,-quantity,-bookCost);
+  addStock(buyer,productId,quantity,destination.q===quantity?destination.v:amount);
+ };
  const addOrder=o=>{
   if(o.status!=='OPEN')return;
   const buyer=firms.get(phase8LogisticsOrderPartyAt(s,o,'buyer'));
   if(buyer){add(group(buyer).orders,o.productId,o.requestedQty);add(orders,key(buyer.country,o.productId),o.requestedQty);}
  };
  for(const o of s.worldExpansion.domesticOrders??[])addOrder(o);
- return {supply,orders,bookValue,groups,key,addOrder};
+ return {supply,orders,bookValue,groups,key,addOrder,recordReceipt};
 }
 // Gross recipe requirements, not additional orders or settled sales. Each plant is counted once.
 function worldPhase3PlannedInputIndex(s){
@@ -24190,7 +24223,7 @@ function worldProcurementCommitments(s,buyerIds){
  return rows;
 }
 function worldProcurementObservations(s,buyers){
- return {commitments:worldProcurementCommitments(s,buyers),receipts:worldPhase3DomesticReceiptIndex(s)};
+ return {commitments:worldProcurementCommitments(s,buyers),receipts:worldPhase3DomesticReceiptIndex(s),pressure:worldPhase3MarketPressureIndex(s)};
 }
 // Direct inspection for catalog inputs at the same active site, including bulk inputs.
 // Both counterparties must be independent automatic firms. No implicit player consent,
@@ -24207,8 +24240,7 @@ function worldPlanSameSitePurchases(s,events=[],plans=null,observations=null){
   if(!rows.some(x=>x.f.id===f.id))rows.push({f,p});
   bySite.set(key,rows);
  }
- const pressure=worldPhase3MarketPressureIndex(s);
- const {commitments,receipts:receiptsByProduct}=observations??worldProcurementObservations(s,plans.byFirm.keys());
+ const {commitments,receipts:receiptsByProduct,pressure}=observations??worldProcurementObservations(s,plans.byFirm.keys());
  for(const buyer of firms){
   const needs=plans.byFirm.get(buyer.id);
   if(!needs?.size)continue;
@@ -24234,6 +24266,7 @@ function worldPlanSameSitePurchases(s,events=[],plans=null,observations=null){
     const qty=Math.min(missing,Math.max(0,(stock?.q??0)-reserve),space,Math.floor(Math.min(budget,phase7AvailableCash(s,buyer))/price));
     if(qty<=0)continue;
     const receipt=worldLocalPhysicalDelivery(s,seller.id,sp.id,buyer.id,bp.id,id,qty,price);
+    pressure.recordReceipt(receipt);
     receipts.push(receipt);budget-=receipt.amount;missing-=qty;
     events.push(buyer.name+'：同一拠点で '+WORLD_PRODUCT_BY_ID.get(id).name+' を '+qty+' 検収');
     if(missing<=0||budget<=0)break;
@@ -24280,8 +24313,7 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
  }
  if(!receivers.size)return;
  // Queueing an order does not transfer stock or cash. Update only the order aggregate.
- const pressure=worldPhase3MarketPressureIndex(s);
- const {commitments,receipts}=observations??worldProcurementObservations(s,receivers.keys());
+ const {commitments,receipts,pressure}=observations??worldProcurementObservations(s,receivers.keys());
  for(const [buyerId,byProduct] of receivers){
   const buyer=company(buyerId,s),{commitment,ordered:orderedByProduct,shipping:shippingByProduct}=commitments.get(buyerId);
   // A provisional 10% budget forecasts the next turn. Actual cash is checked again at dispatch.
@@ -25489,6 +25521,8 @@ function validateWorldSupplemental(state){
     throw Error('製品在庫不整合:'+firm.id+'/'+recipe.id);
   }
   for(const plant of firm.plants){
+   if(plant.householdOutlet!==undefined&&!worldHouseholdOutletValid(plant.householdOutlet))
+    throw Error('家計向け販売拠点の計画が不正です：'+plant.id);
    if(plant.worldPlan){
     const {productId,quantity,collectByproduct,jointRefining,householdRetail}=plant.worldPlan;
     if(!canPlanWireProduction(plant)||!WORLD_SUPPLEMENTAL_BY_ID.has(productId)
@@ -26227,6 +26261,41 @@ document.addEventListener('click',event=>{
  }catch(error){toast(error.message)}
 });
 
+function worldHouseholdOutletValid(plan){
+ return plan&&WORLD_PRODUCT_BY_ID.get(plan.productId)?.category==='consumer'
+  &&Number.isSafeInteger(plan.quantity)&&plan.quantity>=0&&plan.quantity<=100000;
+}
+function worldHouseholdOutletPanel(f,editable){
+ if(f.industry!=='trade')return '';
+ const plants=f.plants.filter(p=>WORLD_SITE_CITIES[p.siteId]&&findSite(p.siteId)?.country===f.country);
+ if(!plants.length)return '';
+ const products=WORLD_PRODUCTS.filter(p=>p.category==='consumer');
+ return '<section class="panel"><h3>家計向け販売拠点</h3>'
+  +'<p class="hint">既存在庫から販売します。月間上限を0にすると停止します。</p>'
+  +plants.map((p,i)=>`<form class="row" data-household-outlet="${esc(p.id)}">
+   <span>${esc(p.name)}</span>
+   <label for="household-product-${i}">商品</label>
+   <select name="product" id="household-product-${i}" ${editable?'':'disabled'}>${products.map(({id,name})=>
+    `<option value="${esc(id)}" ${id===p.householdOutlet?.productId?'selected':''}>${esc(name)}</option>`).join('')}</select>
+   <label for="household-quantity-${i}">月間販売上限</label>
+   <input type="number" id="household-quantity-${i}" name="quantity" min="0" max="100000" required value="${p.householdOutlet?.quantity??0}" ${editable?'':'disabled'}>
+   <button class="btn sm" ${editable?'':'disabled'}>販売計画を保存</button>
+  </form>`).join('')+'</section>';
+}
+document.addEventListener('submit',event=>{
+ const form=event.target.closest('[data-household-outlet]');
+ if(!form)return;
+ event.preventDefault();
+ if(!S?.worldExpansion||MONTH_RUNNING||!canEdit(current()))return;
+ try{
+  const firm=current(),p=firm.plants.find(x=>x.id===form.dataset.householdOutlet);
+  const data=new FormData(form),plan={productId:data.get('product'),quantity:Number(data.get('quantity'))};
+  if(firm.industry!=='trade'||!p||!WORLD_SITE_CITIES[p.siteId]||findSite(p.siteId)?.country!==firm.country
+   ||data.get('quantity')===''||!worldHouseholdOutletValid(plan))throw Error('都市拠点・商品・販売上限を確認してください');
+  p.householdOutlet=plan;
+  requestOperationSaveV037();render();toast('家計向け販売計画を保存しました');
+ }catch(error){toast(error.message);}
+});
 function worldConstructionPanel(s,f,edit){
  const w=s.worldExpansion,opts=[],machines=Object.values(w.constructionMachines??{}),kinds={DR:'国内輸送',DW:'国内倉庫',IR:'国際輸送',IW:'国際倉庫',PG:'発電設備'};
  const month=ym(s.year,s.month),policy=worldInfrastructurePolicy(f.country,month);

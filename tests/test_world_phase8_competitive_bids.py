@@ -53,6 +53,27 @@ def main():
 }""")
         assert all(profile_audit.values()),profile_audit
         print("PASS strategic acquisition profile equivalence:",len(profile_audit),flush=True)
+        quoted_ranking=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Actual consideration and operating size'});
+ const f=initFirm(s,{name:'Strategic acquirer',country:'JP',industry:'manufacturing',seedBase:5000000});
+ const t=initFirm(s,{name:'Strategic target',country:'JP',industry:'manufacturing',seedBase:2000000});
+ const u=initFirm(s,{name:'Alternative target',country:'JP',industry:'manufacturing',seedBase:2000000});
+ post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ syncWorldIdentities(s);ensureMAState(s);
+ const v=maValuation(s,f),profiles=new Map([[f.id,phase8StrategicProfile(s,f)],[t.id,phase8StrategicProfile(s,t)]]);
+ const input=phase8StrategicInputs(s,f,t,v,new Map(),profiles);
+ const operatingSize=phase8StrategicScore({...input,buyerWorkers:100,targetWorkers:20})
+  >phase8StrategicScore({...input,buyerWorkers:100,targetWorkers:180});
+ const before=JSON.stringify(s),cheap=maQuote(s,f,t,70,1.6),dear=maQuote(s,f,u,70,2.4),score=phase8StrategicScore(input);
+ const proposal=(target,q)=>({buyerId:f.id,targetId:target.id,total:q.total,available:q.available,accepted:q.accepted,
+  shareQuantity:q.shareQuantity,score:phase8PriceAdjustedBidScore(score,q)});
+ const p=proposal(t,cheap),q=proposal(u,dear);
+ return {realQuotes:cheap.accepted&&dear.accepted&&cheap.total<dear.total,operatingSize,
+  priceRank:p.score>q.score&&phase8SelectCompetitiveBid([q,p])===p,
+  ledgerSafe:before===JSON.stringify(s),cache:input.buyerWorkers===worldLaborHeadcount(f)&&input.targetWorkers===worldLaborHeadcount(t)};
+}""")
+        assert all(quoted_ranking.values()),quoted_ranking
+        print("PASS strategic ranking uses operating size and actual accepted consideration:",len(quoted_ranking),flush=True)
         # Exact additional voting shares, including group ownership and treasury.
         control_cases = [[100,0,[["PUBLIC",100,100]],["A"],70],[100,0,[["A",30,30],["PUBLIC",70,70]],["A"],40],[100,0,[["A",20,20],["B",25,25],["PUBLIC",55,55]],["A","B"],25],[100,10,[["A",20,20],["PUBLIC",70,70]],["A"],43],[100,0,[["A",30,40],["PUBLIC",70,60]],["A"],35],[100,0,[["A",30,30],["B",40,40],["PUBLIC",30,30]],["A"],0],[100,0,[["A",70,70],["PUBLIC",30,30]],["A"],0],[3,0,[["A",1,1],["PUBLIC",2,2]],["A"],2]]
         for issued, treasury, owners, group, expected in control_cases:

@@ -178,15 +178,26 @@ def main():
  }
  syncWorldIdentities(s);
  post(seller,{materials:100},{cash:100},'検証用原木','operating',s);seller.stock[id]={q:10,v:100};
+ post(buyer,{materials:11},{cash:11},'旧在庫の端数簿価','operating',s);buyer.stock[id]={q:0,v:11};
  const remote=structuredClone(s);company(seller.id,remote).plants[0].siteId='JP-YOK';syncWorldIdentities(remote);
  const differentSite=worldPlanSameSitePurchases(remote).length===0;
  const open=structuredClone(s),order={id:'DO-'+open.seq++,status:'OPEN',buyerId:buyer.id,productId:id,requestedQty:6,unitPrice:11,maxFreight:1};
  open.worldExpansion.domesticOrders.push(order);
  const noDuplicate=worldPlanSameSitePurchases(open).length===0;
- const plans=worldPhase3PlannedInputIndex(s),cash=acc(buyer,'cash'),receipt=worldPlanSameSitePurchases(s,[],plans)[0];
- worldPlanDomesticPurchases(s,[],plans);
+ const plans=worldPhase3PlannedInputIndex(s),cash=acc(buyer,'cash');
+ const observations=worldProcurementObservations(s,plans.byFirm.keys());
+ const snapshot=JSON.stringify(s),receipt=worldPlanSameSitePurchases(s,[],plans,observations)[0];
+ const after=JSON.stringify(s);
+ worldPlanDomesticPurchases(s,[],plans,observations);
  const market=worldPhase3B2BMarketSnapshot(s,'MKT-14').find(x=>x.productId===id);
- return {differentSite,noDuplicate,actual:receipt?.sellerId===seller.id&&receipt?.buyerId===buyer.id&&receipt.quantity===6
+ const rebuilt=worldPhase3MarketPressureIndex(s),k=rebuilt.key('JP',id),live=observations.pressure;
+ const exact=live.supply.get(k)===rebuilt.supply.get(k)&&live.bookValue.get(k)===rebuilt.bookValue.get(k)
+  &&[...rebuilt.groups].every(([g,row])=>['supply','bookValue','orders'].every(field=>
+   live.groups.get(g)[field].get(id)===row[field].get(id)));
+ const groupKey=seller.country+'|'+seller.industry+'|'+worldFirmSizeBucket(seller);
+ const value=live.bookValue.get(k)===111-receipt.bookCost+receipt.amount
+  &&live.groups.get(groupKey).bookValue.get(id)===rebuilt.groups.get(groupKey).bookValue.get(id);
+ return {differentSite,noDuplicate,exact,value,readOnly:snapshot!==after&&after===JSON.stringify(s),actual:receipt?.sellerId===seller.id&&receipt?.buyerId===buyer.id&&receipt.quantity===6
   &&buyer.stock[id]?.q===6&&seller.stock[id]?.q===4&&cash-acc(buyer,'cash')===receipt.amount,
   booked:market?.deliveredQty===6&&market.deliveredAmount===receipt?.amount&&!check(parsePayload(savePayload(s))).length,
   noFreight:!s.worldExpansion.domesticShipments.length&&!s.worldExpansion.domesticOrders.length};
