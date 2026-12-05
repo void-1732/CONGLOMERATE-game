@@ -4376,21 +4376,21 @@ function worldNpcOperatingReserve(s,f,months=1){
   +Math.max(0,months)*Math.max(0,Math.round(loan.outstanding*loan.rate/12)),0);
  return months*worldNpcPayroll(s,f)+arrears+instalments;
 }
-function worldNpcSpendableCash(s,f,months=1,excludeMedicalRequest=null){
+function worldNpcSpendableCash(s,f,months=1,settlingId=null){
  const cash=phase7AvailableCash(s,f);
  if(!s.worldExpansion||!f.auto||f.player||controller(s,f.id))return cash;
  const w=s.worldExpansion;
- const committed=(s.partEconomy?.orders??[]).reduce((n,o)=>n+(partOrderOpen(o)&&!o.advance&&phase8PartOrderBuyerAt(s,o)===f.id?partOrderValue(o):0),0)
-  +(w.medicalRequests??[]).reduce((n,r)=>n+(r.id!==excludeMedicalRequest&&['OPEN','PARTIAL'].includes(r.status)&&phase8MedicalClientAt(s,r)===f.id?Math.max(0,r.quantity-r.performedQuantity)*r.unitFee:0),0)
+ const committed=(s.partEconomy?.orders??[]).reduce((n,o)=>n+(o.orderId!==settlingId&&partOrderOpen(o)&&!o.advance&&phase8PartOrderBuyerAt(s,o)===f.id?partOrderValue(o):0),0)
+  +(w.medicalRequests??[]).reduce((n,r)=>n+(r.id!==settlingId&&['OPEN','PARTIAL'].includes(r.status)&&phase8MedicalClientAt(s,r)===f.id?Math.max(0,r.quantity-r.performedQuantity)*r.unitFee:0),0)
   +(w.internationalOrders??[]).reduce((n,o)=>n+(o.status==='OPEN'&&phase8LogisticsOrderPartyAt(s,o,'buyer')===f.id?o.maxPaymentBuyer:0),0)
   +(w.domesticOrders??[]).reduce((n,o)=>n+(o.status==='OPEN'&&phase8LogisticsOrderPartyAt(s,o,'buyer')===f.id?o.requestedQty*o.unitPrice+o.maxFreight:0),0)
   +(w.constructionContracts??[]).reduce((amount,c)=>amount+
-  (c.status==='ACTIVE'&&phase8ConstructionBuyerAt(s,c)===f.id?(c.funding?.approval?.own??c.fee):0),0)
-  +(s.worldExpansion.storageServices??[]).reduce((n,t)=>n+(t.closedAt===null&&phase8StorageClientAt(s,t)===f.id?t.quantity*t.months*t.unitFee:0),0)
+  (c.id!==settlingId&&c.status==='ACTIVE'&&phase8ConstructionBuyerAt(s,c)===f.id?(c.funding?.approval?.own??c.fee):0),0)
+  +(s.worldExpansion.storageServices??[]).reduce((n,t)=>n+(t.id!==settlingId&&t.closedAt===null&&phase8StorageClientAt(s,t)===f.id?t.quantity*t.months*t.unitFee:0),0)
   +(s.worldExpansion.propertyContracts??[]).reduce((n,t)=>{
    if(t.status!=='ACCEPTED'||phase8PropertyPartyAt(s,t,'client')!==f.id)return n;
    const start=Math.max(ym(s.year,s.month),t.month),end=t.month+(t.leaseMonths??1),settled=new Set(worldPropertySettlementRows(t).map(p=>p.month));
-   let outstanding=0;for(let m=start;m<end;m++)if(!settled.has(m))outstanding+=t.quantity*t.unitFee;
+   let outstanding=0;for(let m=start;m<end;m++)if(!settled.has(m)&&!(t.id===settlingId&&m===ym(s.year,s.month)))outstanding+=t.quantity*t.unitFee;
    return n+outstanding;
   },0);
  return Math.max(0,cash-worldNpcOperatingReserve(s,f,months)-committed);
@@ -8107,7 +8107,7 @@ function partAdvanceAffordable(s,buyer,seller,amount){
 function payPartOrderAdvance(s,o){
  if(!o.paymentTerms||o.advance||!partOrderOpen(o)||ym(s.year,s.month)<o.paymentTerms.dueMonth)return false;
  const buyer=company(phase8PartOrderBuyerAt(s,o),s),seller=company(phase8PartOrderSellerAt(s,o),s),amount=partOrderValue(o),month=ym(s.year,s.month);
- if(!partAdvanceAffordable(s,buyer,seller,amount))return false;
+ if(!partAdvanceAffordable(s,buyer,seller,amount)||worldNpcSpendableCash(s,buyer,1,o.orderId)<amount)return false;
  const buyerJournal=s.seq;
  post(buyer,{partSupplierAdvances:amount},{cash:amount},'部品前払 '+o.orderId,'operating',s);
  post(seller,{cash:amount},{partCustomerAdvances:amount},'部品前受 '+o.orderId,'operating',s);
@@ -20356,7 +20356,7 @@ function worldSettlePropertyServices(s,events){
    &&isActiveCorporateFirm(client)&&provider!==client&&provider.distress.stage<3){
    const dailyLabor=worldNpcPayroll(s,provider)/Math.max(1,worldLaborHeadcount(provider)*worldPropertyDays(month));
    const fee=worldPropertyUsage(t,month)*dailyLabor;
-   if(t.quantity*t.unitFee>=Math.ceil(fee)&&phase7AvailableCash(s,client)>=t.quantity*t.unitFee
+   if(t.quantity*t.unitFee>=Math.ceil(fee)&&worldNpcSpendableCash(s,client)>=t.quantity*t.unitFee*(t.leaseMonths??1)
     &&worldPropertySpaceAvailable(s,t,provider,month)){
     worldRecordPropertyAcceptance(s,t,provider.id,'AI');
     continue;
@@ -20376,7 +20376,7 @@ function worldSettlePropertyServices(s,events){
   }
   if(!isActiveCorporateFirm(client)||plant?.siteId!==t.siteId||next>worldPropertyCapacity(s,provider,plant)
    ||staffNext>provider.staff.sales*worldPropertyDays(month)
-   ||phase7AvailableCash(s,client)<amount||!Number.isSafeInteger(acc(provider,'cash')+amount)
+   ||worldNpcSpendableCash(s,client,1,t.id)<amount||!Number.isSafeInteger(acc(provider,'cash')+amount)
    ||!Number.isSafeInteger(acc(provider,'serviceRevenue')-amount)||!Number.isSafeInteger(acc(client,'otherExpense')+amount)){
    if(t.successionVersion===3)worldFinishLeaseMonth(s,t,month,null,0);
    else{t.status='UNFULFILLED';if(t.successionVersion!==undefined)t.terminalSequence=s.seq++;}
@@ -22025,7 +22025,7 @@ function worldNpcCatalogInputOffers(s,f,p,id){
  const offers=[];
  for(const seller of s.firms){
   if(seller===f||seller.country!==f.country||!seller.auto||seller.player||controller(s,seller.id)||!isActiveCorporateFirm(seller)||(seller.distress?.stage??0)>=3)continue;
-  const sp=seller.plants.find(x=>worldDomesticSiteActive(x,p.siteId)),st=seller.stock[id];
+  const sp=seller.plants.find(x=>x.siteId===p.siteId&&worldIndependentOperatingPlant(s,seller,x)),st=seller.stock[id];
   if(!sp||!Number.isSafeInteger(st?.q)||st.q<1||!Number.isSafeInteger(st.v)||st.v<1)continue;
   const available=Math.min(worldNpcRetailSurplus(s,seller,id),worldLocalPhysicalAvailable(seller,id,p.siteId)),price=worldSiteQuoteUnit(st,p.siteId,1.05);
   if(available&&price<=10000000&&acc(seller,'materials')>=worldSiteBookPortion(st,available,p.siteId))offers.push({seller,sp,available,price});
@@ -22143,7 +22143,18 @@ function worldNpcRetailDemand(s,f,p,id,cache,planned){
 }
 function worldPlanNpcCatalog(s,events,allowProcurement=false){
  if(!s.worldExpansion)return;
- const demand=worldNpcCatalogDemand(s),retailQuotes=new Map(),retailPlanned=new Map(),b2bPlanned=new Map();
+ const demand=worldNpcCatalogDemand(s),retailQuotes=new Map(),retailPlanned=new Map(),b2bPlanned=new Map(),b2bStock=new Map();
+ // Existing local stock reduces unserved demand once, not once per candidate plant.
+ for(const [key,rows] of demand){
+  const id=rows[0].id,site=rows[0].plant.siteId;
+  let available=0;
+  for(const supplier of s.firms){
+   if(!supplier.plants.some(p=>p.siteId===site&&worldIndependentOperatingPlant(s,supplier,p)))continue;
+   if(rows.every(r=>r.buyer===supplier))continue;
+   available+=Math.min(worldNpcRetailSurplus(s,supplier,id),worldLocalPhysicalAvailable(supplier,id,site));
+  }
+  b2bStock.set(key,available);
+ }
  for(const f of s.firms){
   if(!f.auto||f.player||controller(s,f.id)||!isActiveCorporateFirm(f)||f.distress?.stage>0||!['auto','manufacturing'].includes(f.industry))continue;
   if(phase8CrisisFactor(s.world[f.country])<.75)continue;
@@ -22159,7 +22170,7 @@ function worldPlanNpcCatalog(s,events,allowProcurement=false){
     const need=(demand.get(p.siteId+'|'+r.id)??[]).filter(x=>x.buyer!==f&&x.buyer.country===f.country);
     const retail=WORLD_PRODUCT_BY_ID.get(r.id)?.category==='consumer'?worldNpcRetailDemand(s,f,p,r.id,retailQuotes,retailPlanned):null;
     const b2bKey=p.siteId+'|'+r.id;
-    const b2b=Math.max(0,need.reduce((n,x)=>n+x.q,0)-Math.max(0,worldLocalPhysicalAvailable(f,r.id,p.siteId)-worldNpcCatalogInputReserve(s,f,r.id,p))-(b2bPlanned.get(b2bKey)??0));
+    const b2b=Math.max(0,need.reduce((n,x)=>n+x.q,0)-(b2bStock.get(b2bKey)??0)-(b2bPlanned.get(b2bKey)??0));
     const quantity=b2b+(retail?.quantity??0);
     if(!quantity)continue;
     const unit=Math.max(1,localFromBase(r.cost*eraCostFactor(s.year),f.country,s));
@@ -22180,9 +22191,9 @@ function worldPlanNpcCatalog(s,events,allowProcurement=false){
     if(!quote)continue;
     const cost=Math.ceil(quote.cost/quote.q),price=Math.max(1,Math.ceil(cost*1.12));
     const canRetail=retail&&price<=retail.quote.referencePrice;
-    if(cost>9500000||price>10000000||(!canRetail&&!need.some(x=>worldNpcSpendableCash(s,x.buyer)>=price)))continue;
-    if(!canRetail&&quote.q>b2b)continue;
-    options.push({r,q:quote.q,unit,score:quote.q*(price-cost),need,quote,retail:canRetail?retail:null,b2b,b2bKey});
+    const affordableB2b=Math.min(b2b,need.reduce((n,x)=>n+Math.min(x.q,Math.floor(worldNpcSpendableCash(s,x.buyer)/price)),0));
+    if(cost>9500000||price>10000000||quote.q>affordableB2b+(canRetail?retail.quantity:0))continue;
+    options.push({r,q:quote.q,unit,score:quote.q*(price-cost),need,quote,retail:canRetail?retail:null,b2b:affordableB2b,b2bKey});
    }
    const best=options.sort((a,b)=>b.score-a.score||a.r.id.localeCompare(b.r.id))[0];
    if(!best)continue;
@@ -22209,6 +22220,7 @@ function worldSettleNpcCatalog(s,events){
  for(const rows of demand.values())for(const row of rows){
   if(row.q<1)continue;
   const {buyer,plant,id}=row;
+  if(!worldIndependentOperatingPlant(s,buyer,plant))continue;
   const offers=worldNpcCatalogInputOffers(s,buyer,plant,id).filter(o=>o.seller);
   for(const o of offers){
    if(row.q<1)break;
@@ -23881,7 +23893,7 @@ function worldQuoteConstructionFunding(s,c,buyer,month){
 }
 function worldConstructionFundingReady(s,c,buyer){
  const a=c.funding?.approval;
- return phase7AvailableCash(s,buyer)>=(a?.own??c.fee)
+ return worldNpcSpendableCash(s,buyer,1,c.id)>=(a?.own??c.fee)
   &&(!a?.loan||worldInfrastructureBankReady(s,company(c.funding.bankId,s),buyer,a.loan));
 }
 function worldPayConstructionFunding(s,c,buyer,month){
@@ -25257,7 +25269,7 @@ function worldFinishStorageServices(s,events=[]){
   const buyerPlant=client.plants.find(p=>p.id===t.plantId),warehousePlant=provider.plants.find(p=>p.id===warehouse.plantId);
   const fee=t.quantity*t.months*t.unitFee,currentStock=client.stock[t.productId];
   if(!worldDomesticSiteActive(buyerPlant,site)||!worldDomesticSiteActive(warehousePlant,site)
-   ||!Number.isSafeInteger(fee)||fee<1||phase7AvailableCash(s,client)<fee
+   ||!Number.isSafeInteger(fee)||fee<1||worldNpcSpendableCash(s,client,1,t.id)<fee
    ||acc(client,'worldStoredStock')<t.cost
    ||!Number.isSafeInteger((currentStock?.q??0)+t.quantity)||!Number.isSafeInteger((currentStock?.v??0)+t.cost)
    ||![[client,'materials',t.cost],[client,'otherExpense',fee],[provider,'cash',fee],[provider,'serviceRevenue',-fee]]
@@ -25596,7 +25608,7 @@ function worldProcessDomesticOrders(s,events,pending,controlled){
   const limit=Math.min(requestedQty,10,storage,transport,(seller.stock[productId]?.q??0)-protectedCargo);
   for(let quantity=limit;quantity>=1;quantity--){
    const quote=worldDomesticQuote(cargo,quantity,unitPrice,s,order.settlementVersion===1&&order.paymentTerms.paymentDays>0);
-   if(quote.problem||quote.freight>maxFreight)continue;
+   if(quote.problem||quote.freight>maxFreight||worldNpcSpendableCash(s,cargo.buyer)<quote.prepay)continue;
    if(auto&&(quote.amount<quote.bookCost
      ||(seller.stock[fuelId]?.q??0)-quote.fuelRequired-(productId===fuelId?quantity:0)<protectedFuel))continue;
    if(auto){order.sellerDecision='AI';order.decisionAt=month;}
@@ -26697,7 +26709,8 @@ function worldProcessInternationalOrders(s,events,pending,controlled){
    const load=worldInternationalLoad(profile,q,o.cargoLitres??0,o.quantity);
    if(load.loadKg>capacity)continue;
    const quote=worldInternationalQuote(s,route,o.productId,q,o.unitPriceSeller,buyer.id,paymentDays,load.cargoLitres);
-   if(quote.problem||quote.totalBuyer>o.maxPaymentBuyer||quote.goodsSeller<quote.bookCost)continue;
+   if(quote.problem||quote.totalBuyer>o.maxPaymentBuyer||quote.goodsSeller<quote.bookCost
+    ||worldNpcSpendableCash(s,buyer)<quote.totalBuyer)continue;
    const start=s.seq,provenance={},fuelProvenance={};
    const spentCargo=consume(seller,o.productId,q,provenance,profile.from);
    const spentFuel=consume(seller,profile.fuel,quote.fuelRequired,fuelProvenance,profile.from);
