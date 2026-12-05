@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source_checkpoint": "7374c3af4bb96265f82b060eee8dcdcc6a85694e",
-  "game_candidate": "a62c8bf9759114539481a41acfb294e5c1fc2d69",
+  "game_candidate": "64f17327a23fc0886fffa23e0d482417b3ece876",
   "last_formally_certified": {
     "sha": "a6a28f02cb130639ff5ce486ae389a753b1174ab",
     "accepted": 32,
@@ -261,8 +261,8 @@
       "current_review_note": "Country monthly sales, capital investment, research, tax accrual, grants, net trade, capital flows, CPI and modeled employment stored and displayed; old months not reconstructed, GDP proxy and full national fiscal/monetary models incomplete; untested.",
       "untested_candidate_change": "Country macro series now preserve matched gross merchandise, agency services, cash equity and loan-principal flows. Nominal flows remain distinct from reference GDP.",
       "implementation_readiness": "PARTIAL_IMPLEMENTATION_UNTESTED",
-      "latest_implementation_note": "Record actual monthly currency-group scale, trade including investment income, capital, weighted interest/inflation, before/after rate, reference and bounded FX shock. Recompute from recorded policy and flows, verify existing EUR/SAR linkage and legacy flags; display ledger currency separately from historical reference. Existing response coefficients unchanged. Historical monetary policy approvals remain unresolved. candidate-fast PASS 47509071006; targeted Chromium PASS 47509070941, 11 checks; legacy linkage helper verified, not full legacy replay. No formal promotion.",
-      "latest_implementation_sha": "a62c8bf9759114539481a41acfb294e5c1fc2d69",
+      "latest_implementation_note": "Unify financeMonthly and financing page tax profile using existing saved adoption flags; existing rate tables unchanged. Record country/month configured rate, source year/status/ID, actual audited accrual, assessed taxable profit, assessment count and unaudited accrual separately from cash fiscal receipts. Validate profile and accrued amount reconciliation, legacy optional frames. candidate-fast PASS 47509572921; initial Chromium FAIL 47509572948 (journalReconcile also required positive tax during natural first month); test-only positive revenue fixture exercises real financeMonthly and journal validator, PASS 47509716803 (13 checks). Full historical country coverage and policy approval remain unresolved. No formal promotion.",
+      "latest_implementation_sha": "64f17327a23fc0886fffa23e0d482417b3ece876",
       "development_status": "INCOMPLETE",
       "formal_status": "OPEN_SCOPE",
       "work_group": "macro",
@@ -278,7 +278,8 @@
         "tests/test_step1_macro_customs.py",
         "tests/test_step1_macro_policy.py",
         "tests/test_step1_macro_labor.py",
-        "tests/test_step1_macro_fx.py"
+        "tests/test_step1_macro_fx.py",
+        "tests/test_step1_macro_tax.py"
       ],
       "implementation_functions": [
         "updateWorld"
@@ -307,13 +308,15 @@
         "macro-labor-fast",
         "macro-labor-chromium",
         "macro-fx-fast",
-        "macro-fx-chromium"
+        "macro-fx-chromium",
+        "macro-tax-fast",
+        "macro-tax-chromium"
       ],
-      "previous_candidate_change": "Monthly payroll and explicit part manufacturing wage postings split into cash and unpaid compensation, including capitalized wages; prior wage settlements and liquidation wage payments separate. Exclude construction cost allocations and succession, use posting FX, record active firm employment separately from all registered personnel and fixed labor capacity. Optional historical frames; no new coefficients or national household/GDP causal claim. candidate-fast PASS 47508066149; scoped Chromium PASS 47508066165, all seven checks (journal reconciliation, employment, restored accounting, UI, capitalization/employment tamper rejection, legacy). No formal promotion.",
+      "previous_candidate_change": "Record actual monthly currency-group scale, trade including investment income, capital, weighted interest/inflation, before/after rate, reference and bounded FX shock. Recompute from recorded policy and flows, verify existing EUR/SAR linkage and legacy flags; display ledger currency separately from historical reference. Existing response coefficients unchanged. Historical monetary policy approvals remain unresolved. candidate-fast PASS 47509071006; targeted Chromium PASS 47509070941, 11 checks; legacy linkage helper verified, not full legacy replay. No formal promotion.",
       "latest_feature_evidence": {
-        "target_sha": "a62c8bf9759114539481a41acfb294e5c1fc2d69",
-        "run_id": 47509070941,
-        "job_id": 145639956545
+        "target_sha": "0c8098dfd2a43a17f5b7d2c6c1c46a9ae6ab67cd",
+        "run_id": 47509716803,
+        "job_id": 145642046872
       }
     },
     {
@@ -936,9 +939,12 @@
       "development_status": "INCOMPLETE",
       "formal_status": "OPEN_SCOPE",
       "work_group": "macro",
-      "individual_test_status": "NOT_VERIFIED_ON_LATEST_CANDIDATE",
+      "individual_test_status": "PARTIAL_FEATURE_BROWSER_PASS_NOT_FULL_CRITERION",
       "related_files": [
-        "tests/test_world_foundation.py"
+        "tests/test_world_foundation.py",
+        "index.html",
+        "tests/test_step1_npc_funding.mjs",
+        "tests/test_step1_macro_tax.py"
       ],
       "implementation_functions": [
         "maybeWar"
@@ -953,8 +959,18 @@
         "method": "declaration presence only, not semantic proof"
       },
       "test_ids": [
-        "test_world_foundation.py"
-      ]
+        "test_world_foundation.py",
+        "macro-tax-fast",
+        "macro-tax-chromium"
+      ],
+      "previous_candidate_change": null,
+      "latest_implementation_note": "Unify financeMonthly and financing page tax profile using existing saved adoption flags; existing rate tables unchanged. Record country/month configured rate, source year/status/ID, actual audited accrual, assessed taxable profit, assessment count and unaudited accrual separately from cash fiscal receipts. Validate profile and accrued amount reconciliation, legacy optional frames. candidate-fast PASS 47509572921; initial Chromium FAIL 47509572948 (journalReconcile also required positive tax during natural first month); test-only positive revenue fixture exercises real financeMonthly and journal validator, PASS 47509716803 (13 checks). Full historical country coverage and policy approval remain unresolved. No formal promotion.",
+      "latest_implementation_sha": "64f17327a23fc0886fffa23e0d482417b3ece876",
+      "latest_feature_evidence": {
+        "target_sha": "0c8098dfd2a43a17f5b7d2c6c1c46a9ae6ab67cd",
+        "run_id": 47509716803,
+        "job_id": 145642046872
+      }
     },
     {
       "id": 24,
@@ -2758,8 +2774,8 @@
       "current_review_note": "Country monthly sales, capital investment, research, tax accrual, grants, net trade, capital flows, CPI and modeled employment stored and displayed; old months not reconstructed, GDP proxy and full national fiscal/monetary models incomplete; untested.",
       "untested_candidate_change": "Country view displays gross goods, services, equity and loan principal alongside net balances, CPI and modeled employment.",
       "implementation_readiness": "PARTIAL_IMPLEMENTATION_UNTESTED",
-      "latest_implementation_note": "Record actual monthly currency-group scale, trade including investment income, capital, weighted interest/inflation, before/after rate, reference and bounded FX shock. Recompute from recorded policy and flows, verify existing EUR/SAR linkage and legacy flags; display ledger currency separately from historical reference. Existing response coefficients unchanged. Historical monetary policy approvals remain unresolved. candidate-fast PASS 47509071006; targeted Chromium PASS 47509070941, 11 checks; legacy linkage helper verified, not full legacy replay. No formal promotion.",
-      "latest_implementation_sha": "a62c8bf9759114539481a41acfb294e5c1fc2d69",
+      "latest_implementation_note": "Unify financeMonthly and financing page tax profile using existing saved adoption flags; existing rate tables unchanged. Record country/month configured rate, source year/status/ID, actual audited accrual, assessed taxable profit, assessment count and unaudited accrual separately from cash fiscal receipts. Validate profile and accrued amount reconciliation, legacy optional frames. candidate-fast PASS 47509572921; initial Chromium FAIL 47509572948 (journalReconcile also required positive tax during natural first month); test-only positive revenue fixture exercises real financeMonthly and journal validator, PASS 47509716803 (13 checks). Full historical country coverage and policy approval remain unresolved. No formal promotion.",
+      "latest_implementation_sha": "64f17327a23fc0886fffa23e0d482417b3ece876",
       "development_status": "INCOMPLETE",
       "formal_status": "OPEN_SCOPE",
       "work_group": "macro",
@@ -2775,7 +2791,8 @@
         "tests/test_step1_macro_customs.py",
         "tests/test_step1_macro_policy.py",
         "tests/test_step1_macro_labor.py",
-        "tests/test_step1_macro_fx.py"
+        "tests/test_step1_macro_fx.py",
+        "tests/test_step1_macro_tax.py"
       ],
       "implementation_functions": [
         "worldPolicyPage"
@@ -2804,13 +2821,15 @@
         "macro-labor-fast",
         "macro-labor-chromium",
         "macro-fx-fast",
-        "macro-fx-chromium"
+        "macro-fx-chromium",
+        "macro-tax-fast",
+        "macro-tax-chromium"
       ],
-      "previous_candidate_change": "Monthly payroll and explicit part manufacturing wage postings split into cash and unpaid compensation, including capitalized wages; prior wage settlements and liquidation wage payments separate. Exclude construction cost allocations and succession, use posting FX, record active firm employment separately from all registered personnel and fixed labor capacity. Optional historical frames; no new coefficients or national household/GDP causal claim. candidate-fast PASS 47508066149; scoped Chromium PASS 47508066165, all seven checks (journal reconciliation, employment, restored accounting, UI, capitalization/employment tamper rejection, legacy). No formal promotion.",
+      "previous_candidate_change": "Record actual monthly currency-group scale, trade including investment income, capital, weighted interest/inflation, before/after rate, reference and bounded FX shock. Recompute from recorded policy and flows, verify existing EUR/SAR linkage and legacy flags; display ledger currency separately from historical reference. Existing response coefficients unchanged. Historical monetary policy approvals remain unresolved. candidate-fast PASS 47509071006; targeted Chromium PASS 47509070941, 11 checks; legacy linkage helper verified, not full legacy replay. No formal promotion.",
       "latest_feature_evidence": {
-        "target_sha": "a62c8bf9759114539481a41acfb294e5c1fc2d69",
-        "run_id": 47509070941,
-        "job_id": 145639956545
+        "target_sha": "0c8098dfd2a43a17f5b7d2c6c1c46a9ae6ab67cd",
+        "run_id": 47509716803,
+        "job_id": 145642046872
       }
     },
     {
@@ -3221,9 +3240,12 @@
       "development_status": "INCOMPLETE",
       "formal_status": "OPEN_SCOPE",
       "work_group": "macro",
-      "individual_test_status": "NOT_VERIFIED_ON_LATEST_CANDIDATE",
+      "individual_test_status": "PARTIAL_FEATURE_BROWSER_PASS_NOT_FULL_CRITERION",
       "related_files": [
-        "tests/test_world_phase7_control.py"
+        "tests/test_world_phase7_control.py",
+        "index.html",
+        "tests/test_step1_npc_funding.mjs",
+        "tests/test_step1_macro_tax.py"
       ],
       "implementation_functions": [
         "financeMonthly"
@@ -3238,8 +3260,18 @@
         "method": "declaration presence only, not semantic proof"
       },
       "test_ids": [
-        "test_world_phase7_control.py"
-      ]
+        "test_world_phase7_control.py",
+        "macro-tax-fast",
+        "macro-tax-chromium"
+      ],
+      "previous_candidate_change": null,
+      "latest_implementation_note": "Unify financeMonthly and financing page tax profile using existing saved adoption flags; existing rate tables unchanged. Record country/month configured rate, source year/status/ID, actual audited accrual, assessed taxable profit, assessment count and unaudited accrual separately from cash fiscal receipts. Validate profile and accrued amount reconciliation, legacy optional frames. candidate-fast PASS 47509572921; initial Chromium FAIL 47509572948 (journalReconcile also required positive tax during natural first month); test-only positive revenue fixture exercises real financeMonthly and journal validator, PASS 47509716803 (13 checks). Full historical country coverage and policy approval remain unresolved. No formal promotion.",
+      "latest_implementation_sha": "64f17327a23fc0886fffa23e0d482417b3ece876",
+      "latest_feature_evidence": {
+        "target_sha": "0c8098dfd2a43a17f5b7d2c6c1c46a9ae6ab67cd",
+        "run_id": 47509716803,
+        "job_id": 145642046872
+      }
     },
     {
       "id": 83,
@@ -7259,6 +7291,27 @@
         ".github/workflows/step1-candidate-targeted.yml"
       ],
       "execution": "Expected-head fast-forward; lock absent; authenticated CLI unavailable (DNS). Only changed browser suite ran."
+    },
+    {
+      "id": "MACRO-CORPORATE-TAX-EVIDENCE",
+      "status": "PARTIAL_IMPLEMENTATION",
+      "spec_ids": [
+        7,
+        23,
+        70,
+        82
+      ],
+      "base": "537e65baf602cbc5ef90ac7d969e0d639dba505c",
+      "candidate_sha": "64f17327a23fc0886fffa23e0d482417b3ece876",
+      "changes": "Unify financeMonthly and financing page tax profile using existing saved adoption flags; existing rate tables unchanged. Record country/month configured rate, source year/status/ID, actual audited accrual, assessed taxable profit, assessment count and unaudited accrual separately from cash fiscal receipts. Validate profile and accrued amount reconciliation, legacy optional frames. candidate-fast PASS 47509572921; initial Chromium FAIL 47509572948 (journalReconcile also required positive tax during natural first month); test-only positive revenue fixture exercises real financeMonthly and journal validator, PASS 47509716803 (13 checks). Full historical country coverage and policy approval remain unresolved. No formal promotion.",
+      "tested": "candidate-fast PASS 47509572921; scoped Chromium initial FAIL 47509572948, fixture corrected 0c8098d; scoped PASS 47509716803 (13 checks).",
+      "paths": [
+        "index.html",
+        "tests/test_step1_npc_funding.mjs",
+        "tests/test_step1_macro_tax.py",
+        ".github/workflows/step1-candidate-targeted.yml"
+      ],
+      "execution": "Expected-head fast-forward for implementation and ledger; fixture-only update_file with blob SHA and prior head/lock check. Authenticated CLI unavailable (DNS). Only changed browser suite ran."
     }
   ],
   "test_records": [
@@ -7948,6 +8001,49 @@
       ],
       "scope": "11 true checks: groups, shock, EUR, SAR, legacy link helper, restored, panel, group/shock/peg tamper, old frames.",
       "evidence_url": "https://github.com/void-1732/CONGLOMERATE-game/actions/runs/47509070941/job/145639956545"
+    },
+    {
+      "id": "macro-tax-fast",
+      "target_sha": "64f17327a23fc0886fffa23e0d482417b3ece876",
+      "status": "PASS",
+      "run_id": 47509572921,
+      "job_id": 145641544302,
+      "command": [
+        "node",
+        "tests/test_step1_npc_funding.mjs"
+      ],
+      "scope": "Audited corporate tax, posting FX, other tax expense separation.",
+      "evidence_url": "https://github.com/void-1732/CONGLOMERATE-game/actions/runs/47509572921/job/145641544302"
+    },
+    {
+      "id": "macro-tax-chromium-initial",
+      "target_sha": "64f17327a23fc0886fffa23e0d482417b3ece876",
+      "status": "FAIL",
+      "run_id": 47509572948,
+      "job_id": 145641587849,
+      "command": [
+        "python",
+        "-u",
+        "-B",
+        "tests/test_step1_macro_tax.py"
+      ],
+      "scope": "Journal reconciliation and nonzero assessment combined failed in natural initial month, other 10 checks passed.",
+      "evidence_url": "https://github.com/void-1732/CONGLOMERATE-game/actions/runs/47509572948/job/145641587849"
+    },
+    {
+      "id": "macro-tax-chromium",
+      "target_sha": "0c8098dfd2a43a17f5b7d2c6c1c46a9ae6ab67cd",
+      "status": "PASS",
+      "run_id": 47509716803,
+      "job_id": 145642046872,
+      "command": [
+        "python",
+        "-u",
+        "-B",
+        "tests/test_step1_macro_tax.py"
+      ],
+      "scope": "13 true: source profile, real month journal reconciliation, positive financeMonthly tax fixture and validation, cash separation, UK/US boundaries, legacy configuration, save/restore, panel, profile/amount tamper, old frame. Game index unchanged from 64f1732.",
+      "evidence_url": "https://github.com/void-1732/CONGLOMERATE-game/actions/runs/47509716803/job/145642046872"
     }
   ],
   "required_final_gates": [
@@ -7971,7 +8067,7 @@
   "official_development_head": "e9682aedf1369a9d082a546ff606035036efc815",
   "fixed_integration_candidate": null,
   "active_tests": [],
-  "last_updated": "2026-12-05T10:26:04.902Z",
+  "last_updated": "2026-12-05T10:32:27.738Z",
   "next_work": {
     "ids": [
       4,
@@ -8004,27 +8100,28 @@
       140,
       160
     ],
-    "task": "Continue macro: reconcile country/era corporate tax configuration, actual audited tax postings, legacy cutoff and monthly fiscal display (SPEC-007/082/023); preserve existing rates. Then remaining macro and dependent groups."
+    "task": "Continue macro: connect modeled unemployment update to active corporate labor rather than inactive entities; preserve existing response coefficient, record exact monthly response evidence and verify scoped browser. Remaining GDP/household/vehicle demand and historical policy approvals unresolved; dependent groups follow."
   },
   "last_work": {
-    "id": "MACRO-CURRENCY-GROUP-RESPONSE",
+    "id": "MACRO-CORPORATE-TAX-EVIDENCE",
     "status": "PARTIAL_IMPLEMENTATION",
     "spec_ids": [
       7,
-      27,
-      70
+      23,
+      70,
+      82
     ],
-    "base": "85cb0ee60ff9761b2a1d474df9e850ee6974db78",
-    "candidate_sha": "a62c8bf9759114539481a41acfb294e5c1fc2d69",
-    "changes": "Record actual monthly currency-group scale, trade including investment income, capital, weighted interest/inflation, before/after rate, reference and bounded FX shock. Recompute from recorded policy and flows, verify existing EUR/SAR linkage and legacy flags; display ledger currency separately from historical reference. Existing response coefficients unchanged. Historical monetary policy approvals remain unresolved. candidate-fast PASS 47509071006; targeted Chromium PASS 47509070941, 11 checks; legacy linkage helper verified, not full legacy replay. No formal promotion.",
-    "tested": "candidate-fast PASS 47509071006; scoped Chromium PASS 47509070941 (11 checks).",
+    "base": "537e65baf602cbc5ef90ac7d969e0d639dba505c",
+    "candidate_sha": "64f17327a23fc0886fffa23e0d482417b3ece876",
+    "changes": "Unify financeMonthly and financing page tax profile using existing saved adoption flags; existing rate tables unchanged. Record country/month configured rate, source year/status/ID, actual audited accrual, assessed taxable profit, assessment count and unaudited accrual separately from cash fiscal receipts. Validate profile and accrued amount reconciliation, legacy optional frames. candidate-fast PASS 47509572921; initial Chromium FAIL 47509572948 (journalReconcile also required positive tax during natural first month); test-only positive revenue fixture exercises real financeMonthly and journal validator, PASS 47509716803 (13 checks). Full historical country coverage and policy approval remain unresolved. No formal promotion.",
+    "tested": "candidate-fast PASS 47509572921; scoped Chromium initial FAIL 47509572948, fixture corrected 0c8098d; scoped PASS 47509716803 (13 checks).",
     "paths": [
       "index.html",
       "tests/test_step1_npc_funding.mjs",
-      "tests/test_step1_macro_fx.py",
+      "tests/test_step1_macro_tax.py",
       ".github/workflows/step1-candidate-targeted.yml"
     ],
-    "execution": "Expected-head fast-forward; lock absent; authenticated CLI unavailable (DNS). Only changed browser suite ran."
+    "execution": "Expected-head fast-forward for implementation and ledger; fixture-only update_file with blob SHA and prior head/lock check. Authenticated CLI unavailable (DNS). Only changed browser suite ran."
   },
   "stop_reason": null,
   "historical_integration": {
