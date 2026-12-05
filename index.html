@@ -3527,7 +3527,8 @@ function phase8StaffReviewFloors(s,f,history){
   const work=worldNpcServiceWorkload(s,f);
   // Construction and repair work can be allocated beyond consumer sales.
   // Keep this category conservative when there is an installed or active workload.
-  if(work.observed)floors.production=Math.max(3,work.productionFloor,work.productionTarget);
+  if(work.observed&&!f.plants.some(p=>p.worldPlan?.quantity>0||p.wirePlan>0||p.componentLines?.length||p.aiPowerSupplyPlan||p.worldMiningPlan?.quantity>0))
+   floors.production=Math.max(3,work.productionFloor,work.productionTarget);
  }
  if(['auto','manufacturing'].includes(f.industry)){
   const activeProjects=(f.partOperations?.engineering?.projects??[]).some(p=>!engineeringFinished(p));
@@ -3548,7 +3549,7 @@ function phase8RunStaffReorganization(s,events){
   const history=(f.marketHistory??[]).filter(r=>r.month>=month-6&&r.month<month);
   if(history.length<6||f.monthly.profit<=0)continue;
   const prior=p.staffReorganization??[];
-  if(prior.length>=overlap||prior.at(-1)?.month===month)continue;
+  if(prior.length>=overlap||groupMergerPlans(s).some(x=>x.toId===f.id&&x.staffReorganization?.at(-1)?.month===month))continue;
   const floors=phase8StaffReviewFloors(s,f,history);
   const eligible=Object.entries(floors).filter(([field,floor])=>Number.isSafeInteger(floor)
    &&(f.staff[field]??0)>floor&&prior.filter(r=>(r.department??'sales')===field).length<a.staffMove.source[field]);
@@ -10600,6 +10601,15 @@ function phase8StrategicScore({sameCountry,sameIndustry,buyerValue,targetValue,p
   +Math.min(20,Math.max(0,novelTech)*2)+15*Math.max(0,Math.min(1,marketShare))
   +Math.min(20,Math.max(0,verticalMatches)*10);
 }
+// SPEC-111: actual offer price matters independently of the target's size.
+// Compare price per acquired equity fraction with the standalone valuation,
+// and bound the adjustment; no accounting gain is booked for projected synergy.
+function phase8BidPriceScore(score,q){
+ const basis=q.reference*q.fraction;
+ if(!Number.isFinite(score)||!Number.isFinite(basis)||basis<=0||!Number.isSafeInteger(q.total)||q.total<1)return null;
+ const premium=q.total/basis-1;
+ return {premium,score:score-15*Math.max(-.5,Math.min(1,premium))};
+}
 function phase8PlannedOutputs(s,f){
  return new Set((f.plants??[]).filter(p=>p.worldPlan?.quantity>0&&worldDomesticSiteActive(p,p.siteId))
   .map(p=>WORLD_SUPPLEMENTAL_BY_ID.get(p.worldPlan.productId))
@@ -12703,15 +12713,18 @@ function phase8ReviewIndependentBids(s,events,pool,month,controlledCompanies){
   const candidates=s.firms.filter(t=>t.id!==buyer.id&&!t.player&&isActiveCorporateFirm(t)
     &&!controlledCompanies.has(t.id)&&!controller(s,buyer.id,t.id)&&(t.maCooldown||-200)<month-12)
    .map(t=>({t,score:phase8StrategicScore(phase8StrategicInputs(s,buyer,t,buyerVal,peers))}))
-   .sort((a,b)=>b.score-a.score).slice(0,6);
+   .sort((a,b)=>b.score-a.score||a.t.id.localeCompare(b.t.id));
+  let feasible=0;
   for(const {t:target,score} of candidates){
+   if(feasible>=6)break;
    try{
     const registry=phase7ReadShareRegistry(target);
     const quantity=phase8ControlPurchaseQuantity(registry,controlSet(s,buyer.id));
     if(quantity<1)continue;
     const remaining=registry.owners.find(o=>o.id==='PUBLIC')?.count??0;
+    const business=phase8MergerEconomics(s,buyer,target);
     const full=registry.treasury===0&&registry.owners.every(o=>o.id==='PUBLIC'||o.id===buyer.id)
-     &&remaining>quantity&&phase8MergerBusinessCase(s,buyer,target)&&phase8MergerSettlementSafe(s,buyer,target);
+     &&remaining>quantity&&business.eligible&&phase8MergerSettlementSafe(s,buyer,target);
     const quantities=full?[remaining,quantity]:[quantity];
     // PROVISIONAL: retain the existing 47% cash ceiling; strategic fit
     // permits a bounded premium above the former fixed 126% offer.
@@ -12721,13 +12734,13 @@ function phase8ReviewIndependentBids(s,events,pool,month,controlledCompanies){
      const percent=phase7SharePercent(target,count);
      for(const multiplier of factors){
       const q=maQuote(s,buyer,target,percent,multiplier);
-      const business=phase8MergerEconomics(s,buyer,target);
       // Standalone equity reference plus the buyer-specific, bounded modeled
       // synergy; no unearned profit or accounting asset is recognized.
       const ceilingBase=Math.round(q.reference*q.fraction*1.26)+Math.min(Math.round(q.reference*.25),business.synergyBase);
       if(!q.accepted||q.total>ceilingBase||q.total>Math.min(q.available,budgetBase)*.47*phase8CrisisFactor(s.world[buyer.country]))continue;
-      proposals.push({buyerId:buyer.id,targetId:target.id,score,percent,multiplier,shareQuantity:q.shareQuantity,total:q.total,available:q.available,accepted:q.accepted,synergyBase:business.synergyBase,ceilingBase});
-      break offer;
+      const priced=phase8BidPriceScore(score,q);if(!priced)continue;
+      proposals.push({buyerId:buyer.id,targetId:target.id,score:priced.score,strategicScore:score,premium:priced.premium,percent,multiplier,shareQuantity:q.shareQuantity,total:q.total,available:q.available,accepted:q.accepted,synergyBase:business.synergyBase,ceilingBase});
+      feasible++;break offer;
      }
     }
    }catch(e){/* An inadmissible indication cannot create a transaction. */}
@@ -12738,7 +12751,7 @@ function phase8ReviewIndependentBids(s,events,pool,month,controlledCompanies){
  const buyer=company(winner.buyerId,s),target=company(winner.targetId,s);
  const deal=executeMADeal(s,winner.buyerId,winner.targetId,winner.percent,winner.multiplier,'ai');
  const err=check(s);if(err.length)throw Error(err[0]);
- deal.strategicPricing={standalone:deal.reference,synergy:winner.synergyBase,ceiling:winner.ceilingBase,score:winner.score,offer:deal.priceBase};
+ deal.strategicPricing={standalone:deal.reference,synergy:winner.synergyBase,ceiling:winner.ceilingBase,score:winner.score,strategicScore:winner.strategicScore,premium:winner.premium,offer:deal.priceBase};
  events.push('AI M&A：'+buyer.name+'が'+target.name+'の'+maPct(winner.percent/100)+'を'+maMoney(deal.priceBase)+'で取得（競合提示比較）');
  s.maAIHistory.unshift(deal.id);if(s.maAIHistory.length>50)s.maAIHistory.pop();
 }
