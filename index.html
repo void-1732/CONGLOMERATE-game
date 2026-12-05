@@ -1915,10 +1915,10 @@ function worldSectorKnowledgeFactor(group){
  const knowledge=(group.small.knowledge??0)+(group.large.knowledge??0);
  return 1+.10*knowledge/Math.max(1,knowledge+20*count);
 }
-function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s),pressure=worldPhase3MarketPressureIndex(s)){
+function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s),pressure=worldPhase3MarketPressureIndex(s),planned=worldPhase3PlannedInputIndex(s)){
  const w=s.world[code],local=aggregate[code];
  const weights={auto:0,manufacturing:0,trade:0,resource:0,service:0};
- const unmet={auto:0,manufacturing:0,trade:0,resource:0,service:0};
+ const unmet={auto:0,manufacturing:0,trade:0,resource:0,service:0},plannedUnmet={...unmet};
  for(const product of WORLD_PRODUCTS){
   const recipe=WORLD_SUPPLEMENTAL_BY_ID.get(product.id);
   if(recipe&&s.year<Math.max(recipe.year,TECH_BY_ID[recipe.tech]?.year??recipe.year))continue;
@@ -1926,9 +1926,11 @@ function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s)
   const key=pressure.key(code,product.id),orders=pressure.orders.get(key)??0,supply=pressure.supply.get(key)??0;
   // Dimensionless pressure per product: never add tonnes, litres and pieces together.
   const shortage=orders>0?orders/(orders+Math.max(0,supply)):0;
-  for(const sector of sectors){weights[sector]++;unmet[sector]+=shortage;}
+  const gross=planned.planned.get(key)??0,plannedShortage=gross>0?gross/(gross+Math.max(0,supply)):0;
+  for(const sector of sectors){weights[sector]++;unmet[sector]+=shortage;plannedUnmet[sector]+=plannedShortage;}
  }
- const pressureFactors=Object.fromEntries(Object.keys(weights).map(k=>[k,1+.25*unmet[k]/Math.max(1,weights[k])]));
+ // Separate normalized signals; gross plans and orders can overlap and must not be summed as quantities.
+ const pressureFactors=Object.fromEntries(Object.keys(weights).map(k=>[k,1+(.25*unmet[k]+.10*plannedUnmet[k])/Math.max(1,weights[k])]));
  // Provisional real-income, capital intensity and price feedback for the five engine sectors.
  // Product availability above still gates the era-specific catalog; this is not historical GDP calibration.
  const income=Math.sqrt(clamp(w.wealth/COUNTRIES[code].wealth,.25,4)),industrial=Math.sqrt(clamp(w.industrial??1,.2,20)),prices=Math.sqrt(clamp(w.consumerPriceIndex??1,.05,1000));
@@ -16676,19 +16678,23 @@ function worldPhase3ConsumerQuoteForEngine(s,market,productId,code){
  const area=worldEngineMarketArea(s,market,code);
  if(!recipe)throw Error('消費財レシピが存在しません：'+productId);
  const available=s.year>=Math.max(recipe.year,TECH_BY_ID[recipe.tech]?.year??recipe.year);
+ const conversion=localFromBase(recipe.cost*eraCostFactor(s.year),code,s);
  const price=available?Math.max(1,Math.round(
-  localFromBase(recipe.cost*eraCostFactor(s.year),code,s)*
-  (1.25+clamp(w.inflation??0,-.2,.3)*.4+clamp(w.cycle??0,-.3,.3)*.2)*(w.consumerPriceIndex??1))):0;
+  conversion*(1.25+clamp(w.inflation??0,-.2,.3)*.4+clamp(w.cycle??0,-.3,.3)*.2)*(w.consumerPriceIndex??1))):0;
+ // The GDP proxy is the same index used by macro observations, not historical GDP data.
+ const gdpOutputIndex=worldMacroOutputIndex(code,w),base=COUNTRIES[code];
+ const economicScale=Math.sqrt(Math.max(0,gdpOutputIndex)/100*base.pop*base.wealth*Math.max(0,w.pop)*Math.max(.1,w.wealth));
+ const relativePrice=available?Math.max(.05,price/Math.max(1,conversion*1.25)):null;
  const quantity=available?Math.max(0,Math.round(
-  Math.max(0,w.pop)*100*Math.max(.1,w.wealth)*Math.sqrt(clamp(w.wage/COUNTRIES[code].wage,.25,4))*
+  economicScale*100*Math.sqrt(clamp(w.wage/base.wage,.25,4))*
   (1-clamp(w.unemployment??0,0,.9))*(1+clamp(w.cycle??0,-.5,.5))*
-  Math.sqrt(12/recipe.cost)*Math.sqrt(w.industrial??1)/Math.sqrt(w.consumerPriceIndex??1)/Math.max(.5,1+(w.inflation??0)))):0;
+  Math.sqrt(12/recipe.cost)/Math.sqrt(relativePrice)/Math.max(.5,1+(w.inflation??0)))):0;
  const cities=worldPhase3AllocateQuantity(quantity,area).map(c=>({
   ...c,referencePrice:price?Math.max(1,Math.round(
    price*(1+(c.shareBps*area.cities.length-10000)/100000))):0
  }));
  return {marketId,productId,country:code,month:ym(s.year,s.month),
-  unit:worldProductUnit(productId),available,referencePrice:price,
+  unit:worldProductUnit(productId),available,referencePrice:price,gdpOutputIndex,relativePrice,
   nationalQuantity:quantity,cities,status:'PROVISIONAL'};
 }
 // Actual domestic B2B evidence, never a synthetic market clearing or sale.
@@ -16768,13 +16774,16 @@ function worldPhase3B2BQuarterShares(s,marketId,code=WORLD_ENGINE_BY_MARKET[mark
  });
 }
 
-function worldPhase3Preview(s,market,playable){
+function worldPhase3Preview(s,market,playable,indexes=null){
  if(!playable)return '';
- return worldMarketEngineCodes(s,market).map(code=>worldPhase3PreviewForEngine(s,market,code)).join('');
+ return worldMarketEngineCodes(s,market).map(code=>worldPhase3PreviewForEngine(s,market,code,indexes)).join('');
 }
-function worldPhase3PreviewForEngine(s,market,code){
+function worldPhase3PreviewForEngine(s,market,code,indexes=null){
  const quotes=WORLD_PRODUCTS.filter(p=>p.category==='consumer')
   .map(p=>worldPhase3ConsumerQuoteForEngine(s,market,p.id,code));
+ const catalog=worldPhase3CatalogMarket(s,market.id,code,indexes,quotes);
+ const activeRows=catalog.filter(q=>q.stockQty>0||q.grossInputPlan>0||q.openOrders>0);
+ const catalogRows=activeRows.slice(0,12).map(q=>`<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)}</td><td>${esc(q.unit??'—')}</td><td class="num">${nfmt(q.stockQty)}</td><td class="num">${nfmt(q.grossInputPlan)}</td><td class="num">${nfmt(q.openOrders)}</td></tr>`).join('');
  const sample=quotes.filter(q=>q.available).slice(0,4);
  const rows=sample.map(q=>{
   const p=WORLD_PRODUCT_BY_ID.get(q.productId);
@@ -16800,6 +16809,9 @@ function worldPhase3PreviewForEngine(s,market,code){
   <ul>${cities}</ul>
   <div class="scroll"><table><thead><tr><th>消費財（例）</th><th>国別月間推計</th><th>参考市場価格</th></tr></thead><tbody>${rows}</tbody></table></div>
   <p class="hint">推計対象 ${quotes.length}品目／登場済み ${quotes.filter(q=>q.available).length}品目。保存状態から決定的に再計算します。</p>
+  <h4>${referenceArea}商品市場・全${catalog.length}品目の集計</h4>
+  <p class="hint">実在庫・投入計画・未処理受注のある${activeRows.length}品目（先頭12件）。投入計画と受注は重複し得るため合算しません。未実装サービスの取引量は未算定。</p>
+  <div class="scroll"><table><thead><tr><th>商品</th><th>単位</th><th>実在庫</th><th>総投入計画</th><th>未処理受注</th></tr></thead><tbody>${catalogRows}</tbody></table></div>
   <h4>${referenceArea}前月の国内B2B実取引</h4>${actualB2B}
   <h4>${referenceArea}直近確定四半期・国内B2B検収数量シェア</h4><p class="hint">対象の国内資源・素材実取引のみ。未検収・家計販売・国際取引は含みません。</p>${quarterPanel}
  </section>`;
@@ -17310,10 +17322,15 @@ function worldReferenceGdp(country,year){
 // SPEC-070/075: monthly macro observations from the actual world engine.
 // Output index is a population/income proxy; it is NOT historical GDP.
 const WORLD_MACRO_HISTORY_LIMIT=1200;
+function worldMacroOutputIndex(code,w){
+ const base=COUNTRIES[code];
+ if(!base||!Number.isFinite(base.pop)||base.pop<=0||!Number.isFinite(base.wealth)||base.wealth<=0)throw Error('マクロ基準値が不正：'+code);
+ return 100*(w.pop/base.pop)*(w.wealth/base.wealth)*(w.industrial??1);
+}
 function worldMacroObservation(code,w,jurisdiction){
  const base=COUNTRIES[code],round=x=>Math.round(x*1000000)/1000000;
  if(!base||!Number.isFinite(base.pop)||base.pop<=0||!Number.isFinite(base.wealth)||base.wealth<=0)throw Error('マクロ基準値が不正：'+code);
- const values=[w.pop,w.wealth,w.inflation,w.unemployment,w.rate,w.fx,100*(w.pop/base.pop)*(w.wealth/base.wealth)*(w.industrial??1)];
+ const values=[w.pop,w.wealth,w.inflation,w.unemployment,w.rate,w.fx,worldMacroOutputIndex(code,w)];
  if(values.some(x=>!Number.isFinite(x)))throw Error('マクロ観測値が不正：'+code);
  return [code,jurisdiction??null,...values.map((v,i)=>i===5?v:round(v))];
 }
@@ -17448,6 +17465,7 @@ function phase8TradePanel(s,trade=null){
  return '<section class="panel span12"><h2>国別商品貿易統計（実検収分）</h2><div class="scroll"><table><thead><tr><th>管轄国</th><th>前月輸出総額</th><th>前月輸入総額</th><th>前月貿易収支</th><th>直近12か月輸出</th><th>直近12か月輸入</th></tr></thead><tbody>'+(body||'<tr><td colspan="6">検収済みの国際貨物実績なし</td></tr>')+'</tbody></table></div><p class="hint">検収月と当時の管轄国で商品代金を集計します。国際貨物の換算は出荷時、完成車は顧客引渡時の記録レートを使います。</p></section>';
 }
 function worldMarketPanel(s){
+ const indexes={pressure:worldPhase3MarketPressureIndex(s),planned:worldPhase3PlannedInputIndex(s)};
  const rows=WORLD_MARKETS.map(m=>{
   const active=s.worldExpansion.openMarkets[m.id]!==null;
   const codes=active?worldMarketEngineCodes(s,m):[];
@@ -17459,7 +17477,7 @@ function worldMarketPanel(s){
   return `<details class="panel span4" data-market-id="${m.id}"><summary><strong>${esc(m.name)}</strong> · ${esc(m.region)}</summary>
    <p>${active?(playable?'試作経済で稼働中':'開放確認用・経済計算は未接続'):'開放データの史実照合待ち'}</p><p>${territories.join('、')}</p>
    <h3>都市・工業地域候補</h3><ul>${m.cities.map(c=>`<li>${esc(c.name)}</li>`).join('')}</ul>
-   ${worldPhase3Preview(s,m,playable)}
+   ${worldPhase3Preview(s,m,playable,indexes)}
    ${codes.map(code=>`<button class="btn sm" data-mk-region="${code}">${codes.length>1?esc(NAMES[code])+'の':''}地域経済を開く</button>`).join('')}</details>`;
  });
  return `<section aria-label="40経済市場" class="grid" style="margin-bottom:16px">
@@ -22098,7 +22116,7 @@ function worldPhase3ConsumerProductionLimit(s,firm,plant,recipe,plannedUnits,ind
 }
 // A transient market index: aggregate quantities, never company inventory ownership.
 function worldPhase3MarketPressureIndex(s){
- const supply=new Map(),orders=new Map(),groups=new Map(),firms=new Map(s.firms.map(f=>[f.id,f]));
+ const supply=new Map(),orders=new Map(),bookValue=new Map(),groups=new Map(),firms=new Map(s.firms.map(f=>[f.id,f]));
  const key=(code,id)=>code+'|'+id;
  const add=(map,k,n)=>map.set(k,(map.get(k)??0)+n);
  const group=f=>{
@@ -22110,7 +22128,10 @@ function worldPhase3MarketPressureIndex(s){
  for(const f of s.firms){
   if(!isActiveCorporateFirm(f))continue;
   const g=group(f);
-  for(const [id,stock] of Object.entries(f.stock??{}))if(stock?.q)add(g.supply,id,stock.q);
+  for(const [id,stock] of Object.entries(f.stock??{}))if(stock?.q){
+   add(g.supply,id,stock.q);
+   if(Number.isSafeInteger(stock.v)&&stock.v>0)add(bookValue,key(f.country,id),stock.v);
+  }
  }
  for(const g of groups.values())for(const [id,n] of g.supply)add(supply,key(g.country,id),n);
  const addOrder=o=>{
@@ -22119,7 +22140,52 @@ function worldPhase3MarketPressureIndex(s){
   if(buyer){add(group(buyer).orders,o.productId,o.requestedQty);add(orders,key(buyer.country,o.productId),o.requestedQty);}
  };
  for(const o of s.worldExpansion.domesticOrders??[])addOrder(o);
- return {supply,orders,groups,key,addOrder};
+ return {supply,orders,bookValue,groups,key,addOrder};
+}
+// Gross recipe requirements, not additional orders or settled sales. Each plant is counted once.
+function worldPhase3PlannedInputIndex(s){
+ const planned=new Map(),groups=new Map(),key=(code,id)=>code+'|'+id,controlled=controlSet(s);
+ let demandIndex=null;
+ const add=(map,k,n)=>{const total=(map.get(k)??0)+n;if(!Number.isSafeInteger(total)||total<0)throw Error('投入計画数量が上限超過');map.set(k,total);};
+ for(const f of s.firms){
+  if(!isActiveCorporateFirm(f)||f.distress?.stage>=3)continue;
+  for(const p of f.plants??[]){
+   const plan=p.worldPlan,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
+   if(!plan?.quantity||!recipe||!worldDomesticSiteActive(p,p.siteId)||!canPlanWireProduction(p)
+    ||!worldRecipeUnlocked(f,recipe,s.year)||(recipe.plantKind&&recipe.plantKind!==p.kind))continue;
+   let target=Math.max(0,Math.floor(Math.min(p.capacity,plan.quantity)));
+   if(f.auto&&!f.player&&!controlled.has(f.id)){
+    target=worldIndependentRecipeTarget(f,target);
+    if(WORLD_PRODUCT_BY_ID.get(recipe.id)?.category==='consumer'){
+     demandIndex??=worldPhase3DemandIndex(s);
+     target=worldPhase3ConsumerProductionLimit(s,f,p,recipe,target,demandIndex);
+    }
+   }
+   if(!target)continue;
+   const groupKey=f.country+'|'+f.industry+'|'+worldFirmSizeBucket(f);
+   const group=groups.get(groupKey)??new Map();groups.set(groupKey,group);
+   for(const [id,perUnit] of recipe.inputs)if(WORLD_PRODUCT_BY_ID.has(id)){
+    add(planned,key(f.country,id),target*perUnit);add(group,id,target*perUnit);
+   }
+  }
+ }
+ return {planned,groups,key};
+}
+// Every catalog product is represented; unsupported service quantities remain unknown, not fabricated.
+function worldPhase3CatalogMarket(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketId],indexes=null,consumerQuotes=null){
+ const market=WORLD_MARKET_BY_ID.get(marketId);
+ if(!market||s.worldExpansion?.openMarkets[marketId]==null||!worldMarketEngineCodes(s,market).includes(code))throw Error('商品市場が未開放');
+ const pressure=indexes?.pressure??worldPhase3MarketPressureIndex(s),planned=indexes?.planned??worldPhase3PlannedInputIndex(s);
+ const quotes=new Map((consumerQuotes??[]).map(q=>[q.productId,q]));
+ return WORLD_PRODUCTS.map(product=>{
+  const id=product.id,k=pressure.key(code,id),physical=product.category!=='service';
+  const household=product.category==='consumer'?(quotes.get(id)??worldPhase3ConsumerQuoteForEngine(s,market,id,code)):null;
+  const stockQty=physical?(pressure.supply.get(k)??0):null,book=pressure.bookValue.get(k)??0;
+  return {productId:id,category:product.category,unit:worldProductUnit(id),implementation:worldProductImplementation(id).implementation,
+   householdForecast:household?.nationalQuantity??null,householdReferencePrice:household?.referencePrice??null,
+   grossInputPlan:physical?(planned.planned.get(k)??0):null,openOrders:physical?(pressure.orders.get(k)??0):null,
+   stockQty,stockBookUnitCost:stockQty>0&&book>0?book/stockQty:null};
+ });
 }
 function worldPhase3RegionalB2BUnitPrice(s,seller,productId,receivingSiteId,index=null){
  const stock=seller.stock?.[productId],marketId=

@@ -56,7 +56,14 @@ def main():
           const noPhantom=noDemand&&empty.worldExpansion.domesticOrders.length===0;
           const initialCash=acc(buyer,'cash');
           const sectorBefore=worldIndependentSectorScores(S,'JP');
+          const beforeCatalogState=JSON.stringify(S),beforeCatalog=worldPhase3CatalogMarket(S,'MKT-14');
+          const initialRice=beforeCatalog.find(q=>q.productId==='PRD-R23');
+          const planIndex=worldPhase3PlannedInputIndex(S),groupKey=buyer.country+'|'+buyer.industry+'|'+worldFirmSizeBucket(buyer);
+          const catalogPlan=initialRice.grossInputPlan===4&&initialRice.stockQty===8&&initialRice.openOrders===0
+            &&planIndex.groups.get(groupKey)?.get('PRD-R23')===4&&beforeCatalogState===JSON.stringify(S);
           worldPlanDomesticPurchases(S);
+          const afterRice=worldPhase3CatalogMarket(S,'MKT-14').find(q=>q.productId==='PRD-R23');
+          const separatePlanOrder=afterRice.grossInputPlan===4&&afterRice.openOrders===4&&afterRice.stockQty===8;
           const sectorOrdered=worldIndependentSectorScores(S,'JP');
           const sectorPressure=sectorOrdered.resource>sectorBefore.resource&&['auto','manufacturing','trade','service'].every(k=>sectorOrdered[k]===sectorBefore[k]);
           const order=S.worldExpansion.domesticOrders[0];
@@ -113,7 +120,7 @@ def main():
           const closedIndex=worldDomesticProcurementCommitments(S,[buyer.id]).get(buyer.id);
           const indexedClosed=!closedIndex.shipping.size&&!closedIndex.ordered.size&&closedIndex.commitment===0;
           const sectorCleared=worldIndependentSectorScores(S,'JP').resource===worldIndependentSectorScores(S,'JP',worldIndustryAggregate(S),{...worldPhase3MarketPressureIndex(S),orders:new Map()}).resource;
-          return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed,sectorPressure,sectorCleared,currentQuarter,quarterActual,quarterReadOnly,rounding,exactLarge,quarterRestored};
+          return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed,sectorPressure,sectorCleared,currentQuarter,quarterActual,quarterReadOnly,rounding,exactLarge,quarterRestored,catalogPlan,separatePlanOrder};
         }""")
         assert all(result.values()), result
         pressure = page.evaluate("""()=>{
