@@ -1480,7 +1480,7 @@ function segmentCompatibility(f,m,seg,s,code){const def=MARKET_SEGMENTS[seg],d=m
  const coverage=partnerId?(isActiveCorporateFirm(partner)&&partner.country===code?1.08:.92):1;
  return Math.max(.0001,score*coverage/(1+.08*lead));
 }
-function segmentMarketPanel(){const code=VIEW_COUNTRY,w=S.world[code],f=current(),count=Math.max(0,Math.round(w.demand*(1+w.cycle)*(w.war?.6:1))),groups=segmentedDemandUnits(S,code,count),last=f?.marketHistory?.at(-1),segments=last?.markets?.[code]?.segments||{};
+function segmentMarketPanel(){const code=VIEW_COUNTRY,w=S.world[code],f=current(),count=worldVehicleDemandV031(S,code),groups=segmentedDemandUnits(S,code,count),last=f?.marketHistory?.at(-1),segments=last?.markets?.[code]?.segments||{};
  return `<section class="panel span12" id="segmentMarketPanel"><h2>購買層別・国別自動車需要</h2><p class="hint">${NAMES[code]}の月間推定需要を6購買層に分割。世帯所得と年代で構成比率が変化します。価格の効き方、品質・走行性能の重み、車両グレードとの相性を層ごとに別計算します。実販売は販売網と在庫で制限されます。</p><div class="scroll"><table><thead><tr><th>購買層</th><th class="num">潜在需要</th><th class="num">市場構成比</th><th class="num">値上げへの反応</th><th class="num">自社の前回実販売</th></tr></thead><tbody>${Object.entries(MARKET_SEGMENTS).map(([key,v])=>`<tr><td>${esc(v.label)}</td><td class="num">${nfmt(groups[key])}台</td><td class="num">${(100*groups[key]/Math.max(1,count)).toFixed(1)}%</td><td class="num">${v.elasticity.toFixed(2)}</td><td class="num">${nfmt(segments[key]?.units||0)}台</td></tr>`).join('')}</tbody></table></div><p class="footnote">値上げへの反応は価格スコアの指数（大きいほど価格に敏感）。販売比率は他社の在庫・広告・ブランド・販売網でも変動します。仮想モデルの試作数値です。</p></section>`;
 }
 function recordQualitySold(f,modelId,market,units,s=S){if(!f.models.some(m=>m.id===modelId)||units<=0)return;ensureQualityV017(f);const mon=ym(s.year,s.month),q=f.qualityProgram;
@@ -5044,8 +5044,17 @@ function sellGoods(s,f,key,q,priceBase,code,events,segment=null){
 }
 function sellServices(s,f,code){const possible=Math.max(0,Math.floor((f.staff.sales+f.staff.production)*2.1*f.plant.condition/100));const demand=Math.floor(s.world[code].demand*.32);const qty=Math.min(possible,demand);if(qty<=0)return;const gross=localFromBase(qty*1300,f.country,s);post(f,{cash:gross},{serviceRevenue:gross},'サービス提供 '+qty+'件','operating',s);f._salesNow+=gross;f._unitsNow+=qty;registerMarketSale(f,code,'SERVICE',qty,gross,s)}
 /* v0.31 — market allocation entry points. Keep non-vehicle sales on the legacy path. */
+// SPEC-161: the vehicle baseline already embeds population and wealth at
+// monthly update. Apply the existing provisional consumer macro factors once;
+// retain legacy non-world demand exactly and avoid a second income multiplier.
+function worldVehicleDemandV031(s,code){
+ const w=s.world[code],base=w.demand*(1+w.cycle)*(w.war?.6:1);
+ if(!s.worldExpansion)return Math.max(0,Math.round(base));
+ const b=worldConsumerDemandBasis(s,code);
+ return Math.max(0,Math.round(base*b.employment*Math.sqrt(b.industry)/Math.sqrt(b.cpi)/b.inflation*b.history.factor));
+}
 function marketDemandSnapshotV031(s,code){
- const w=s.world[code],demand=Math.max(0,Math.round(w.demand*(1+w.cycle)*(w.war?.6:1)));
+ const demand=worldVehicleDemandV031(s,code);
  return {month:ym(s.year,s.month),demand,segments:segmentedDemandUnits(s,code,demand)};
 }
 function marketVehicleContendersV031(s,code){
@@ -9219,7 +9228,7 @@ function groupMarketPage(){
 
  </div>`;
 }
-function worldSegmentMarketPanel(){const code=VIEW_COUNTRY,w=S.world[code],demand=Math.max(0,Math.round(w.demand*(1+w.cycle)*(w.war?.6:1))),groups=segmentedDemandUnits(S,code,demand);
+function worldSegmentMarketPanel(){const code=VIEW_COUNTRY,w=S.world[code],demand=worldVehicleDemandV031(S,code),groups=segmentedDemandUnits(S,code,demand);
  return `<section class="panel span12"><h2>世界市場：${NAMES[code]}の購買層別潜在需要</h2><p class="hint">各国の推計需要を6購買層に区分。販売数ではなく市場全体の潜在需要です。画面右上から国を変更できます。</p><div class="scroll"><table><thead><tr><th>購買層</th><th class="num">潜在需要</th><th class="num">構成比</th><th class="num">価格感応度</th></tr></thead><tbody>${Object.entries(MARKET_SEGMENTS).map(([key,v])=>`<tr><td>${esc(v.label)}</td><td class="num">${nfmt(groups[key])}台</td><td class="num">${nfmt(100*groups[key]/Math.max(1,demand))}%</td><td class="num">${nfmt(v.elasticity)}</td></tr>`).join('')}</tbody></table></div><p class="footnote">需要・購買層・物価・為替はいずれもゲーム内部の試作計算です。</p></section>`;
 }
 
@@ -14918,7 +14927,7 @@ supplyContractsPage=logisticsContractsPage;
 const MK_V025={query:'',country:'all',industry:'all',sort:'name',page:0,selected:[],region:null};
 const MK_CHANNEL_NAMES={direct:'直接販売',dealer:'販売店契約',distributor:'地域販売網',subsidiary:'地域販売法人'};
 function mkPeriodV025(rec){return rec?.month==null?'月次未確定':(Math.floor(rec.month/12)+'年'+(rec.month%12+1)+'月確定');}
-function mkDemandV025(code){const w=S.world[code];return Math.max(0,Math.round(w.demand*(1+w.cycle)*(w.war?.6:1)));}
+function mkDemandV025(code){return worldVehicleDemandV031(S,code);}
 function mkLastV025(f){return f?.marketHistory?.at(-1)||null;}
 function mkObservedV025(code,onlyAuto=true){let qty=0,hasRecord=false;for(const f of S.firms){if(onlyAuto&&!['auto','manufacturing'].includes(f.industry))continue;const h=mkLastV025(f);if(h){hasRecord=true;qty+=h.markets?.[code]?.units||0;}}return {qty,hasRecord};}
 function mkFirmSalesV025(f,code=null){const h=mkLastV025(f);if(!h)return null;return code===null?Object.values(h.markets||{}).reduce((v,m)=>v+(m.units||0),0):h.markets?.[code]?.units||0;}

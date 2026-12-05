@@ -32,6 +32,24 @@ def main():
  const panel=worldPhase3PreviewForEngine(S,market,'JP');
  out.panel=panel.includes('data-consumer-demand-basis')&&panel.includes('全30消費財の需要内訳')&&ids.every(id=>panel.includes('data-consumer-product="'+id+'"'));
  const saved=parsePayload(savePayload(S));out.restore=JSON.stringify(quotes(saved))===JSON.stringify(base)&&!check(saved).length;
+ // Actual vehicle demand path: same helper for sales, imports and market UI.
+ const vehicle=s=>marketDemandSnapshotV031(s,'JP');
+ const v=vehicle(S),basis=worldConsumerDemandBasis(S,'JP'),w=S.world.JP;
+ out.vehicleFormula=v.demand===Math.max(0,Math.round(w.demand*(1+w.cycle)*(w.war?.6:1)*basis.employment*Math.sqrt(basis.industry)/Math.sqrt(basis.cpi)/basis.inflation*basis.history.factor));
+ out.vehicleFactors=vehicle(copy(w=>w.consumerPriceIndex=(w.consumerPriceIndex??1)*4)).demand<v.demand
+   &&vehicle(copy(w=>w.unemployment=.8)).demand<v.demand
+   &&vehicle(copy(w=>w.industrial=(w.industrial??1)*4)).demand>v.demand
+   &&vehicle(copy(w=>w.inflation=.8)).demand<v.demand;
+ out.vehicleHistory=vehicle(alt).demand===Math.max(0,Math.round(w.demand*(1+w.cycle)*(w.war?.6:1)*basis.employment*Math.sqrt(basis.industry)/Math.sqrt(basis.cpi)/basis.inflation));
+ out.vehicleSegments=Object.values(v.segments).reduce((n,x)=>n+x,0)===v.demand&&mkDemandV025('JP')===v.demand;
+ const legacy=copy((w,s)=>delete s.worldExpansion);
+ out.vehicleLegacy=vehicle(legacy).demand===Math.max(0,Math.round(w.demand*(1+w.cycle)*(w.war?.6:1)));
+ out.vehicleRestore=JSON.stringify(vehicle(saved))===JSON.stringify(v);
+ // No-seller fixture runs the actual allocation entry point, not a second forecast.
+ const allocation=structuredClone(S);allocation.firms=[];allocation.marketDeliveryV031=null;
+ sellMonthly(allocation,[]);
+ const record=allocation.marketAllocationV031.JP;
+ out.vehicleAllocation=record.demand===v.demand&&record.unmet===v.demand&&record.delivered===0&&record.initial===0&&record.reassigned===0&&!validateMarketV031(allocation).length;
  out.readOnly=JSON.stringify(S)===before;
  return out;
 }""")
