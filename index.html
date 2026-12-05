@@ -4679,6 +4679,7 @@ function worldCreditCatalogReceipt(s,f,productId,siteId,quantity,cost=null){
   worldCreditSiteStock(f.stock[productId],siteId,quantity,cost);
 }
 function worldMergeSiteStock(target,source){
+ if(source.q>0){delete target.mineralOrigin;delete target.localMineralReceipt;delete target.processedOrigin;delete target.localProcessedReceipt;}
  for(const [siteId,quantity] of Object.entries(source.worldSiteQuantities??{})){
   const cost=source.worldSiteCosts?.[siteId];
   if(cost){worldCreditSiteStock(target,siteId,cost.q,cost.v);
@@ -20529,10 +20530,10 @@ function worldExtractFromDeposit(s,firmId,plantId,depositId,wanted,unitCost,even
  if(proof){
   (s.worldExpansion.mineralExtractionReceipts??=[]).push(proof);
   f.journals.at(-1).mineralExtraction={...proof};
-  if(proof.singleLot)stock.mineralOrigin=proof.id;
  }
  stock.q+=quantity;stock.v+=cost;
  worldCreditSiteStock(stock,siteId,quantity,cost);
+ if(proof?.singleLot)stock.mineralOrigin=proof.id;
  d.remaining-=quantity;d.extracted+=quantity;d.lastExtractedAt=month;d.lastExtractedQuantity=quantity;
  events.push(WORLD_PRODUCT_BY_ID.get(d.productId).name+'を採掘：'+quantity);
  return quantity;
@@ -29837,6 +29838,25 @@ document.addEventListener('click',event=>{
  }catch(error){toast(error.message)}
 });
 
+// Derive site gross margin from booked transactions, not a second mutable ledger.
+function worldSiteGrossMarginPanel(s,f){
+ const w=s.worldExpansion;if(!w)return '';
+ const month=ym(s.year,s.month),rows=new Map(),details=[];
+ const add=(t,channel)=>{
+  if(t.month<month-11||t.month>month||!Number.isSafeInteger(t.amount)||!Number.isSafeInteger(t.bookCost))return;
+  const key=t.siteId+'|'+t.productId+'|'+channel,r=rows.get(key)??{site:t.siteId,product:t.productId,channel,sales:0,cost:0,count:0};
+  r.sales+=t.amount;r.cost+=t.bookCost;r.count++;rows.set(key,r);
+  details.push({t,channel});
+ };
+ for(const t of w.physicalDeliveries??[])if(t.sellerId===f.id&&t.costReceipt)add(t,'法人間現物検収');
+ for(const t of w.catalogRetailReceipts??[])if(t.firmId===f.id)add(t,'消費財小売');
+ const name=id=>esc(WORLD_PRODUCT_BY_ID.get(id)?.name??id),site=id=>esc(findSite(id)?.name??id);
+ const summary=[...rows.values()].sort((a,b)=>a.site.localeCompare(b.site)||a.product.localeCompare(b.product)||a.channel.localeCompare(b.channel))
+  .map(r=>'<tr><td>'+site(r.site)+'</td><td>'+name(r.product)+'</td><td>'+r.channel+'</td><td>'+nfmt(r.count)+'</td><td>'+nfmt(r.sales)+'</td><td>'+nfmt(r.cost)+'</td><td>'+nfmt(r.sales-r.cost)+'</td></tr>').join('');
+ const evidence=details.sort((a,b)=>b.t.month-a.t.month||Number(b.t.id.split('-')[1])-Number(a.t.id.split('-')[1])).slice(0,100)
+  .map(({t,channel})=>'<tr><td>'+esc(partContractDate(t.month))+'</td><td>'+esc(t.id)+'</td><td>'+site(t.siteId)+'</td><td>'+name(t.productId)+'</td><td>'+channel+'</td><td>'+nfmt(t.amount)+'</td><td>'+nfmt(t.bookCost)+'</td><td>'+nfmt(t.amount-t.bookCost)+'</td><td>#'+esc(String(t.costReceipt?.sellerJournal??t.journal))+'</td></tr>').join('');
+ return '<details><summary>拠点別売上・売上原価・粗利益（直近12月・記録済み2経路）</summary><p class="hint">法人単体の現物検収・小売のみ。物流・その他サービス・固定費・連結消去は含まれません。利益は取引仕訳から算出し、推定で配賦しません。</p>'+(summary?'<div class="scroll"><table><thead><tr><th>拠点</th><th>商品</th><th>経路</th><th>件数</th><th>売上</th><th>売上原価</th><th>粗利益</th></tr></thead><tbody>'+summary+'</tbody></table></div><details><summary>取引証憑（最新100件）</summary><div class="scroll"><table><thead><tr><th>月</th><th>証憑</th><th>拠点</th><th>商品</th><th>経路</th><th>売上</th><th>原価</th><th>粗利益</th><th>仕訳</th></tr></thead><tbody>'+evidence+'</tbody></table></div></details>':'<p>対象取引なし。</p>')+'</details>';
+}
 function worldSiteCostPanel(f){
  const rows=[];
  for(const [id,st] of Object.entries(f.stock??{})){
@@ -29851,7 +29871,7 @@ function worldSiteCostPanel(f){
  const origins=(S.worldExpansion?.processingOriginEvidence??[]).filter(r=>r.firmId===f.id).slice(-20).reverse();
  const originRows=origins.map(r=>'<tr><td>'+esc(partContractDate(r.month))+'</td><td>'+esc(findSite(r.siteId)?.name??r.siteId)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(r.productId)?.name??r.productId)+'</td><td>'+r.inputs.map(x=>esc((WORLD_PRODUCT_BY_ID.get(x.productId)?.name??x.productId)+' '+(x.untraced===true?'原産地未確認・原価 '+nfmt(x.cost):x.processingJournal!==undefined?'前工程 #'+x.processingJournal+(x.deliveryId?' / '+x.deliveryId:''):x.country+' '+x.extractionId+(x.deliveryId?' / '+x.deliveryId:'')))).join('<br>')+'</td><td>'+nfmt(r.inputCost+r.energyCost+r.processingCost)+'</td></tr>').join('');
  const originPanel=origins.length?'<details><summary>加工原料の証憑（優遇関税資格ではない）</summary><div class="scroll"><table><thead><tr><th>月</th><th>拠点</th><th>産出品</th><th>全投入原料（確認・未確認を区別）</th><th>加工総原価</th></tr></thead><tbody>'+originRows+'</tbody></table></div></details>':'';
- return '<section class="panel"><h3>商品別・拠点別取得原価</h3><p class="hint">現物生産・検収の確認済み数量と取得原価。旧在庫・所在不明払出は法人残高に残し、推定で拠点へ配賦しません。金額は法人帳簿通貨の最小単位です。</p>'+(rows.length?'<div class="scroll"><table><thead><tr><th>商品</th><th>拠点</th><th>所在地確認数量</th><th>原価確認数量</th><th>取得原価</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div>':'<p>確認済みの拠点在庫なし。</p>')+originPanel+'</section>';
+ return '<section class="panel"><h3>商品別・拠点別取得原価</h3><p class="hint">現物生産・検収の確認済み数量と取得原価。旧在庫・所在不明払出は法人残高に残し、推定で拠点へ配賦しません。金額は法人帳簿通貨の最小単位です。</p>'+(rows.length?'<div class="scroll"><table><thead><tr><th>商品</th><th>拠点</th><th>所在地確認数量</th><th>原価確認数量</th><th>取得原価</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div>':'<p>確認済みの拠点在庫なし。</p>')+originPanel+worldSiteGrossMarginPanel(S,f)+'</section>';
 }
 function worldRetailPolicyPanel(s,f,editable){
  const sites=worldRetailOperatingSites(s,f),products=WORLD_PRODUCTS.filter(p=>p.category==='consumer');
