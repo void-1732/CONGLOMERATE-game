@@ -15424,11 +15424,13 @@ function worldPolicyPage(){
  const gdp=worldReferenceGdp(code,S.year),latest=worldMacroSeries(S,code,1).at(-1);
  const month=latest?.month,jurisdiction=latest?.row[1];
  const trade=jurisdiction?phase8TradeByJurisdiction(S,month,month).find(row=>row.jurisdictionId===jurisdiction):null;
+ const anchor=S.worldExpansion?.macroHistory?.gdpAnchors?.[code];
  const worldStats=S.worldExpansion?`<div data-world-macro-gdp>${rowstat(S.year+'年の史料GDP（百万国際ドル）',gdp===null?'資料なし':nfmt(gdp))}</div>
+  <div data-world-model-gdp>${rowstat('確定月のモデルGDP（年率換算の規模推計）',latest?.gdp===undefined?'基準未確定':nfmt(latest.gdp)+' 百万国際ドル')}${anchor?rowstat('固定史料基準年',anchor.year+'年'):''}</div>
   <div data-world-macro-prices>${rowstat('消費者物価指数（モデル値・基準100）',nfmt(100*(w.consumerPriceIndex??1)))}</div>
   <div data-world-macro-trade>${rowstat(jurisdiction?Math.floor(month/12)+'年'+(month%12+1)+'月の商品貿易収支':'確定月の商品貿易収支',
    jurisdiction?baseMoney(trade?trade.exports-trade.imports:0):'未確定')}</div>
-  <p class="hint">GDPは2011年価格の購買力平価換算値です。<a href="${WORLD_REFERENCE_GDP_SOURCE}" target="_blank" rel="noopener noreferrer">Maddison Project Database 2023</a></p>`:'';
+  <p class="hint">史料GDPは2011年価格の購買力平価換算値です。モデルGDPは固定史料基準から人口・相対所得・産業指数の変化を反映するゲーム内規模推計であり、実測GDPではありません。<a href="${WORLD_REFERENCE_GDP_SOURCE}" target="_blank" rel="noopener noreferrer">Maddison Project Database 2023</a></p>`:'';
  return titlePage('政策・歴史','国別の景気・金融政策に関係する既存指標と現在のシナリオ年代を確認します。',tag('政策変更操作は未実装','warn'))+worldRegionSelector()+`<div class="grid">${card('現在の年月',S.year+'年'+S.month+'月','ゲーム内シナリオ','span3')}${card('政策金利',nfmt(w.rate*100)+'%',NAMES[code],'span3')}${card('インフレ率',nfmt(w.inflation*100)+'%',NAMES[code]+'・内部計算','span3')}${card('景気循環指数',nfmt(100+w.cycle*100),'100を中立水準とした参考値','span3')}
  <section class="panel span6"><h2>${esc(NAMES[code])}の政策・景気指標</h2>${worldStats}${rowstat('通貨',currency)}${rowstat('政策金利',nfmt(w.rate*100)+'%')}${rowstat('物価上昇率',nfmt(w.inflation*100)+'%')}${rowstat('失業率',nfmt(w.unemployment*100)+'%')}${rowstat('相対所得',nfmt(w.wealth))}${rowstat('戦争ショック',w.war?tag('影響あり','warn'):tag('なし','good'))}<p class="hint">政策金利や物価はゲーム内の景気計算値であり、実際の歴史上の同年の統計値を再現したものではありません。</p></section>
  <section class="panel span6"><h2>国別の政策・経済比較</h2><div class="scroll"><table><thead><tr><th>国</th><th class="num">政策金利</th><th class="num">インフレ</th><th class="num">景気指数</th><th>戦争</th></tr></thead><tbody>${Object.entries(S.world).map(([c,v])=>`<tr><td>${esc(NAMES[c]||c)}</td><td class="num">${nfmt(v.rate*100)}%</td><td class="num">${nfmt(v.inflation*100)}%</td><td class="num">${nfmt(100+v.cycle*100)}</td><td>${v.war?'影響あり':'なし'}</td></tr>`).join('')}</tbody></table></div><p class="hint">新たな政策立案・条約・歴史イベントの追加は今回行っていません。</p></section>
@@ -18622,6 +18624,17 @@ function worldMacroObservation(code,w,jurisdiction){
  if(values.some(x=>!Number.isFinite(x)))throw Error('マクロ観測値が不正：'+code);
  return [code,jurisdiction??null,...values.map((v,i)=>i===5?v:round(v))];
 }
+function worldGdpAnchor(code,month,outputIndex){
+ const year=Math.floor(month/12);
+ for(let y=Math.min(year===1900?1900:year-1,2022);y>=1900;y--){
+  const reference=worldReferenceGdp(code,y);
+  if(Number.isSafeInteger(reference)&&reference>0)return {month,year:y,reference,outputIndex};
+ }
+ return null;
+}
+function worldGdpEstimate(anchor,index){
+ return Math.round(anchor.reference*index/anchor.outputIndex);
+}
 const WORLD_MACRO_FLOW_FIELDS=Object.freeze(['sales','investment','research','tax','grant','trade','capital']);
 const WORLD_MACRO_EXTERNAL_FIELDS=Object.freeze(['goodsExports','goodsImports','serviceExports','serviceImports','equityIn','equityOut','loanIn','loanOut']);
 function worldRecordMacroHistory(s,inputs=null){
@@ -18632,7 +18645,18 @@ function worldRecordMacroHistory(s,inputs=null){
  const rows=Object.keys(s.world).sort().map(code=>worldMacroObservation(code,s.world[code],w.territoryJurisdictions[WORLD_ENGINE_TERRITORY[code]]));
  const flows=inputs?rows.map(([code])=>[code,...WORLD_MACRO_FLOW_FIELDS.map(k=>inputs[code][k]),s.world[code].consumerPriceIndex??1,worldLaborEmployed(s,code)]):undefined;
  const external=inputs?rows.map(([code])=>[code,...WORLD_MACRO_EXTERNAL_FIELDS.map(k=>inputs[code][k])]):undefined;
- frames.push({month,registryVersion:w.marketRegistryVersion??0,rows,...(flows?{flows,external}:{})});
+ const anchors=history.gdpAnchors??={};
+ const gdp=[];
+ for(const row of rows){
+  const code=row[0],index=row[8];
+  const anchor=anchors[code]??worldGdpAnchor(code,month,index);
+  if(!anchor)continue;
+  anchors[code]=anchor;
+  const estimate=worldGdpEstimate(anchor,index);
+  if(!Number.isSafeInteger(estimate)||estimate<1)throw Error('モデルGDPの算出額が不正：'+code);
+  gdp.push([code,estimate]);
+ }
+ frames.push({month,registryVersion:w.marketRegistryVersion??0,rows,gdp,...(flows?{flows,external}:{})});
  if(frames.length>WORLD_MACRO_HISTORY_LIMIT)frames.splice(0,frames.length-WORLD_MACRO_HISTORY_LIMIT);
 }
 function worldValidateMacroHistory(s){
@@ -18653,6 +18677,16 @@ function worldValidateMacroHistory(s){
   }
   return t;
  };
+ const anchors=h.gdpAnchors;
+ if(anchors!==undefined){
+  if(!anchors||typeof anchors!=='object'||Array.isArray(anchors))throw Error('モデルGDP基準台帳の形式が不正');
+  for(const [code,a] of Object.entries(anchors)){
+   if(!Object.hasOwn(COUNTRIES,code)||!a||!Number.isSafeInteger(a.month)||a.month<WORLD_START_MONTH||a.month>s.monthCommitted
+    ||!Number.isFinite(a.outputIndex)||a.outputIndex<=0||a.outputIndex!==Math.round(a.outputIndex*1000000)/1000000
+    ||JSON.stringify(a)!==JSON.stringify(worldGdpAnchor(code,a.month,a.outputIndex)))
+    throw Error('モデルGDP基準値が不正：'+code);
+  }
+ }
  let prior=WORLD_START_MONTH-1,priorVersion=0;
  for(const frame of h.frames){
   if(!Number.isSafeInteger(frame?.month)||frame.month<=prior||frame.month>s.monthCommitted||!Array.isArray(frame.rows)||!frame.rows.length)throw Error('マクロ統計の確定月が不正');
@@ -18663,6 +18697,16 @@ function worldValidateMacroHistory(s){
    if(!Object.hasOwn(COUNTRIES,code)||seen.has(code)||(jurisdiction!==null&&!WORLD_JURISDICTIONS.has(jurisdiction))||
     row.slice(2).some(v=>!Number.isFinite(v))||pop<=0||wealth<=0||inflation<=-1||unemployment<0||unemployment>1||rate<0||fx<=0||output<=0)throw Error('マクロ統計の数値・管轄・国IDが不正');
    seen.add(code);
+  }
+  if(frame.gdp!==undefined){
+   if(!anchors||!Array.isArray(frame.gdp))throw Error('モデルGDPの月次台帳が不正');
+   const expected=frame.rows.filter(row=>anchors[row[0]]&&anchors[row[0]].month<=frame.month);
+   if(frame.gdp.length!==expected.length)throw Error('モデルGDPの国別内訳が不正');
+   for(let i=0;i<expected.length;i++){
+    const row=expected[i],a=anchors[row[0]],g=frame.gdp[i];
+    if(!Array.isArray(g)||g.length!==2||g[0]!==row[0]||!Number.isSafeInteger(g[1])||g[1]<1
+     ||g[1]!==worldGdpEstimate(a,row[8])||a.month===frame.month&&a.outputIndex!==row[8])throw Error('モデルGDPの基準・月次額が不一致');
+   }
   }
   if(frame.flows!==undefined){
    if(!Array.isArray(frame.flows)||frame.flows.length!==seen.size)throw Error('マクロ資金フローの国別内訳が不正');
@@ -18702,7 +18746,8 @@ function worldValidateMacroHistory(s){
 function worldMacroSeries(s,code,limit=120){
  return (s.worldExpansion?.macroHistory?.frames??[]).slice(-limit).flatMap(f=>{
   const row=f.rows.find(r=>r[0]===code),flow=f.flows?.find(r=>r[0]===code),external=f.external?.find(r=>r[0]===code);
-  return row?[{month:f.month,row,...(flow?{flow}:{}),...(external?{external}:{})}]:[];
+  const gdp=f.gdp?.find(r=>r[0]===code)?.[1];
+  return row?[{month:f.month,row,...(flow?{flow}:{}),...(external?{external}:{}),...(gdp!==undefined?{gdp}:{})}]:[];
  });
 }
 function worldMacroHistoryPanel(s,code,series=worldMacroSeries(s,code,120),trade=null){
@@ -18750,6 +18795,7 @@ function worldMacroHistoryPanel(s,code,series=worldMacroSeries(s,code,120),trade
   ?chart('rates','インフレ率・失業率・政策金利',[
     {value:x=>x.row[4],color:'#d97706'},{value:x=>x.row[5],color:'#2563eb'},{value:x=>x.row[6],color:'#059669'}
    ],percent,0)+chart('output-index','生産規模指数（モデル値）',[{value:x=>x.row[8],color:'#2563eb'}],nfmt,100)
+    +chart('model-gdp','モデルGDP（百万国際ドル・年率換算の規模推計）',[{value:x=>x.gdp??null,color:'#2563eb'}],nfmt,0)
     +chart('goods-trade','商品貿易収支（管轄国・円相当）',[{value:netTrade,color:'#059669'}],amount=>tradeAxis.format(amount/100),0)
   :'<p class="hint">月次確定後に表示します。</p>';
  const rows=series.slice(-12).reverse().map(sample=>{
