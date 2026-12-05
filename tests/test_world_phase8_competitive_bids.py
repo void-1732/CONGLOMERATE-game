@@ -112,7 +112,9 @@ def main():
             &&points(exportPage,'rates').length===3;
           const firstSample=worldMacroSeries(restored,'JP',2).slice(0,1);
           const firstPage=new DOMParser().parseFromString(worldMacroHistoryPanel(restored,'JP',firstSample),'text/html');
-          const singleMonth=firstPage.querySelectorAll('[data-macro-chart] circle').length===5;
+          const singleMonth=Object.entries({'rates':3,'output-index':1,'model-gdp':1,'goods-trade':1})
+            .every(([id,count])=>firstPage.querySelectorAll('[data-macro-chart="'+id+'"] circle').length===count)
+            &&!firstPage.querySelector('[data-macro-chart] polyline');
           const noHistory=newWorldGame({country:'JP',name:'No committed macro months'});
           const empty=new DOMParser().parseFromString(worldMacroHistoryPanel(noHistory,'JP'),'text/html');
           const emptyChart=!empty.querySelector('[data-macro-chart]')&&empty.body.textContent.includes('月次確定後');
