@@ -60,3 +60,21 @@ assert.deepEqual([macro.GB.bankIssued,macro.GB.bankPrincipalPaid,macro.GB.bankIn
 assert.equal(macro.GB.capital,0);assert.equal(macro.GB.trade,0);
 state.worldExpansion.bankLoans[0].remaining=-1;assert.throws(()=>macroCtx.worldMacroInputs(state),/マクロ銀行実績/);
 console.log('PASS: national fiscal and registered banking actuals, posting FX, closed deposit exclusion and negative value rejection');
+
+state.worldExpansion.bankLoans[0].remaining=70;
+Object.assign(macroCtx,{phase8InternationalCargoPartyAt:(_s,t,role)=>t[role],
+ worldInternationalAdvanceFunded:t=>t.paid,worldInternationalReceiptLots:(_s,t)=>t.acceptances,
+ worldInternationalRemainingCargo:t=>({prepaidSeller:t.remaining})});
+state.worldExpansion.internationalShipments=[
+ {seller:'G',buyer:'J',paid:false,status:'IN_TRANSIT',acceptances:[{prepaidSeller:3},{prepaidSeller:7}],sellerRate:200000},
+ {seller:'G',buyer:'J',paid:true,status:'IN_TRANSIT',remaining:13,sellerRate:200000},
+ {seller:'J',buyer:'G',paid:true,status:'REFUND_PENDING',remaining:11,sellerRate:100000},
+ {seller:'G',buyer:'J',paid:true,status:'DELIVERED',remaining:90,sellerRate:200000},
+ {seller:'J',buyer:'J',paid:true,status:'IN_TRANSIT',remaining:100,sellerRate:100000}
+];
+const financed=macroCtx.worldMacroInputs(state);
+assert.deepEqual([financed.GB.tradeCreditAsset,financed.JP.tradeCreditLiability,financed.JP.tradeAdvanceAsset,financed.GB.tradeAdvanceLiability,financed.GB.tradeRefundAsset,financed.JP.tradeRefundLiability],[20,20,26,26,11,11]);
+assert.equal(financed.GB.capital,0);assert.equal(financed.GB.trade,0);
+state.worldExpansion.internationalShipments[0].paid=true;state.worldExpansion.internationalShipments[0].status='DELIVERED';
+assert.equal(macroCtx.worldMacroInputs(state).GB.tradeCreditAsset,0);
+console.log('PASS: mirrored trade-finance stock, partial acceptance, advances, pending refund, same-jurisdiction exclusion and no double-counted flows');
