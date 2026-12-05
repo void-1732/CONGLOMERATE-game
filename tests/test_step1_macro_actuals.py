@@ -67,11 +67,11 @@ const saved=parsePayload(savePayload(S)),frame=saved.worldExpansion.macroHistory
 const row=frame.fiscal.find(r=>r[0]==='JP'),prior=saved.worldExpansion.macroHistory.frames.at(-2).fiscal.find(r=>r[0]==='JP');
 const bad=structuredClone(saved);bad.worldExpansion.macroHistory.frames.at(-1).fiscal.find(r=>r[0]==='JP')[4]++;
 const legacy=structuredClone(saved);for(const f of legacy.worldExpansion.macroHistory.frames){delete f.fiscal;delete f.finance;}
-const panel=worldMacroHistoryPanel(saved,'JP');
+const fiscalHistoryPanel=worldMacroHistoryPanel(saved,'JP');
 return {actualPurchase:row[3]===pub.amount,zeroBefore:prior[3]===0,actualTax:prior[1]>=tax,
 balance:row[4]===row[1]-row[2]-row[3],privateExcluded:row[3]!==pub.amount+privateReceipt.amount,
 tamper:reject(()=>parsePayload(savePayload(bad))),legacy:!reject(()=>parsePayload(savePayload(legacy))),
-panel:panel.includes('国別財政実績')&&panel.includes('公共電力購入'),clean:!check(saved).length};
+panel:fiscalHistoryPanel.includes('国別財政実績')&&fiscalHistoryPanel.includes('公共電力購入'),clean:!check(saved).length};
 }""")
         assert all(fiscal.values()), fiscal
         print("PASS fiscal receipt, tax, partial balance, legacy, tamper and display:", fiscal)
