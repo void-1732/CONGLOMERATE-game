@@ -333,30 +333,38 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  syncWorldIdentities(s);ensureMAState(s);post(root,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
  for(const f of [a,b,c])executeMADeal(s,root.id,f.id,100,2.5);
  a.staff.designEngineers=7;b.staff.designEngineers=11;c.staff.designEngineers=13;
+ a.partOperations.engineering.policy.skill=80;b.partOperations.engineering.policy.skill=17;c.partOperations.engineering.policy.skill=50;
+ const firstSkill=(7*80+11*17)/18,lastSkill=(18*firstSkill+13*50)/31;
  const keys=['production','research','sales','designEngineers'],snapshot=f=>Object.fromEntries(keys.map(k=>[k,f.staff[k]??0]));
  const sum=(x,y)=>Object.fromEntries(keys.map(k=>[k,x[k]+y[k]]));
  const oldA=snapshot(a),oldB=snapshot(b),oldC=snapshot(c),first=sum(oldA,oldB),last=sum(first,oldC),total=worldLaborEmployed(s,'JP');
  const move=(st,from,to)=>{const p=startGroupMerger(st,root.id,from,to);for(let i=0;i<p.duration;i++){const m=ym(st.year,st.month)+1;st.year=Math.floor(m/12);st.month=m%12+1;st.monthCommitted=m-1;applyWorldHistory(st);processGroupMergers(st,[]);}const done=groupMergerPlans(st).find(x=>x.id===p.id);if(done.status!=='completed')throw Error(done.issue);return done;};
  const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b),p1=move(s,a.id,b.id);
- const firstTransfer=eq(snapshot(company(b.id,s)),first)&&worldLaborHeadcount(company(a.id,s))===0&&worldLaborEmployed(s,'JP')===total;
- const firstReceipt=eq(p1.succession.staffMove,{source:oldA,target:oldB,combined:first});
+ const firstTransfer=eq(snapshot(company(b.id,s)),first)&&worldLaborHeadcount(company(a.id,s))===0&&worldLaborEmployed(s,'JP')===total
+  &&engineeringSkill(company(b.id,s))===firstSkill;
+ const firstReceipt=eq(p1.succession.staffMove,{source:oldA,target:oldB,combined:first,engineeringSkill:{source:80,target:17,combined:firstSkill}});
  const loaded=parsePayload(savePayload(s)),p2=move(loaded,b.id,c.id);
- const secondTransfer=eq(snapshot(company(c.id,loaded)),last)&&worldLaborHeadcount(company(b.id,loaded))===0&&worldLaborEmployed(loaded,'JP')===total;
- const secondReceipt=eq(p2.succession.staffMove,{source:first,target:oldC,combined:last});
+ const secondTransfer=eq(snapshot(company(c.id,loaded)),last)&&worldLaborHeadcount(company(b.id,loaded))===0&&worldLaborEmployed(loaded,'JP')===total
+  &&engineeringSkill(company(c.id,loaded))===lastSkill;
+ const secondReceipt=eq(p2.succession.staffMove,{source:first,target:oldC,combined:last,engineeringSkill:{source:firstSkill,target:50,combined:lastSkill}});
  const history=eq(groupMergerPlans(loaded).find(p=>p.id===p1.id).succession.staffMove,p1.succession.staffMove);
  const clean=!check(loaded).length&&!consolidate(loaded).errors.length;
- const restored=parsePayload(savePayload(loaded)),restore=eq(snapshot(company(c.id,restored)),last)&&!check(restored).length;
+ const restored=parsePayload(savePayload(loaded)),restore=eq(snapshot(company(c.id,restored)),last)&&!check(restored).length
+  &&engineeringSkill(company(c.id,restored))===lastSkill;
  const reject=mutate=>{const bad=structuredClone(loaded),p=groupMergerPlans(bad).find(x=>x.id===p2.id),f=company(b.id,bad),t=company(c.id,bad);mutate(bad,p,f.journals.find(j=>j.id===p.succession.sourceJournal),t.journals.find(j=>j.id===p.succession.targetJournal));try{parsePayload(savePayload(bad));return false}catch(e){return e.message.includes('人員')}};
  const wrongSum=reject((st,p,fj,tj)=>{p.succession.staffMove.combined.production++;fj.mergerStaff.combined.production++;tj.mergerStaff.combined.production++;});
  const missing=reject((st,p,fj,tj)=>{delete p.succession.staffMove;delete fj.mergerStaff;delete tj.mergerStaff;});
  const mismatch=reject((st,p,fj)=>fj.mergerStaff.source.sales++);
  const negative=reject((st,p,fj,tj)=>{for(const x of [p.succession.staffMove,fj.mergerStaff,tj.mergerStaff]){x.source.research=-1;x.combined.research=x.target.research-1;}});
- const legacy=structuredClone(loaded);delete legacy.worldExpansion.mergerStaffFromSeq;for(const p of groupMergerPlans(legacy)){if(!p.succession)continue;delete p.succession.staffMove;delete company(p.fromId,legacy).journals.find(j=>j.id===p.succession.sourceJournal).mergerStaff;delete company(p.toId,legacy).journals.find(j=>j.id===p.succession.targetJournal).mergerStaff;}
+ const wrongSkill=reject((st,p,fj,tj)=>{for(const x of [p.succession.staffMove,fj.mergerStaff,tj.mergerStaff])x.engineeringSkill.combined++;});
+ const missingSkill=reject((st,p,fj,tj)=>{for(const x of [p.succession.staffMove,fj.mergerStaff,tj.mergerStaff])delete x.engineeringSkill;});
+ const legacy=structuredClone(loaded);delete legacy.worldExpansion.mergerStaffFromSeq;delete legacy.worldExpansion.mergerEngineeringSkillFromSeq;
+ for(const p of groupMergerPlans(legacy)){if(!p.succession)continue;delete p.succession.staffMove;delete company(p.fromId,legacy).journals.find(j=>j.id===p.succession.sourceJournal).mergerStaff;delete company(p.toId,legacy).journals.find(j=>j.id===p.succession.targetJournal).mergerStaff;}
  const legacyRestored=parsePayload(savePayload(legacy)),legacyOK=legacyRestored.worldExpansion.mergerStaffFromSeq===legacy.seq&&!check(legacyRestored).length;
- return {firstTransfer,firstReceipt,secondTransfer,secondReceipt,history,clean,restore,wrongSum,missing,mismatch,negative,legacyOK};
+ return {firstTransfer,firstReceipt,secondTransfer,secondReceipt,history,clean,restore,wrongSum,missing,mismatch,negative,wrongSkill,missingSkill,legacyOK};
 }""")
-        assert len(staff_succession)==12 and all(staff_succession.values()),staff_succession
-        print("PASS Phase 8 SPEC-138 staff succession receipts: 12/12")
+        assert len(staff_succession)==14 and all(staff_succession.values()),staff_succession
+        print("PASS Phase 8 SPEC-138 staff and engineering skill succession receipts: 14/14")
 
         transit_succession=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'In-transit asset succession'}),root=company(s.playerId,s);

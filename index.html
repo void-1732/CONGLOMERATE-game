@@ -3300,7 +3300,7 @@ function integrateBusiness(s,source,target){reorganizeEligibility(s,source,targe
  for(const key of ['production','research','sales']){target.staff[key]+=source.staff[key];source.staff[key]=0;}
  if(sourceEngineers){
   const policy=ensureV27Firm(target).partOperations.engineering.policy;
-  policy.skill=(engineeringSkill(target)*engineers(target)+engineeringSkill(source)*sourceEngineers)/totalEngineers;
+  policy.skill=combinedEngineeringSkill(engineeringSkill(source),sourceEngineers,engineeringSkill(target),engineers(target));
   target.staff.designEngineers=totalEngineers;
   source.staff.designEngineers=0;
  }
@@ -3489,7 +3489,13 @@ function phase8MergerStaffReceipt(from,to){
  const fields=['production','research','sales','designEngineers'],snapshot=f=>{worldLaborHeadcount(f);return Object.fromEntries(fields.map(k=>[k,f.staff[k]??0]));};
  const source=snapshot(from),target=snapshot(to),combined=Object.fromEntries(fields.map(k=>[k,source[k]+target[k]]));
  if(!Object.values(combined).every(Number.isSafeInteger))throw Error('合併承継の人員合計が不正');
- return {source,target,combined};
+ const receipt={source,target,combined};
+ if(source.designEngineers){
+  const sourceSkill=engineeringSkill(from),targetSkill=engineeringSkill(to);
+  receipt.engineeringSkill={source:sourceSkill,target:targetSkill,
+   combined:combinedEngineeringSkill(sourceSkill,source.designEngineers,targetSkill,target.designEngineers)};
+ }
+ return receipt;
 }
 // SPEC-139 partial: carry legacy recognition and distribution into the survivor.
 // Strategic retain/integrate/retire decisions and carrying costs are not modelled.
@@ -3790,6 +3796,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  mergerTransferHeldShares(s,from,to,sharesToTransfer,succession);
  to.payables.push(...from.payables);from.payables=[];to.receivables.push(...from.receivables);from.receivables=[];
  for(const k of ['production','research','sales','designEngineers']){to.staff[k]=staffMove?staffMove.combined[k]:(to.staff[k]||0)+(from.staff[k]||0);from.staff[k]=0;}
+ if(staffMove?.engineeringSkill)ensureV27Firm(to).partOperations.engineering.policy.skill=staffMove.engineeringSkill.combined;
  // Carry live joint-development projects, while leaving completed design
  // releases in the original legal entity's historical engineering ledger.
  if(developmentMoves.some(m=>m.project)||standaloneEngineeringMoves.length){
@@ -3962,6 +3969,8 @@ function validateGroupMergerPlans(s){
   if(!Number.isSafeInteger(shareCutoff)||shareCutoff<1||shareCutoff>s.seq)issues.push('株式承継の適用開始が不正');
   const staffCutoff=s.worldExpansion.mergerStaffFromSeq??s.seq;
   if(!Number.isSafeInteger(staffCutoff)||staffCutoff<1||staffCutoff>s.seq)issues.push('人員承継の適用開始が不正');
+  const engineeringSkillCutoff=s.worldExpansion.mergerEngineeringSkillFromSeq??s.seq;
+  if(!Number.isSafeInteger(engineeringSkillCutoff)||engineeringSkillCutoff<1||engineeringSkillCutoff>s.seq)issues.push('設計技能の人員承継の適用開始が不正');
   const accountCutoff=s.worldExpansion.mergerAccountsFromSeq??s.seq;
   if(!Number.isSafeInteger(accountCutoff)||accountCutoff<1||accountCutoff>s.seq)issues.push('会計承継証憑の適用開始が不正');
   const archiveCutoff=s.worldExpansion.mergerAccountArchiveFromSeq??s.seq;
@@ -5842,6 +5851,7 @@ const engineeringScheduled=p=>p.status==='APPROVED'||p.status==='ACTIVE';
 const engineeringFinished=p=>p.status==='COMPLETED'||p.status==='CANCELLED';
 const engineers=f=>f.staff.designEngineers??0;
 const engineeringSkill=f=>f.partOperations?.engineering.policy.skill??50;
+const combinedEngineeringSkill=(source,sourceCount,target,targetCount)=>(source*sourceCount+target*targetCount)/(sourceCount+targetCount);
 const engineeringEligible=f=>['auto','manufacturing'].includes(f.industry)&&f.lifecycle?.phase!=='withdrawn'&&f.reorgStatus!=='integrated';
 const engineeringSlots=f=>Math.min(6,Math.ceil(engineers(f)/2));
 const engineeringHoursPerPerson=f=>120*(.6+.008*engineeringSkill(f))*(acc(f,'ppe')>0?1:.75);
@@ -8686,6 +8696,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.corporateTaxCLGeneralFromSeq??=s.seq;
   s.worldExpansion.mergerFundingFromSeq??=s.seq;
   s.worldExpansion.mergerStaffFromSeq??=s.seq;
+  s.worldExpansion.mergerEngineeringSkillFromSeq??=s.seq;
   s.worldExpansion.mergerSharesFromSeq??=s.seq;
   s.worldExpansion.mergerAccountsFromSeq??=s.seq;
   s.worldExpansion.mergerAccountArchiveFromSeq??=s.seq;
@@ -12577,10 +12588,16 @@ function phase8ValidateSuccession(s,p){
  const staff=a.staffMove,staffCutoff=s.worldExpansion.mergerStaffFromSeq??s.seq;
  if(staff!==undefined||a.sourceJournal>=staffCutoff||fj?.mergerStaff!==undefined||tj?.mergerStaff!==undefined){
   const keys=['production','research','sales','designEngineers'],valid=x=>x&&Object.keys(x).length===keys.length&&keys.every(k=>Number.isSafeInteger(x[k])&&x[k]>=0);
-  if(!staff||Object.keys(staff).length!==3||!valid(staff.source)||!valid(staff.target)||!valid(staff.combined)
+  const skill=staff?.engineeringSkill,hasSkill=staff&&Object.hasOwn(staff,'engineeringSkill');
+  if(!staff||Object.keys(staff).length!==(hasSkill?4:3)||!valid(staff.source)||!valid(staff.target)||!valid(staff.combined)
    ||keys.some(k=>staff.combined[k]!==staff.source[k]+staff.target[k])||worldLaborHeadcount(from)!==0
    ||(fj&&JSON.stringify(fj.mergerStaff)!==JSON.stringify(staff))||(tj&&JSON.stringify(tj.mergerStaff)!==JSON.stringify(staff)))
    throw Error('合併承継の人員証憑が不正');
+  const requiredSkill=staff.source.designEngineers>0&&a.sourceJournal>=(s.worldExpansion.mergerEngineeringSkillFromSeq??s.seq);
+  if((requiredSkill||hasSkill)&&(!skill||!staff.source.designEngineers||Object.keys(skill).length!==3
+   ||[skill.source,skill.target,skill.combined].some(v=>!Number.isFinite(v)||v<0||v>100)
+   ||skill.combined!==combinedEngineeringSkill(skill.source,staff.source.designEngineers,skill.target,staff.target.designEngineers)))
+   throw Error('合併時の設計技能の人員承継が不正');
  }
  const overlap=a.staffOverlap;
  if(overlap!==undefined&&(!Number.isSafeInteger(overlap)||overlap<0||fj&&fj.mergerStaffOverlap!==overlap||tj&&tj.mergerStaffOverlap!==overlap))
@@ -18090,6 +18107,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.corporateTaxCLGeneralFromSeq=1;
  state.worldExpansion.mergerFundingFromSeq=1;
  state.worldExpansion.mergerStaffFromSeq=1;
+ state.worldExpansion.mergerEngineeringSkillFromSeq=1;
  state.worldExpansion.mergerSharesFromSeq=1;
  state.worldExpansion.mergerAccountsFromSeq=1;
  state.worldExpansion.mergerAccountArchiveFromSeq=1;
