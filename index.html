@@ -4196,15 +4196,29 @@ function worldMacroCustomsCash(j){
  if(!Number.isSafeInteger(paid)||paid<0||!Number.isSafeInteger(returned)||returned<0)throw Error('マクロ関税資金実績が不正');
  return {paid,returned};
 }
+// Explicit employee compensation; internal allocations and liability transfers are excluded.
+function worldMacroLaborJournal(j){
+ const sum=(side,key)=>side.reduce((n,[a,v])=>n+(a===key?v:0),0);
+ const d=k=>sum(j.dr,k),c=k=>sum(j.cr,k);
+ const paid=c('cash'),unpaid=c('wagesDue');
+ if(j.kind==='operating'&&j.text==='月次給与・製造労務原価')
+  return [paid,unpaid,d('wip'),0];
+ if(j.kind==='operating'&&(j.text==='部品工場の材料加工・製造人件費'||j.text.startsWith('専門部品製造：')))
+  return [paid,unpaid,d('materials')-c('materials'),0];
+ if((j.kind==='operating'&&j.text==='前月までの未払賃金支払'||j.kind==='financing'&&j.text==='倒産清算・未払賃金弁済')&&d('wagesDue')===paid)
+  return [0,0,0,paid];
+ return [0,0,0,0];
+}
 function worldMacroInputs(s){
  const month=ym(s.year,s.month),codes=Object.keys(s.world);
  const rows=Object.fromEntries(codes.map(code=>[code,{sales:0,investment:0,research:0,tax:0,grant:0,trade:0,capital:0,
   goodsExports:0,goodsImports:0,serviceExports:0,serviceImports:0,equityIn:0,equityOut:0,loanIn:0,loanOut:0,
-  interestIn:0,interestOut:0,dividendsIn:0,dividendsOut:0,arrears:0,powerDemand:0,powerShortage:0,taxPaid:0,publicPurchase:0,customsPaid:0,customsReturned:0,bankIssued:0,bankPrincipalPaid:0,bankInterestPaid:0,bankOutstanding:0,bankAllowance:0,bankDeposits:0,tradeCreditAsset:0,tradeCreditLiability:0,tradeAdvanceAsset:0,tradeAdvanceLiability:0,tradeRefundAsset:0,tradeRefundLiability:0}]));
+  interestIn:0,interestOut:0,dividendsIn:0,dividendsOut:0,arrears:0,powerDemand:0,powerShortage:0,taxPaid:0,publicPurchase:0,customsPaid:0,customsReturned:0,bankIssued:0,bankPrincipalPaid:0,bankInterestPaid:0,bankOutstanding:0,bankAllowance:0,bankDeposits:0,tradeCreditAsset:0,tradeCreditLiability:0,tradeAdvanceAsset:0,tradeAdvanceLiability:0,tradeRefundAsset:0,tradeRefundLiability:0,wagesPaid:0,wagesAccrued:0,wagesCapitalized:0,wageArrearsPaid:0,activeEmployment:0}]));
  const firms=new Map(s.firms.map(f=>[f.id,f])),currentJournals=new Map();
  for(const f of s.firms){
   const r=rows[f.country];if(!r)continue;
   if(isActiveCorporateFirm(f)){
+   r.activeEmployment+=worldLaborHeadcount(f);
    r.arrears+=Math.round((Math.max(0,-acc(f,'wagesDue'))+Math.max(0,-acc(f,'interestDue'))+Math.max(0,-acc(f,'taxDue')))*worldReferenceFx(f.country,s));
    for(const p of f.plants){
     if(!worldDomesticSiteActive(p,p.siteId))continue;
@@ -4223,6 +4237,10 @@ function worldMacroInputs(s){
    const value=n=>Math.round(Math.max(0,n)*fx);
    r.sales+=Math.round((credit('sales')+credit('serviceRevenue')-debit('sales')-debit('serviceRevenue'))*fx);
    r.investment+=value(Math.min(credit('cash'),debit('ppe')+debit('constructionAssets')+debit('worldConstructionWip')));
+   const [paid,unpaid,capitalized,arrearsPaid]=worldMacroLaborJournal(j);
+   if([paid,unpaid,capitalized,arrearsPaid].some(n=>!Number.isSafeInteger(n)||n<0)||capitalized>paid+unpaid)throw Error('マクロ労務実績の仕訳が不正');
+   const gross=value(paid+unpaid),cash=value(paid);
+   r.wagesPaid+=cash;r.wagesAccrued+=gross-cash;r.wagesCapitalized+=value(capitalized);r.wageArrearsPaid+=value(arrearsPaid);
    r.research+=value(debit('rndExpense'));r.tax+=value(debit('taxExpense'));r.taxPaid+=value(worldFiscalTaxPaid(j));
    const customs=worldMacroCustomsCash(j);r.customsPaid+=value(customs.paid);r.customsReturned+=value(customs.returned);
    if(j.text.startsWith('官民事業の竣工補助金 '))r.grant+=value(debit('cash'));
@@ -19254,8 +19272,9 @@ function worldRecordMacroHistory(s,inputs=null){
  const fiscal=inputs?rows.map(([code])=>{const v=inputs[code],paid=v.taxPaid??0,purchase=v.publicPurchase??0,duty=v.customsPaid??0,returned=v.customsReturned??0;return [code,paid,v.grant,purchase,paid+duty-returned-v.grant-purchase,duty,returned];}):undefined;
  const finance=inputs?rows.map(([code])=>{const v=inputs[code];return [code,v.bankIssued??0,v.bankPrincipalPaid??0,v.bankInterestPaid??0,v.bankOutstanding??0,v.bankAllowance??0,v.bankDeposits??0];}):undefined;
  const tradeFinance=inputs?rows.map(([code])=>[code,...WORLD_MACRO_TRADE_FINANCE_FIELDS.map(k=>inputs[code][k]??0)]):undefined;
+ const labor=inputs?rows.map(([code])=>{const v=inputs[code];return [code,v.wagesPaid??0,v.wagesAccrued??0,v.wagesCapitalized??0,v.wageArrearsPaid??0,worldLaborCapacity(s,code),v.activeEmployment??0];}):undefined;
  const policy=inputs&&rows.every(([code])=>Array.isArray(inputs[code].policyEvidence))?rows.map(([code])=>[code,...inputs[code].policyEvidence]):undefined;
- frames.push({month,registryVersion:w.marketRegistryVersion??0,rows,gdp,...(flows?{flows,external,operating,income,fiscal,finance,tradeFinance}:{ }),...(policy?{policy}:{})});
+ frames.push({month,registryVersion:w.marketRegistryVersion??0,rows,gdp,...(flows?{flows,external,operating,income,fiscal,finance,tradeFinance,labor}:{ }),...(policy?{policy}:{})});
  if(frames.length>WORLD_MACRO_HISTORY_LIMIT)frames.splice(0,frames.length-WORLD_MACRO_HISTORY_LIMIT);
 }
 function worldValidateMacroHistory(s){
@@ -19328,6 +19347,16 @@ function worldValidateMacroHistory(s){
    const left=new Set(seen);
    for(const row of frame.operating){if(!Array.isArray(row)||row.length!==5||!left.delete(row[0])||row.slice(1).some(v=>!Number.isSafeInteger(v)||v<0)||row[4]>row[3])throw Error('税納付・延滞・電力実績が不正');}
   }
+  if(frame.labor!==undefined){
+   if(!frame.flows||!Array.isArray(frame.labor)||frame.labor.length!==seen.size)throw Error('労務実績の国別台帳が不正');
+   const flows=new Map(frame.flows.map(r=>[r[0],r]));
+   for(const r of frame.labor){
+    if(!Array.isArray(r)||r.length!==7||!flows.has(r[0])||r.slice(1).some(v=>!Number.isSafeInteger(v)||v<0)
+      ||BigInt(r[3])>BigInt(r[1])+BigInt(r[2])||r[5]!==worldLaborCapacity(s,r[0])||r[6]>flows.get(r[0])[9]||flows.get(r[0])[9]>r[5])
+     throw Error('労務実績・雇用上限が不正');
+    flows.delete(r[0]);
+   }
+  }
   if(frame.policy!==undefined){
    if(!frame.flows||!frame.operating||!frame.fiscal||!Array.isArray(frame.policy)||frame.policy.length!==seen.size)throw Error('政策実績の国別台帳が不正');
    const left=new Set(seen),flows=new Map(frame.flows.map(r=>[r[0],r])),operating=new Map(frame.operating.map(r=>[r[0],r])),fiscal=new Map(frame.fiscal.map(r=>[r[0],r])),observed=new Map(frame.rows.map(r=>[r[0],r]));
@@ -19399,8 +19428,8 @@ function worldMacroSeries(s,code,limit=120){
  return (s.worldExpansion?.macroHistory?.frames??[]).slice(-limit).flatMap(f=>{
   const row=f.rows.find(r=>r[0]===code),flow=f.flows?.find(r=>r[0]===code),external=f.external?.find(r=>r[0]===code);
   const gdp=f.gdp?.find(r=>r[0]===code)?.[1],operating=f.operating?.find(r=>r[0]===code),income=f.income?.find(r=>r[0]===code);
-  const fiscal=f.fiscal?.find(r=>r[0]===code),finance=f.finance?.find(r=>r[0]===code),tradeFinance=f.tradeFinance?.find(r=>r[0]===code),policy=f.policy?.find(r=>r[0]===code);
-  return row?[{month:f.month,row,...(flow?{flow}:{}),...(external?{external}:{}),...(operating?{operating}:{}),...(income?{income}:{}),...(fiscal?{fiscal}:{}),...(finance?{finance}:{}),...(tradeFinance?{tradeFinance}:{}),...(policy?{policy}:{}),...(gdp!==undefined?{gdp}:{})}]:[];
+  const fiscal=f.fiscal?.find(r=>r[0]===code),finance=f.finance?.find(r=>r[0]===code),tradeFinance=f.tradeFinance?.find(r=>r[0]===code),policy=f.policy?.find(r=>r[0]===code),labor=f.labor?.find(r=>r[0]===code);
+  return row?[{month:f.month,row,...(flow?{flow}:{}),...(external?{external}:{}),...(operating?{operating}:{}),...(income?{income}:{}),...(fiscal?{fiscal}:{}),...(finance?{finance}:{}),...(tradeFinance?{tradeFinance}:{}),...(policy?{policy}:{}),...(labor?{labor}:{}),...(gdp!==undefined?{gdp}:{})}]:[];
  });
 }
 function worldMacroHistoryPanel(s,code,series=worldMacroSeries(s,code,120),trade=null){
@@ -19457,6 +19486,8 @@ function worldMacroHistoryPanel(s,code,series=worldMacroSeries(s,code,120),trade
  }).join('');
  const flowRows=series.slice(-12).reverse().filter(x=>x.flow).map(({month,flow})=>'<tr><td>'+date(month)+'</td>'+flow.slice(1,8).map(v=>'<td class="num">'+baseMoney(v)+'</td>').join('')+'<td class="num">'+nfmt(flow[8]*100)+'</td><td class="num">'+nfmt(flow[9])+'</td></tr>').join('');
  const flowPanel='<h3>国別資金フロー・物価・雇用（ゲーム内実績）</h3><p class="hint">企業会計に基づく月次実績。金額は円相当です。</p><div class="scroll"><table><thead><tr><th>月</th><th>売上</th><th>設備投資</th><th>研究</th><th>法人税発生</th><th>補助金</th><th>純貿易</th><th>純資本移動</th><th>物価指数</th><th>雇用人数</th></tr></thead><tbody>'+(flowRows||'<tr><td colspan="10">記録開始前</td></tr>')+'</tbody></table></div>';
+ const laborRows=series.slice(-12).reverse().filter(x=>x.labor).map(({month,labor:r,flow:f})=>'<tr><td>'+date(month)+'</td>'+[r[1]+r[2],r[1],r[2],r[3],r[4]].map(v=>'<td class="num">'+baseMoney(v)+'</td>').join('')+[r[6],f[9],r[5]].map(v=>'<td class="num">'+nfmt(v)+'</td>').join('')+'</tr>').join('');
+ const laborPanel=laborRows?'<h3>企業労務・雇用実績（円相当）</h3><p class="hint">給与・部品製造の発生額、当月現金・未払、資産計上分（発生額の内数）、過去賃金の決済を区別します。企業の人員・固定労働供給上限は国全体の失業率とは異なります。旧月は未集計です。</p><div class="scroll"><table><thead><tr><th>月</th><th>労務費発生</th><th>当月分現金</th><th>当月分未払</th><th>資産計上分</th><th>過去賃金決済</th><th>稼働企業人員</th><th>全登録人員</th><th>固定供給上限</th></tr></thead><tbody>'+laborRows+'</tbody></table></div>':'';
  const operatingRows=series.slice(-12).reverse().filter(x=>x.operating).map(({month,operating:o})=>'<tr><td>'+date(month)+'</td><td class="num">'+baseMoney(o[1])+'</td><td class="num">'+baseMoney(o[2])+'</td><td class="num">'+nfmt(o[3])+'</td><td class="num">'+nfmt(o[4])+'</td></tr>').join('');
  const operatingPanel=operatingRows?'<h3>現金納税・企業延滞・製造電力実績</h3><p class="hint">対象企業の実績。旧月は未記録のまま保持し、推計で補完しません。</p><div class="scroll"><table><thead><tr><th>月</th><th>現金法人税納付（円相当）</th><th>賃金・利息・税の延滞残高（円相当）</th><th>製造電力需要（kWh）</th><th>供給不足（kWh）</th></tr></thead><tbody>'+operatingRows+'</tbody></table></div>':'';
  const externalRows=series.slice(-12).reverse().filter(x=>x.external).map(({month,external})=>
@@ -19478,7 +19509,7 @@ function worldMacroHistoryPanel(s,code,series=worldMacroSeries(s,code,120),trade
   return '<tr><td>'+date(month)+'</td>'+[flow[6],investmentIncome,flow[6]+investmentIncome].map(v=>'<td class="num">'+baseMoney(v)+'</td>').join('')+'</tr>';
  }).join('');
  const currentPanel=currentRows?'<h3>経常取引の部分収支（円相当）</h3><p class="hint">記録済の商品・サービス収支と投資所得の合計。移転所得など未接続の項目を含む正式な国際収支ではありません。</p><div class="scroll"><table><thead><tr><th>月</th><th>商品・サービス純収支</th><th>投資所得純収支</th><th>対象経常取引純収支</th></tr></thead><tbody>'+currentRows+'</tbody></table></div>':'';
- return '<section class="panel span12" data-world-macro-history><h2>'+esc(NAMES[code]??code)+'：月次マクロ履歴</h2><p class="hint">最大100年保存・直近10年グラフ。オレンジ：インフレ、青：失業率、緑：政策金利。生産規模指数は人口×相対所得×産業指数によるモデル値（基準100）です。</p>'+charts+'<div class="scroll"><table><thead><tr><th>確定月</th><th>当時の管轄</th><th>人口（百万人）</th><th>生産規模指数</th><th>インフレ</th><th>失業率</th><th>政策金利</th><th>商品貿易収支（管轄国・円相当）</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+flowPanel+externalPanel+incomePanel+operatingPanel+fiscalPanel+financePanel+tradeFinancePanel+currentPanel+policyPanel+'</section>';
+ return '<section class="panel span12" data-world-macro-history><h2>'+esc(NAMES[code]??code)+'：月次マクロ履歴</h2><p class="hint">最大100年保存・直近10年グラフ。オレンジ：インフレ、青：失業率、緑：政策金利。生産規模指数は人口×相対所得×産業指数によるモデル値（基準100）です。</p>'+charts+'<div class="scroll"><table><thead><tr><th>確定月</th><th>当時の管轄</th><th>人口（百万人）</th><th>生産規模指数</th><th>インフレ</th><th>失業率</th><th>政策金利</th><th>商品貿易収支（管轄国・円相当）</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+flowPanel+externalPanel+incomePanel+operatingPanel+fiscalPanel+financePanel+tradeFinancePanel+currentPanel+policyPanel+laborPanel+'</section>';
 }
 function phase8TradePanel(s,trade=null){
  if(!s.worldExpansion)return '';

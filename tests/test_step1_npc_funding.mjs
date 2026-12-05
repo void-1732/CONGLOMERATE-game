@@ -100,3 +100,16 @@ assert.ok(stressed.rate<neutral.rate&&stressed.inflation>neutral.inflation&&stre
 const expansion=policyCtx.worldMacroPolicyResponse(0,.05,.02,1,false,{historical:0,financial:0,supply:0,recession:0},.1,.1,.1,.1);
 assert.ok(expansion.growth>neutral.growth);
 console.log('PASS: unchanged existing crisis, interest, inflation and fiscal growth response equations');
+
+// Wage recognition is not cash settlement or a second construction allocation.
+gb.journals.push(journal(14,month,'月次給与・製造労務原価',[['wip',30],['labor',20]],[['cash',35],['wagesDue',15]],2),
+ journal(15,month,'専門部品製造：X',[['materials',17]],[['materials',7],['cash',6],['wagesDue',4]],3),
+ journal(16,month,'前月までの未払賃金支払',[['wagesDue',8]],[['cash',8]],4),
+ journal(17,month,'建設工事の給与配賦 X',[['worldConstructionWip',50]],[['labor',50]],2),
+ journal(18,month,'承継',[['wagesDue',100]],[['cash',100]],2));
+const labor=macroCtx.worldMacroInputs(state);
+assert.deepEqual([labor.GB.wagesPaid,labor.GB.wagesAccrued,labor.GB.wagesCapitalized,labor.GB.wageArrearsPaid],[88,42,90,32]);
+assert.equal(labor.JP.wagesPaid,0);
+gb.journals.push({...journal(19,month,'倒産清算・未払賃金弁済',[['wagesDue',9]],[['cash',9]],3),kind:'financing'});
+assert.equal(macroCtx.worldMacroInputs(state).GB.wageArrearsPaid,59);
+console.log('PASS: compensation, capitalized wages, prior arrears, liquidation and allocation exclusion');
