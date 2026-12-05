@@ -1,5 +1,15 @@
 # STEP 1 release checkpoint — INCOMPLETE
 
+## 2026-12-05 JST — 倉庫・出張・有限鉱床・鉱物原産地、累計81群未試験
+
+- 候補 `90d1496019ac30dab85fc3c6183543745f9dd6da` を `codex/step1-customs-number-batch` に非強制更新済み。開発祖先 `e9682aedf1369a9d082a546ff606035036efc815` に対し ahead 89 / behind 0（GitHub compare確認）。前候補 `7cde6999c52a6f5c854592ccf4ec537553f9cdee`、前記録 `0abef8b33591628359cb41d574c5eeccda0a5eda`。
+- `1ab8a0113b8d9ac4c1e0047215e050ff21d939e0` 2群：独立倉庫引受の稼働・人員・採算制約、預託・返却の証憑と安全整数境界。鉄道出張予約の買収予約資金保護。
+- `5ad0bd0e85029fae1bf27441f97a7881151cb9ae` 1群：既存の有限鉱床をNPCが実際の地元供給契約・買い手の受入余力・双方の現金と採算に基づいて採掘。外部採掘費は給与の20%を基礎とするゲーム内暫定値。自律探鉱・取得は未完成。
+- `5bfb62877903b9fe55f716fc862a6ab6b8fe43f5` 2群：採掘仕訳・鉱床・権利者・数量の原産地証憑、英国・EU間の直接輸送で当月採掘の未混合全量ロットに限定した鉱物完全生産品特恵。加工品・混合・累積原産地等は対象外。旧在庫の原産地推定なし。［[原産地規則](https://www.gov.uk/guidance/general-rules-to-determine-the-origin-your-products-for-trade-between-the-uk-and-eu)／[原産地証明](https://www.gov.uk/guidance/proving-originating-status-and-claiming-a-reduced-rate-of-customs-duty-for-trade-between-the-uk-and-eu)］
+- `5583959b5e58f38ad503e02ae95550cd943fbd7a`、`90d1496019ac30dab85fc3c6183543745f9dd6da` は原産地の過去所有権照合・実経路回帰条件・参照先修正の追補。二重計上なし。全回帰コード未実行。
+- 今回5群、累計81群。正式32/174、審査待ち93、未解決49を維持。全コミット [skip ci]、手動試験・CI起動・待機なし、正常ジョブ中断なし、旧証拠転用・強制更新・開発FF・main統合・STEP2移行なし。自動CIの稼働有無は未照会。
+- 全電力原価経路、非物理・越境契約と法的承継、通商全品目・特別許可・制裁、NPC全産業の現物投資・雇用・長期運転、49件の全範囲と承認原本は未完成。詳細は [174項目台帳](RELEASE_STEP1_ACCEPTANCE_90d14960.json)。
+
 ## 2026-12-05 JST — NPCの契約人員・給与資金、累計76群未試験
 
 - 最新候補 `7cde6999c52a6f5c854592ccf4ec537553f9cdee` を `codex/step1-customs-number-batch` に非強制更新済み。開発祖先 `e9682aedf1369a9d082a546ff606035036efc815` に対し ahead 84 / behind 0（GitHub compare確認）。前候補 `f3bdc041cb38515e7a8a69ffed2db98cda3de037`、前記録 `c3e61ba543325bc206af241bfd89be2333f7b451`。
