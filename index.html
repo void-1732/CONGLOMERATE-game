@@ -5282,7 +5282,7 @@ async function runMonth(){
   step('EQUITY',()=>aiCapitalIssuance(trial,events));
   step('FINANCE',()=>{processBankruptcyLiquidations(trial,events);financeMonthly(trial,events);settlePartClaims(trial)});
    step('GROUP_MERGER',()=>processGroupMergers(trial,events));
-  step('AI_EVOLUTION',()=>{competitorEvolution(trial,events);proposeAIComponentLines(trial,events)});
+  step('AI_EVOLUTION',()=>{competitorEvolution(trial,events);proposeAIComponentLines(trial,events);if(trial.worldExpansion)for(const f of trial.firms)worldPlanNpcMiningFacility(trial,f,events)});
   step('MARKET_STATS',()=>{
    for(const f of trial.firms)recordDelegationPerformance(trial,f);
    const totals={};for(const f of trial.firms){const t=totals[f.country]??={sales:0,prod:0,employed:0};t.sales+=f.monthly.units||0;t.prod+=f._produced||0;t.employed+=f.staff.production+f.staff.research+f.staff.sales+engineers(f);}
@@ -19813,11 +19813,11 @@ function validateWorldMiningPlans(s){
 // Demand must be backed by a real local NPC's unlocked recipe, or installed
 // generator, and a paid stock basis or published in-game regional quote.
 // No buyer plan is fabricated and player/group plans are never rewritten.
-function worldNpcMineDemand(s,seller,plant,productId,unitCost,remaining){
+function worldNpcMineDemand(s,seller,plant,productId,unitCost,remaining,prospectiveWorkers=null){
  const w=s.worldExpansion,offers=Object.values(WORLD_REGIONAL_SUPPLY).filter(o=>o.siteId===plant.siteId&&o.productId===productId
   &&o.opensAt<=ym(s.year,s.month)&&(o.closesAt==null||ym(s.year,s.month)<o.closesAt));
  const regional=offers.length?Math.min(...offers.map(o=>worldRegionalSupplyPrice(o,s.year,seller.country,s))):Infinity;
- const wage=worldNpcWage(s,seller),workforce=factoryLaborPlanV026(seller).byId[plant.id]?.assigned??0;
+ const wage=worldNpcWage(s,seller),workforce=prospectiveWorkers??(factoryLaborPlanV026(seller).byId[plant.id]?.assigned??0);
  const other=(w.localSupplyPlans??{});
  const choices=[];
  for(const buyer of s.firms){
@@ -19844,6 +19844,62 @@ function worldNpcMineDemand(s,seller,plant,productId,unitCost,remaining){
   }
  }
  return choices.sort((a,b)=>b.margin-a.margin||a.buyer.id.localeCompare(b.buyer.id)||a.plant.id.localeCompare(b.plant.id))[0]??null;
+}
+// Evaluate a new designated mine only against a real operating local customer.
+// A new facility does not silently replace a profitable legacy extraction path.
+// Use the same site investment price, construction duration and PPE accounts as
+// the player factory build; no stock or deposit is created at construction.
+function worldPlanNpcMiningFacility(s,f,events=[]){
+ if(!worldIndependentMiningFirm(s,f)||phase8CrisisFactor(s.world[f.country])<.9)return null;
+ if(f.plants.some(p=>p.construction||p.renovation)||f.history.length<6
+  ||f.history.slice(-6).filter(h=>h.profit>0).length<5)return null;
+ const finite=f.plants.some(p=>p.worldExplorationFacility)||Object.values(s.worldExpansion.resourceDeposits??{})
+  .some(d=>d.ownerCompanyId===f.id&&['MODEL_KNOWN','MODEL_DISCOVERED'].includes(d.status));
+ if(!finite&&f.reserveUnits>0)return null;
+ const month=ym(s.year,s.month),h=f.lifecycle,w=s.worldExpansion;
+ if(h.investmentMonth>=month-12)return null;
+ const scale='small',kind='assembly',spec=FACTORY_SCALES[scale],wage=worldNpcWage(s,f);
+ const workers=Math.min(spec.capacity,worldNpcHireAllowance(s,f));
+ if(workers<1)return null;
+ const baseCost=Math.max(1,Math.min(1000000,Math.ceil(wage/5)));
+ const candidates=[];
+ for(const site of SITE_CATALOG){
+  if(site.country!==f.country||!factorySiteAvailable(f,site,s)||f.plants.some(p=>p.siteId===site.id))continue;
+  const title=w.miningLandTitles?.[site.id];
+  if(title&&title.firmId!==f.id)continue;
+  if(Object.values(w.resourceDeposits??{}).some(d=>d.locationId==='LOC-'+site.id&&d.status!=='PROVISIONAL'))continue;
+  const factoryBase=siteInvestmentQuote(site.id,scale,kind,s);
+  if(!Number.isSafeInteger(factoryBase)||factoryBase<1)continue;
+  const factoryAmount=localFromBase(factoryBase,f.country,s),land=title?0:worldMiningLandPrice(site,s.year,s);
+  const total=factoryAmount+land,budgetBase=factoryBase+Math.ceil(baseFromLocal(land,f.country,s)/100);
+  if(!Number.isSafeInteger(total)||!Number.isSafeInteger(acc(f,'ppe')+factoryAmount)
+   ||!Number.isSafeInteger(acc(f,'worldMiningLand')+land)||!capitalBudgetAvailable(s,f,budgetBase)
+   ||worldNpcSpendableCash(s,f,3)<total+workers*wage*(spec.months+3))continue;
+  const hypothetical={siteId:site.id,capacity:spec.capacity,condition:100};
+  for(const k of worldKnownDepositsAt(s,site.id)){
+   if(w.resourceDeposits?.[k.id])continue;
+   const q=worldNpcMineDemand(s,f,hypothetical,k.field.productId,baseCost*2,k.initialReserve,workers);
+   if(!q)continue;
+   const maintenance=localFromBase(Math.round(spec.overhead*eraCostFactor(s.year)),f.country,s);
+   const net=q.margin-(workers-q.quantity)*wage-maintenance;
+   const months=net>0?Math.ceil(total/net)+spec.months:Infinity;
+   if(months>48||months-spec.months>Math.floor(k.initialReserve/q.quantity))continue;
+   candidates.push({site,k,q,factoryBase,factoryAmount,budgetBase,land,months,workers,net});
+  }
+ }
+ const best=candidates.sort((a,b)=>a.months-b.months||b.net-a.net||a.site.id.localeCompare(b.site.id)||a.k.fieldId.localeCompare(b.k.fieldId))[0];
+ if(!best)return null;
+ if(!w.miningLandTitles?.[best.site.id])worldPurchaseMiningLand(s,f.id,best.site.id,true);
+ const name='採掘施設 '+best.site.id+' '+s.seq;
+ post(f,{ppe:best.factoryAmount},{cash:best.factoryAmount},'NPC採掘施設建設：'+name,'investing',s);
+ const p={id:'P'+s.seq++,name,kind,scale,capacity:spec.capacity,condition:100,siteId:best.site.id,siteCountry:f.country,
+  focus:'all',construction:{monthsLeft:spec.months},lastProduced:0,lastUtilization:0,worldExplorationFacility:true,
+  equipmentTier:1,assetTracked:best.factoryAmount,paused:false,renovation:null};
+ f.plants.push(p);f.staff.production+=best.workers;ensureFactoryV21(f);syncPlant(f);syncWorldIdentities(s);
+ h.investmentMonth=month;h.lastAction='有限鉱床向け施設建設';ensureCompetitionPolicy(f,s).spentThisYearBase+=best.budgetBase;
+ recordRivalAction(s,f,'capex','採掘施設建設 '+best.site.id+'（回収見込 '+best.months+'か月）');
+ events.push(f.name+'：採掘施設工事開始 '+best.site.id);
+ return p;
 }
 function worldPlanNpcMining(s,events=[]){
  const w=s.worldExpansion;if(!w)return;
