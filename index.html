@@ -2415,6 +2415,7 @@ function deliverMaterials(s,f,events){const month=ym(s.year,s.month),arrivals=f.
    worldMoveCostLayers(src,provenance,received,src.q);worldMoveInternationalLayers(src,provenance,received,src.q);
    delete src.mineralOrigin;
    delete src.localMineralReceipt;
+   delete src.processedOrigin;
    src.q-=received;src.v-=amount;
    post(seller,{cash:amount},{[account]:amount},'グループ内資材の簿価移管：'+SUPPLY_LABELS[shipment.type],'operating',s);
    const buyerJournal=s.seq;
@@ -4653,6 +4654,7 @@ function worldCreditSiteStock(stock,siteId,quantity,cost=null){
  if(!stock||!findSite(siteId)||!Number.isSafeInteger(quantity)||quantity<1)return;
  // Inflow into an existing pool invalidates exact single-lot receiving evidence.
  delete stock.localMineralReceipt;
+ delete stock.processedOrigin;
  const sites=stock.worldSiteQuantities??={};
  sites[siteId]=(sites[siteId]??0)+quantity;
  if(Number.isSafeInteger(cost)&&cost>=0){
@@ -4692,8 +4694,18 @@ function worldSiteCostCovered(st,q,siteId){
  const row=siteId&&st.worldSiteCosts?.[siteId];
  return !!row&&q>0&&q<=row.q&&q<=st.q;
 }
+function worldSiteWithdrawalBasis(st,q,siteId){
+ if(!siteId||!st.worldSiteCosts||!Number.isSafeInteger(q)||q<1||q>st.q)return null;
+ const row=st.worldSiteCosts[siteId],known=Math.min(q,row?.q??0),rest=q-known;
+ const totals=Object.values(st.worldSiteCosts).reduce((a,b)=>({q:a.q+b.q,v:a.v+b.v}),{q:0,v:0});
+ const residualQ=st.q-totals.q,residualV=st.v-totals.v;
+ if(rest>residualQ||residualV<0)return null;
+ const knownCost=known?worldStockBookPortion(row,known):0;
+ const restCost=rest?worldStockBookPortion({q:residualQ,v:residualV},rest):0;
+ return {known,knownCost,cost:knownCost+restCost};
+}
 function worldSiteBookPortion(st,q,siteId){
- return worldSiteCostCovered(st,q,siteId)?worldStockBookPortion(st.worldSiteCosts[siteId],q):worldStockBookPortion(st,q);
+ return worldSiteWithdrawalBasis(st,q,siteId)?.cost??worldStockBookPortion(st,q);
 }
 // Preview successive cargo and fuel draws from the same commodity.
 function worldSiteSequentialCost(st,first,second,siteId){
@@ -4710,14 +4722,18 @@ function worldSiteQuoteUnit(st,siteId,markup){
 }
 function worldDebitSiteStock(stock,q,siteId,cost){
  const row=stock.worldSiteQuantities;
- if(worldSiteCostCovered(stock,q,siteId)){
-  const basis=stock.worldSiteCosts[siteId];
-  basis.q-=q;basis.v-=cost;
-  if(!basis.q)delete stock.worldSiteCosts[siteId];
+ const withdrawal=worldSiteWithdrawalBasis(stock,q,siteId);
+ const elsewhere=Object.entries(row??{}).reduce((n,[site,quantity])=>n+(site!==siteId?quantity:0),0);
+ const located=!!siteId&&q<=stock.q-elsewhere;
+ if(withdrawal&&located&&withdrawal.cost===cost){
+  if(withdrawal.known){
+   const basis=stock.worldSiteCosts[siteId];
+   basis.q-=withdrawal.known;basis.v-=withdrawal.knownCost;
+   if(!basis.q)delete stock.worldSiteCosts[siteId];
+  }
   if(!Object.keys(stock.worldSiteCosts).length)delete stock.worldSiteCosts;
  }else delete stock.worldSiteCosts;
  if(!row)return;
- const located=siteId&&(row[siteId]??0)>=q;
  for(const [site,quantity] of Object.entries(row))if(!located||site===siteId){
   const remaining=Math.max(0,quantity-q);
   if(remaining)row[site]=remaining;else delete row[site];
@@ -4758,6 +4774,7 @@ function consume(f,key,q,provenance=null,siteId=null){
  // withdrawal (including an ordinary domestic sale) invalidates that marker.
  delete st.mineralOrigin;
  delete st.localMineralReceipt;
+ delete st.processedOrigin;
  worldMoveCostLayers(st,provenance,q,st.q);
  worldMoveInternationalLayers(st,provenance,q,st.q);
  worldDebitSiteStock(st,q,siteId,amount);
@@ -20545,6 +20562,12 @@ function worldMineralExtractionIndex(s){
 function worldProcessingMineralInput(s,firm,siteId,productId,quantity){
  const st=firm.stock[productId];if(!st||st.q!==quantity||!worldSiteCostCovered(st,quantity,siteId))return null;
  const cost=worldSiteBookPortion(st,quantity,siteId);
+ if(st.processedOrigin){
+  const row=(s.worldExpansion.processingOriginEvidence??[]).find(r=>r.journal===st.processedOrigin.journal);
+  const output=row?.outputs.find(o=>o.productId===productId);
+  if(row?.firmId===firm.id&&row.siteId===siteId&&output?.quantity===quantity&&output.cost===cost&&st.v===cost)
+   return {productId,quantity,cost,processingJournal:row.journal};
+ }
  if(st.mineralOrigin){
   const r=(s.worldExpansion.mineralExtractionReceipts??[]).find(r=>r.id===st.mineralOrigin);
   if(r?.singleLot&&r.firmId===firm.id&&r.siteId===siteId&&r.productId===productId&&r.quantity===quantity&&r.cost===cost&&st.v===cost)
@@ -20566,9 +20589,16 @@ function worldRecordProcessingOrigins(s,firm,plant,recipe,quantity,inputs,journa
  if(!j)throw Error('加工原料来歴の仕訳がありません');
  j.processingOriginEvidence=structuredClone(row);
  (s.worldExpansion.processingOriginEvidence??=[]).push(row);
+ // Each output can be used once as an intermediate; only exact empty-pool
+ // output gets a marker. Co-products retain separate output identities.
+ for(const out of outputs){
+  const stock=firm.stock[out.productId];
+  if(stock?.q===out.quantity&&stock.v===out.cost&&worldSiteCostCovered(stock,out.quantity,plant.siteId))
+   stock.processedOrigin={journal};
+ }
 }
 function worldValidateProcessingOrigins(s,index,used){
- const w=s.worldExpansion,deliveries=new Map(),consumed=new Set(),held=new Set();
+ const w=s.worldExpansion,deliveries=new Map(),consumed=new Set(),held=new Set(),processed=new Map(),usedOutputs=new Set();
  const rows=w.processingOriginEvidence??[];
  if(!Array.isArray(rows))throw Error('加工原料来歴台帳が不正');
  for(const d of w.physicalDeliveries??[]){
@@ -20601,6 +20631,13 @@ function worldValidateProcessingOrigins(s,index,used){
   const requirements=new Map();for(const [id,n] of recipe.inputs)requirements.set(id,(requirements.get(id)??0)+n);
   const keys=new Set();
   for(const input of row.inputs){
+   if(input.processingJournal!==undefined){
+    const parent=processed.get(input.processingJournal),output=parent?.outputs.find(x=>x.productId===input.productId),key=input.processingJournal+'|'+input.productId;
+    if(!parent||parent.firmId!==f.id||parent.siteId!==row.siteId||parent.month>row.month||keys.has(input.productId)||usedOutputs.has(key)
+     ||Object.keys(input).length!==4||!output||output.quantity!==input.quantity||output.cost!==input.cost||input.quantity!==row.quantity*requirements.get(input.productId))
+     throw Error('多段階加工の原料来歴・数量・重複が不正：'+row.journal);
+    keys.add(input.productId);usedOutputs.add(key);continue;
+   }
    const r=index.get(input.extractionId),d=input.deliveryId===null?null:deliveries.get(input.deliveryId);
    if(!r?.singleLot||keys.has(input.productId)||r.productId!==input.productId||r.country!==input.country||r.siteId!==row.siteId||r.quantity!==input.quantity
     ||input.quantity!==row.quantity*requirements.get(input.productId)||r.journal>=row.journal
@@ -20613,7 +20650,15 @@ function worldValidateProcessingOrigins(s,index,used){
    row.outputs.some(x=>!validOutputs.includes(x.productId)||x.quantity!==row.quantity||!Number.isSafeInteger(x.cost)||x.cost<0)
    ||row.outputs.reduce((n,x)=>n+x.cost,0)!==row.inputCost+row.energyCost+row.processingCost||row.inputs.reduce((n,x)=>n+x.cost,0)>row.inputCost)
    throw Error('加工来歴の産出品・原価が不正：'+row.journal);
-  previous=row.journal;
+  processed.set(row.journal,row);previous=row.journal;
+ }
+ for(const f of s.firms)for(const [id,stock] of Object.entries(f.stock??{})){
+  if(stock.processedOrigin===undefined)continue;
+  const marker=stock.processedOrigin,parent=processed.get(marker?.journal),output=parent?.outputs.find(x=>x.productId===id),key=marker?.journal+'|'+id;
+  if(!parent||Object.keys(marker).length!==1||parent.firmId!==f.id||!output||usedOutputs.has(key)||stock.q!==output.quantity||stock.v!==output.cost
+   ||!worldSiteCostCovered(stock,output.quantity,parent.siteId)||worldSiteBookPortion(stock,output.quantity,parent.siteId)!==output.cost)
+   throw Error('加工済原料の現物来歴が不正：'+key);
+  usedOutputs.add(key);
  }
 }
 function worldValidateMineralOrigins(s){
@@ -29639,7 +29684,7 @@ function worldSiteCostPanel(f){
   if(st.q>q)rows.push('<tr><td>'+esc(WORLD_PRODUCT_BY_ID.get(id)?.name??id)+'</td><td>原価未配賦（法人残高）</td><td>—</td><td>'+nfmt(st.q-q)+'</td><td>'+nfmt(st.v-v)+'</td></tr>');
  }
  const origins=(S.worldExpansion?.processingOriginEvidence??[]).filter(r=>r.firmId===f.id).slice(-20).reverse();
- const originRows=origins.map(r=>'<tr><td>'+esc(partContractDate(r.month))+'</td><td>'+esc(findSite(r.siteId)?.name??r.siteId)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(r.productId)?.name??r.productId)+'</td><td>'+r.inputs.map(x=>esc((WORLD_PRODUCT_BY_ID.get(x.productId)?.name??x.productId)+' '+x.country+' '+x.extractionId+(x.deliveryId?' / '+x.deliveryId:''))).join('<br>')+'</td><td>'+nfmt(r.inputCost+r.energyCost+r.processingCost)+'</td></tr>').join('');
+ const originRows=origins.map(r=>'<tr><td>'+esc(partContractDate(r.month))+'</td><td>'+esc(findSite(r.siteId)?.name??r.siteId)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(r.productId)?.name??r.productId)+'</td><td>'+r.inputs.map(x=>esc((WORLD_PRODUCT_BY_ID.get(x.productId)?.name??x.productId)+' '+(x.processingJournal!==undefined?'前工程 #'+x.processingJournal:x.country+' '+x.extractionId+(x.deliveryId?' / '+x.deliveryId:'')))).join('<br>')+'</td><td>'+nfmt(r.inputCost+r.energyCost+r.processingCost)+'</td></tr>').join('');
  const originPanel=origins.length?'<details><summary>加工原料の証憑（優遇関税資格ではない）</summary><div class="scroll"><table><thead><tr><th>月</th><th>拠点</th><th>産出品</th><th>確認済み採掘原料</th><th>加工総原価</th></tr></thead><tbody>'+originRows+'</tbody></table></div></details>':'';
  return '<section class="panel"><h3>商品別・拠点別取得原価</h3><p class="hint">現物生産・検収の確認済み数量と取得原価。旧在庫・所在不明払出は法人残高に残し、推定で拠点へ配賦しません。金額は法人帳簿通貨の最小単位です。</p>'+(rows.length?'<div class="scroll"><table><thead><tr><th>商品</th><th>拠点</th><th>所在地確認数量</th><th>原価確認数量</th><th>取得原価</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div>':'<p>確認済みの拠点在庫なし。</p>')+originPanel+'</section>';
 }
