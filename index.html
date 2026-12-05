@@ -26560,7 +26560,9 @@ function worldInternationalCustomsAtArrival(rule,month){
  if(!rule||!Number.isSafeInteger(month))return null;
  if((rule.uniformCountryDuty&&!rule.historicalBoundary)||worldInternationalCustomsMonthAllowed(rule,month))return rule;
  const later=rule.laterImportDuty;
- return later&&worldInternationalCustomsMonthAllowed(later,month)?later:null;
+ // A later duty can replace the rate and effective dates without changing
+ // the authority's existing inspection period or declaration requirements.
+ return later&&worldInternationalCustomsMonthAllowed(later,month)?{...rule,...later}:null;
 }
 const WORLD_CHANNEL_CUSTOMS=Object.freeze({
  // SI 2024/12 applies from 31 January to goods removed from Ireland.
