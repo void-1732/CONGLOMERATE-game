@@ -2758,9 +2758,10 @@ function competitorEvolution(s,events){
    }
   }
  }
+ if(s.month!==1||month<=s.competition.lastEntry+6||s.firms.length>=s.competition.maxFirms)return;
  const aggregate=s.worldExpansion?worldIndustryAggregate(s):null;
  const eligible=aggregate?Object.values(aggregate).reduce((n,r)=>n+r.active,0):s.firms.filter(isActiveCorporateFirm).length;
- if(s.month!==1||month<=s.competition.lastEntry+6||eligible>=s.competition.maxFirms||s.firms.length>=s.competition.maxFirms)return;
+ if(eligible>=s.competition.maxFirms)return;
  // Annual entry rate only; no undefined debt, cash or market demand from extinct firms.
  const activeCount=code=>aggregate?aggregate[code].active:s.firms.filter(f=>f.country===code&&isActiveCorporateFirm(f)).length;
  const countryRanking=Object.keys(s.world).filter(code=>worldIndependentEntryAllowed(s,code)).sort((a,b)=>(s.world[b].demand/(1+activeCount(b)))-(s.world[a].demand/(1+activeCount(a))));if(!countryRanking.length)return;const code=countryRanking[Math.floor(random(s)*Math.min(3,countryRanking.length))];
@@ -4016,14 +4017,20 @@ function worldMacroInputs(s,aggregate=worldIndustryAggregate(s)){
   for(let i=f.journals.length-1;i>=0;i--){
    const j=f.journals[i];if(j.when<month)break;if(j.when!==month)continue;
    const fx=j.fxAtPost??worldReferenceFx(f.country,s);
-   const debit=k=>j.dr.reduce((n,[a,v])=>n+(a===k?v:0),0);
-   const credit=k=>j.cr.reduce((n,[a,v])=>n+(a===k?v:0),0);
+   // Scan each posting side once; keep the original per-journal FX rounding.
+   let sales=0,cashOut=0,cashIn=0,ppe=0,research=0,tax=0,equity=0;
+   for(const [a,v] of j.cr){if(a==='sales'||a==='serviceRevenue')sales+=v;else if(a==='cash')cashOut+=v;}
+   for(const [a,v] of j.dr){
+    if(a==='ppe'||a==='constructionAssets'||a==='worldConstructionWip')ppe+=v;
+    else if(a==='cash')cashIn+=v;else if(a==='rndExpense')research+=v;
+    else if(a==='taxExpense')tax+=v;else if(a==='investment')equity+=v;
+   }
    const value=n=>Math.round(Math.max(0,n)*fx);
-   r.sales+=value(credit('sales')+credit('serviceRevenue'));
-   if(!j.text.startsWith('合併後中古工場取得：'))r.investment+=value(Math.min(credit('cash'),debit('ppe')+debit('constructionAssets')+debit('worldConstructionWip')));
-   r.research+=value(debit('rndExpense'));r.tax+=value(debit('taxExpense'));
-   if(j.text.startsWith('官民事業の竣工補助金 '))r.grant+=value(debit('cash'));
-   if(debit('investment')>0&&credit('cash')>0)currentJournals.set(j.id,{firm:f,amount:value(Math.min(debit('investment'),credit('cash')))});
+   r.sales+=value(sales);
+   if(!j.text.startsWith('合併後中古工場取得：'))r.investment+=value(Math.min(cashOut,ppe));
+   r.research+=value(research);r.tax+=value(tax);
+   if(j.text.startsWith('官民事業の竣工補助金 '))r.grant+=value(cashIn);
+   if(equity>0&&cashOut>0)currentJournals.set(j.id,{firm:f,amount:value(Math.min(equity,cashOut))});
   }
  }
  const byJurisdiction=new Map();
@@ -21896,7 +21903,23 @@ function worldPhase3ConsumerProductionLimit(s,firm,plant,recipe,plannedUnits){
       &&worldDomesticSiteActive(p,p.siteId)).length),0);
  return Math.max(0,Math.min(plannedUnits,Math.ceil(cityDemand/Math.max(1,peers))));
 }
-function worldPhase3RegionalB2BUnitPrice(s,seller,productId,receivingSiteId){
+// A transient market index: aggregate quantities, never company inventory ownership.
+function worldPhase3MarketPressureIndex(s){
+ const supply=new Map(),orders=new Map(),firms=new Map(s.firms.map(f=>[f.id,f]));
+ const key=(code,id)=>code+'|'+id;
+ const add=(map,k,n)=>map.set(k,(map.get(k)??0)+n);
+ for(const f of s.firms){
+  if(!isActiveCorporateFirm(f))continue;
+  for(const [id,stock] of Object.entries(f.stock??{}))if(stock?.q)add(supply,key(f.country,id),stock.q);
+ }
+ const addOrder=o=>{
+  const buyer=firms.get(o.buyerId);
+  if(o.status==='OPEN'&&buyer)add(orders,key(buyer.country,o.productId),o.requestedQty);
+ };
+ for(const o of s.worldExpansion.domesticOrders??[])addOrder(o);
+ return {supply,orders,key,addOrder};
+}
+function worldPhase3RegionalB2BUnitPrice(s,seller,productId,receivingSiteId,index=null){
  const stock=seller.stock?.[productId],marketId=
   WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY[seller.country])?.marketId;
  const market=WORLD_MARKET_BY_ID.get(marketId),w=s.world?.[seller.country];
@@ -21909,13 +21932,8 @@ function worldPhase3RegionalB2BUnitPrice(s,seller,productId,receivingSiteId){
  const cityId=WORLD_SITE_CITIES[receivingSiteId]??area.cities[0].id;
  const city=worldPhase3CityShares(area).find(c=>c.cityId===cityId);
  const cityPressure=((city?.shareBps??0)-Math.floor(10000/area.cities.length))/10000;
- const orders=(s.worldExpansion.domesticOrders??[]).reduce((total,o)=>{
-  if(o.status!=='OPEN'||o.productId!==productId)return total;
-  const buyer=company(o.buyerId,s);
-  return total+(buyer?.country===seller.country?o.requestedQty:0);
- },0);
- const supply=s.firms.reduce((total,f)=>total+
-   (f.country===seller.country&&isActiveCorporateFirm(f)?(f.stock?.[productId]?.q??0):0),0);
+ const pressure=index??worldPhase3MarketPressureIndex(s),key=pressure.key(seller.country,productId);
+ const orders=pressure.orders.get(key)??0,supply=pressure.supply.get(key)??0;
  // PROVISIONAL multipliers; actual acquired stock value stays the price floor.
  const premium=1.05+clamp((w.inflation??0)-.02,-.04,.2)*.4
   +clamp(w.cycle??0,-.3,.3)*.08+cityPressure*.03
@@ -23560,6 +23578,9 @@ function worldPlanDomesticPurchases(s,events=[]){
   }
   if(byProduct.size)receivers.set(buyer.id,byProduct);
  }
+ if(!receivers.size)return;
+ // Queueing an order does not transfer stock or cash. Update only the order aggregate.
+ const pressure=worldPhase3MarketPressureIndex(s);
  for(const [buyerId,byProduct] of receivers){
   const buyer=company(buyerId,s);
   const open=(w.domesticOrders??[]).filter(o=>phase8LogisticsOrderPartyAt(s,o,'buyer')===buyerId&&o.status==='OPEN');
@@ -23589,7 +23610,7 @@ function worldPlanDomesticPurchases(s,events=[]){
    while(missing>0&&budget>0&&sources.length){
     let best=null;
     for(const [index,{cargo,capacity}] of sources.entries()){
-     const unitPrice=worldPhase3RegionalB2BUnitPrice(s,cargo.seller,productId,cargo.to.siteId);
+     const unitPrice=worldPhase3RegionalB2BUnitPrice(s,cargo.seller,productId,cargo.to.siteId,pressure);
      if(!Number.isSafeInteger(unitPrice)||unitPrice<1||unitPrice>10000000)continue;
      for(let quantity=Math.min(missing,capacity);quantity>=1;quantity--){
       const quote=worldDomesticQuote(cargo,quantity,unitPrice,s);
@@ -23603,6 +23624,7 @@ function worldPlanDomesticPurchases(s,events=[]){
     if(!best)break;
     const {cargo,quote}=best;
     const order=worldQueueDomesticOrder(s,cargo,quote.quantity,quote.unitPrice,quote.freight,'AI');
+    pressure.addOrder(order);
     budget-=quote.prepay;missing-=quote.quantity;
     sources.splice(best.index,1);
     events.push('国内B2B '+order.id+' 生産用原料を発注');

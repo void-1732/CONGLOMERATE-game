@@ -93,6 +93,25 @@ def main():
           return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper};
         }""")
         assert all(result.values()), result
+        pressure = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Market aggregate audit'}),f=company(s.playerId,s);
+ const buyer=initFirm(s,{name:'Aggregate buyer',country:'JP',industry:'manufacturing',seedBase:2000000});
+ const peer=initFirm(s,{name:'Inactive stock',country:'JP',industry:'manufacturing',seedBase:2000000});
+ ensureV09Firm(peer,s);
+ const id='PRD-R23',put=(q,n)=>{post(q,{materials:n*10},{cash:n*10},'検証用現物','operating',s);q.stock[id]={q:n,v:n*10};};
+ put(f,10);put(buyer,5);put(peer,100);peer.lifecycle.phase='withdrawn';
+ const snapshot=JSON.stringify(s),index=worldPhase3MarketPressureIndex(s),key=index.key('JP',id);
+ const directSupply=s.firms.reduce((n,q)=>n+(q.country==='JP'&&isActiveCorporateFirm(q)?q.stock[id]?.q??0:0),0);
+ const before=index.supply.get(key)===directSupply&&directSupply===15&&JSON.stringify(s)===snapshot;
+ const order={status:'OPEN',buyerId:buyer.id,productId:id,requestedQty:20};
+ s.worldExpansion.domesticOrders.push(order);index.addOrder(order);
+ const rebuilt=worldPhase3MarketPressureIndex(s);
+ const prices=worldPhase3RegionalB2BUnitPrice(s,f,id,'JP-YOK',index)===worldPhase3RegionalB2BUnitPrice(s,f,id,'JP-YOK');
+ const unchanged=index.supply.get(key)===15&&index.orders.get(key)===20&&rebuilt.orders.get(key)===20;
+ return {before,prices,unchanged,identity:s.firms.includes(peer)&&peer.stock[id].q===100};
+}""")
+        assert all(pressure.values()), pressure
+        print("PASS transient market aggregate, inactive exclusion and incremental open-order price:",len(pressure))
         ordered = page.evaluate("""()=>{
           S=newWorldGame({country:'JP',name:'Chronological domestic purchase orders'});
           const year=1970,product='PRD-R23';

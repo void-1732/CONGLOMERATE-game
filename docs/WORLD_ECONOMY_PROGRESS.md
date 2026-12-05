@@ -1336,3 +1336,8 @@ Phase 6 earlier fixed evidence: 6a278f68 development #45399058949, IndexedDB #45
 - c7e1857c の全合格CI #47525307230 から066/121/122/130/134を正式受入（30/174、証拠SHA限定）。
 - 製造業の実際のAI取得、吸収合併、四半期休止、人員削減、翌四半期の現金設備売却・再編、所有権、保存復元、改ざん拒否を既存Phase8に追加。国・産業・企業規模の読み取り専用階層集計を参入とマクロ月次処理に再利用。停止・手動工場のAI拡張を防止し買収予約現金を保護。閾値（能力45/人員50）は暫定、個社計算の置換は未完。
 - 実際のJS（DOMとstructuredClone代替）既存・追加62条件合格、ブラウザ/長期は未確認。既存Development CIのconcurrencyを正確なHEAD単位に変更、旧HEADの待機枠を維持するための対策。工程・workflow追加なし。
+
+### Aggregate real domestic AI procurement and macro accounting
+- Accepted SPEC-103/105/168 from exact prior successful Development CI #47525307230 (38/174); current regression pending.
+- Domestic AI purchasing now uses one transient country/product stock and open-order index, incremented at actual order creation. Per-company ownership, cash, shipment and FIFO remain unchanged. Macro journal accounts scanned once per side with existing per-journal FX rounding; no redundant entry aggregates outside entry eligibility.
+- Existing and added direct engine fixtures including integrated manufacturing PMI, three monthly closes, macro reference equality and JSON restoration passed using substitute DOM/storage. Browser, 1200-month and complete small-company/industry scope remain open. No new phase/workflow.
