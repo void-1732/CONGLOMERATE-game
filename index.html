@@ -18043,6 +18043,7 @@ function validateWorldExpansion(s){
   if(w.industrial!==undefined&&(!Number.isFinite(w.industrial)||w.industrial<.2||w.industrial>20))throw Error('産業指数が不正です');
  }
  worldValidateSiteStock(s);
+ worldValidateRetailPolicies(s);
  worldValidateOpeningBaseline(s);
  worldValidateMacroHistory(s);
  worldValidateCityGrowth(s);
@@ -18348,7 +18349,7 @@ function worldPhase3PreviewForEngine(s,market,code){
  const cities=quotes[0].cities
   .map(c=>`<li>${esc(c.name)}：${(c.shareBps/100).toFixed(2)}%</li>`).join('');
  return `<section data-phase3-market="${market.id}" data-phase3-country="${esc(code)}"><h4>Phase 3：${referenceArea}国別消費需要・都市固定配分（暫定）</h4>
-  <p class="hint">${referenceArea}30消費財の参考推計。独立NPCは現物在庫と営業人員の範囲で小売販売します。複数拠点法人は所在地を確認した生産・現物検収・倉庫返還分（翌月繰越を含む）に限定します。所在地未確認の在庫は配賦しません。係数はPROVISIONALです。</p>
+  <p class="hint">${referenceArea}30消費財の参考推計。独立NPCおよび販売方針を設定した支配法人は現物在庫と営業人員の範囲で小売販売します。複数拠点法人は所在地を確認した生産・現物検収・倉庫返還分（翌月繰越を含む）に限定します。所在地未確認の在庫は配賦しません。係数はPROVISIONALです。</p>
   <ul>${cities}</ul>
   <div class="scroll"><table><thead><tr><th>消費財（例）</th><th>国別月間推計</th><th>参考市場価格</th></tr></thead><tbody>${rows}</tbody></table></div>
   <p class="hint">推計対象 ${quotes.length}品目／登場済み ${quotes.filter(q=>q.available).length}品目。保存状態から決定的に再計算します。</p>
@@ -21666,16 +21667,44 @@ function worldNpcCatalogQuote(s,f,p,r,q,unit,budget,inputs){
  return cash<=budget?{q,cash,cost,purchases}:null;
 }
 // Multi-site firms may sell persisted site-evidenced quantities, including carry-over.
-function worldNpcRetailSites(s,f){
- if(!f.auto||f.player||controller(s,f.id)||!isActiveCorporateFirm(f)||(f.distress?.stage??0)>=3
+function worldRetailPolicyKey(siteId,productId){return siteId+'|'+productId;}
+function worldRetailControlled(s,f){return f.player||controller(s,f.id);}
+function worldRetailOperatingSites(s,f){
+ if(!isActiveCorporateFirm(f)||(f.distress?.stage??0)>=3
   ||!['auto','manufacturing','trade','sales'].includes(f.industry)||!(f.staff?.sales>0)||!f.marketPresence?.includes(f.country))return [];
  const sites=new Set(f.plants.map(p=>p.siteId)),result=[];
  for(const siteId of sites){
   const cityId=WORLD_SITE_CITIES[siteId],site=findSite(siteId);
-  if(!cityId||site?.country!==f.country||!f.plants.some(p=>p.siteId===siteId&&worldIndependentOperatingPlant(s,f,p)))continue;
+  if(!cityId||site?.country!==f.country||!siteVisibleInGame(site,s)||!f.plants.some(p=>p.siteId===siteId&&worldDomesticSiteActive(p,siteId)))continue;
   result.push({siteId,cityId,pooled:sites.size===1});
  }
  return result.sort((a,b)=>a.siteId.localeCompare(b.siteId));
+}
+function worldNpcRetailSites(s,f,includeControlled=false){
+ const controlled=worldRetailControlled(s,f);
+ if(controlled?(!includeControlled||!Object.keys(f.worldRetailOffers??{}).length):!f.auto)return [];
+ return worldRetailOperatingSites(s,f);
+}
+function worldSaveRetailPolicy(s,f,siteId,productId,quantity,price){
+ if(!s.worldExpansion||!worldRetailControlled(s,f)||WORLD_PRODUCT_BY_ID.get(productId)?.category!=='consumer'
+  ||!Number.isSafeInteger(quantity)||quantity<0||quantity>100000
+  ||!Number.isSafeInteger(price)||price<1||price>10000000)throw Error('消費財販売条件が不正です');
+ const key=worldRetailPolicyKey(siteId,productId),policies=f.worldRetailOffers??={};
+ if(!quantity){delete policies[key];return;}
+ if(!worldRetailOperatingSites(s,f).some(p=>p.siteId===siteId))throw Error('稼働中の国内販売拠点が必要です');
+ policies[key]={siteId,productId,quantity,price};
+}
+function worldValidateRetailPolicies(s){
+ for(const f of s.firms){
+  const policies=f.worldRetailOffers;if(policies===undefined)continue;
+  if(!policies||typeof policies!=='object'||Array.isArray(policies))throw Error('消費財販売方針が不正：'+f.id);
+  for(const [key,p] of Object.entries(policies)){
+   if(!p||key!==worldRetailPolicyKey(p.siteId,p.productId)||!WORLD_SITE_CITIES[p.siteId]
+    ||findSite(p.siteId)?.country!==f.country||WORLD_PRODUCT_BY_ID.get(p.productId)?.category!=='consumer'
+    ||!Number.isSafeInteger(p.quantity)||p.quantity<1||p.quantity>100000
+    ||!Number.isSafeInteger(p.price)||p.price<1||p.price>10000000)throw Error('消費財販売方針の明細が不正：'+f.id+' '+key);
+  }
+ }
 }
 function worldNpcRetailSiteQuantity(s,f,id,loc){
  return Math.min(worldNpcRetailSurplus(s,f,id),worldCatalogSiteAvailable(f,id,loc.siteId));
@@ -21806,7 +21835,8 @@ function worldSettleNpcRetailSales(s,events=[]){
  const w=s.worldExpansion;if(!w)return;
  const month=ym(s.year,s.month),cache=new Map(),markets=new Map(),labor=new Map();
  for(const f of s.firms){
-  const locations=worldNpcRetailSites(s,f);if(!locations.length)continue;
+  const locations=worldNpcRetailSites(s,f,true);if(!locations.length)continue;
+  const controlled=worldRetailControlled(s,f);
   const capacity=Math.max(0,Math.floor(f.staff.sales*3)-Math.max(0,f._unitsNow??0));
   if(!capacity)continue;
   labor.set(f.id,capacity);
@@ -21816,11 +21846,16 @@ function worldSettleNpcRetailSales(s,events=[]){
    if(quantity<1)continue;
    const quote=worldNpcRetailQuote(s,f,loc,productId,cache);
    if(!quote?.quantity||!quote.referencePrice)continue;
-   const price=Math.max(1,Math.ceil(stock.v/stock.q*1.12));
-   if(!Number.isSafeInteger(price)||price>10000000)continue;
+   const policy=controlled?f.worldRetailOffers?.[worldRetailPolicyKey(loc.siteId,productId)]:null;
+   if(controlled&&!policy)continue;
+   const price=policy?.price??Math.max(1,Math.ceil(stock.v/stock.q*1.12));
+   if(!Number.isSafeInteger(price)||price>10000000||price<1)continue;
+   const already=policy?(w.catalogRetailReceipts??[]).filter(t=>t.month===month&&t.firmId===f.id&&t.siteId===loc.siteId&&t.productId===productId).reduce((n,t)=>n+t.quantity,0):0;
+   const maxQuantity=policy?Math.max(0,policy.quantity-already):Number.MAX_SAFE_INTEGER;
+   if(!maxQuantity)continue;
    const key=f.country+'|'+loc.cityId+'|'+productId;
    const market=markets.get(key)??{quote,offers:[]};
-   market.offers.push({f,loc,productId,price});
+   market.offers.push({f,loc,productId,price,maxQuantity,controlled});
    markets.set(key,market);
   }
  }
@@ -21835,8 +21870,8 @@ function worldSettleNpcRetailSales(s,events=[]){
   let remaining=quote.quantity-(prior?.quantity??0);
   let money=Math.min(Number.MAX_SAFE_INTEGER,quote.quantity*quote.referencePrice)-(prior?.amount??0);
   for(const o of offers.sort((a,b)=>a.price-b.price||a.f.id.localeCompare(b.f.id))){
-   const {f,loc,productId,price}=o,stock=f.stock[productId];
-   const quantity=Math.floor(Math.min(remaining,Math.floor(money/price),labor.get(f.id)??0,worldNpcRetailSiteQuantity(s,f,productId,loc)));
+   const {f,loc,productId,price,maxQuantity,controlled}=o,stock=f.stock[productId];
+   const quantity=Math.floor(Math.min(remaining,Math.floor(money/price),labor.get(f.id)??0,maxQuantity,worldNpcRetailSiteQuantity(s,f,productId,loc)));
    if(quantity<1)continue;
    const amount=quantity*price,bookCost=worldStockBookPortion(stock,quantity);
    if(!Number.isSafeInteger(amount)||!Number.isSafeInteger(bookCost)||bookCost<1||amount<bookCost||acc(f,'materials')<bookCost
@@ -21851,7 +21886,7 @@ function worldSettleNpcRetailSales(s,events=[]){
    f._salesNow=(f._salesNow??0)+amount;f._unitsNow=(f._unitsNow??0)+quantity;
    registerMarketSale(f,f.country,productId,quantity,amount,s);
    remaining-=quantity;money-=amount;labor.set(f.id,labor.get(f.id)-quantity);
-   events.push('AI消費財小売：'+f.name+' '+WORLD_PRODUCT_BY_ID.get(productId).name+' '+quantity);
+   events.push((controlled?'設定済み消費財小売：':'AI消費財小売：')+f.name+' '+WORLD_PRODUCT_BY_ID.get(productId).name+' '+quantity);
   }
  }
 }
@@ -29301,6 +29336,28 @@ document.addEventListener('click',event=>{
  }catch(error){toast(error.message)}
 });
 
+function worldRetailPolicyPanel(s,f,editable){
+ const sites=worldRetailOperatingSites(s,f),products=WORLD_PRODUCTS.filter(p=>p.category==='consumer');
+ const policies=Object.values(f.worldRetailOffers??{}).sort((a,b)=>worldRetailPolicyKey(a.siteId,a.productId).localeCompare(worldRetailPolicyKey(b.siteId,b.productId)));
+ const listed=policies.map(p=>'<tr><td>'+esc(findSite(p.siteId)?.name??p.siteId)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(p.productId)?.name??p.productId)+'</td><td>'+nfmt(p.quantity)+'</td><td>'+nfmt(p.price)+'</td><td>'+ (editable?'<button class="btn sm" type="button" data-world-retail-delete="'+esc(worldRetailPolicyKey(p.siteId,p.productId))+'">解除</button>':'')+'</td></tr>').join('');
+ const controls=editable&&sites.length?'<div class="row"><label>販売拠点 <select id="world-retail-site">'+sites.map(p=>'<option value="'+esc(p.siteId)+'">'+esc(findSite(p.siteId)?.name??p.siteId)+'</option>').join('')+'</select></label><label>消費財 <select id="world-retail-product">'+products.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join('')+'</select></label><label>月間販売上限 <input id="world-retail-quantity" type="number" min="0" max="100000" value="1"></label><label>単価（帳簿通貨の最小単位） <input id="world-retail-price" type="number" min="1" max="10000000" value="1"></label><button type="button" class="btn" data-world-retail-save>販売方針を保存</button></div>':'';
+ return '<section class="panel"><h3>消費財小売販売方針</h3><p>設定した拠点・商品・価格・月間上限に限り、月次市場で競争販売します。販売は現物在庫、営業人員、注文予約、需要・予算、原価以上の価格に制限されます。未設定の商品は支配法人から自動販売されません。解除は将来分にのみ適用します。</p>'+controls+(listed?'<table><thead><tr><th>拠点</th><th>商品</th><th>月間上限</th><th>単価</th><th>操作</th></tr></thead><tbody>'+listed+'</tbody></table>':'<p class="hint">登録済み販売方針なし。</p>')+'</section>';
+}
+document.addEventListener('click',event=>{
+ const save=event.target.closest('[data-world-retail-save]'),del=event.target.closest('[data-world-retail-delete]');
+ if((!save&&!del)||!S?.worldExpansion||MONTH_RUNNING||!canEdit(current()))return;
+ try{
+  const firm=current();
+  if(del){
+   const p=firm.worldRetailOffers?.[del.dataset.worldRetailDelete];if(!p)throw Error('販売方針が見つかりません');
+   worldSaveRetailPolicy(S,firm,p.siteId,p.productId,0,p.price);
+  }else{
+   const val=id=>document.getElementById(id)?.value;
+   worldSaveRetailPolicy(S,firm,val('world-retail-site'),val('world-retail-product'),Number(val('world-retail-quantity')),Number(val('world-retail-price')));
+  }
+  requestOperationSaveV037();render();toast('消費財販売方針を保存しました');
+ }catch(error){toast(error.message)}
+});
 function worldSupplementalPanel(firm,editable){
  const candidateList=WORLD_SUPPLEMENTAL_RECIPES.map(r=>WORLD_PRODUCT_BY_ID.get(r.id));
  const plants=firm.plants.filter(canPlanWireProduction);
@@ -29320,7 +29377,7 @@ function worldSupplementalPanel(firm,editable){
  return '<section class="panel"><h3>追加商品・生産連鎖（検証中）</h3>'
   +'<p>既存800研究の解禁と年代、原材料・人員・設備・加工資金を使う追加'+WORLD_SUPPLEMENTAL_RECIPES.length+'レシピ。'
   +'工場の設備種別・実在庫と電力枠も制約します。燃料と所有発電設備から発電した有限kWhのみ利用可能です。</p>'
-  +rows+'</section>';
+  +rows+'</section>'+worldRetailPolicyPanel(S,firm,editable);
 }
 document.addEventListener('click',event=>{
  const button=event.target.closest('[data-world-production-save]');
