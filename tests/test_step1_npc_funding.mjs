@@ -134,3 +134,9 @@ assert.ok(policyCtx.worldMacroFxShock({...group,inflation:12},baseFx)<0);
 assert.equal(policyCtx.worldMacroFxShock({...group,trade:1000,capital:1000,rate:1000},baseFx),.008);
 assert.equal(policyCtx.worldMacroFxShock({...group,trade:-1000,capital:-1000,inflation:1000},baseFx),-.008);
 console.log('PASS: unchanged grouped exchange-rate response and bounds');
+
+// Actual audited accruals are distinct from other tax expense and cash settlement.
+gb.journals.push({...journal(20,month,'当月法人税見込計上',[['taxExpense',25]],[['taxDue',25]],2),amount:25,taxAssessment:{country:'GB',taxableProfit:100}},journal(21,month,'税費用その他',[['taxExpense',7]],[['taxDue',7]],3));
+const taxActual=macroCtx.worldMacroInputs(state);
+assert.deepEqual([taxActual.GB.taxAudited,taxActual.GB.taxableProfit,taxActual.GB.taxAssessmentCount,taxActual.GB.tax-taxActual.GB.taxAudited],[50,200,1,21]);
+console.log('PASS: audited corporate tax accrual, posting FX and unaudited expense separation');

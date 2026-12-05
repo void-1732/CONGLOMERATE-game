@@ -11,6 +11,7 @@ on:
       - tests/test_step1_macro_labor.py
       - tests/test_step1_macro_demand.py
       - tests/test_step1_macro_fx.py
+      - tests/test_step1_macro_tax.py
       - tests/test_world_phase7_control.py
       - tests/test_world_international_partial_receipts.py
       - tests/test_step1_guard.py
@@ -20,7 +21,7 @@ on:
     inputs:
       suite:
         type: choice
-        options: [browser, guard, both, phase7, international, macro, macrotrade, macrocustoms, macropolicy, macrolabor, macrodemand, macrofx]
+        options: [browser, guard, both, phase7, international, macro, macrotrade, macrocustoms, macropolicy, macrolabor, macrodemand, macrofx, macrotax]
         default: both
         required: true
 permissions:
@@ -43,6 +44,7 @@ jobs:
       macrolabor: ${{ steps.select.outputs.macrolabor }}
       macrodemand: ${{ steps.select.outputs.macrodemand }}
       macrofx: ${{ steps.select.outputs.macrofx }}
+      macrotax: ${{ steps.select.outputs.macrotax }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,6 +68,7 @@ jobs:
             if [ "$SUITE" = macrolabor ]; then echo 'macrolabor=true' >> "$GITHUB_OUTPUT"; fi
             if [ "$SUITE" = macrodemand ]; then echo 'macrodemand=true' >> "$GITHUB_OUTPUT"; fi
             if [ "$SUITE" = macrofx ]; then echo 'macrofx=true' >> "$GITHUB_OUTPUT"; fi
+            if [ "$SUITE" = macrotax ]; then echo 'macrotax=true' >> "$GITHUB_OUTPUT"; fi
             exit 0
           fi
           if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- scripts/step1_guard.py tests/test_step1_guard.py; then echo 'guard=true' >> "$GITHUB_OUTPUT"; fi
@@ -79,6 +82,7 @@ jobs:
           if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- tests/test_step1_macro_labor.py; then echo 'macrolabor=true' >> "$GITHUB_OUTPUT"; fi
           if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- tests/test_step1_macro_demand.py; then echo 'macrodemand=true' >> "$GITHUB_OUTPUT"; fi
           if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- tests/test_step1_macro_fx.py; then echo 'macrofx=true' >> "$GITHUB_OUTPUT"; fi
+          if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- tests/test_step1_macro_tax.py; then echo 'macrotax=true' >> "$GITHUB_OUTPUT"; fi
   guard:
     needs: changes
     if: needs.changes.outputs.guard == 'true'
@@ -262,3 +266,20 @@ jobs:
           python -m pip install playwright
           python -m playwright install --with-deps chromium
       - run: python -u -B tests/test_step1_macro_fx.py
+
+  macrotax:
+    needs: changes
+    if: needs.changes.outputs.macrotax == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - run: python -u -B tests/test_step1_macro_tax.py
