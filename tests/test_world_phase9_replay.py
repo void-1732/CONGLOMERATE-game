@@ -108,6 +108,57 @@ currency:WORLD_EURO_MEMBERS.every(code=>!b.world[code]||b.world[code].fx===b.wor
 }""")
         assert all(macro_inputs.values()), macro_inputs
         print("PASS macro flow and price response:", len(macro_inputs), flush=True)
+        income = page.evaluate("""async () => {
+          S=newWorldGame({country:'JP',name:'International investment income'});
+          VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';PAGE='corporateSubsidiaries';render();
+          document.querySelector('#subName').value='US income subsidiary';
+          document.querySelector('#subCountry').value='US';
+          document.querySelector('#subIndustry').value='service';
+          document.querySelector('#subCapital').value='650000';
+          createSub();
+          const parentId=S.playerId, child=S.firms.find(f=>f.name==='US income subsidiary');
+          if(!child)throw Error('Foreign subsidiary was not created');
+          VIEW_FIRM=parentId;render();
+          document.querySelector('#loanSubs').value=child.id;
+          document.querySelector('#loanAmount').value='100000';
+          groupLoan();
+          post(child,{cash:1000000},{otherRevenue:1000000},'検証用の配当原資','operating',S);
+          const dividend=phase7PayDividend(S,child.id,100000),leg=dividend.allocations.find(a=>a.ownerId===parentId);
+          const payout=phase8PowerJournalAt(child,leg.fromJournal),dividendBase=Math.round(leg.paid*payout.fxAtPost);
+          const before=S.monthCommitted;
+          const oldSaveAuto=saveAuto;
+          saveAuto=async()=>true;
+          try {await runMonth();} finally {saveAuto=oldSaveAuto;}
+          if(S.monthCommitted!==before+1)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));
+          const interest=S.intercompanyTx.find(t=>t.kind==='interestCash'&&t.buyer===child.id);
+          if(!interest)throw Error('Monthly close did not settle interest');
+          const payment=phase8PowerJournalAt(company(child.id,S),interest.toJournal);
+          const interestBase=Math.round(-cashOfJournal(payment)*payment.fxAtPost);
+          const restored=parsePayload(savePayload(S));
+          const frame=restored.worldExpansion.macroHistory.frames.at(-1);
+          const entries=new Map(frame.income.map(r=>[r[0],r.slice(1)]));
+          const legacy=structuredClone(restored);
+          delete legacy.worldExpansion.macroHistory.frames.at(-1).income;
+          const changed=structuredClone(restored);
+          changed.worldExpansion.macroHistory.frames.at(-1).income.find(r=>r[0]==='JP')[1]++;
+          let rejects=false;
+          try {worldValidateMacroHistory(changed);} catch(e) {rejects=e.message.includes('受取・支払');}
+          const baseline=structuredClone(restored),withOutflow=structuredClone(restored);
+          const inputs=worldMacroInputs(restored),comparison=structuredClone(inputs);
+          comparison.US.interestOut+=interestBase;comparison.JP.interestIn+=interestBase;
+          worldMacroApply(baseline,inputs);worldMacroApply(withOutflow,comparison);
+          const usFlow=frame.flows.find(r=>r[0]==='US'), usExternal=frame.external.find(r=>r[0]==='US');
+          return {foreignPaid:interestBase>0&&dividendBase>0,
+            balances:JSON.stringify(entries.get('JP'))===JSON.stringify([interestBase,0,dividendBase,0])
+              &&JSON.stringify(entries.get('US'))===JSON.stringify([0,interestBase,0,dividendBase]),
+            separate:usFlow[6]===usExternal[1]-usExternal[2]+usExternal[3]-usExternal[4]&&usExternal[7]>0,
+            fx:withOutflow.world.US.fx<baseline.world.US.fx,
+            visible:worldMacroHistoryPanel(restored,'US').includes('国際投資所得'),
+            restore:!check(restored).length&&!consolidate(restored).errors.length,
+            legacy:!check(parsePayload(savePayload(legacy))).length,rejects};
+        }""")
+        assert all(income.values()), income
+        print("PASS cross-border investment income: actual loan interest, dividends, balanced reporting, FX, legacy saves and validation")
         result = page.evaluate("""async()=>{
           S=newWorldGame({era:1900,country:'JP',difficulty:'normal',history:'historical',name:'Phase9 replay'});
           VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';
