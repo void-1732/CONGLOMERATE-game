@@ -1,5 +1,19 @@
 # STEP 1 release checkpoint — INCOMPLETE
 
+## 2026-12-05 JST — NPC現物調達・設備保守・銀行融資・消費財小売（未試験）
+
+- 候補 `9f8670f6ad9d6b14d0c172f2438191b61a264aed`、前回記録 `643b173356d6e86898f9bff064c787ea13db961d`。開発祖先とのcompare ahead 117/behind 0、候補先端一致。通常更新のみ。
+- `051a0500b1fae1165beeaab42bda50b7620065bc`：Local NPC catalog input procurement and self-use reserve.
+- `fe63f2f87339cd30372fcf96e87f7bf43474746d`：Finite regional input procurement independent of power research; medical and telephone electricity demand.
+- `7455a9ae814912b00f95b83173cf00d18c7cf474`：Physical manufacturing tool investment and paid maintenance by independent NPCs; consumer production demand cap.
+- `081161f1f61491a0718f547084129e73fedc4df6`：Ordinary bank credit for actual cash shortfalls with debt service and liquidity limits.
+- `d0bf7a89662b5fb4a46d598949ad73b52ac641eb`：Independent product demand technology trend; no quantity substitution (SPEC085/087).
+- `70f9632a132475b315745d27aa256cb418e50398`：Existing demand regression updated to confirmed independent product requirement; not executed.
+- `9f8670f6ad9d6b14d0c172f2438191b61a264aed`：Single-site independent NPC household retail: real demand, inventory, sales labor, cash, cost, and receipt validation.
+- 正式32/174（旧正式SHAに限定）、再検証待ち32、審査待ち93、未解決49。候補側の古い別台帳の集計とは区別し、正式認定増加なし。個別試験・CI手動起動・待機・強制更新・main統合・STEP2なし。今回修正した需要回帰は未実行。
+- 全産業、全電力原価、非物理法的承継、通商制度、複数拠点の小売、支配法人の小売、全競争指標、長期運転は未完成。小売の営業人員係数、価格・需要傾向、貸出判断は暫定モデル。
+- 最新台帳：[RELEASE_STEP1_ACCEPTANCE_9f8670f6.json](RELEASE_STEP1_ACCEPTANCE_9f8670f6.json)。
+
 ## 2026-12-05 JST — 歴史経済分岐・危機伝播・NPC商品生産・調達（未試験）
 
 - 候補 `f4d01a865f1a30bc5f6fa630ee2fc169f6200130`、前候補 `ea5971692cd6e11e172bee0576a976a2c39a3fb3`、前記録 `66a07206963d8925ef2f1418e2ff9731edfcba6a`。先端一致、ahead109/behind0、通常更新。
