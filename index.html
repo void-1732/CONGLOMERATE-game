@@ -4570,7 +4570,23 @@ function worldRoundCostPortion(value,part,total){
  return Math.round(product/total);
 }
 function worldStockBookPortion(st,q){return q===st.q?st.v:worldRoundCostPortion(st.v,q,st.q);}
-function consume(f,key,q,provenance=null){
+// Current-month site evidence is transient; unlocated carry-over is never assigned to a site.
+const worldCurrentSiteStock=new WeakMap();
+function worldCreditCurrentSiteStock(stock,siteId,month,quantity){
+ if(!stock||!siteId||!Number.isSafeInteger(quantity)||quantity<1)return;
+ let row=worldCurrentSiteStock.get(stock);
+ if(!row||row.month!==month){row={month,sites:new Map()};worldCurrentSiteStock.set(stock,row);}
+ row.sites.set(siteId,(row.sites.get(siteId)??0)+quantity);
+}
+function worldCurrentSiteQuantity(s,f,id,siteId){
+ const stock=f.stock[id],row=stock&&worldCurrentSiteStock.get(stock);
+ return row?.month===ym(s.year,s.month)?Math.max(0,Math.min(stock.q,row.sites.get(siteId)??0)):0;
+}
+function worldDebitCurrentSiteStock(stock,q,siteId){
+ const row=worldCurrentSiteStock.get(stock);if(!row)return;
+ for(const [site,quantity] of row.sites)if(!siteId||site===siteId)row.sites.set(site,Math.max(0,quantity-q));
+}
+function consume(f,key,q,provenance=null,siteId=null){
  const st=f.stock[key];
  if(q<=0)return 0;
  const amount=worldStockBookPortion(st,q);
@@ -4579,6 +4595,7 @@ function consume(f,key,q,provenance=null){
  delete st.mineralOrigin;
  worldMoveCostLayers(st,provenance,q,st.q);
  worldMoveInternationalLayers(st,provenance,q,st.q);
+ worldDebitCurrentSiteStock(st,q,siteId);
  st.q-=q;st.v-=amount;
  return amount;
 }
@@ -18195,7 +18212,7 @@ function worldPhase3PreviewForEngine(s,market,code){
  const cities=quotes[0].cities
   .map(c=>`<li>${esc(c.name)}：${(c.shareBps/100).toFixed(2)}%</li>`).join('');
  return `<section data-phase3-market="${market.id}" data-phase3-country="${esc(code)}"><h4>Phase 3：${referenceArea}国別消費需要・都市固定配分（暫定）</h4>
-  <p class="hint">${referenceArea}30消費財の参考推計。単一拠点の独立NPCは現物在庫と営業人員の範囲で小売販売します。係数はPROVISIONALです。</p>
+  <p class="hint">${referenceArea}30消費財の参考推計。独立NPCは現物在庫と営業人員の範囲で小売販売します。複数拠点法人は所在地を確認した当月生産分に限定します。係数はPROVISIONALです。</p>
   <ul>${cities}</ul>
   <div class="scroll"><table><thead><tr><th>消費財（例）</th><th>国別月間推計</th><th>参考市場価格</th></tr></thead><tbody>${rows}</tbody></table></div>
   <p class="hint">推計対象 ${quotes.length}品目／登場済み ${quotes.filter(q=>q.available).length}品目。保存状態から決定的に再計算します。</p>
@@ -21481,7 +21498,7 @@ function worldNpcCatalogInputOffers(s,f,p,id){
   if(seller===f||seller.country!==f.country||!seller.auto||seller.player||controller(s,seller.id)||!isActiveCorporateFirm(seller)||(seller.distress?.stage??0)>=3)continue;
   const sp=seller.plants.find(x=>worldDomesticSiteActive(x,p.siteId)),st=seller.stock[id];
   if(!sp||!Number.isSafeInteger(st?.q)||st.q<1||!Number.isSafeInteger(st.v)||st.v<1)continue;
-  const available=Math.max(0,st.q-worldNpcCatalogInputReserve(s,seller,id)),price=Math.max(1,Math.ceil(st.v/st.q*1.05));
+  const available=worldNpcRetailSurplus(s,seller,id),price=Math.max(1,Math.ceil(st.v/st.q*1.05));
   if(available&&price<=10000000&&acc(seller,'materials')>=worldStockBookPortion(st,available))offers.push({seller,sp,available,price});
  }
  const usage=worldRegionalSupplyUsage(s.worldExpansion),month=ym(s.year,s.month);
@@ -21509,16 +21526,20 @@ function worldNpcCatalogQuote(s,f,p,r,q,unit,budget,inputs){
  }
  return cash<=budget?{q,cash,cost,purchases}:null;
 }
-// Firm-wide catalog stock has no per-site lot ledger yet. Only a firm
-// whose entire facility footprint is one known site may use local retail.
-function worldNpcRetailSite(s,f){
+// Multi-site firms may sell confirmed current-month output at the producing site.
+function worldNpcRetailSites(s,f){
  if(!f.auto||f.player||controller(s,f.id)||!isActiveCorporateFirm(f)||(f.distress?.stage??0)>=3
-  ||!['auto','manufacturing','trade','sales'].includes(f.industry)||!(f.staff?.sales>0)||!f.marketPresence?.includes(f.country))return null;
- const sites=new Set(f.plants.map(p=>p.siteId));
- if(sites.size!==1)return null;
- const siteId=[...sites][0],cityId=WORLD_SITE_CITIES[siteId],site=findSite(siteId);
- if(!cityId||site?.country!==f.country||!f.plants.some(p=>worldIndependentOperatingPlant(s,f,p)))return null;
- return {siteId,cityId};
+  ||!['auto','manufacturing','trade','sales'].includes(f.industry)||!(f.staff?.sales>0)||!f.marketPresence?.includes(f.country))return [];
+ const sites=new Set(f.plants.map(p=>p.siteId)),result=[];
+ for(const siteId of sites){
+  const cityId=WORLD_SITE_CITIES[siteId],site=findSite(siteId);
+  if(!cityId||site?.country!==f.country||!f.plants.some(p=>p.siteId===siteId&&worldIndependentOperatingPlant(s,f,p)))continue;
+  result.push({siteId,cityId,pooled:sites.size===1});
+ }
+ return result.sort((a,b)=>a.siteId.localeCompare(b.siteId));
+}
+function worldNpcRetailSiteQuantity(s,f,id,loc){
+ return Math.min(worldNpcRetailSurplus(s,f,id),loc.pooled?(f.stock[id]?.q??0):worldCurrentSiteQuantity(s,f,id,loc.siteId));
 }
 function worldNpcRetailQuote(s,f,loc,id,cache){
  const marketId=WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY[f.country])?.marketId;
@@ -21537,8 +21558,8 @@ function worldNpcRetailSurplus(s,f,id){
  return Math.max(0,(f.stock[id]?.q??0)-worldNpcCatalogInputReserve(s,f,id)-committed);
 }
 function worldNpcRetailDemand(s,f,p,id,cache,planned){
- const loc=worldNpcRetailSite(s,f);
- if(!loc||p.siteId!==loc.siteId)return null;
+ const loc=worldNpcRetailSites(s,f).find(x=>x.siteId===p.siteId);
+ if(!loc)return null;
  const quote=worldNpcRetailQuote(s,f,loc,id,cache);
  if(!quote?.quantity||!quote.referencePrice)return null;
  const key=f.country+'|'+loc.cityId+'|'+id;
@@ -21546,14 +21567,14 @@ function worldNpcRetailDemand(s,f,p,id,cache,planned){
   let supply=0;
   for(const peer of s.firms){
    if(peer.country!==f.country)continue;
-   const site=worldNpcRetailSite(s,peer);
-   if(site?.cityId!==loc.cityId)continue;
-   supply+=worldNpcRetailSurplus(s,peer,id);
-   for(const pp of activeFactories(peer))if(pp.worldPlan?.productId===id)supply+=Math.max(0,pp.worldPlan.quantity);
+   const sites=worldNpcRetailSites(s,peer).filter(x=>x.cityId===loc.cityId);
+   if(!sites.length)continue;
+   supply+=Math.min(worldNpcRetailSurplus(s,peer,id),sites.reduce((n,x)=>n+worldNpcRetailSiteQuantity(s,peer,id,x),0));
+   for(const pp of activeFactories(peer))if(pp.worldPlan?.productId===id&&sites.some(x=>x.siteId===pp.siteId))supply+=Math.max(0,pp.worldPlan.quantity);
   }
   planned.set(key,Math.max(0,quote.quantity-supply));
  }
- const quantity=Math.min(planned.get(key),Math.max(0,Math.floor(f.staff.sales*3)-worldNpcRetailSurplus(s,f,id)));
+ const quantity=Math.min(planned.get(key),Math.max(0,Math.floor(f.staff.sales*3)-worldNpcRetailSiteQuantity(s,f,id,loc)));
  return quantity>0?{key,quantity,quote}:null;
 }
 function worldPlanNpcCatalog(s,events,allowProcurement=false){
@@ -21627,7 +21648,7 @@ function worldSettleNpcCatalog(s,events){
    for(const row of demand.get(p.siteId+'|'+id)??[]){
     if(row.buyer===f||row.buyer.country!==f.country||row.q<1||!st.q)continue;
     const space=Math.max(0,Math.floor(row.plant.capacity*10)-(row.buyer.stock[id]?.q??0));
-    const surplus=Math.max(0,st.q-worldNpcCatalogInputReserve(s,f,id));
+    const surplus=worldNpcRetailSurplus(s,f,id);
     const q=Math.min(surplus,row.q,space,Math.floor(worldNpcSpendableCash(s,row.buyer)/price));
     if(q<1||acc(f,'materials')<worldStockBookPortion(st,q))continue;
     const receipt=worldLocalPhysicalDelivery(s,f.id,p.id,row.buyer.id,row.plant.id,id,q,price);
@@ -21646,13 +21667,13 @@ function worldSettleNpcRetailSales(s,events=[]){
  const w=s.worldExpansion;if(!w)return;
  const month=ym(s.year,s.month),cache=new Map(),markets=new Map(),labor=new Map();
  for(const f of s.firms){
-  const loc=worldNpcRetailSite(s,f);if(!loc)continue;
+  const locations=worldNpcRetailSites(s,f);if(!locations.length)continue;
   const capacity=Math.max(0,Math.floor(f.staff.sales*3)-Math.max(0,f._unitsNow??0));
   if(!capacity)continue;
   labor.set(f.id,capacity);
-  for(const [productId,stock] of Object.entries(f.stock)){
+  for(const loc of locations)for(const [productId,stock] of Object.entries(f.stock)){
    if(WORLD_PRODUCT_BY_ID.get(productId)?.category!=='consumer'||!Number.isSafeInteger(stock.q)||stock.q<1||!Number.isSafeInteger(stock.v)||stock.v<1)continue;
-   const quantity=worldNpcRetailSurplus(s,f,productId);
+   const quantity=worldNpcRetailSiteQuantity(s,f,productId,loc);
    if(quantity<1)continue;
    const quote=worldNpcRetailQuote(s,f,loc,productId,cache);
    if(!quote?.quantity||!quote.referencePrice)continue;
@@ -21676,7 +21697,7 @@ function worldSettleNpcRetailSales(s,events=[]){
   let money=Math.min(Number.MAX_SAFE_INTEGER,quote.quantity*quote.referencePrice)-(prior?.amount??0);
   for(const o of offers.sort((a,b)=>a.price-b.price||a.f.id.localeCompare(b.f.id))){
    const {f,loc,productId,price}=o,stock=f.stock[productId];
-   const quantity=Math.floor(Math.min(remaining,Math.floor(money/price),labor.get(f.id)??0,worldNpcRetailSurplus(s,f,productId)));
+   const quantity=Math.floor(Math.min(remaining,Math.floor(money/price),labor.get(f.id)??0,worldNpcRetailSiteQuantity(s,f,productId,loc)));
    if(quantity<1)continue;
    const amount=quantity*price,bookCost=worldStockBookPortion(stock,quantity);
    if(!Number.isSafeInteger(amount)||!Number.isSafeInteger(bookCost)||bookCost<1||amount<bookCost||acc(f,'materials')<bookCost
@@ -21684,7 +21705,7 @@ function worldSettleNpcRetailSales(s,events=[]){
    const journal=s.seq,t={id:'WRS-'+(journal+2),journal,costJournal:journal+1,month,firmId:f.id,country:f.country,
     siteId:loc.siteId,cityId:loc.cityId,productId,quantity,price,amount,bookCost,marketDemand:quote.quantity,referencePrice:quote.referencePrice};
    const memo=worldCatalogRetailMemo(t);
-   consume(f,productId,quantity);
+   consume(f,productId,quantity,null,loc.siteId);
    post(f,{cash:amount},{sales:amount},memo,'operating',s);
    post(f,{cogs:bookCost},{materials:bookCost},memo+' 原価','operating',s);
    s.seq++;(w.catalogRetailReceipts??=[]).push(t);
@@ -21820,7 +21841,7 @@ function worldAiPowerProcureLocal(s,f,p,id,quantity,budget){
   if(seller===f||seller.country!==f.country||!seller.auto||seller.player||controller(s,seller.id)||!isActiveCorporateFirm(seller)||(seller.distress?.stage??0)>=3)continue;
   const sp=seller.plants.find(x=>worldDomesticSiteActive(x,p.siteId)),st=seller.stock[id];
   if(!sp||!Number.isSafeInteger(st?.q)||st.q<=0||!Number.isSafeInteger(st.v)||st.v<=0)continue;
-  const available=Math.max(0,st.q-worldNpcCatalogInputReserve(s,seller,id)),price=Math.max(1,Math.ceil(st.v/st.q*1.05));
+  const available=worldNpcRetailSurplus(s,seller,id),price=Math.max(1,Math.ceil(st.v/st.q*1.05));
   if(available&&price<=10000000&&acc(seller,'materials')>=worldStockBookPortion(st,available))sources.push({seller,sp,available,price});
  }
  sources.sort((a,b)=>a.price-b.price||a.seller.id.localeCompare(b.seller.id));
@@ -28438,13 +28459,13 @@ function produceWorldSupplemental(state,events){
    const powerLimit=worldManufacturingPowerLimit(state,plant,explicitPower);
    const powerPerUnit=worldCatalogPowerPerUnit(state,plant,recipe);
    if(powerPerUnit)quantity=Math.min(quantity,Math.floor(powerLimit/powerPerUnit));
-   for(const [input,amount] of recipe.inputs){
-    quantity=Math.min(quantity,Math.floor((firm.stock[input]?.q??0)/amount));
-   }
+   const requirements=new Map();
+   for(const [input,amount] of recipe.inputs)requirements.set(input,(requirements.get(input)??0)+amount);
+   for(const [input,amount] of requirements)quantity=Math.min(quantity,Math.floor((firm.stock[input]?.q??0)/amount));
    if(quantity<=0)continue;
    let inputCost=0;
    const provenance={};
-   for(const [input,amount] of recipe.inputs)inputCost+=consume(firm,input,quantity*amount,provenance);
+   for(const [input,amount] of requirements)inputCost+=consume(firm,input,quantity*amount,provenance);
    const processingCost=quantity*conversion;
    if(!plan.collectByproduct&&!plan.jointRefining)post(firm,{materials:processingCost},{cash:processingCost},
     '世界商品加工費・'+WORLD_PRODUCT_BY_ID.get(recipe.id).name,'operating',state);
@@ -28473,6 +28494,7 @@ function produceWorldSupplemental(state,events){
     events.push(plant.name+'：精製副産物の重油を'+quantity+'L回収');
    }
    output.q+=quantity;output.v+=jointCost-(batch?.byproductCost??0)-(batch?.dieselCost??0);
+   if(WORLD_PRODUCT_BY_ID.get(recipe.id)?.category==='consumer')worldCreditCurrentSiteStock(output,plant.siteId,month,quantity);
    worldMergeCostLayers(output,provenance.domesticCostLayers);
    worldMergeInternationalLayers(output,provenance.internationalCostLayers);
    plant.worldProductionMonth=month;
