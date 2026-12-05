@@ -375,6 +375,10 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  source.stock.components={q:2,v:500};
  source.interplant.siteComponents[components.id]=2;
  issueInterplantShipment(source,components.id,factory.id,2,s);
+ post(source,{materials:900},{cash:900},'検証用部品追加取得','operating',s);
+ source.stock.components={q:3,v:900};
+ const supplyId='SHIP'+s.seq++,supplierId='CORP:'+source.id+':components';
+ root.supply.inbound.push({id:supplyId,type:'components',origin:'JP',supplierId,qty:2,totalBase:9,due:ym(s.year,s.month)+1,npcReserved:false});
  const p=startGroupMerger(s,root.id,source.id,survivor.id);
  for(let n=0;n<p.duration;n++){
   const month=ym(s.year,s.month)+1;s.year=Math.floor(month/12);s.month=month%12+1;s.monthCommitted=month-1;
@@ -396,11 +400,36 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  const completed=acc(buyer,'goodsTransit')===0&&acc(buyer,'materialsTransit')===0
   &&receipts.length===2&&receipts.every(r=>r.firmId===buyer.id)
   &&buyer.interplant.siteComponents[factory.id]===2&&!!parsePayload(savePayload(loaded));
+ const purchasing=company(root.id,loaded),oldUnits=purchasing.stock.components.q,supplierCost=acc(buyer,'materials');
+ ensureSupplyNetwork(loaded);deliverMaterials(loaded,purchasing,[]);
+ const material=loaded.intercompanyTx.find(t=>t.materialTransfer?.orderId===supplyId);
+ worldValidateMaterialProcurements(loaded);
+ const supplierSuccession=material?.seller===buyer.id&&material.buyer===purchasing.id
+  &&purchasing.stock.components.q===oldUnits+2&&supplierCost-acc(buyer,'materials')===material.materialTransfer.amount
+  &&worldDomesticCostEdges(loaded).get('RC-'+material.toJournal)?.sellerId===buyer.id;
  const forged=structuredClone(loaded);forged.worldExpansion.mergedTransitReceipts[0].qty++;
  let quantityTamper=false;try{parsePayload(savePayload(forged))}catch{quantityTamper=true;}
- return {transferred,routeTamper,completed,quantityTamper};
+ return {transferred,routeTamper,completed,quantityTamper,supplierSuccession};
 }""")
         assert all(transit_succession.values()),transit_succession
+
+        market_valuation=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Trailing valuation'}),buyer=company(s.playerId,s);
+ const target=s.firms.find(f=>f.id!==buyer.id&&f.country==='JP'&&f.owners.every(o=>o.id==='PUBLIC'));
+ post(buyer,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ target.history=[{sales:300000,profit:25000},{sales:900000,profit:40000},{sales:600000,profit:25000}];
+ const first=maValuation(s,target),deal=executeMADeal(s,buyer.id,target.id,20,2.5);
+ const unchanged=maValuation(s,target).traded===null;
+ s.month++;
+ const observed=maValuation(s,target),expected=Math.round(deal.priceBase*100/deal.percent);
+ const booked=observed.traded===expected&&observed.reference>first.reference;
+ const expectation=observed.observedMonths===3
+  &&observed.sales===72000&&observed.profit===3600;
+ s.year+=4;
+ const stale=maValuation(s,target).traded===null;
+ return {unchanged,booked,expectation,stale};
+}""")
+        assert all(market_valuation.values()),market_valuation
 
         held_share_succession=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Held share succession'}),root=company(s.playerId,s),make=name=>initFirm(s,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
