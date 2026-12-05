@@ -2416,6 +2416,8 @@ function deliverMaterials(s,f,events){const month=ym(s.year,s.month),arrivals=f.
    delete src.mineralOrigin;
    delete src.localMineralReceipt;
    delete src.processedOrigin;
+   delete src.localProcessedReceipt;
+   worldDebitSiteStock(src,received,null,amount);
    src.q-=received;src.v-=amount;
    post(seller,{cash:amount},{[account]:amount},'グループ内資材の簿価移管：'+SUPPLY_LABELS[shipment.type],'operating',s);
    const buyerJournal=s.seq;
@@ -4662,6 +4664,8 @@ function worldCreditSiteStock(stock,siteId,quantity,cost=null){
  // Inflow into an existing pool invalidates exact single-lot receiving evidence.
  delete stock.localMineralReceipt;
  delete stock.processedOrigin;
+ delete stock.localProcessedReceipt;
+ delete stock.mineralOrigin;
  const sites=stock.worldSiteQuantities??={};
  sites[siteId]=(sites[siteId]??0)+quantity;
  if(Number.isSafeInteger(cost)&&cost>=0){
@@ -4782,6 +4786,7 @@ function consume(f,key,q,provenance=null,siteId=null){
  delete st.mineralOrigin;
  delete st.localMineralReceipt;
  delete st.processedOrigin;
+ delete st.localProcessedReceipt;
  worldMoveCostLayers(st,provenance,q,st.q);
  worldMoveInternationalLayers(st,provenance,q,st.q);
  worldDebitSiteStock(st,q,siteId,amount);
@@ -20609,6 +20614,11 @@ function worldProcessingMineralInput(s,firm,siteId,productId,quantity){
   if(row?.firmId===firm.id&&row.siteId===siteId&&output?.quantity===quantity&&output.cost===cost&&st.v===cost)
    return {productId,quantity,cost,processingJournal:row.journal};
  }
+ if(st.localProcessedReceipt){
+  const d=(s.worldExpansion.physicalDeliveries??[]).find(x=>x.id===st.localProcessedReceipt);
+  if(d?.processingJournal&&d.buyerId===firm.id&&d.siteId===siteId&&d.productId===productId&&d.quantity===quantity&&d.amount===cost&&st.v===cost)
+   return {productId,quantity,cost,processingJournal:d.processingJournal,deliveryId:d.id};
+ }
  if(st.mineralOrigin){
   const r=(s.worldExpansion.mineralExtractionReceipts??[]).find(r=>r.id===st.mineralOrigin);
   if(r?.singleLot&&r.firmId===firm.id&&r.siteId===siteId&&r.productId===productId&&r.quantity===quantity&&r.cost===cost&&st.v===cost)
@@ -20623,9 +20633,9 @@ function worldProcessingMineralInput(s,firm,siteId,productId,quantity){
  return null;
 }
 function worldRecordProcessingOrigins(s,firm,plant,recipe,quantity,inputs,journal,outputs,inputCost,energyCost,processingCost){
- if(!inputs.length)return;
+ if(!inputs.some(x=>x.untraced!==true))return;
  const row={journal,firmId:firm.id,plantId:plant.id,siteId:plant.siteId,month:ym(s.year,s.month),productId:recipe.id,quantity,
-  inputs,outputs,inputCost,energyCost,processingCost,originStatus:'PARTIAL_INPUT_EVIDENCE_NO_PREFERENCE'};
+  inputs,outputs,inputCost,energyCost,processingCost,originStatus:'INPUT_LEDGER_NO_PREFERENCE'};
  const j=phase8PowerJournalAt(firm,journal);
  if(!j)throw Error('加工原料来歴の仕訳がありません');
  j.processingOriginEvidence=structuredClone(row);
@@ -20640,9 +20650,24 @@ function worldRecordProcessingOrigins(s,firm,plant,recipe,quantity,inputs,journa
 }
 function worldValidateProcessingOrigins(s,index,used){
  const w=s.worldExpansion,deliveries=new Map(),consumed=new Set(),held=new Set(),processed=new Map(),usedOutputs=new Set();
+ const processedDeliveries=new Map(),consumedProcessedDeliveries=new Set(),heldProcessedDeliveries=new Set(),byProcessingJournal=new Map();
+ const processingJournalValid=(f,n,value)=>{
+  const j=f&&phase8PowerJournalAt(f,n);
+  return j?.localProcessingJournal===value||(!j&&f?.journals.length===10000&&n<f.journals[0].id);
+ };
  const rows=w.processingOriginEvidence??[];
  if(!Array.isArray(rows))throw Error('加工原料来歴台帳が不正');
  for(const d of w.physicalDeliveries??[]){
+  if(d.processingJournal!==undefined){
+   const a=company(d.sellerId,s),b=company(d.buyerId,s),sj=d.costReceipt?.sellerJournal,bj=d.costReceipt?.buyerJournal;
+   if(d.mineralExtractionId!==undefined||!a||!b||a.country!==b.country||!Number.isSafeInteger(d.processingJournal)
+    ||!Number.isSafeInteger(sj)||!Number.isSafeInteger(bj)||d.processingJournal>=sj||sj>=bj
+    ||processedDeliveries.has(d.id)||!processingJournalValid(a,sj,d.processingJournal)||!processingJournalValid(b,bj,d.processingJournal))
+    throw Error('加工品の現物検収来歴が不正：'+d.id);
+   processedDeliveries.set(d.id,d);
+   const children=byProcessingJournal.get(d.processingJournal)??[];
+   children.push(d);byProcessingJournal.set(d.processingJournal,children);
+  }
   if(d.mineralExtractionId===undefined)continue;
   const r=index.get(d.mineralExtractionId),a=company(d.sellerId,s),b=company(d.buyerId,s);
   const sj=d.costReceipt?.sellerJournal,bj=d.costReceipt?.buyerJournal;
@@ -20665,19 +20690,32 @@ function worldValidateProcessingOrigins(s,index,used){
   const archived=!j&&f?.journals.length===10000&&row.journal<f.journals[0].id;
   if(!f||!recipe||!Number.isSafeInteger(row.journal)||row.journal<=previous||row.journal>=s.seq||!Number.isSafeInteger(row.month)||row.month<ym(recipe.year,1)||row.month>ym(s.year,s.month)
    ||findSite(row.siteId)?.country!==f.country||typeof row.plantId!=='string'||!Number.isSafeInteger(row.quantity)||row.quantity<1
-   ||row.originStatus!=='PARTIAL_INPUT_EVIDENCE_NO_PREFERENCE'||!Array.isArray(row.inputs)||!row.inputs.length||!Array.isArray(row.outputs)
+   ||!['PARTIAL_INPUT_EVIDENCE_NO_PREFERENCE','INPUT_LEDGER_NO_PREFERENCE'].includes(row.originStatus)||!Array.isArray(row.inputs)||!row.inputs.length||!Array.isArray(row.outputs)
    ||![row.inputCost,row.energyCost,row.processingCost].every(x=>Number.isSafeInteger(x)&&x>=0)||row.processingCost<1
    ||(!archived&&(!j||j.when!==row.month||journalAccountFlow(j,'materials')!==row.processingCost||journalAccountFlow(j,'cash')!==-row.processingCost||JSON.stringify(j.processingOriginEvidence)!==JSON.stringify(row))))
    throw Error('加工原料来歴と加工仕訳が不正：'+row?.journal);
   const requirements=new Map();for(const [id,n] of recipe.inputs)requirements.set(id,(requirements.get(id)??0)+n);
-  const keys=new Set();
+  const keys=new Set(),complete=row.originStatus==='INPUT_LEDGER_NO_PREFERENCE';
   for(const input of row.inputs){
+   if(!input||keys.has(input.productId)||!requirements.has(input.productId)||!Number.isSafeInteger(input.quantity)||input.quantity<1
+    ||input.quantity!==row.quantity*requirements.get(input.productId)||!Number.isSafeInteger(input.cost)||input.cost<0)
+    throw Error('加工投入量・取得原価が不正：'+row.journal);
+   if(input.untraced===true){
+    if(!complete||Object.keys(input).length!==4)throw Error('未確認原料の記録形式が不正：'+row.journal);
+    keys.add(input.productId);continue;
+   }
    if(input.processingJournal!==undefined){
     const parent=processed.get(input.processingJournal),output=parent?.outputs.find(x=>x.productId===input.productId),key=input.processingJournal+'|'+input.productId;
-    if(!parent||parent.firmId!==f.id||parent.siteId!==row.siteId||parent.month>row.month||keys.has(input.productId)||usedOutputs.has(key)
-     ||Object.keys(input).length!==4||!output||output.quantity!==input.quantity||output.cost!==input.cost||input.quantity!==row.quantity*requirements.get(input.productId))
+    const d=input.deliveryId===undefined?null:processedDeliveries.get(input.deliveryId);
+    const valid=d?complete&&Object.keys(input).length===5&&d.processingJournal===parent?.journal
+     &&d.buyerId===f.id&&d.siteId===row.siteId&&d.productId===input.productId&&d.quantity===input.quantity&&d.amount===input.cost
+     &&d.costReceipt.buyerJournal<row.journal&&d.month<=row.month&&!consumedProcessedDeliveries.has(d.id)
+     :input.deliveryId===undefined&&Object.keys(input).length===4&&parent?.firmId===f.id&&output?.cost===input.cost&&!usedOutputs.has(key);
+    if(!parent||parent.siteId!==row.siteId||parent.month>row.month||!output||output.quantity!==input.quantity||!valid)
      throw Error('多段階加工の原料来歴・数量・重複が不正：'+row.journal);
-    keys.add(input.productId);usedOutputs.add(key);continue;
+    keys.add(input.productId);
+    if(d)consumedProcessedDeliveries.add(d.id);else usedOutputs.add(key);
+    continue;
    }
    const r=index.get(input.extractionId),d=input.deliveryId===null?null:deliveries.get(input.deliveryId);
    if(!r?.singleLot||keys.has(input.productId)||r.productId!==input.productId||r.country!==input.country||r.siteId!==row.siteId||r.quantity!==input.quantity
@@ -20686,14 +20724,31 @@ function worldValidateProcessingOrigins(s,index,used){
     throw Error('加工原料の数量・重複・採掘来歴が不正：'+row.journal);
    keys.add(input.productId);if(d)consumed.add(d.id);else used.add(r.id);
   }
+  if(complete&&(keys.size!==requirements.size||row.inputs.reduce((n,x)=>n+x.cost,0)!==row.inputCost||!row.inputs.some(x=>x.untraced!==true)))
+   throw Error('混合原料の投入総量・原価証憑が不一致：'+row.journal);
   const validOutputs=[recipe.id,...(recipe.id===WORLD_REFINERY_JOINT_RECIPE?[WORLD_REFINERY_BYPRODUCT,WORLD_REFINERY_DIESEL]:[])];
   if(!row.outputs.length||row.outputs[0].productId!==recipe.id||new Set(row.outputs.map(x=>x.productId)).size!==row.outputs.length||
    row.outputs.some(x=>!validOutputs.includes(x.productId)||x.quantity!==row.quantity||!Number.isSafeInteger(x.cost)||x.cost<0)
    ||row.outputs.reduce((n,x)=>n+x.cost,0)!==row.inputCost+row.energyCost+row.processingCost||row.inputs.reduce((n,x)=>n+x.cost,0)>row.inputCost)
    throw Error('加工来歴の産出品・原価が不正：'+row.journal);
   processed.set(row.journal,row);previous=row.journal;
+  for(const d of byProcessingJournal.get(row.journal)??[]){
+   const key=row.journal+'|'+d.productId,output=row.outputs.find(x=>x.productId===d.productId);
+   if(row.firmId!==d.sellerId||row.siteId!==d.siteId||row.month>d.month||!output||output.quantity!==d.quantity||output.cost!==d.bookCost||usedOutputs.has(key))
+    throw Error('加工品の二重引渡または原価不一致：'+d.id);
+   usedOutputs.add(key);
+  }
  }
+ for(const d of processedDeliveries.values())if(!processed.has(d.processingJournal))throw Error('加工品の前工程が存在しません：'+d.id);
  for(const f of s.firms)for(const [id,stock] of Object.entries(f.stock??{})){
+  if(stock.localProcessedReceipt!==undefined){
+   const d=processedDeliveries.get(stock.localProcessedReceipt);
+   if(!d||heldProcessedDeliveries.has(d.id)||consumedProcessedDeliveries.has(d.id)||d.buyerId!==f.id||d.productId!==id
+    ||stock.processedOrigin!==undefined||stock.q!==d.quantity||stock.v!==d.amount||!worldSiteCostCovered(stock,d.quantity,d.siteId)
+    ||worldSiteBookPortion(stock,d.quantity,d.siteId)!==d.amount)
+    throw Error('加工受入品の在庫来歴が不正：'+stock.localProcessedReceipt);
+   heldProcessedDeliveries.add(d.id);
+  }
   if(stock.processedOrigin===undefined)continue;
   const marker=stock.processedOrigin,parent=processed.get(marker?.journal),output=parent?.outputs.find(x=>x.productId===id),key=marker?.journal+'|'+id;
   if(!parent||Object.keys(marker).length!==1||parent.firmId!==f.id||!output||usedOutputs.has(key)||stock.q!==output.quantity||stock.v!==output.cost
@@ -21060,6 +21115,10 @@ function worldLocalPhysicalDelivery(s,sellerId,sellerPlantId,buyerId,buyerPlantI
  const sourceProof=extraction?.singleLot&&extraction.firmId===seller.id&&extraction.siteId===sp.siteId&&extraction.productId===productId
   &&extraction.quantity===quantity&&stock.q===quantity&&stock.v===extraction.cost&&costQuote===extraction.cost
   &&destination.q===0&&destination.v===0?extraction.id:null;
+ const parent=stock.processedOrigin&&(s.worldExpansion.processingOriginEvidence??[]).find(r=>r.journal===stock.processedOrigin.journal);
+ const parentOutput=parent?.outputs.find(o=>o.productId===productId);
+ const processedProof=parent?.firmId===seller.id&&parent.siteId===sp.siteId&&parentOutput?.quantity===quantity
+  &&parentOutput.cost===costQuote&&stock.q===quantity&&stock.v===costQuote&&destination.q===0&&destination.v===0?parent.journal:null;
  const provenance={},sellerJournal=s.seq;
  const cost=consume(seller,productId,quantity,provenance,sp.siteId);
  post(seller,{cash:total},{sales:total},'世界現物引渡・'+product.name,'operating',s);
@@ -21081,6 +21140,11 @@ function worldLocalPhysicalDelivery(s,sellerId,sellerPlantId,buyerId,buyerPlantI
   receipt.mineralExtractionId=sourceProof;dest.localMineralReceipt=receipt.id;
   phase8PowerJournalAt(seller,sellerJournal).localMineralExtractionId=sourceProof;
   phase8PowerJournalAt(buyer,buyerJournal).localMineralExtractionId=sourceProof;
+ }
+ if(processedProof&&receipt.costReceipt&&!sourceProof){
+  receipt.processingJournal=processedProof;dest.localProcessedReceipt=receipt.id;
+  phase8PowerJournalAt(seller,sellerJournal).localProcessingJournal=processedProof;
+  phase8PowerJournalAt(buyer,buyerJournal).localProcessingJournal=processedProof;
  }
  (s.worldExpansion.physicalDeliveries??=[]).push(receipt);
  return receipt;
@@ -29103,8 +29167,9 @@ function produceWorldSupplemental(state,events){
    const provenance={},origins=[];
    for(const [input,amount] of requirements){
     const proof=worldProcessingMineralInput(state,firm,plant.siteId,input,quantity*amount);
-    if(proof)origins.push(proof);
-    inputCost+=consume(firm,input,quantity*amount,provenance,plant.siteId);
+    const cost=consume(firm,input,quantity*amount,provenance,plant.siteId);
+    origins.push(proof??{productId:input,quantity:quantity*amount,cost,untraced:true});
+    inputCost+=cost;
    }
    const processingCost=quantity*conversion,processingJournal=state.seq;
    if(!plan.collectByproduct&&!plan.jointRefining)post(firm,{materials:processingCost},{cash:processingCost},
@@ -29784,8 +29849,8 @@ function worldSiteCostPanel(f){
   if(st.q>q)rows.push('<tr><td>'+esc(WORLD_PRODUCT_BY_ID.get(id)?.name??id)+'</td><td>原価未配賦（法人残高）</td><td>—</td><td>'+nfmt(st.q-q)+'</td><td>'+nfmt(st.v-v)+'</td></tr>');
  }
  const origins=(S.worldExpansion?.processingOriginEvidence??[]).filter(r=>r.firmId===f.id).slice(-20).reverse();
- const originRows=origins.map(r=>'<tr><td>'+esc(partContractDate(r.month))+'</td><td>'+esc(findSite(r.siteId)?.name??r.siteId)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(r.productId)?.name??r.productId)+'</td><td>'+r.inputs.map(x=>esc((WORLD_PRODUCT_BY_ID.get(x.productId)?.name??x.productId)+' '+(x.processingJournal!==undefined?'前工程 #'+x.processingJournal:x.country+' '+x.extractionId+(x.deliveryId?' / '+x.deliveryId:'')))).join('<br>')+'</td><td>'+nfmt(r.inputCost+r.energyCost+r.processingCost)+'</td></tr>').join('');
- const originPanel=origins.length?'<details><summary>加工原料の証憑（優遇関税資格ではない）</summary><div class="scroll"><table><thead><tr><th>月</th><th>拠点</th><th>産出品</th><th>確認済み採掘原料</th><th>加工総原価</th></tr></thead><tbody>'+originRows+'</tbody></table></div></details>':'';
+ const originRows=origins.map(r=>'<tr><td>'+esc(partContractDate(r.month))+'</td><td>'+esc(findSite(r.siteId)?.name??r.siteId)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(r.productId)?.name??r.productId)+'</td><td>'+r.inputs.map(x=>esc((WORLD_PRODUCT_BY_ID.get(x.productId)?.name??x.productId)+' '+(x.untraced===true?'原産地未確認・原価 '+nfmt(x.cost):x.processingJournal!==undefined?'前工程 #'+x.processingJournal+(x.deliveryId?' / '+x.deliveryId:''):x.country+' '+x.extractionId+(x.deliveryId?' / '+x.deliveryId:'')))).join('<br>')+'</td><td>'+nfmt(r.inputCost+r.energyCost+r.processingCost)+'</td></tr>').join('');
+ const originPanel=origins.length?'<details><summary>加工原料の証憑（優遇関税資格ではない）</summary><div class="scroll"><table><thead><tr><th>月</th><th>拠点</th><th>産出品</th><th>全投入原料（確認・未確認を区別）</th><th>加工総原価</th></tr></thead><tbody>'+originRows+'</tbody></table></div></details>':'';
  return '<section class="panel"><h3>商品別・拠点別取得原価</h3><p class="hint">現物生産・検収の確認済み数量と取得原価。旧在庫・所在不明払出は法人残高に残し、推定で拠点へ配賦しません。金額は法人帳簿通貨の最小単位です。</p>'+(rows.length?'<div class="scroll"><table><thead><tr><th>商品</th><th>拠点</th><th>所在地確認数量</th><th>原価確認数量</th><th>取得原価</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div>':'<p>確認済みの拠点在庫なし。</p>')+originPanel+'</section>';
 }
 function worldRetailPolicyPanel(s,f,editable){
