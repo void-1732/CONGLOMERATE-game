@@ -13,7 +13,17 @@ def main():
         page = browser.new_page()
         page.goto(os.getenv("CONGLOMERATE_TEST_URL", (ROOT / "index.html").as_uri()), wait_until="load")
         page.wait_for_function("STORAGE_READY")
-        page.evaluate("()=>{window.renderMergerArchive=render}")
+        page.evaluate("""()=>{
+          window.renderMergerArchive=render;
+          window.advancePhase8FixtureMonth=()=>{
+            // These fixtures advance only the systems under test after a real
+            // month close. Keep the existing city observation in that timeline.
+            const current=ym(S.year,S.month);
+            if(S.worldExpansion.cityGrowth)worldRecordCityGrowth(S);
+            S.year=Math.floor((current+1)/12);S.month=(current+1)%12+1;S.monthCommitted=current;
+            applyWorldHistory(S);syncWorldIdentities(S);
+          };
+        }""")
         for proposals, expected in CASES:
             actual = page.evaluate("(rows) => phase8SelectCompetitiveBid(rows)?.buyerId ?? null", proposals)
             assert actual == expected, (proposals, actual, expected)
@@ -1688,7 +1698,7 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
      put(seller,product,12,bank?60:600);put(buyer,'PRD-E20',1,200);
      const profile=bank?'NZ-UK-WELLINGTON-WOOL':'FR-UK-CHANNEL-1994',route=worldInternationalRegisterRoute(S,seller.id,profile),warehouse=worldInternationalInstallWarehouse(S,buyer.id,buyer.plants[0].id,profile);
      const o=worldInternationalPlaceOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:product,quantity:2,...(bank?{cargoLitres:8}:{}),unitPriceSeller:bank?12:100,maxPaymentBuyer:100000,paymentDays:bank?30:['prepaid','refund'].includes(stage)?0:90});worldInternationalActOrder(S,seller.id,o.id,'approve');
-     const advance=()=>{const m=ym(S.year,S.month)+1;S.year=Math.floor(m/12);S.month=m%12+1;S.monthCommitted=m-1;applyWorldHistory(S);syncWorldIdentities(S);};
+     const advance=window.advancePhase8FixtureMonth;
      const cargo=()=>S.worldExpansion.internationalShipments.find(t=>t.orderId===o.id),denied=fn=>{try{fn();return false}catch{return true}};
      advance();worldInternationalResolveOrders(S);
      const t=cargo();if(!t||t.status!=='IN_TRANSIT')throw Error('dispatch missing: '+JSON.stringify(S.worldExpansion.internationalOrders));
@@ -1753,7 +1763,7 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  let depot;if(sold){previous.plants[0].siteId='JP-YOK';previous.plants[0].siteCountry='JP';syncWorldIdentities(S);put(previous,'PRD-E20',1,1000);depot=worldInstallDomesticWarehouse(S,previous.id,previous.plants[0].id,'JP-YOKOHAMA-SHINKO');worldTransferDomesticAsset(S,{kind:'warehouse',assetId:depot.id,fromCompanyId:previous.id,toCompanyId:seller.id,toPlantId:terminalPlant.id});}else depot=worldInstallDomesticWarehouse(S,seller.id,terminalPlant.id,'JP-YOKOHAMA-SHINKO');
  const profile='JP-US-YOKOHAMA-TRANSFER',route=worldInternationalRegisterRoute(S,seller.id,profile),warehouse=worldInternationalInstallWarehouse(S,buyer.id,buyer.plants[0].id,profile);
      const o=worldInternationalPlaceOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:product,quantity:2,cargoLitres:8,unitPriceSeller:bank?12:100,maxPaymentBuyer:100000,paymentDays:bank?30:['prepaid','refund'].includes(stage)?0:90});worldInternationalActOrder(S,seller.id,o.id,'approve');
-     const advance=()=>{const m=ym(S.year,S.month)+1;S.year=Math.floor(m/12);S.month=m%12+1;S.monthCommitted=m-1;applyWorldHistory(S);syncWorldIdentities(S);};
+     const advance=window.advancePhase8FixtureMonth;
      const cargo=()=>S.worldExpansion.internationalShipments.find(t=>t.orderId===o.id),denied=fn=>{try{fn();return false}catch{return true}};
      advance();worldInternationalResolveOrders(S);
      const t=cargo();if(!t||t.status!=='IN_TRANSIT')throw Error('dispatch missing: '+JSON.stringify(S.worldExpansion.internationalOrders));
@@ -1885,7 +1895,7 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  const denied=fn=>{try{fn();return false;}catch{return true}};
  let order=place();
 
- const advance=()=>{const m=ym(S.year,S.month)+1;S.year=Math.floor(m/12);S.month=m%12+1;S.monthCommitted=m-1;applyWorldHistory(S);syncWorldIdentities(S);};
+ const advance=window.advancePhase8FixtureMonth;
  act(sid,order.id,'approve');advance();worldInternationalResolveOrders(S);const shipment=()=>cargo(order.id),t=shipment();if(!t||t.status!=='IN_TRANSIT')throw Error('dispatch missing '+JSON.stringify(row(order.id)));
  const product='PRD-R19';
      if(stage==='claims'){while(ym(S.year,S.month)<t.dueAt)advance();worldInternationalReceiveShipments(S);if(t.status!=='DELIVERED'||t.credit.paidAt!==null)throw Error('claim fixture');}
@@ -1950,7 +1960,7 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
      put(seller,product,12,bank?60:600);put(buyer,'PRD-E20',1,200);
      const profile=bank?'NZ-UK-WELLINGTON-WOOL':'FR-UK-CHANNEL-1994',route=worldInternationalRegisterRoute(S,seller.id,profile),warehouse=worldInternationalInstallWarehouse(S,buyer.id,buyer.plants[0].id,profile);
      const o=worldInternationalPlaceOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:product,quantity:2,...(bank?{cargoLitres:8}:{}),unitPriceSeller:bank?12:100,maxPaymentBuyer:100000,paymentDays:bank?30:['prepaid','refund'].includes(stage)?0:90});worldInternationalActOrder(S,seller.id,o.id,'approve');
-     const advance=()=>{const m=ym(S.year,S.month)+1;S.year=Math.floor(m/12);S.month=m%12+1;S.monthCommitted=m-1;applyWorldHistory(S);syncWorldIdentities(S);};
+     const advance=window.advancePhase8FixtureMonth;
      const cargo=()=>S.worldExpansion.internationalShipments.find(t=>t.orderId===o.id),denied=fn=>{try{fn();return false}catch{return true}};
      advance();worldInternationalResolveOrders(S);
      const t=cargo();if(!t||t.status!=='IN_TRANSIT')throw Error('dispatch missing: '+JSON.stringify(S.worldExpansion.internationalOrders));
@@ -2033,7 +2043,7 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  let depot;if(sold){previous.plants[0].siteId='JP-YOK';previous.plants[0].siteCountry='JP';syncWorldIdentities(S);put(previous,'PRD-E20',1,1000);depot=worldInstallDomesticWarehouse(S,previous.id,previous.plants[0].id,'JP-YOKOHAMA-SHINKO');worldTransferDomesticAsset(S,{kind:'warehouse',assetId:depot.id,fromCompanyId:previous.id,toCompanyId:seller.id,toPlantId:terminalPlant.id});}else depot=worldInstallDomesticWarehouse(S,seller.id,terminalPlant.id,'JP-YOKOHAMA-SHINKO');
  const profile='JP-US-YOKOHAMA-TRANSFER',route=worldInternationalRegisterRoute(S,seller.id,profile),warehouse=worldInternationalInstallWarehouse(S,buyer.id,buyer.plants[0].id,profile);
      const o=worldInternationalPlaceOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:product,quantity:2,cargoLitres:8,unitPriceSeller:bank?12:100,maxPaymentBuyer:100000,paymentDays:bank?30:['prepaid','refund'].includes(stage)?0:90});worldInternationalActOrder(S,seller.id,o.id,'approve');
-     const advance=()=>{const m=ym(S.year,S.month)+1;S.year=Math.floor(m/12);S.month=m%12+1;S.monthCommitted=m-1;applyWorldHistory(S);syncWorldIdentities(S);};
+     const advance=window.advancePhase8FixtureMonth;
      const cargo=()=>S.worldExpansion.internationalShipments.find(t=>t.orderId===o.id),denied=fn=>{try{fn();return false}catch{return true}};
      advance();worldInternationalResolveOrders(S);
      const t=cargo();if(!t||t.status!=='IN_TRANSIT')throw Error('dispatch missing: '+JSON.stringify(S.worldExpansion.internationalOrders));
@@ -2184,7 +2194,7 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  const denied=fn=>{try{fn();return false;}catch{return true}};
  let order=place();
 
- const advance=()=>{const m=ym(S.year,S.month)+1;S.year=Math.floor(m/12);S.month=m%12+1;S.monthCommitted=m-1;applyWorldHistory(S);syncWorldIdentities(S);};
+ const advance=window.advancePhase8FixtureMonth;
  act(sid,order.id,'approve');advance();worldInternationalResolveOrders(S);const shipment=()=>cargo(order.id),t=shipment();if(!t||t.status!=='IN_TRANSIT')throw Error('dispatch missing '+JSON.stringify(row(order.id)));
  const product='PRD-R19';
      if(stage==='claims'){while(ym(S.year,S.month)<t.dueAt)advance();worldInternationalReceiveShipments(S);if(t.status!=='DELIVERED'||t.credit.paidAt!==null)throw Error('claim fixture');}
