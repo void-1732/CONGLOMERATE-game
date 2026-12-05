@@ -285,19 +285,29 @@ def main():
  const s=newWorldGame({country:'JP',name:'Strategic subsidiary retention'}),buyer=initFirm(s,{name:'AI parent',country:'JP',industry:'service',seedBase:2000000}),target=initFirm(s,{name:'AI target',country:'JP',industry:'service',seedBase:450000});
  syncWorldIdentities(s);ensureMAState(s);post(buyer,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
  buyer.monthly.profit=20000;target.monthly.profit=100;executeMADeal(s,buyer.id,target.id,100,2.5,'ai');
- const p=s.maPlans.find(x=>x.buyer===buyer.id&&x.target===target.id);p.done=true;p.mode='completed';p.months=p.duration;p.progress=100;
+ const p=s.maPlans.find(x=>x.buyer===buyer.id&&x.target===target.id);p.done=true;p.mode='completed';p.months=p.duration;p.progress=100;p.costBase=Math.floor(p.costBase/4);
  const base=parsePayload(savePayload(s)),out={};
- const retain=mut=>{const x=structuredClone(base),b=company(buyer.id,x),t=company(target.id,x);mut(x,b,t);const snap=JSON.stringify(x),ev=[],result=phase8PlanWhollyOwnedMergers(x,ev);return !result.length&&!ev.length&&JSON.stringify(x)===snap&&t.reorgStatus!=='integrated';};
- out.loss=retain((x,b)=>b.monthly.profit=0);
- out.industry=retain((x,b,t)=>t.industry='manufacturing');
- out.differentSite=retain((x,b,t)=>t.plants=[]);
- out.crisis=retain(x=>x.world.JP.cycle=-1);
+ const retain=(mut,reason)=>{
+  const x=structuredClone(base),b=company(buyer.id,x),t=company(target.id,x);mut(x,b,t);
+  const snap=JSON.stringify(x),ev=[],result=phase8PlanWhollyOwnedMergers(x,ev),row=x.maPlans.find(z=>z.id===p.id);
+  const decision=row.mergerDecision,history=row.mergerDecisionHistory;
+  const recorded=reason?decision?.decision==='RETAIN'&&decision.reason===reason
+    &&history?.length===1&&JSON.stringify(history[0])===JSON.stringify(decision):decision===undefined&&history===undefined;
+  delete row.mergerDecision;delete row.mergerDecisionHistory;
+  return recorded&&!result.length&&!ev.length&&JSON.stringify(x)===snap&&t.reorgStatus!=='integrated';
+ };
+ const economic='合併採算・資金条件未充足';
+ out.loss=retain((x,b)=>b.monthly.profit=0,economic);
+ out.industry=retain((x,b,t)=>t.industry='manufacturing',economic);
+ out.differentSite=retain((x,b,t)=>t.plants=[],economic);
+ out.crisis=retain(x=>x.world.JP.cycle=-1,economic);
  out.notReviewMonth=retain(x=>x.month=2);
  out.noAuto=retain((x,b)=>b.auto=false);
- out.unreconciled=retain((x,b,t)=>post(t,{ar:100},{otherRevenue:100},'未照合売掛金','operating',x));
+ out.unreconciled=retain((x,b,t)=>post(t,{ar:100},{otherRevenue:100},'未照合売掛金','operating',x),'承継・法的条件未充足');
  out.incomplete=retain(x=>{const p=x.maPlans.find(z=>z.buyer===buyer.id);p.done=false;p.mode='active';});
  const good=structuredClone(base),events=[],plans=phase8PlanWhollyOwnedMergers(good,events);
- out.positive=plans.length===1&&plans[0].fromId===target.id&&plans[0].toId===buyer.id&&plans[0].actor==='ai'&&events.length===1;
+ out.positive=plans.length===1&&plans[0].fromId===target.id&&plans[0].toId===buyer.id&&plans[0].actor==='ai'&&events.length===1
+  &&good.maPlans.find(z=>z.id===p.id).mergerDecision?.decision==='MERGE';
  out.once=phase8PlanWhollyOwnedMergers(good,[]).length===0;
  out.saved=!check(parsePayload(savePayload(good))).length;
  return out;
