@@ -4578,6 +4578,10 @@ function worldCreditCurrentSiteStock(stock,siteId,month,quantity){
  if(!row||row.month!==month){row={month,sites:new Map()};worldCurrentSiteStock.set(stock,row);}
  row.sites.set(siteId,(row.sites.get(siteId)??0)+quantity);
 }
+function worldCreditCatalogReceipt(s,f,productId,siteId,quantity){
+ if(WORLD_PRODUCT_BY_ID.get(productId)?.category==='consumer'&&findSite(siteId)?.country===f.country)
+  worldCreditCurrentSiteStock(f.stock[productId],siteId,ym(s.year,s.month),quantity);
+}
 function worldCurrentSiteQuantity(s,f,id,siteId){
  const stock=f.stock[id],row=stock&&worldCurrentSiteStock.get(stock);
  return row?.month===ym(s.year,s.month)?Math.max(0,Math.min(stock.q,row.sites.get(siteId)??0)):0;
@@ -18186,6 +18190,53 @@ function worldPhase3B2BMarketSnapshot(s,marketId,month=ym(s.year,s.month),code=W
   .sort((a,b)=>a.productId.localeCompare(b.productId));
 }
 
+// Separate actual transaction channels; never add imports, regional wholesale
+// purchases and household sales into a single final-demand total.
+function worldCatalogActualMarketRows(s,code,month){
+ const w=s.worldExpansion,rows=new Map();
+ const row=(id,siteId,channel)=>{
+  if(!WORLD_PRODUCT_BY_ID.has(id)||worldProductUnit(id)===null||findSite(siteId)?.country!==code)return null;
+  const cityId=WORLD_SITE_CITIES[siteId]??null,key=[id,siteId,channel].join('|');
+  if(!rows.has(key))rows.set(key,{productId:id,siteId,cityId,channel,quantity:0,amount:0,sellers:new Map(),demand:null});
+  return rows.get(key);
+ };
+ const add=(id,siteId,channel,q,amount,sellerId=null,demand=null)=>{
+  if(!Number.isSafeInteger(q)||q<1||!Number.isSafeInteger(amount)||amount<0)return;
+  const r=row(id,siteId,channel);if(!r)return;
+  r.quantity+=q;r.amount+=amount;
+  if(sellerId)r.sellers.set(sellerId,(r.sellers.get(sellerId)??0)+q);
+  if(demand!==null)r.demand=demand;
+ };
+ for(const t of w.physicalDeliveries??[])if(t.month===month&&company(t.buyerId,s)?.country===code&&company(t.sellerId,s)?.country===code)
+  add(t.productId,t.siteId,'LOCAL_B2B',t.quantity,t.amount,t.sellerId);
+ for(const t of w.regionalSupplyPurchases??[])if(t.month===month&&company(t.buyerId,s)?.country===code)
+  add(t.productId,t.siteId,'REGIONAL_SUPPLY',t.quantity,t.amount);
+ for(const t of w.domesticShipments??[]){
+  const siteId=w.domesticRoutes?.[t.routeId]?.toSiteId;
+  for(const lot of worldDomesticReceiptLots(s,t))if(lot.receivedAt===month&&company(lot.buyerId,s)?.country===code&&company(lot.sellerId,s)?.country===code)
+   add(t.productId,siteId,'DOMESTIC_FREIGHT',lot.quantity,lot.amount,lot.sellerId);
+ }
+ for(const t of w.internationalShipments??[]){
+  const siteId=WORLD_INTERNATIONAL_CORRIDORS[w.internationalRoutes?.[t.routeId]?.profileId]?.to;
+  for(const lot of worldInternationalReceiptLots(s,t))if(lot.receivedAt===month&&company(lot.buyerId,s)?.country===code)
+   add(t.productId,siteId,'IMPORT_LANDED',lot.quantity,worldInternationalBuyerReceiptAccounts(lot,false).materials);
+ }
+ for(const t of w.catalogRetailReceipts??[])if(t.month===month&&t.country===code)
+  add(t.productId,t.siteId,'HOUSEHOLD',t.quantity,t.amount,t.firmId,t.marketDemand);
+ return [...rows.values()].map(r=>({...r,unit:worldProductUnit(r.productId),realizedUnitPrice:Math.round(r.amount/r.quantity),
+  sellers:[...r.sellers].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).map(([firmId,quantity])=>({firmId,quantity,shareBps:Math.round(quantity/r.quantity*10000)}))}))
+  .sort((a,b)=>a.productId.localeCompare(b.productId)||a.siteId.localeCompare(b.siteId)||a.channel.localeCompare(b.channel));
+}
+function worldCatalogActualMarketPanel(s,code){
+ const rows=worldCatalogActualMarketRows(s,code,ym(s.year,s.month)-1);
+ if(!rows.length)return '<p class="hint">前月の拠点別商品検収・消費財販売はありません。</p>';
+ const labels={LOCAL_B2B:'同一拠点B2B',REGIONAL_SUPPLY:'地域供給仕入',DOMESTIC_FREIGHT:'国内貨物検収',IMPORT_LANDED:'輸入取得原価',HOUSEHOLD:'消費財小売'};
+ const html=rows.map(r=>{
+  const top=r.sellers[0],leader=top?company(top.firmId,s):null;
+  return '<tr><td>'+esc(WORLD_PRODUCT_BY_ID.get(r.productId).name)+'</td><td>'+esc(findSite(r.siteId)?.name??r.siteId)+'</td><td>'+esc(labels[r.channel])+'</td><td class="num">'+nfmt(r.quantity)+' '+esc(r.unit)+'</td><td class="num">'+nfmt(r.realizedUnitPrice)+'</td><td>'+ (leader?esc(leader.name)+' '+(top.shareBps/100).toFixed(2)+'%':'―')+'</td></tr>';
+ }).join('');
+ return '<details><summary>前月の拠点別商品実績（'+rows.length+'件）</summary><p class="hint">取引経路別・商品単位別の実績です。輸入は買手通貨の着地原価、その他は商品取引価格。シェアは当該拠点・商品・取引経路の記録内数量比であり、市場全体の推計ではありません。</p><div class="scroll"><table><thead><tr><th>商品</th><th>検収拠点</th><th>取引経路</th><th>数量</th><th>実績単価</th><th>記録内首位</th></tr></thead><tbody>'+html+'</tbody></table></div></details>';
+}
 function worldPhase3Preview(s,market,playable){
  if(!playable)return '';
  return worldMarketEngineCodes(s,market).map(code=>worldPhase3PreviewForEngine(s,market,code)).join('');
@@ -18212,11 +18263,12 @@ function worldPhase3PreviewForEngine(s,market,code){
  const cities=quotes[0].cities
   .map(c=>`<li>${esc(c.name)}：${(c.shareBps/100).toFixed(2)}%</li>`).join('');
  return `<section data-phase3-market="${market.id}" data-phase3-country="${esc(code)}"><h4>Phase 3：${referenceArea}国別消費需要・都市固定配分（暫定）</h4>
-  <p class="hint">${referenceArea}30消費財の参考推計。独立NPCは現物在庫と営業人員の範囲で小売販売します。複数拠点法人は所在地を確認した当月生産分に限定します。係数はPROVISIONALです。</p>
+  <p class="hint">${referenceArea}30消費財の参考推計。独立NPCは現物在庫と営業人員の範囲で小売販売します。複数拠点法人は所在地を確認した当月生産・現物検収・倉庫返還分に限定します。係数はPROVISIONALです。</p>
   <ul>${cities}</ul>
   <div class="scroll"><table><thead><tr><th>消費財（例）</th><th>国別月間推計</th><th>参考市場価格</th></tr></thead><tbody>${rows}</tbody></table></div>
   <p class="hint">推計対象 ${quotes.length}品目／登場済み ${quotes.filter(q=>q.available).length}品目。保存状態から決定的に再計算します。</p>
   <h4>${referenceArea}前月の国内B2B実取引</h4>${actualB2B}
+  ${worldCatalogActualMarketPanel(s,code)}
  </section>`;
 }
 
@@ -20651,6 +20703,7 @@ function worldLocalPhysicalDelivery(s,sellerId,sellerPlantId,buyerId,buyerPlantI
  post(buyer,{materials:total},{cash:total},'世界現物を検収・'+product.name,'operating',s);
  const dest=buyer.stock[productId]??={q:0,v:0};
  dest.q+=quantity;dest.v+=total;
+ worldCreditCatalogReceipt(s,buyer,productId,bp.siteId,quantity);
  const receipt={id:'WD-'+s.seq++,month:ym(s.year,s.month),sellerId,buyerId,
   sellerPlantId,buyerPlantId,siteId:sp.siteId,productId,quantity,unitPrice,amount:total,bookCost:cost};
  if(seller.country===buyer.country){
@@ -21526,7 +21579,7 @@ function worldNpcCatalogQuote(s,f,p,r,q,unit,budget,inputs){
  }
  return cash<=budget?{q,cash,cost,purchases}:null;
 }
-// Multi-site firms may sell confirmed current-month output at the producing site.
+// Multi-site firms may sell confirmed current-month output and physical receipts at their evidenced sites.
 function worldNpcRetailSites(s,f){
  if(!f.auto||f.player||controller(s,f.id)||!isActiveCorporateFirm(f)||(f.distress?.stage??0)>=3
   ||!['auto','manufacturing','trade','sales'].includes(f.industry)||!(f.staff?.sales>0)||!f.marketPresence?.includes(f.country))return [];
@@ -21553,7 +21606,7 @@ function worldNpcRetailQuote(s,f,loc,id,cache){
 }
 function worldNpcRetailSurplus(s,f,id){
  const committed=[...(s.worldExpansion.domesticOrders??[]),...(s.worldExpansion.internationalOrders??[])]
-  .filter(o=>o.status==='OPEN'&&o.sellerId===f.id&&o.productId===id)
+  .filter(o=>o.status==='OPEN'&&o.productId===id&&phase8LogisticsOrderPartyAt(s,o,'seller')===f.id)
   .reduce((n,o)=>n+Math.max(0,o.requestedQty??o.quantity??0),0);
  return Math.max(0,(f.stock[id]?.q??0)-worldNpcCatalogInputReserve(s,f,id)-committed);
 }
@@ -22575,6 +22628,7 @@ function worldBuyRegionalSupply(s,actorId,plantId,supplyId,quantity,ai=false){
  post(buyer,{materials:amount},{cash:amount},'地域の現物仕入・'+offer.name,'operating',s);
  const received=buyer.stock[offer.productId]??={q:0,v:0};
  received.q+=quantity;received.v+=amount;
+ worldCreditCatalogReceipt(s,buyer,offer.productId,offer.siteId,quantity);
  const entry={id:'WS-'+s.seq++,supplyId,buyerId:buyer.id,plantId,siteId:offer.siteId,
   productId:offer.productId,quantity,unitPrice,amount,month,journal};
  (w.regionalSupplyPurchases??=[]).push(entry);
@@ -24539,6 +24593,7 @@ function worldFinishStorageServices(s,events=[]){
   post(provider,{cash:fee},{serviceRevenue:fee},'世界倉庫の完了済み利用料','operating',s);
   const stock=client.stock[t.productId]??={q:0,v:0};
   stock.q+=t.quantity;stock.v+=t.cost;
+  worldCreditCatalogReceipt(s,client,t.productId,site,t.quantity);
   worldMergeCostLayers(stock,t.domesticCostLayers);
   worldMergeInternationalLayers(stock,t.internationalCostLayers);
   t.closedAt=month;
@@ -26128,6 +26183,7 @@ function worldInternationalRecordPartialReceipt(s,t,seller,buyer,quantity){
  post(buyer,receipt,worldInternationalBuyerSettlementAccounts(lot,funded),'国際貨物の分割取得原価 '+id,'operating',s);
  s.seq++;
  const stock=buyer.stock[t.productId]??={q:0,v:0};stock.q+=quantity;stock.v+=receipt.materials;
+ worldCreditCatalogReceipt(s,buyer,t.productId,buyer.plants.find(p=>p.id===t.buyerPlantId)?.siteId,quantity);
  worldMergeInternationalLayers(stock,lot.internationalCostLayers,id);
  worldMergeCostLayers(stock,lot.domesticCostLayers,id);
  worldMergeInternationalLayers(stock,{[id]:worldInternationalMargin(lot)});
@@ -26218,6 +26274,7 @@ function worldInternationalReceiveShipments(s,events=[]){
    '国際貨物の換算取得原価・実物検収','operating',s);
   const stock=buyer.stock[t.productId]??={q:0,v:0};
   stock.q+=t.quantity;stock.v+=receipt.materials;
+  worldCreditCatalogReceipt(s,buyer,t.productId,buyer.plants.find(p=>p.id===t.buyerPlantId)?.siteId,t.quantity);
   t.status='DELIVERED';t.receivedAt=month;t.journals.terminal=start;
   worldMergeInternationalLayers(stock,t.internationalCostLayers,t.id);
   worldMergeCostLayers(stock,t.domesticCostLayers,t.id);
@@ -27199,6 +27256,7 @@ function worldRecordDomesticReceipt(s,t,parties,quantity,split){
   '国内輸送貨物の到着・運賃含む取得原価','operating',s);
  const receipt={sellerJournal,buyerJournal},item=buyer.stock[t.productId]??={q:0,v:0};
  item.q+=quantity;item.v+=lot.prepaid;
+ worldCreditCatalogReceipt(s,buyer,t.productId,buyer.plants.find(p=>p.id===t.buyerPlantId)?.siteId,quantity);
  let costId=t.id;
  if(split){
   costId='DPR-'+s.seq++;
