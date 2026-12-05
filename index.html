@@ -2575,6 +2575,7 @@ function saveDistribution(){let before=null;try{
 function establishSalesCorporation(){let prior=null;try{const f=current(),code=inputValue('salesCorpCountry');if(!canEdit(f)||!code||code===f.country||!Object.hasOwn(S.world,code))throw Error('設立対象国を確認してください');ensureNetwork(f);if(f.distribution.salesCorporations[code])throw Error('この国にはすでに販売法人があります');worldRequireInitialLabor(S,code,.12);const amount=verifyMoney(f,450000);prior=structuredClone(S);
  post(f,{investment:amount},{cash:amount},'海外地域販売法人への資本払込','investing');const buyerJournal=f.journals.at(-1)?.id;
  const quote=S.worldExpansion?worldFoundationCapital(S,f,code,amount):null;
+ if(quote)worldRequireFoundationCapital(S,code,'sales',.12,quote.local);
  const seedSpotBase=quote?.seedBase??baseFromLocal(amount,f.country)/100;
  const child=initFirm(S,{name:f.name+' '+NAMES[code]+'販売',country:code,industry:'sales',seedBase:seedSpotBase,size:.12,strategy:'balanced',publicOwnership:false});
  child.owners=[{id:f.id,econ:1,vote:1}];child.purpose='regional-sales-agent';
@@ -2820,7 +2821,9 @@ function competitorEvolution(s,events){
  const entryNo=(s.competition.entryCount||0)+1;s.competition.entryCount=entryNo;
  const name=`${NAMES[code]} 新興${{auto:'自動車',manufacturing:'製造',trade:'商社',resource:'資源',service:'技術サービス'}[industry]} ${entryNo}`;
  const seed=industry==='auto'||industry==='manufacturing'?1800000:520000;
- const f=initFirm(s,{name,country:code,industry,size:.65,seedBase:Math.round(seed*eraCostFactor(s.year)),strategy:['balanced','growth','profit','tech'][entryNo%4]});
+ const seedBase=Math.round(seed*eraCostFactor(s.year));
+ if(s.worldExpansion)worldRequireFoundationCapital(s,code,industry,.65,localFromBase(seedBase,code,s));
+ const f=initFirm(s,{name,country:code,industry,size:.65,seedBase,strategy:['balanced','growth','profit','tech'][entryNo%4]});
  ensureV09Firm(f,s);ensureCompetitionPolicy(f,s);for(const p of f.plants)ensurePlantLocation(f,p);f.lifecycle.founded=month;f.lifecycle.lastAction='新規創業';
  s.competition.lastEntry=month;
  s.competition.history.push({month,company:f.id,type:'entry',text:name+'が市場参入'});
@@ -8424,6 +8427,28 @@ function borrow(){
 function spendAd(){try{const f=current();if(!canEdit(f))throw Error('権限がありません');const base=intValue('adBase',1000,1000000),code=inputValue('adCountry');spendImmediate(f,base,'advert','市場広告宣伝費');if(!f.marketPresence.includes(code))f.marketPresence.push(code);f.brand[code]=clamp((f.brand[code]||0)+Math.sqrt(base/1000)*4,0,95);f.dealers[code]=clamp((f.dealers[code]||0)+Math.sqrt(base/1000)*3,0,95);render();toast(NAMES[code]+'市場への広告・販路投資を実行しました')}catch(e){toast(e.message)}}
 // SPEC-034/040/051: convert the actual parent debit using the transaction's
 // spot rates; initFirm expects base units at the target's ledger reference rate.
+// SPEC-051: a shared game admission floor, not an assertion about statutory
+// minimum capital in a given jurisdiction. Compute actual initial expenditure
+// in destination currency with exactly the same rounding as initFirm.
+function worldFoundationMinimum(s,code,industry,size){
+ if(!Object.hasOwn(s.world,code)||!['auto','manufacturing','resource','trade','service','sales'].includes(industry)
+  ||!Number.isFinite(size)||size<=0)throw Error('創業資本の対象国・産業・規模が不正');
+ const era=eraCostFactor(s.year),p=COUNTRIES[code];
+ const equipment=localFromBase(420000*size*era,code,s);
+ const materials=['auto','manufacturing'].includes(industry)?localFromBase(Math.round(95*size)*(p.steel+p.rubber)*era,code,s):0;
+ const trade=industry==='trade'?localFromBase(60*900*era,code,s):0;
+ const rights=industry==='resource'?localFromBase(80000*era,code,s):0;
+ const policyBase=Math.round(450000*era*(industry==='sales'?size/.7:Math.max(1,size/.7)));
+ const policy=localFromBase(policyBase,code,s);
+ const local=Math.max(policy,equipment+materials+trade+rights);
+ if(!Number.isSafeInteger(local)||local<1)throw Error('創業資本の整数上限を超過');
+ return {local,policy,equipment,materials,trade,rights,policyBase};
+}
+function worldRequireFoundationCapital(s,code,industry,size,local){
+ const quote=worldFoundationMinimum(s,code,industry,size);
+ if(!Number.isSafeInteger(local)||local<quote.local)throw Error('必要払込資本を下回ります：'+quote.local+'（設立先通貨の最小単位）');
+ return quote;
+}
 function worldFoundationCapital(s,parent,code,amount){
  const restriction=worldHistoricalCapitalPolicy(s,parent.country,code);
  if(restriction)throw Error(restriction.name+'（新規の資本払込には許可が必要）');
@@ -8439,7 +8464,9 @@ function createSub(){
   const f=current();
   if(!canEdit(f))throw Error('権限がありません');
   const name=inputValue('subName').trim().slice(0,38),code=inputValue('subCountry'),ind=inputValue('subIndustry');
-  const minimum=Math.round(450000*eraCostFactor(S.year)),base=intValue('subCapital',minimum,20000000);
+  const minimum=Math.round(450000*eraCostFactor(S.year)),raw=Number(inputValue('subCapital'));
+  if(S.worldExpansion&&(!Number.isSafeInteger(raw)||raw<minimum||raw>20000000))throw Error('必要資本金以上の整数を指定してください');
+  const base=S.worldExpansion?raw:intValue('subCapital',minimum,20000000);
   if(!Object.hasOwn(S.world,code))throw Error('設立先市場は未開放です');
   if(S.worldExpansion&&!['manufacturing','resource','trade','service'].includes(ind))throw Error('設立先の事業分類が不正です');
   if(!name)throw Error('会社名を入力してください');
@@ -8449,7 +8476,7 @@ function createSub(){
   worldRequireInitialLabor(S,code,.7);
   const amount=verifyMoney(f,base);
   const quote=S.worldExpansion?worldFoundationCapital(S,f,code,amount):null;
-  if(quote)prior=structuredClone(S);
+  if(quote){worldRequireFoundationCapital(S,code,ind,.7,quote.local);prior=structuredClone(S);}
   post(f,{investment:amount},{cash:amount},'子会社への資本払込','investing');
   const parentJournal=f.journals.at(-1)?.id;
   const seedLocal=Math.round(amount*balanceFxRate(S,f)/balanceFxRate(S,{country:code}));
@@ -10448,11 +10475,37 @@ function phase8ControlledCompanies(s){
  return members;
 }
 // Conservative business case for complete ownership and subsequent legal merger.
-function phase8MergerBusinessCase(s,buyer,target){
- if(!isActiveCorporateFirm(buyer)||!isActiveCorporateFirm(target)||buyer.country!==target.country||buyer.industry!==target.industry
-  ||(buyer.monthly?.profit??0)<=0||financials(buyer).equity<=0||financials(target).equity<=0||phase8CrisisFactor(s.world[buyer.country])<.7)return false;
- return (target.plants??[]).some(p=>worldDomesticSiteActive(p,p.siteId)&&buyer.plants.some(q=>worldDomesticSiteActive(q,p.siteId)));
+// SPEC-114/116: compare independent legal-entity operation with a conservative
+// merger case. Only observable overlapping facilities and actually incurred PMI
+// fees support savings; valuation remains the standalone price reference.
+function phase8MergerEconomics(s,buyer,target){
+ const size=groupMergerSize(s,target,buyer),overlap=target.plants.filter(p=>worldDomesticSiteActive(p,p.siteId)
+  &&buyer.plants.some(q=>worldDomesticSiteActive(q,p.siteId))).length;
+ const history=(target.history??[]).slice(-6),profit=history.length>=3?Math.round(history.reduce((n,r)=>n+(r.profit??0),0)/history.length):target.monthly?.profit??0;
+ const pmi=(s.maPlans??[]).filter(p=>p.buyer===buyer.id&&p.target===target.id&&p.done&&p.mode==='completed');
+ const paid=pmi.reduce((n,p)=>n+localFromBase(p.costBase,buyer.country,s)*p.months,0);
+ const wage=worldNpcWage(s,target);
+ // Provisional model: at most one shared administrative role per shared site,
+ // capped by actual sales headcount; no layoffs or asset sales are assumed.
+ const sharedRoles=Math.min(overlap,target.staff.sales??0);
+ const monthlySaving=sharedRoles*wage;
+ const setup=paid>0?Math.ceil(paid/Math.max(1,pmi.reduce((n,p)=>n+p.months,0))*size.turns):wage*size.turns;
+ const months=monthlySaving>0?Math.ceil(setup/monthlySaving):null;
+ const equivalent=buyer.country===target.country&&buyer.industry===target.industry;
+ const eligible=equivalent&&isActiveCorporateFirm(buyer)&&isActiveCorporateFirm(target)&&overlap>0
+  &&(buyer.monthly?.profit??0)>0&&profit>=0&&financials(buyer).equity>0&&financials(target).equity>0
+  &&phase8CrisisFactor(s.world[buyer.country])>=.7&&months!==null&&months<=36
+  &&worldNpcSpendableCash(s,buyer,3)>=setup;
+ return {overlap,profit,paid,sharedRoles,monthlySaving,setup,months,eligible,synergyBase:eligible?Math.max(0,Math.floor(baseFromLocal(Math.max(0,monthlySaving*36-setup),buyer.country,s)/100)):0};
 }
+function phase8MergerBusinessCase(s,buyer,target){return phase8MergerEconomics(s,buyer,target).eligible;}
+function phase8RecordMergerDecision(s,p,buyer,target,caseData,legal,decision,reason){
+ const row={month:ym(s.year,s.month),buyerId:buyer.id,targetId:target.id,decision,reason,legal,...caseData};
+ if(p.mergerDecision?.month===row.month)return;
+ p.mergerDecision=row;
+ (p.mergerDecisionHistory??=[]).push(row);
+}
+
 // SPEC-119/136: ordinary scheduled external receivables and payables can
 // follow the existing ledger/row transfer. No referenced contract is inferred.
 function phase8ScheduledClaimsSafe(target,loanInterest=0){
@@ -12428,12 +12481,18 @@ function phase8PlanWhollyOwnedMergers(s,events=[]){
  for(const p of completed){
   const buyer=company(p.buyer,s),target=company(p.target,s);
   if(!buyer||!target||buyer.player||!buyer.auto||controlled.has(buyer.id)||used.has(buyer.id)
-   ||!controller(s,target.id,buyer.id)||!phase8MergerBusinessCase(s,buyer,target)||!phase8MergerSettlementSafe(s,buyer,target)
+   ||!controller(s,target.id,buyer.id)||!isActiveCorporateFirm(target)
    ||groupMergerPlans(s).some(m=>m.fromId===target.id&&m.parentId===buyer.id))continue;
+  const business=phase8MergerEconomics(s,buyer,target),legal=business.eligible&&phase8MergerSettlementSafe(s,buyer,target);
+  if(!business.eligible||!legal){
+   phase8RecordMergerDecision(s,p,buyer,target,business,legal,'RETAIN',business.eligible?'承継・法的条件未充足':'合併採算・資金条件未充足');
+   continue;
+  }
   try{
    const plan=startGroupMerger(s,buyer.id,target.id,buyer.id,'ai');started.push(plan);used.add(buyer.id);
+   phase8RecordMergerDecision(s,p,buyer,target,business,true,'MERGE','合併申請 '+plan.id);
    events.push('AI吸収合併申請：'+buyer.name+' ← '+target.name+'（同業・同拠点、事業採算、'+(plan.exchange?'少数株主株式交換':'完全保有')+'）');
-  }catch(e){/* Retain the subsidiary if legal or accounting succession is not supported. */}
+  }catch(e){phase8RecordMergerDecision(s,p,buyer,target,business,false,'RETAIN',String(e.message||e).slice(0,240));}
  }
  return started;
 }
@@ -12468,7 +12527,11 @@ function phase8ReviewIndependentBids(s,events,pool,month,controlledCompanies){
      const percent=phase7SharePercent(target,count);
      for(const multiplier of factors){
       const q=maQuote(s,buyer,target,percent,multiplier);
-      if(!q.accepted||q.total>Math.min(q.available,budgetBase)*.47*phase8CrisisFactor(s.world[buyer.country]))continue;
+      const business=phase8MergerEconomics(s,buyer,target);
+      // Standalone equity reference plus the buyer-specific, bounded modeled
+      // synergy; no unearned profit or accounting asset is recognized.
+      const ceilingBase=Math.round(q.reference*q.fraction*1.26)+Math.min(Math.round(q.reference*.25),business.synergyBase);
+      if(!q.accepted||q.total>ceilingBase||q.total>Math.min(q.available,budgetBase)*.47*phase8CrisisFactor(s.world[buyer.country]))continue;
       proposals.push({buyerId:buyer.id,targetId:target.id,score,percent,multiplier,shareQuantity:q.shareQuantity,total:q.total,available:q.available,accepted:q.accepted});
       break offer;
      }
@@ -12481,6 +12544,7 @@ function phase8ReviewIndependentBids(s,events,pool,month,controlledCompanies){
  const buyer=company(winner.buyerId,s),target=company(winner.targetId,s);
  const deal=executeMADeal(s,winner.buyerId,winner.targetId,winner.percent,winner.multiplier,'ai');
  const err=check(s);if(err.length)throw Error(err[0]);
+ deal.strategicPricing={standalone:deal.reference,synergy:phase8MergerEconomics(s,buyer,target).synergyBase,score:winner.score,offer:deal.priceBase};
  events.push('AI M&A：'+buyer.name+'が'+target.name+'の'+maPct(winner.percent/100)+'を'+maMoney(deal.priceBase)+'で取得（競合提示比較）');
  s.maAIHistory.unshift(deal.id);if(s.maAIHistory.length>50)s.maAIHistory.pop();
 }
@@ -22141,6 +22205,7 @@ function worldFormInfrastructureJointVenture(s,sponsorId,partnerId,name,siteId,c
   ||!Number.isSafeInteger(capitalBase)||capitalBase<Math.round(450000*eraCostFactor(s.year))||capitalBase>20000000)
   throw Error('JVの両出資者の承認・国内対象立地・名称・最低資本金を確認してください');
  const fx=worldReferenceFx(site.country,s),capital=localFromBase(capitalBase,site.country,s);
+ worldRequireFoundationCapital(s,site.country,'service',.7,capital);
  const sponsorAmount=Math.round(capital*.6),partnerAmount=capital-sponsorAmount;
  if(sponsorAmount>phase7AvailableCash(s,sponsor)||partnerAmount>phase7AvailableCash(s,partner)||partnerAmount<1)
   throw Error('JV設立には両法人の利用可能な現金による出資が必要です');
