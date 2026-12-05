@@ -308,6 +308,25 @@ def main():
 }""")
         assert all(auto_wholesale.values()),auto_wholesale
         print("PASS independent merchant funded same-site wholesale and retail, protection and save:",len(auto_wholesale),flush=True)
+        legacy_clearing=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Legacy shared goods demand',era:2020});
+ const a=initFirm(s,{name:'Trade A',country:'JP',industry:'trade',seedBase:2000000}),b=initFirm(s,{name:'Trade B',country:'JP',industry:'trade',seedBase:2000000});
+ for(const f of s.firms){f.marketThisMonth={};if(f!==a&&f!==b)f.marketPresence=f.marketPresence.filter(x=>x!=='JP');}
+ for(const f of [a,b]){f.marketPresence=['JP'];f._salesNow=0;f._unitsNow=0;syncPlant(f);}
+ syncWorldIdentities(s);s.world.JP.demand=40;
+ const opening=new Map([a,b].map(f=>[f.id,{q:f.goods.TRADE.q,v:f.goods.TRADE.v,cash:acc(f,'cash'),ar:acc(f,'ar'),sales:acc(f,'sales'),cogs:acc(f,'cogs')}]));
+ const rows=worldClearLegacyGoodsMarket(s,'JP',[]),goods=rows.filter(r=>r.productId==='TRADE');
+ const conservation=goods.length===2&&goods.reduce((n,r)=>n+r.quantity,0)===10;
+ const actual=goods.every(r=>{const f=company(r.sellerId,s),o=opening.get(f.id),cost=o.v-f.goods.TRADE.v;
+  return o.q-f.goods.TRADE.q===r.quantity&&acc(f,'cogs')-o.cogs===cost
+   &&acc(f,'cash')-o.cash+acc(f,'ar')-o.ar===o.sales-acc(f,'sales')
+   &&f.marketThisMonth.JP.models.TRADE.units===r.quantity;});
+ const before=JSON.stringify(s),once=worldClearLegacyGoodsMarket(s,'JP',[]).length===0&&JSON.stringify(s)===before;
+ const clean=!check(s).length;
+ return {conservation,actual,once,clean};
+}""")
+        assert all(legacy_clearing.values()),legacy_clearing
+        print("PASS legacy competing merchants share national demand, actual journals and repeat protection:",len(legacy_clearing),flush=True)
         legacy_quarter=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Legacy quarterly share audit',era:2020});
  const firms=s.firms.filter(f=>f.models?.length>=1).slice(0,2),[a,b]=firms;

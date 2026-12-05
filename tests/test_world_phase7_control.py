@@ -212,6 +212,13 @@ try{
  post(a,{cash:1000000000},{capital:1000000000},'検証資本','financing',s);
  executeMADeal(s,a.id,b.id,80,2.5);
  const old=b.shareRegistry.owners.find(o=>o.id===a.id).count;
+ const proposed=phase7ProposeCorporateMA(s,root.id,b.id,a.id,20,'group',1),expected=structuredClone(s);
+ expected.worldExpansion.maReservations=expected.worldExpansion.maReservations.filter(r=>r.id!==proposed.id);
+ const audit=check;let injected=false,rejected=false;
+ check=(state,...args)=>{if(state===s&&company(b.id,state).shareRegistry.owners.some(o=>o.id===root.id)){injected=true;return ['injected corporate share post audit'];}return audit(state,...args);};
+ try{phase7SettleMA(s,root.id,proposed.id)}catch(e){rejected=e.message.includes('injected corporate share post audit')}
+ finally{check=audit}
+ if(!injected||!rejected||JSON.stringify(s)!==JSON.stringify(expected)||company(a.id,s)!==a||company(b.id,s)!==b||company(root.id,s)!==root)throw Error('corporate post-audit rollback');
  executeCorporateShareTransfer(s,root.id,b.id,a.id,20,'group',1);
  const corporate=b.shareRegistry.owners.find(o=>o.id===a.id).count===old-200000&&b.shareRegistry.owners.find(o=>o.id===root.id).count===200000;
  const saved=parsePayload(savePayload(s)),tampered=structuredClone(saved);company(a.id,tampered).shareRegistry.owners[0].count++;

@@ -4567,13 +4567,59 @@ function settleRegionalSalesAgentsV035(s,events){
   }
  }
 }
+// World-mode legacy goods markets: one national cap per distinct goods key,
+ // never per seller. The old 25% demand proxy remains provisional.
+function worldLegacyRawCommitments(s){
+ const holds=new Map();
+ for(const f of s.firms)for(const t of f.supply?.inbound??[]){
+  const k=t.supplierId+'|'+t.type;
+  holds.set(k,(holds.get(k)??0)+t.qty);
+ }
+ return holds;
+}
+function worldClearLegacyGoodsMarket(s,code,events=[],holds=worldLegacyRawCommitments(s)){
+ const demand=Math.max(0,Math.round(s.world[code].demand*.25));
+ if(!Number.isSafeInteger(demand))throw Error('既存商品市場需要が上限超過');
+ const groups=new Map(),sold=new Map();
+ for(const f of s.firms){
+  for(const [key,record] of Object.entries(f.marketThisMonth?.[code]?.models??{})){
+   if(key==='TRADE'||key.startsWith('IT')||key.startsWith('RAW:'))
+    sold.set(key,(sold.get(key)??0)+record.units);
+  }
+  if(!isActiveCorporateFirm(f)||!f.marketPresence.includes(code)||!['trade','resource'].includes(f.industry))continue;
+  const keys=f.industry==='trade'?Object.keys(f.goods).filter(k=>k==='TRADE'||k.startsWith('IT')):RAW_TYPES_V032.map(rawKeyV032);
+  for(const key of keys){
+   const stock=f.goods[key],reserved=f.industry==='resource'?(holds.get('CORP:'+f.id+'|'+key.slice(4))??0):0;
+   const target=Math.max(0,(stock?.q??0)-reserved);
+   if(!target)continue;
+   if(!Number.isSafeInteger(target))throw Error('既存商品販売可能数量が不正');
+   const rows=groups.get(key)??[];
+   rows.push({id:f.id,f,target,price:stock.externalPriceBase||(f.industry==='trade'?1550:1800)});
+   groups.set(key,rows);
+  }
+ }
+ const result=[];
+ for(const [key,rows] of groups){
+  const available=Math.max(0,demand-(sold.get(key)??0));
+  rows.sort((a,b)=>a.id.localeCompare(b.id));
+  const allocations=worldAllocatePlannedDemand(rows,available);
+  for(const row of rows){
+   const q=allocations.get(row.id);if(!q)continue;
+   sellGoods(s,row.f,key,q,row.price,code,events);
+   result.push({sellerId:row.id,productId:key,quantity:q});
+  }
+ }
+ return result;
+}
 function sellMonthly(s,events){
  s.marketAllocationV031??={};
+ const legacyHolds=s.worldExpansion?worldLegacyRawCommitments(s):null;
  for(const [code,w] of Object.entries(s.world)){
+  if(s.worldExpansion)worldClearLegacyGoodsMarket(s,code,events,legacyHolds);
   const contenders=marketVehicleContendersV031(s,code);
-  for(const f of s.firms){
+  if(!s.worldExpansion)for(const f of s.firms){
    if(f.lifecycle?.phase==='withdrawn'||f.reorgStatus==='integrated'||!f.marketPresence.includes(code))continue;
-   if(f.industry==='service'){if(!s.worldExpansion&&f.country===code)sellServices(s,f,code);continue;}
+   if(f.industry==='service'){if(f.country===code)sellServices(s,f,code);continue;}
    if(f.industry==='trade'||f.industry==='resource'){
     const keys=f.industry==='trade'?Object.keys(f.goods).filter(k=>k==='TRADE'||k.startsWith('IT')):RAW_TYPES_V032.map(rawKeyV032);
     let left=Math.round(w.demand*.25);
