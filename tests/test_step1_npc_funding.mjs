@@ -38,3 +38,25 @@ assert.equal([...ctx.worldNpcCatalogDemand({firms:[f],year:2020}).values()].flat
 f.plants[1].capacity=10;
 f.stock.X.q=100;assert.equal(ctx.worldNpcCatalogDemand({firms:[f],year:2020}).size,0);
 console.log('PASS: full game JavaScript syntax, two JSON catalogs, funded demand, cross-pass cash reservations and shared receiving-capacity boundaries');
+
+const macroCtx=vm.createContext({
+ ym:(y,m)=>y*12+m-1,worldReferenceFx:c=>c==='JP'?1:2,
+ worldFiscalTaxPaid:j=>j.text==='tax'?j.dr[0][1]:0,
+ isActiveCorporateFirm:()=>false,phase8TradeByJurisdiction:()=>[],
+ WORLD_ENGINE_TERRITORY:{JP:'TJP',GB:'TGB'},
+ phase8PowerJournalAt:(f,id)=>f?.journals.find(j=>j.id===id),
+ phase8LoanLenderAt:(_s,t)=>t.bankId,
+ phase8DepositPartyAt:(_s,t)=>t.bankId,phase7DividendCashPairs:()=>[]
+});
+vm.runInContext(extract('worldMacroInputs','worldMacroCurrencyRoot'),macroCtx);
+const month=24001;
+const journal=(id,when,text,dr,cr,fxAtPost)=>({id,when,text,dr,cr,fxAtPost,kind:'operating'});
+const jp={id:'J',country:'JP',journals:[journal(1,month-1,'公共電力の実受電 OLD',[['cash',500]],[['serviceRevenue',500]],1),journal(2,month,'tax',[['taxDue',100]],[['cash',100]],1),journal(3,month,'公共電力の実受電 X',[['cash',20]],[['serviceRevenue',20]],1),journal(4,month,'官民事業の竣工補助金 C',[['cash',10]],[['otherRevenue',10]],1)]};
+const gb={id:'G',country:'GB',journals:[journal(5,month,'loan',[['loanrec',80]],[['cash',80]],3),journal(6,month,'repay',[['cash',10]],[['loanrec',10]],4),journal(7,month,'interest',[['cash',2]],[['otherRevenue',2]],4)]};
+const state={year:2000,month:2,world:{JP:{},GB:{}},firms:[jp,gb],worldExpansion:{territoryJurisdictions:{TJP:'JP',TGB:'GB'},bankLoans:[{bankId:'G',country:'GB',month,principal:80,remaining:70,allowance:5,fromJournal:5,payments:[{month,kind:'principal',amount:10,bankJournal:6},{month,kind:'interest',amount:2,bankJournal:7}]}],bankDeposits:[{bankId:'G',month:month-1,principal:30,returnedAt:null},{bankId:'G',month:month-1,principal:90,returnedAt:month}]}};
+const macro=macroCtx.worldMacroInputs(state);
+assert.equal(macro.JP.taxPaid,100);assert.equal(macro.JP.grant,10);assert.equal(macro.JP.publicPurchase,20);assert.equal(macro.GB.publicPurchase,0);
+assert.deepEqual([macro.GB.bankIssued,macro.GB.bankPrincipalPaid,macro.GB.bankInterestPaid,macro.GB.bankOutstanding,macro.GB.bankAllowance,macro.GB.bankDeposits],[240,40,8,140,10,60]);
+assert.equal(macro.GB.capital,0);assert.equal(macro.GB.trade,0);
+state.worldExpansion.bankLoans[0].remaining=-1;assert.throws(()=>macroCtx.worldMacroInputs(state),/マクロ銀行実績/);
+console.log('PASS: national fiscal and registered banking actuals, posting FX, closed deposit exclusion and negative value rejection');

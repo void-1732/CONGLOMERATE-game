@@ -4184,7 +4184,7 @@ function worldMacroInputs(s){
  const month=ym(s.year,s.month),codes=Object.keys(s.world);
  const rows=Object.fromEntries(codes.map(code=>[code,{sales:0,investment:0,research:0,tax:0,grant:0,trade:0,capital:0,
   goodsExports:0,goodsImports:0,serviceExports:0,serviceImports:0,equityIn:0,equityOut:0,loanIn:0,loanOut:0,
-  interestIn:0,interestOut:0,dividendsIn:0,dividendsOut:0,arrears:0,powerDemand:0,powerShortage:0,taxPaid:0}]));
+  interestIn:0,interestOut:0,dividendsIn:0,dividendsOut:0,arrears:0,powerDemand:0,powerShortage:0,taxPaid:0,publicPurchase:0,bankIssued:0,bankPrincipalPaid:0,bankInterestPaid:0,bankOutstanding:0,bankAllowance:0,bankDeposits:0}]));
  const firms=new Map(s.firms.map(f=>[f.id,f])),currentJournals=new Map();
  for(const f of s.firms){
   const r=rows[f.country];if(!r)continue;
@@ -4209,6 +4209,8 @@ function worldMacroInputs(s){
    r.investment+=value(Math.min(credit('cash'),debit('ppe')+debit('constructionAssets')+debit('worldConstructionWip')));
    r.research+=value(debit('rndExpense'));r.tax+=value(debit('taxExpense'));r.taxPaid+=value(worldFiscalTaxPaid(j));
    if(j.text.startsWith('官民事業の竣工補助金 '))r.grant+=value(debit('cash'));
+   // Public electricity is an actual tax-funded purchase, not a grant.
+   if(j.kind==='operating'&&j.text.startsWith('公共電力の実受電 ')&&debit('cash')===credit('serviceRevenue'))r.publicPurchase+=value(debit('cash'));
    if(debit('investment')>0&&credit('cash')>0)currentJournals.set(j.id,{firm:f,amount:value(Math.min(debit('investment'),credit('cash')))});
   }
  }
@@ -4283,12 +4285,49 @@ function worldMacroInputs(s){
  }
  for(const t of phase7DividendCashPairs(s))if(t.yearMonth===month)
   crossBorderCash(t.seller,t.buyer,t.fromJournal,t.toJournal,'dividendsOut','dividendsIn');
+ worldMacroBankFinance(s,rows,month);
  for(const r of Object.values(rows)){
   r.sales=Math.max(0,r.sales);
   r.trade=r.goodsExports-r.goodsImports+r.serviceExports-r.serviceImports;
   r.capital=r.equityIn-r.equityOut+r.loanIn-r.loanOut;
  }
  return rows;
+}
+// Actual registered domestic bank activity only; no imputed central-bank balance sheet.
+function worldMacroBankFinance(s,rows,month){
+ const w=s.worldExpansion;
+ const firms=new Map(s.firms.map(f=>[f.id,f]));
+ const add=(r,key,amount,fx)=>{
+  const v=Math.round(amount*fx);
+  if(!Number.isSafeInteger(amount)||amount<0||!Number.isFinite(fx)||fx<=0||!Number.isSafeInteger(v)||!Number.isSafeInteger(r[key]+v))
+   throw Error('マクロ銀行実績の金額が不正：'+key);
+  r[key]+=v;
+ };
+ const rate=(f,id)=>phase8PowerJournalAt(f,id)?.fxAtPost??worldReferenceFx(f.country,s);
+ for(const t of w.bankLoans??[]){
+  if(t.month>month)continue;
+  const r=rows[t.country];if(!r)continue;
+  const fx=worldReferenceFx(t.country,s);
+  add(r,'bankOutstanding',t.remaining,fx);
+  add(r,'bankAllowance',t.allowance??0,fx);
+  if(t.month===month){
+   const bank=firms.get(t.bankId);
+   if(!bank)throw Error('マクロ銀行融資元が不明');
+   add(r,'bankIssued',t.principal,rate(bank,t.fromJournal));
+  }
+  for(const p of t.payments??[]){
+   if(p.month!==month)continue;
+   const bank=firms.get(phase8LoanLenderAt(s,t,p.bankJournal));
+   if(!bank)throw Error('マクロ銀行返済先が不明');
+   if(p.kind==='principal'||p.kind==='interest')add(r,p.kind==='principal'?'bankPrincipalPaid':'bankInterestPaid',p.amount,rate(bank,p.bankJournal));
+  }
+ }
+ for(const t of w.bankDeposits??[]){
+  if(t.month>month||t.returnedAt!==null&&t.returnedAt<=month)continue;
+  const bank=firms.get(phase8DepositPartyAt(s,t,'bank'));
+  if(!bank)throw Error('マクロ銀行預金先が不明');
+  const r=rows[bank.country];if(r)add(r,'bankDeposits',t.principal,worldReferenceFx(bank.country,s));
+ }
 }
 function worldMacroCurrencyRoot(s,code){
  if(worldUsesModernCurrency(s)){
@@ -4317,7 +4356,7 @@ function worldMacroApply(s,inputs){
   // by adding it to its own normalization denominator.
   const scale=Math.max(1,r.sales+100*Math.max(1,w.demand)*Math.max(1,w.wage)*100);
   const investment=clamp(r.investment/scale,0,1),research=clamp(r.research/scale,0,1);
-  const foreign=clamp(r.trade/scale,-1,1),fiscal=clamp((r.grant-(r.taxPaid??r.tax))/scale,-1,1);
+  const foreign=clamp(r.trade/scale,-1,1),fiscal=clamp((r.grant+(r.publicPurchase??0)-(r.taxPaid??r.tax))/scale,-1,1);
   const stress=worldEconomicStress(s,code,w,r,scale);
   w.economicStress=stress;
   const shock=clamp(.02*stress.historical+.003*stress.financial+.002*stress.supply,0,.012);
@@ -19160,7 +19199,9 @@ function worldRecordMacroHistory(s,inputs=null){
   gdp.push([code,estimate]);
  }
  const operating=inputs?rows.map(([code])=>{const v=inputs[code];return [code,v.taxPaid??0,v.arrears??0,v.powerDemand??0,v.powerShortage??0];}):undefined;
- frames.push({month,registryVersion:w.marketRegistryVersion??0,rows,gdp,...(flows?{flows,external,operating,income}:{})});
+ const fiscal=inputs?rows.map(([code])=>{const v=inputs[code],paid=v.taxPaid??0,purchase=v.publicPurchase??0;return [code,paid,v.grant,purchase,paid-v.grant-purchase];}):undefined;
+ const finance=inputs?rows.map(([code])=>{const v=inputs[code];return [code,v.bankIssued??0,v.bankPrincipalPaid??0,v.bankInterestPaid??0,v.bankOutstanding??0,v.bankAllowance??0,v.bankDeposits??0];}):undefined;
+ frames.push({month,registryVersion:w.marketRegistryVersion??0,rows,gdp,...(flows?{flows,external,operating,income,fiscal,finance}:{})});
  if(frames.length>WORLD_MACRO_HISTORY_LIMIT)frames.splice(0,frames.length-WORLD_MACRO_HISTORY_LIMIT);
 }
 function worldValidateMacroHistory(s){
@@ -19233,6 +19274,20 @@ function worldValidateMacroHistory(s){
    const left=new Set(seen);
    for(const row of frame.operating){if(!Array.isArray(row)||row.length!==5||!left.delete(row[0])||row.slice(1).some(v=>!Number.isSafeInteger(v)||v<0)||row[4]>row[3])throw Error('税納付・延滞・電力実績が不正');}
   }
+  if(frame.fiscal!==undefined){
+   if(!frame.flows||!frame.operating||!Array.isArray(frame.fiscal)||frame.fiscal.length!==seen.size)throw Error('財政実績の国別台帳が不正');
+   const flows=new Map(frame.flows.map(r=>[r[0],r])),operating=new Map(frame.operating.map(r=>[r[0],r]));
+   for(const r of frame.fiscal){
+    if(!Array.isArray(r)||r.length!==5||!flows.has(r[0])||r.slice(1).some((v,i)=>!Number.isSafeInteger(v)||(i<3&&v<0))||
+     r[1]!==operating.get(r[0])?.[1]||r[2]!==flows.get(r[0])[5]||BigInt(r[4])!==BigInt(r[1])-BigInt(r[2])-BigInt(r[3]))throw Error('財政実績と収支が不一致');
+    flows.delete(r[0]);
+   }
+  }
+  if(frame.finance!==undefined){
+   if(!frame.flows||!Array.isArray(frame.finance)||frame.finance.length!==seen.size)throw Error('銀行実績の国別台帳が不正');
+   const left=new Set(seen);
+   for(const r of frame.finance)if(!Array.isArray(r)||r.length!==7||!left.delete(r[0])||r.slice(1).some(v=>!Number.isSafeInteger(v)||v<0)||r[5]>r[4])throw Error('銀行実績の金額が不正');
+  }
   if(frame.income!==undefined){
    if(!frame.flows||!Array.isArray(frame.income)||frame.income.length!==seen.size)throw Error('国際投資所得の国別台帳が不正');
    const left=new Set(seen),totals=WORLD_MACRO_INCOME_FIELDS.map(()=>0n);
@@ -19266,7 +19321,8 @@ function worldMacroSeries(s,code,limit=120){
  return (s.worldExpansion?.macroHistory?.frames??[]).slice(-limit).flatMap(f=>{
   const row=f.rows.find(r=>r[0]===code),flow=f.flows?.find(r=>r[0]===code),external=f.external?.find(r=>r[0]===code);
   const gdp=f.gdp?.find(r=>r[0]===code)?.[1],operating=f.operating?.find(r=>r[0]===code),income=f.income?.find(r=>r[0]===code);
-  return row?[{month:f.month,row,...(flow?{flow}:{}),...(external?{external}:{}),...(operating?{operating}:{}),...(income?{income}:{}),...(gdp!==undefined?{gdp}:{})}]:[];
+  const fiscal=f.fiscal?.find(r=>r[0]===code),finance=f.finance?.find(r=>r[0]===code);
+  return row?[{month:f.month,row,...(flow?{flow}:{}),...(external?{external}:{}),...(operating?{operating}:{}),...(income?{income}:{}),...(fiscal?{fiscal}:{}),...(finance?{finance}:{}),...(gdp!==undefined?{gdp}:{})}]:[];
  });
 }
 function worldMacroHistoryPanel(s,code,series=worldMacroSeries(s,code,120),trade=null){
@@ -19331,7 +19387,11 @@ function worldMacroHistoryPanel(s,code,series=worldMacroSeries(s,code,120),trade
  const incomeRows=series.slice(-12).reverse().filter(x=>x.income).map(({month,income})=>
   '<tr><td>'+date(month)+'</td>'+income.slice(1).map(v=>'<td class="num">'+baseMoney(v)+'</td>').join('')+'</tr>').join('');
  const incomePanel=incomeRows?'<h3>国際投資所得（円相当）</h3><div class="scroll"><table><thead><tr><th>月</th><th>利息受取</th><th>利息支払</th><th>配当受取</th><th>配当支払</th></tr></thead><tbody>'+incomeRows+'</tbody></table></div>':'';
- return '<section class="panel span12" data-world-macro-history><h2>'+esc(NAMES[code]??code)+'：月次マクロ履歴</h2><p class="hint">最大100年保存・直近10年グラフ。オレンジ：インフレ、青：失業率、緑：政策金利。生産規模指数は人口×相対所得×産業指数によるモデル値（基準100）です。</p>'+charts+'<div class="scroll"><table><thead><tr><th>確定月</th><th>当時の管轄</th><th>人口（百万人）</th><th>生産規模指数</th><th>インフレ</th><th>失業率</th><th>政策金利</th><th>商品貿易収支（管轄国・円相当）</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+flowPanel+externalPanel+incomePanel+operatingPanel+'</section>';
+ const fiscalRows=series.slice(-12).reverse().filter(x=>x.fiscal).map(({month,fiscal})=>'<tr><td>'+date(month)+'</td>'+fiscal.slice(1).map(v=>'<td class="num">'+baseMoney(v)+'</td>').join('')+'</tr>').join('');
+ const fiscalPanel=fiscalRows?'<h3>国別財政実績（モデル対象取引のみ）</h3><p class="hint">現金法人税から竣工補助金と公共電力購入を差し引いた部分収支。政府全体の財政収支ではありません。</p><div class="scroll"><table><thead><tr><th>月</th><th>法人税納付</th><th>竣工補助金</th><th>公共電力購入</th><th>対象取引の財政収支</th></tr></thead><tbody>'+fiscalRows+'</tbody></table></div>':'';
+ const financeRows=series.slice(-12).reverse().filter(x=>x.finance).map(({month,finance})=>'<tr><td>'+date(month)+'</td>'+finance.slice(1).map(v=>'<td class="num">'+baseMoney(v)+'</td>').join('')+'</tr>').join('');
+ const financePanel=financeRows?'<h3>国別銀行実績（登録契約・円相当）</h3><p class="hint">融資・返済・利息は当月実績、貸出元本・引当・預金は月末処理時点の残高。中央銀行や銀行外金融を含みません。</p><div class="scroll"><table><thead><tr><th>月</th><th>融資実行</th><th>元本回収</th><th>利息回収</th><th>貸出残高</th><th>損失引当</th><th>預金残高</th></tr></thead><tbody>'+financeRows+'</tbody></table></div>':'';
+ return '<section class="panel span12" data-world-macro-history><h2>'+esc(NAMES[code]??code)+'：月次マクロ履歴</h2><p class="hint">最大100年保存・直近10年グラフ。オレンジ：インフレ、青：失業率、緑：政策金利。生産規模指数は人口×相対所得×産業指数によるモデル値（基準100）です。</p>'+charts+'<div class="scroll"><table><thead><tr><th>確定月</th><th>当時の管轄</th><th>人口（百万人）</th><th>生産規模指数</th><th>インフレ</th><th>失業率</th><th>政策金利</th><th>商品貿易収支（管轄国・円相当）</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+flowPanel+externalPanel+incomePanel+operatingPanel+fiscalPanel+financePanel+'</section>';
 }
 function phase8TradePanel(s,trade=null){
  if(!s.worldExpansion)return '';
