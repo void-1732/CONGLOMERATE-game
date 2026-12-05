@@ -1918,7 +1918,8 @@ function worldSectorKnowledgeFactor(group){
 function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s),pressure=worldPhase3MarketPressureIndex(s),planned=worldPhase3PlannedInputIndex(s),foreign=worldPhase3InternationalProductIndex(s,ym(s.year,s.month)-1,ym(s.year,s.month)-12)){
  const w=s.world[code],local=aggregate[code];
  const weights={auto:0,manufacturing:0,trade:0,resource:0,service:0};
- const unmet={auto:0,manufacturing:0,trade:0,resource:0,service:0},plannedUnmet={...unmet},exportDemand={...unmet};
+ const unmet={auto:0,manufacturing:0,trade:0,resource:0,service:0},plannedUnmet={...unmet},exportDemand={...unmet},retailDemand={...unmet};
+ const to=ym(s.year,s.month)-1,retail=worldHouseholdMarketIndex(s,to,to-11).get(code);
  const diffusion=new Map(),techFirms=new Map();
  for(const f of s.firms){
   if(f.country!==code||!isActiveCorporateFirm(f))continue;
@@ -1937,10 +1938,15 @@ function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s)
   const gross=planned.planned.get(key)??0,plannedShortage=gross>0?gross/(gross+Math.max(0,supply)):0;
   const exported=foreign.rows.get(foreign.key(code,product.id))?.exportQty??0;
   const exportSignal=exported>0?exported/(exported+Math.max(0,supply)):0;
-  for(const sector of sectors){weights[sector]++;unmet[sector]+=shortage;plannedUnmet[sector]+=plannedShortage;exportDemand[sector]+=exportSignal;}
+  const sold=retail?.get(product.id)?.quantity??0;
+  const retailSignal=sold>0?sold/(sold+Math.max(0,supply)):0;
+  for(const sector of sectors){
+   weights[sector]++;unmet[sector]+=shortage;plannedUnmet[sector]+=plannedShortage;
+   exportDemand[sector]+=exportSignal;retailDemand[sector]+=retailSignal;
+  }
  }
  // Separate normalized signals; gross plans and orders can overlap and must not be summed as quantities.
- const pressureFactors=Object.fromEntries(Object.keys(weights).map(k=>[k,1+(.25*unmet[k]+.10*plannedUnmet[k]+.05*exportDemand[k])/Math.max(1,weights[k])]));
+ const pressureFactors=Object.fromEntries(Object.keys(weights).map(k=>[k,1+(.25*unmet[k]+.10*plannedUnmet[k]+.05*exportDemand[k]+.05*retailDemand[k])/Math.max(1,weights[k])]));
  // Provisional real-income, capital intensity and price feedback for the five engine sectors.
  // Product availability above still gates the era-specific catalog; this is not historical GDP calibration.
  const income=Math.sqrt(clamp(w.wealth/COUNTRIES[code].wealth,.25,4)),industrial=Math.sqrt(clamp(w.industrial??1,.2,20)),prices=Math.sqrt(clamp(w.consumerPriceIndex??1,.05,1000));
@@ -4573,6 +4579,7 @@ function sellMonthly(s,events){
   }
   s.marketAllocationV031[code]={month:market.month,demand:market.demand,delivered,segments:results,...totals};
  }
+ if(s.worldExpansion)worldClearHouseholdMarkets(s,events);
 }
 
 function journalizeRepayment(parent,account,bookAmount,cashReceived,kind,desc,s){
@@ -16688,6 +16695,7 @@ function validateWorldExpansion(s){
  phase7ValidateFundingArchive(s);
  phase7ValidateDividends(s);
  validateWorldProduction(s);
+ worldValidateHouseholdSales(s);
  const month=ym(s.year,s.month);
  const playableCodes=Object.entries(WORLD_ENGINE_TERRITORY).filter(([code,territoryId])=>{
   const onboarding=WORLD_MARKET_ONBOARDING[code];
@@ -16864,6 +16872,11 @@ function worldPhase3PreviewForEngine(s,market,code,indexes=null){
  const foreignRows=catalog.filter(q=>q.internationalImportQty>0||q.internationalExportQty>0).map(q=>`<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)}</td><td>${esc(q.unit)}</td><td class="num">${nfmt(q.internationalImportQty)}</td><td class="num">${nfmt(q.internationalExportQty)}</td><td class="num">${baseMoney(q.internationalImportBase)}</td><td class="num">${baseMoney(q.internationalExportBase)}</td></tr>`).join('');
  const importQuarter=worldPhase3ImportQuarterShares(s,market.id,code,indexes?.importQuarter);
  const importRows=importQuarter.flatMap(q=>q.sellers.map(x=>`<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)}</td><td>${esc(company(x.sellerId,s)?.name??x.sellerId)}</td><td class="num">${nfmt(x.quantity)} / ${nfmt(q.totalQuantity)} ${esc(worldProductUnit(q.productId))}</td><td class="num">${(x.shareBps/100).toFixed(2)}%</td></tr>`)).join('');
+ const household=(indexes?.household??worldHouseholdMarketIndex(s)).get(code);
+ const householdRows=[...(household??[])].map(([id,r])=>`<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(id).name)}</td><td class="num">${nfmt(r.quantity)} ${esc(worldProductUnit(id))}</td><td class="num">${nfmt(Math.round(r.amount/r.quantity))}</td></tr>`).join('');
+ const end=Math.floor(ym(s.year,s.month)/3)*3,householdQuarter=(indexes?.householdQuarter??worldHouseholdMarketIndex(s,end-1,end-3)).get(code);
+ const householdShareRows=[...(householdQuarter??[])].flatMap(([id,r])=>worldPhase3ShareBps([...r.sellers].map(([sellerId,quantity])=>({sellerId,quantity}))).map(x=>
+  `<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(id).name)}</td><td>${esc(company(x.sellerId,s)?.name??x.sellerId)}</td><td class="num">${nfmt(x.quantity)} / ${nfmt(r.quantity)} ${esc(worldProductUnit(id))}</td><td class="num">${(x.shareBps/100).toFixed(2)}%</td></tr>`)).join('');
  const services=catalog.filter(q=>q.serviceObservedQuantity!==null);
  const serviceRows=services.map(q=>`<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)}</td><td class="num">${nfmt(q.serviceObservedQuantity)} ${esc(q.serviceUnit??'件')}</td></tr>`).join('');
  const sample=quotes.filter(q=>q.available).slice(0,4);
@@ -16889,10 +16902,12 @@ function worldPhase3PreviewForEngine(s,market,code,indexes=null){
  const cities=quotes[0].cities
   .map(c=>`<li>${esc(c.name)}：${(c.shareBps/100).toFixed(2)}%</li>`).join('');
  return `<section data-phase3-market="${market.id}" data-phase3-country="${esc(code)}"><h4>Phase 3：${referenceArea}国別消費需要・都市固定配分（暫定）</h4>
-  <p class="hint">${referenceArea}30消費財の参考推計。価格は当地通貨の参考値で、受注・実在庫・売上・入金には反映しません。係数はPROVISIONALです。</p>
+  <p class="hint">${referenceArea}30消費財の需要と参考価格です。登録都市にある対象企業の実在庫から成立した販売を実績に計上します。</p>
   <ul>${cities}</ul>
   <div class="scroll"><table><thead><tr><th>消費財（例）</th><th>国別月間推計</th><th>参考市場価格</th></tr></thead><tbody>${rows}</tbody></table></div>
   <p class="hint">推計対象 ${quotes.length}品目／登場済み ${quotes.filter(q=>q.available).length}品目。保存状態から決定的に再計算します。</p>
+  ${householdRows?`<h4>${referenceArea}前月の家計向け実売</h4><div class="scroll"><table data-household-sales><thead><tr><th>商品</th><th>販売数量</th><th>実売単価（現地通貨の最小単位）</th></tr></thead><tbody>${householdRows}</tbody></table></div>`:''}
+  ${householdShareRows?`<h4>${referenceArea}直近確定四半期・家計向け販売数量シェア</h4><div class="scroll"><table data-household-quarter><thead><tr><th>商品</th><th>販売企業</th><th>販売数量 / 家計向け計</th><th>シェア</th></tr></thead><tbody>${householdShareRows}</tbody></table></div>`:''}
   <h4>${referenceArea}商品市場・全${catalog.length}品目の集計</h4>
   <p class="hint">実在庫・投入計画・未処理受注のある${activeRows.length}品目（先頭12件）。投入計画と受注は重複し得るため合算しません。未実装サービスの取引量は未算定。</p>
   <div class="scroll"><table><thead><tr><th>商品</th><th>単位</th><th>実在庫</th><th>総投入計画</th><th>未処理受注</th></tr></thead><tbody>${catalogRows}</tbody></table></div>
@@ -17562,6 +17577,7 @@ function worldMarketPanel(s){
  const indexes={pressure:worldPhase3MarketPressureIndex(s),planned:worldPhase3PlannedInputIndex(s),
   domestic:worldPhase3DomesticReceiptIndex(s),domesticQuarter:worldPhase3DomesticReceiptIndex(s,end-1,end-3),
   services:worldPhase3ServiceMarketIndex(s),serviceQuarter:worldPhase3ServiceMarketIndex(s,end-1,end-3),
+  household:worldHouseholdMarketIndex(s),householdQuarter:worldHouseholdMarketIndex(s,end-1,end-3),
   international:worldPhase3InternationalProductIndex(s),importQuarter:worldPhase3InternationalProductIndex(s,end-1,end-3,true)};
  const rows=WORLD_MARKETS.map(m=>{
   const active=s.worldExpansion.openMarkets[m.id]!==null;
@@ -17932,13 +17948,15 @@ function worldRecipeUnlocked(firm,recipe,year){
   && !!tech && year>=tech.year
   && !!firm.research?.tree?.done?.includes(recipe.tech);
 }
-function worldPlanSave(firm,plant,productId,quantity,collectByproduct=false,jointRefining=false){
+function worldPlanSave(firm,plant,productId,quantity,collectByproduct=false,jointRefining=false,householdRetail=false){
  if(!firm.plants.includes(plant)||!canPlanWireProduction(plant)
   ||!WORLD_SUPPLEMENTAL_BY_ID.has(productId)||!Number.isSafeInteger(quantity)
   ||quantity<0||quantity>100000||typeof collectByproduct!=='boolean'||typeof jointRefining!=='boolean'||(collectByproduct&&jointRefining)
-  ||((collectByproduct||jointRefining)&&productId!==WORLD_REFINERY_JOINT_RECIPE))
+  ||((collectByproduct||jointRefining)&&productId!==WORLD_REFINERY_JOINT_RECIPE)
+  ||typeof householdRetail!=='boolean'||(householdRetail&&WORLD_PRODUCT_BY_ID.get(productId)?.category!=='consumer'))
   throw Error('商品生産計画の参照・数量が不正です');
- plant.worldPlan={productId,quantity,...(collectByproduct?{collectByproduct:true}:jointRefining?{jointRefining:true}:{})};
+ plant.worldPlan={productId,quantity,...(collectByproduct?{collectByproduct:true}:jointRefining?{jointRefining:true}:{}),
+  ...(householdRetail?{householdRetail:true}:{})};
 }
 function validateWorldRecipeGraph(){
  if(WORLD_SUPPLEMENTAL_RECIPES.length!==WORLD_SUPPLEMENTAL_BY_ID.size)
@@ -22211,6 +22229,131 @@ function worldPhase3ConsumerProductionLimit(s,firm,plant,recipe,plannedUnits,ind
  const allocation=index.allocation(firm.country,recipe.id,cityId,fallbackCityId,cityDemand);
  return Math.max(0,Math.min(plannedUnits,allocation.get(plant.id)??cityDemand));
 }
+// Closed retail sales use local active outlets, uncommitted stock and available city demand.
+function worldHouseholdSaleMemo(row){
+ return '家計向け現物販売：'+[row.productId,row.siteId,row.quantity,row.demand].join('/');
+}
+function worldClearHouseholdMarkets(s,events=[]){
+ const month=ym(s.year,s.month),w=s.worldExpansion,sales=w.householdSales??[];
+ if(sales.at(-1)?.month>=month)return;
+ const controlled=controlSet(s),outlets=new Map(),holds=new Map(),markets=new Map();
+ const key=(id,productId)=>id+'|'+productId;
+ for(const f of s.firms){
+  const manual=f.player||controlled.has(f.id);
+  if((!manual&&!f.auto)||!isActiveCorporateFirm(f)||f.distress?.stage>=3
+   ||!(f.staff.sales>0)||!f.marketPresence.includes(f.country))continue;
+  const market=WORLD_MARKET_BY_ID.get(WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY[f.country])?.marketId);
+  if(!market||w.openMarkets[market.id]==null)continue;
+  for(const p of f.plants){
+   const plan=p.worldPlan,productId=plan?.productId,cityId=WORLD_SITE_CITIES[p.siteId],r=WORLD_SUPPLEMENTAL_BY_ID.get(productId);
+   if(!plan?.quantity||(manual&&!plan.householdRetail)||!cityId||!r||WORLD_PRODUCT_BY_ID.get(productId)?.category!=='consumer'||!f.stock[productId]?.q
+    ||!worldDomesticSiteActive(p,p.siteId)||findSite(p.siteId)?.country!==f.country||!worldRecipeUnlocked(f,r,s.year)
+    ||r.plantKind&&r.plantKind!==p.kind)continue;
+   const target=Math.min(plan.quantity,Math.floor(p.capacity*p.condition/100));
+   if(target<1)continue;
+   const k=key(f.id,productId),sites=outlets.get(k)??new Map(),id=key(f.id,p.siteId);
+   const row=sites.get(id)??{id,f,market,productId,siteId:p.siteId,cityId,target:0};
+   row.target+=target;sites.set(id,row);outlets.set(k,sites);
+  }
+ }
+ if(!outlets.size)return;
+ for(const orders of [w.domesticOrders??[],w.internationalOrders??[]])for(const o of orders){
+  if(o.status!=='OPEN'||WORLD_PRODUCT_BY_ID.get(o.productId)?.category!=='consumer')continue;
+  const k=key(phase8LogisticsOrderPartyAt(s,o,'seller'),o.productId);
+  if(outlets.has(k))holds.set(k,(holds.get(k)??0)+(o.requestedQty??o.quantity));
+ }
+ const quotes=new Map();
+ for(const [k,sites] of outlets){
+  const rows=[...sites.values()].sort((a,b)=>a.id.localeCompare(b.id)),{f,market,productId}=rows[0],stock=f.stock[productId];
+  const offered=Math.max(0,stock.q-(holds.get(k)??0)-worldDomesticPlannedInput(s,f,productId));
+  if(!offered)continue;
+  const quoteKey=key(f.country,productId);
+  if(!quotes.has(quoteKey))quotes.set(quoteKey,worldPhase3ConsumerQuoteForEngine(s,market,productId,f.country));
+  const quote=quotes.get(quoteKey);
+  const eligible=rows.flatMap(row=>{
+   const city=quote.cities.find(c=>c.cityId===row.cityId);
+   return city?.quantity>0&&city.referencePrice>=Math.ceil(stock.v/stock.q)?[{...row,city}]:[];
+  });
+  const available=worldAllocatePlannedDemand(eligible,offered);
+  for(const row of eligible){
+   const target=available.get(row.id);
+   if(!target)continue;
+   const cityKey=key(quoteKey,row.cityId),peers=markets.get(cityKey)??[];
+   peers.push({...row,target});markets.set(cityKey,peers);
+  }
+ }
+ for(const offers of markets.values()){
+  offers.sort((a,b)=>a.id.localeCompare(b.id));
+  const city=offers[0].city,quantities=worldAllocatePlannedDemand(offers,city.quantity);
+  for(const {id,f,siteId,productId} of offers){
+   const q=quantities.get(id);
+   if(!q)continue;
+   const amount=q*city.referencePrice,cost=worldStockBookPortion(f.stock[productId],q);
+   if(cost>amount)continue;
+   if(!Number.isSafeInteger(amount+cost)||acc(f,'materials')<cost
+    ||!Number.isSafeInteger(acc(f,'cash')+amount)||!Number.isSafeInteger(acc(f,'sales')-amount)
+    ||!Number.isSafeInteger(acc(f,'cogs')+cost))throw Error('家計向け販売の仕訳残高が不正です');
+   const row={journal:s.seq,month,code:f.country,siteId,cityId:city.cityId,productId,sellerId:f.id,
+    quantity:q,unitPrice:city.referencePrice,demand:city.quantity,bookCost:cost};
+   consume(f,productId,q);
+   post(f,{cash:amount,...(cost?{cogs:cost}:{})},{sales:amount,...(cost?{materials:cost}:{})},worldHouseholdSaleMemo(row),'operating',s);
+   f._salesNow=(f._salesNow??0)+amount;
+   f.householdRetailFirstJournal??=row.journal;
+   sales.push(row);
+   events.push(f.name+'：'+WORLD_PRODUCT_BY_ID.get(productId).name+'を家計へ '+q+worldProductUnit(productId)+' 販売');
+  }
+ }
+ if(sales.length)w.householdSales=sales;
+}
+function worldValidateHouseholdSales(s){
+ const sales=s.worldExpansion.householdSales??[];
+ if(!Array.isArray(sales))throw Error('家計向け販売台帳が不正です');
+ const retailers=s.firms.filter(f=>f.householdRetailFirstJournal!==undefined);
+ if(!sales.length&&!retailers.length)return;
+ const firms=new Map(retailers.map(f=>[f.id,f])),journals=new Map(),cities=new Map(),seen=new Set(),posted=new Set(),first=new Map();
+ let prior=0,priorMonth=WORLD_START_MONTH;
+ for(const r of sales){
+  const firm=firms.get(r?.sellerId),site=findSite(r?.siteId);
+  const amount=r?.quantity*r?.unitPrice,month=ym(s.year,s.month);
+  if(!r||!firm||firm.country!==r.code||site?.country!==r.code||WORLD_SITE_CITIES[r.siteId]!==r.cityId||!r.cityId
+   ||WORLD_PRODUCT_BY_ID.get(r.productId)?.category!=='consumer'||!Number.isSafeInteger(r.month)||r.month<priorMonth||r.month>month
+   ||!Number.isSafeInteger(r.journal)||r.journal<=prior||r.journal>=s.seq
+   ||!Number.isSafeInteger(r.quantity)||r.quantity<1||!Number.isSafeInteger(r.demand)||r.demand<r.quantity
+   ||!Number.isSafeInteger(r.unitPrice)||r.unitPrice<1||!Number.isSafeInteger(r.bookCost)||r.bookCost<0||r.bookCost>amount
+   ||!Number.isSafeInteger(amount+r.bookCost))throw Error('家計向け販売記録が不正です');
+  prior=r.journal;priorMonth=r.month;
+  posted.add(r.journal);
+  if(!first.has(firm.id))first.set(firm.id,r.journal);
+  const cityKey=[r.month,r.code,r.cityId,r.productId].join('|'),sellerKey=[cityKey,r.sellerId,r.siteId].join('|');
+  const city=cities.get(cityKey)??{quantity:0,demand:r.demand,price:r.unitPrice};
+  if(seen.has(sellerKey)||city.demand!==r.demand||city.price!==r.unitPrice||city.quantity+r.quantity>city.demand)
+   throw Error('家計向け販売が都市配分を超えています');
+  seen.add(sellerKey);city.quantity+=r.quantity;cities.set(cityKey,city);
+  if(!journals.has(firm.id))journals.set(firm.id,new Map(firm.journals.map(j=>[j.id,j])));
+  const j=journals.get(firm.id).get(r.journal),cost=r.bookCost;
+  const archived=!j&&firm.journals.length===10000&&r.journal<firm.journals[0].id;
+  if(!archived&&!phase8PMIJournalMatches(j,r.month,worldHouseholdSaleMemo(r),'operating',
+   {cash:amount,cogs:cost},{sales:amount,materials:cost}))throw Error('家計向け販売と仕訳が一致しません');
+ }
+ for(const f of retailers){
+  if(first.get(f.id)!==f.householdRetailFirstJournal
+   ||f.journals.some(j=>j.text.startsWith('家計向け現物販売：')&&!posted.has(j.id)))throw Error('家計向け販売の証憑が欠落しています');
+ }
+}
+function worldHouseholdMarketIndex(s,month=ym(s.year,s.month)-1,from=month){
+ const index=new Map(),sales=s.worldExpansion.householdSales??[];
+ for(let i=sales.length-1;i>=0;i--){
+  const r=sales[i];
+  if(r.month<from)break;
+  if(r.month>month)continue;
+  const products=index.get(r.code)??new Map(),row=products.get(r.productId)??{quantity:0,amount:0,sellers:new Map()};
+  row.quantity+=r.quantity;row.amount+=r.quantity*r.unitPrice;
+  if(!Number.isSafeInteger(row.quantity)||!Number.isSafeInteger(row.amount))throw Error('家計向け販売集計が上限超過');
+  row.sellers.set(r.sellerId,(row.sellers.get(r.sellerId)??0)+r.quantity);
+  products.set(r.productId,row);index.set(r.code,products);
+ }
+ return index;
+}
 // A transient market index: aggregate quantities, never company inventory ownership.
 function worldPhase3MarketPressureIndex(s){
  const supply=new Map(),orders=new Map(),bookValue=new Map(),groups=new Map(),firms=new Map(s.firms.map(f=>[f.id,f]));
@@ -22355,6 +22498,7 @@ function worldPhase3CatalogMarket(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketI
  const quotes=new Map((consumerQuotes??[]).map(q=>[q.productId,q]));
  const services=indexes?.services??worldPhase3ServiceMarketIndex(s),international=indexes?.international??worldPhase3InternationalProductIndex(s);
  const domestic=indexes?.domestic??worldPhase3DomesticReceiptIndex(s);
+ const householdMarket=(indexes?.household??worldHouseholdMarketIndex(s)).get(code);
  return WORLD_PRODUCTS.map(product=>{
   const id=product.id,k=pressure.key(code,id),physical=product.category!=='service';
   const household=product.category==='consumer'?(quotes.get(id)??worldPhase3ConsumerQuoteForEngine(s,market,id,code)):null;
@@ -22362,6 +22506,7 @@ function worldPhase3CatalogMarket(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketI
   const receipt=domestic.rows.get(domestic.key(code,id));
   return {productId:id,category:product.category,unit:worldProductUnit(id),implementation:worldProductImplementation(id).implementation,
    householdForecast:household?.nationalQuantity??null,householdReferencePrice:household?.referencePrice??null,
+   householdSoldQty:household?(householdMarket?.get(id)?.quantity??0):null,
    grossInputPlan:physical?(planned.planned.get(k)??0):null,openOrders:physical?(pressure.orders.get(k)??0):null,
    stockQty,stockBookUnitCost:stockQty>0&&book>0?book/stockQty:null,
    domesticReceiptQty:physical?(receipt?.quantity??0):null,
@@ -25345,11 +25490,12 @@ function validateWorldSupplemental(state){
   }
   for(const plant of firm.plants){
    if(plant.worldPlan){
-    const {productId,quantity,collectByproduct,jointRefining}=plant.worldPlan;
+    const {productId,quantity,collectByproduct,jointRefining,householdRetail}=plant.worldPlan;
     if(!canPlanWireProduction(plant)||!WORLD_SUPPLEMENTAL_BY_ID.has(productId)
      ||!Number.isSafeInteger(quantity)||quantity<0||quantity>100000
      ||(collectByproduct!==undefined&&(collectByproduct!==true||productId!==WORLD_REFINERY_JOINT_RECIPE))
-     ||(jointRefining!==undefined&&(jointRefining!==true||productId!==WORLD_REFINERY_JOINT_RECIPE||collectByproduct!==undefined)))
+     ||(jointRefining!==undefined&&(jointRefining!==true||productId!==WORLD_REFINERY_JOINT_RECIPE||collectByproduct!==undefined))
+     ||(householdRetail!==undefined&&(householdRetail!==true||WORLD_PRODUCT_BY_ID.get(productId)?.category!=='consumer')))
      throw Error('商品生産計画不整合:'+plant.id);
    }
   }
@@ -26056,12 +26202,13 @@ function worldSupplementalPanel(firm,editable){
    +'<label for="'+id+'">'+esc(plant.name)+'</label><select id="'+id+'" '+(editable?'':'disabled')+'>'+options+'</select>'
    +'<input type="number" id="'+qty+'" value="'+plan.quantity+'" min="0" max="100000" '+(editable?'':'disabled')+'>'
    +'<label for="'+qty+'-refinery">ガソリン精製（暫定）</label><select id="'+qty+'-refinery" '+(editable?'':'disabled')+'><option value="single" '+(!plan.collectByproduct&&!plan.jointRefining?'selected':'')+'>単一出力</option><option value="heavy" '+(plan.collectByproduct?'selected':'')+'>ガソリン・重油 各1 L</option><option value="joint" '+(plan.jointRefining?'selected':'')+'>ガソリン・重油・軽油 各1 L</option></select>'
+   +'<label><input type="checkbox" id="'+qty+'-retail" '+(plan.householdRetail?'checked ':'')+(editable?'':'disabled')+'>家計向けに販売（消費財のみ）</label>'
    +'<button type="button" class="btn sm" data-world-production-save="'+esc(plant.id)+'" data-world-product-input="'+id+'" data-world-qty-input="'+qty+'" '+(editable?'':'disabled')+'>商品生産計画を保存</button>'
    +'<small>'+(available?'研究・年代条件合格':'研究・年代条件の未達または未設定')+'</small></div>';
  }).join('');
  return '<section class="panel"><h3>追加商品・生産連鎖（検証中）</h3>'
   +'<p>既存800研究の解禁と年代、原材料・人員・設備・加工資金を使う追加'+WORLD_SUPPLEMENTAL_RECIPES.length+'レシピ。'
-  +'工場の設備種別・実在庫と電力枠も制約します。燃料と所有発電設備から発電した有限kWhのみ利用可能です。</p>'
+  +'工場の設備種別・実在庫と電力枠も制約します。家計向け販売を有効にすると、販売人員がいる法人は登録都市で余剰の消費財を月末に販売します。</p>'
   +rows+'</section>';
 }
 document.addEventListener('click',event=>{
@@ -26074,7 +26221,8 @@ document.addEventListener('click',event=>{
   const text=document.getElementById(button.dataset.worldQtyInput)?.value;
   if(!plant||!product||!text?.trim())throw Error('工場と商品数量を指定してください');
   const mode=product===WORLD_REFINERY_JOINT_RECIPE?document.getElementById(button.dataset.worldQtyInput+'-refinery')?.value:'single';
-  worldPlanSave(firm,plant,product,Number(text),mode==='heavy',mode==='joint');
+  const retail=WORLD_PRODUCT_BY_ID.get(product)?.category==='consumer'&&document.getElementById(button.dataset.worldQtyInput+'-retail')?.checked===true;
+  worldPlanSave(firm,plant,product,Number(text),mode==='heavy',mode==='joint',retail);
   requestOperationSaveV037();render();toast('世界商品生産計画を保存しました');
  }catch(error){toast(error.message)}
 });
