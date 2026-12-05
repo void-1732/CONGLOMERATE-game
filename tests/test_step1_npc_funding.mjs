@@ -48,7 +48,7 @@ const macroCtx=vm.createContext({
  phase8LoanLenderAt:(_s,t)=>t.bankId,
  phase8DepositPartyAt:(_s,t)=>t.bankId,phase7DividendCashPairs:()=>[]
 });
-vm.runInContext(extract('worldMacroInputs','worldMacroCurrencyRoot'),macroCtx);
+vm.runInContext(extract('worldMacroCustomsCash','worldMacroCurrencyRoot'),macroCtx);
 const month=24001;
 const journal=(id,when,text,dr,cr,fxAtPost)=>({id,when,text,dr,cr,fxAtPost,kind:'operating'});
 const jp={id:'J',country:'JP',journals:[journal(1,month-1,'公共電力の実受電 OLD',[['cash',500]],[['serviceRevenue',500]],1),journal(2,month,'tax',[['taxDue',100]],[['cash',100]],1),journal(3,month,'公共電力の実受電 X',[['cash',20]],[['serviceRevenue',20]],1),journal(4,month,'官民事業の竣工補助金 C',[['cash',10]],[['otherRevenue',10]],1)]};
@@ -78,3 +78,15 @@ assert.equal(financed.GB.capital,0);assert.equal(financed.GB.trade,0);
 state.worldExpansion.internationalShipments[0].paid=true;state.worldExpansion.internationalShipments[0].status='DELIVERED';
 assert.equal(macroCtx.worldMacroInputs(state).GB.tradeCreditAsset,0);
 console.log('PASS: mirrored trade-finance stock, partial acceptance, advances, pending refund, same-jurisdiction exclusion and no double-counted flows');
+
+// Separate reversals and remittance principal from government cash.
+gb.journals.push(journal(8,month,'国際貨物の外貨換算前払・輸入関税',[['worldSupplierAdvances',40],['worldImportDutyPrepaid',10]],[['cash',50]],3),
+ journal(9,month,'国際貨物・分割検収掛代金の決済',[['worldInternationalPayable',30],['worldInternationalDutyPayable',5],['worldImportDutyPrepaid',3],['cash',2]],[['worldBankRemittance',40]],4),
+ journal(10,month,'国際貨物の分割取得原価 X',[['materials',44],['cash',6]],[['worldSupplierAdvances',40],['worldImportDutyPrepaid',10]],2),
+ journal(11,month,'国際未納貨物の輸入者返金・関税精算',[['worldInternationalReceivable',50],['cash',7],['otherExpense',3]],[['worldSupplierAdvances',50],['worldImportDutyPrepaid',10]],2),
+ journal(12,month,'国際貨物の換算取得原価・実物検収',[['materials',55]],[['worldInternationalPayable',50],['worldInternationalDutyPayable',5]],4),
+ journal(13,month,'承継',[['worldImportDutyPrepaid',500]],[['cash',500]],4));
+const customs=macroCtx.worldMacroInputs(state);
+assert.deepEqual([customs.GB.customsPaid,customs.GB.customsReturned],[62,26]);
+assert.equal(customs.JP.customsPaid,0);assert.equal(customs.GB.trade,0);
+console.log('PASS: customs cash, mixed settlement, refund, accrual and unrelated journal exclusions');
