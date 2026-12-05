@@ -17113,6 +17113,32 @@ function worldPhase3ConsumerQuote(s,marketId,productId){
  const market=WORLD_MARKET_BY_ID.get(marketId);
  return worldPhase3ConsumerQuoteForEngine(s,market,productId,WORLD_ENGINE_BY_MARKET[marketId]);
 }
+function worldConsumerRecipeAvailable(s,recipe){
+ return s.year>=Math.max(recipe.year,TECH_BY_ID[recipe.tech]?.year??recipe.year);
+}
+function worldConsumerBaseQuantity(w,recipe){
+ return Math.max(0,Math.round(
+  Math.max(0,w.pop)*100*Math.max(.1,w.wealth)*
+  (1-clamp(w.unemployment??0,0,.9))*(1+clamp(w.cycle??0,-.5,.5))*
+  Math.sqrt(12/recipe.cost)*Math.sqrt(w.industrial??1)/Math.sqrt(w.consumerPriceIndex??1)/Math.max(.5,1+(w.inflation??0))));
+}
+function worldConsumerPhoneSubstitution(s,w,code,productId){
+ const basic='PRD-C28',smart='PRD-C29';
+ if(productId!==basic&&productId!==smart)return null;
+ const oldRecipe=WORLD_SUPPLEMENTAL_BY_ID.get(basic),newRecipe=WORLD_SUPPLEMENTAL_BY_ID.get(smart);
+ if(!worldConsumerRecipeAvailable(s,oldRecipe)||!worldConsumerRecipeAvailable(s,newRecipe))return null;
+ let manufacturers=0,adopters=0;
+ for(const firm of s.firms){
+  if(firm.country!==code||!isActiveCorporateFirm(firm)||!['auto','manufacturing'].includes(firm.industry)
+   ||!firm.plants.some(p=>['assembly','integrated'].includes(p.kind)&&worldDomesticSiteActive(p,p.siteId)))continue;
+  manufacturers++;
+  if(firm.research?.tree?.done.includes(newRecipe.tech)&&firm.researchRights?.includes(newRecipe.tech))adopters++;
+ }
+ // A provisional maximum of 75% keeps a basic-phone market at full domestic adoption.
+ const adoptionBps=manufacturers?Math.floor(adopters*10000/manufacturers):0;
+ const transferred=worldRoundCostPortion(worldConsumerBaseQuantity(w,oldRecipe),adoptionBps*3,40000);
+ return {adopters,manufacturers,adoptionBps,units:productId===basic?-transferred:transferred};
+}
 function worldPhase3ConsumerQuoteForEngine(s,market,productId,code){
  const product=WORLD_PRODUCT_BY_ID.get(productId);
  if(!market||!product||product.category!=='consumer')
@@ -17124,21 +17150,19 @@ function worldPhase3ConsumerQuoteForEngine(s,market,productId,code){
  const w=s.world[code],recipe=WORLD_SUPPLEMENTAL_BY_ID.get(productId);
  const area=worldEngineMarketArea(s,market,code);
  if(!recipe)throw Error('消費財レシピが存在しません：'+productId);
- const available=s.year>=Math.max(recipe.year,TECH_BY_ID[recipe.tech]?.year??recipe.year);
+ const available=worldConsumerRecipeAvailable(s,recipe);
  const price=available?Math.max(1,Math.round(
   localFromBase(recipe.cost*eraCostFactor(s.year),code,s)*
   (1.25+clamp(w.inflation??0,-.2,.3)*.4+clamp(w.cycle??0,-.3,.3)*.2)*(w.consumerPriceIndex??1))):0;
- const quantity=available?Math.max(0,Math.round(
-  Math.max(0,w.pop)*100*Math.max(.1,w.wealth)*
-  (1-clamp(w.unemployment??0,0,.9))*(1+clamp(w.cycle??0,-.5,.5))*
-  Math.sqrt(12/recipe.cost)*Math.sqrt(w.industrial??1)/Math.sqrt(w.consumerPriceIndex??1)/Math.max(.5,1+(w.inflation??0)))):0;
+ const substitution=worldConsumerPhoneSubstitution(s,w,code,productId);
+ const quantity=available?worldConsumerBaseQuantity(w,recipe)+(substitution?.units??0):0;
  const cities=worldPhase3AllocateQuantity(quantity,area).map(c=>({
   ...c,referencePrice:price?Math.max(1,Math.round(
    price*(1+(c.shareBps*area.cities.length-10000)/100000))):0
  }));
  return {marketId,productId,country:code,month:ym(s.year,s.month),
   unit:worldProductUnit(productId),available,referencePrice:price,
-  nationalQuantity:quantity,cities,status:'PROVISIONAL'};
+  nationalQuantity:quantity,cities,status:'PROVISIONAL',...(substitution?{substitution}:{})};
 }
 // Actual domestic B2B evidence, never a synthetic market clearing or sale.
 function worldPhase3B2BMarketSnapshot(s,marketId,month=ym(s.year,s.month),code=WORLD_ENGINE_BY_MARKET[marketId]){
@@ -17186,10 +17210,11 @@ function worldPhase3Preview(s,market,playable){
 function worldPhase3PreviewForEngine(s,market,code){
  const quotes=WORLD_PRODUCTS.filter(p=>p.category==='consumer')
   .map(p=>worldPhase3ConsumerQuoteForEngine(s,market,p.id,code));
- const sample=quotes.filter(q=>q.available).slice(0,4);
+ const sample=[...quotes.filter(q=>q.available).slice(0,4),...quotes.filter(q=>q.substitution)];
  const rows=sample.map(q=>{
   const p=WORLD_PRODUCT_BY_ID.get(q.productId);
-  return `<tr><td>${esc(p.name)}</td><td class="num">${nfmt(q.nationalQuantity)} ${esc(q.unit)}</td><td class="num">${nfmt(q.referencePrice)}</td></tr>`;
+  const adoption=q.substitution?`<div class="hint">国内メーカーの対応技術保有 ${q.substitution.adopters}/${q.substitution.manufacturers}社</div>`:'';
+  return `<tr><td>${esc(p.name)}${adoption}</td><td class="num">${nfmt(q.nationalQuantity)} ${esc(q.unit)}</td><td class="num">${nfmt(q.referencePrice)}</td></tr>`;
  }).join('');
  const trades=worldPhase3B2BMarketSnapshot(s,market.id,ym(s.year,s.month)-1,code);
  const physical=trades.filter(x=>x.acceptedQty||x.deliveredQty).slice(0,5);
