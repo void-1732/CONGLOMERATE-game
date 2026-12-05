@@ -20329,6 +20329,19 @@ function worldActOnPropertyService(s,actorId,id,action){
  if(!worldPropertySpaceAvailable(s,contract,provider,month))throw Error('予約できる賃貸・宿泊容量が不足しています');
  worldRecordPropertyAcceptance(s,contract,provider.id);
 }
+// Completed stays and active leases draw on both site capacity and shared staff.
+function worldPropertyFreeCapacity(s,contract,provider,month){
+ const plant=provider?.plants.find(p=>p.id===contract.plantId);
+ if(!plant||plant.siteId!==contract.siteId||!isActiveCorporateFirm(provider))return 0;
+ const held=(s.worldExpansion.propertyContracts??[]).filter(t=>t.id!==contract.id
+  &&phase8PropertyPartyAt(s,t,'provider')===provider.id
+  &&((t.status==='ACCEPTED'&&worldPropertyCoversMonth(t,month))
+    ||worldPropertySettlementRows(t).some(p=>p.month===month)));
+ const plantUsed=held.filter(t=>t.plantId===plant.id).reduce((sum,t)=>sum+worldPropertyUsage(t,month),0);
+ const staffUsed=held.reduce((sum,t)=>sum+worldPropertyUsage(t,month),0);
+ return Math.max(0,Math.min(worldPropertyCapacity(s,provider,plant)-plantUsed,
+  provider.staff.sales*worldPropertyDays(month)-staffUsed));
+}
 function worldPropertySpaceAvailable(s,contract,provider,month){
  return worldPropertyUsage(contract,month)<=worldPropertyFreeCapacity(s,contract,provider,month);
 }
