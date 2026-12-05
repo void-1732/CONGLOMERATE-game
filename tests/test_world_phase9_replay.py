@@ -94,6 +94,40 @@ return {production:normal>0&&reduced<normal,budget:reducedBudget<budget,recovery
 }""")
         assert all(crisis.values()), crisis
         print("PASS crisis production and research plans:", len(crisis), flush=True)
+        adaptive = page.evaluate("""()=>{
+const s=newWorldGame({country:'JP',name:'Independent AI restructuring'}),f=s.firms.find(x=>!x.player&&!controller(s,x.id)&&x.models.some(m=>m.status==='active')&&x.plant.capacity>0);
+if(!f)throw Error('No independent manufacturer');
+const w=s.world[f.country],healthy={...w,cycle:0,unemployment:.03,rate:.02,war:false};
+s.world[f.country]=healthy;f.monthly.profit=100;
+const m=f.models.find(x=>x.status==='active'),original=f.goods[m.id].q;
+const normal=worldIndependentOperatingFactor(s,f);
+f.goods[m.id].q=f.plant.capacity*3;
+const stock=worldIndependentOperatingFactor(s,f);
+f.monthly.profit=-100;
+const loss=worldIndependentOperatingFactor(s,f);
+f.goods[m.id].q=original;
+const stressed={...healthy,cycle:-.2,unemployment:.2,war:true};
+s.world[f.country]=stressed;
+const crisis=worldIndependentOperatingFactor(s,f),entryBlocked=!worldIndependentEntryAllowed(s,f.country);
+f.auto=true;s.month=1;
+f.step4OrgV1=undefined;f.factoryOps.staffAssignments={};
+for(const p of f.plants){p.construction=null;p.renovation=null;p.worldPlan=null;p.wirePlan=0;p.componentLines=[];p.kind='integrated';}
+f.staff.production=Math.ceil(f.plant.capacity*40/54)+20;
+const events=[],count=f.staff.production,beforeCash=acc(f,'cash'),before=worldLaborAvailable(s,f.country);
+const reduced=worldIndependentWorkforceReview(s,f,events);
+const release=worldLaborAvailable(s,f.country)-before;
+f.factoryOps.staffAssignments[f.plants[0].id]=1;
+const protectedStaff=worldIndependentWorkforceReview(s,f,events)===0;
+s.world[f.country]=healthy;
+return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
+  employment:reduced>0&&f.staff.production===count-reduced&&release===reduced,
+  preserved:acc(f,'cash')===beforeCash&&protectedStaff,
+  log:events.length===1&&f.competitive.history[0].kind==='workforce',
+  recovery:worldIndependentEntryAllowed(s,f.country)&&worldIndependentWorkforceReview(s,f,events)===0,
+  manual:worldIndependentOperatingFactor(s,company(s.playerId,s))===1};
+}""")
+        assert all(adaptive.values()), adaptive
+        print("PASS independent adaptive production, workforce and entry:",len(adaptive),flush=True)
         macro_inputs = page.evaluate("""()=>{
 const s=newWorldGame({country:'JP',name:'Macro integration'}),f=company(s.playerId,s);
 const before=worldMacroInputs(s),initial=structuredClone(s),q=worldPhase3ConsumerQuote(s,'MKT-14','PRD-C01');
