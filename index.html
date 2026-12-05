@@ -1721,7 +1721,7 @@ const siteVisibleInGame=(site,s)=>!site.worldOnly||
 const homeSite=country=>SITE_CATALOG.find(x=>x.country===country)||SITE_CATALOG[0];
 function ensurePlantLocation(f,p){const site=findSite(p.siteId)||homeSite(f.country);p.siteId=site.id;p.siteCountry=site.country;return site;}
 function siteEfficiency(f,p){const a=ensurePlantLocation(f,p);return clamp(.65+a.infra*.22+a.labor*.13,.75,1.23);}
-function siteInvestmentQuote(siteId,scale,kind,s=S){const site=findSite(siteId);if(!site||!siteVisibleInGame(site,s)||!FACTORY_SCALES[scale]||!FACTORY_KINDS[kind])return null;const factory=FACTORY_SCALES[scale];const base=factory.price*(kind==='integrated'?1.25:kind==='assembly'?1:.8);return Math.round(base*(.40+.60*site.land)*eraCostFactor(s?.year||1900));}
+function siteInvestmentQuote(siteId,scale,kind,s=S){const site=findSite(siteId);if(!site||!siteVisibleInGame(site,s)||!FACTORY_SCALES[scale]||!FACTORY_KINDS[kind])return null;const factory=FACTORY_SCALES[scale];const base=factory.price*(kind==='integrated'?1.25:kind==='assembly'?1:.8);return Math.round(base*(.40+.60*site.land*worldCitySiteLandFactor(s,site.id))*eraCostFactor(s?.year||1900));}
 function sitePayrollFactor(f,s){
  const sites=activeFactories(f);
  if(!sites.length)return 1;
@@ -13341,7 +13341,7 @@ function worldMapRouteDetail(s,r,shipments){
 }
 // Legal territory and monetary references are intentionally distinct
 // from the historical denomination of a firm's actual accounting ledger.
-// SPEC-039 partial: observed local activity, not inferred city GDP or land prices.
+// SPEC-039: observed local activity is also the basis for the provisional site land index.
 function worldCityEconomicActivity(s,cityId){
  const loc=worldCityLocation(s,cityId),w=s.worldExpansion;
  const result={cityId,connected:loc.marketOpen,operatingFacilities:0,buildingFacilities:0,
@@ -13387,18 +13387,36 @@ function worldCityEconomicActivity(s,cityId){
     result[dispatchKey]++;
     if(t.dispatchedAt===s.monthCommitted)result.lastClosedMonthDispatches++;
    }
-   if(t.status==='DELIVERED'&&Number.isSafeInteger(t.receivedAt)&&isLocal(profile.to)){
-    result[receiptKey]++;
-    if(t.receivedAt===s.monthCommitted)result.lastClosedMonthReceipts++;
+   if(isLocal(profile.to)){
+    // A partial inspection is a real receipt even when the residual cargo is later refunded.
+    const months=t.acceptances?t.acceptances.map(row=>row.month):t.status==='DELIVERED'?[t.receivedAt]:[];
+    for(const month of months)if(Number.isSafeInteger(month)){
+     result[receiptKey]++;
+     if(month===s.monthCommitted)result.lastClosedMonthReceipts++;
+    }
    }
   }
  }
  return result;
 }
+// SPEC-039/077: bounded, deterministic local activity and land-price proxy.
+function worldCityDevelopmentIndex(a){
+ if(!a.connected)return 100;
+ const jobs=a.fixedProductionWorkers+a.automaticProductionWorkers;
+ const receipts=a.domesticReceipts+a.internationalReceipts;
+ const score=4*a.operatingFacilities+.12*jobs+6*a.completedInfrastructure+2*Math.log1p(receipts);
+ return Math.round(100+Math.min(100,score));
+}
+function worldCitySiteLandFactor(s,siteId){
+ if(!s?.worldExpansion)return 1;
+ const cityId=WORLD_SITE_CITIES[siteId];
+ return cityId?worldCityDevelopmentIndex(worldCityEconomicActivity(s,cityId))/100:1;
+}
 function worldCityEconomicActivityPanel(s,cityId){
  const a=worldCityEconomicActivity(s,cityId);
  return '<div data-city-economic-activity="'+esc(cityId)+'" class="vlist">'
   +'<h4>都市別の記録済み経済活動</h4>'
+  +rowstat('都市開発・地価指数（基準100／暫定）',a.connected?nfmt(worldCityDevelopmentIndex(a)):'未接続')
   +rowstat('稼働施設',nfmt(a.operatingFacilities)+'件')
   +rowstat('建設中施設',nfmt(a.buildingFacilities)+'件')
   +rowstat('休止・改修施設',nfmt(a.inactiveFacilities)+'件')
@@ -13411,7 +13429,7 @@ function worldCityEconomicActivityPanel(s,cityId){
   +rowstat('国内貨物受領（累計）',nfmt(a.domesticReceipts)+'件')
   +rowstat('国際貨物受領（累計）',nfmt(a.internationalReceipts)+'件')
   +rowstat('最終確定月の貨物受領',nfmt(a.lastClosedMonthReceipts)+'件')
-  +'<p class="hint">登録立地に対応するゲーム内の実施設・製造人員配分・竣工台帳・出荷／受領記録のみ。出荷は輸送途中の積替えを重複計上せず、後日返金された出荷も実績に含みます。都市全体のGDP・人口・総雇用・地価の推計ではありません。立地未登録の貨物等は推定配賦しません。</p></div>';
+  +'<p class="hint">登録立地に対応するゲーム内の実施設・製造人員配分・竣工台帳・出荷／受領記録のみ。出荷は輸送途中の積替えを重複計上せず、後日返金された出荷も実績に含みます。地価指数は稼働施設・製造人員・竣工工事・検収実績を基にした暫定モデルで、新規工場建設の土地相当分に反映します。既存資産の簿価は変更しません。都市全体のGDP・人口・総雇用の推計ではありません。立地未登録の貨物等は推定配賦しません。</p></div>';
 }
 function worldMapCityDetail(s,city){
  if(!city)return '';
@@ -16260,7 +16278,7 @@ function worldPhase3ConsumerQuoteForEngine(s,market,productId,code){
   localFromBase(recipe.cost*eraCostFactor(s.year),code,s)*
   (1.25+clamp(w.inflation??0,-.2,.3)*.4+clamp(w.cycle??0,-.3,.3)*.2)*(w.consumerPriceIndex??1))):0;
  const quantity=available?Math.max(0,Math.round(
-  Math.max(0,w.pop)*100*Math.max(.1,w.wealth)*
+  Math.max(0,w.pop)*100*Math.max(.1,w.wealth)*Math.sqrt(clamp(w.wage/COUNTRIES[code].wage,.25,4))*
   (1-clamp(w.unemployment??0,0,.9))*(1+clamp(w.cycle??0,-.5,.5))*
   Math.sqrt(12/recipe.cost)*Math.sqrt(w.industrial??1)/Math.sqrt(w.consumerPriceIndex??1)/Math.max(.5,1+(w.inflation??0)))):0;
  const cities=worldPhase3AllocateQuantity(quantity,area).map(c=>({

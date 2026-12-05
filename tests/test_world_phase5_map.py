@@ -50,6 +50,36 @@ def test_city_workforce_allocation(page):
     assert all(result.values()), result
 
 
+def test_city_development_prices(page):
+    result = page.evaluate("""() => {
+      const s=newWorldGame({country:'JP',name:'City development price'}),f=company(s.playerId,s);
+      const site=f.plants[0].siteId,city=WORLD_SITE_CITIES[site];
+      const before=JSON.stringify(s),quote=siteInvestmentQuote(site,'small','integrated',s);
+      const activity=worldCityEconomicActivity(s,city),index=worldCityDevelopmentIndex(activity);
+      const other=Object.keys(WORLD_SITE_CITIES).find(id=>WORLD_SITE_CITIES[id]!==city&&findSite(id)?.country==='JP'&&siteVisibleInGame(findSite(id),s));
+      if(!other)throw Error('Missing other Japanese site');
+      const otherQuote=siteInvestmentQuote(other,'small','integrated',s);
+      const copy=structuredClone(s),g=company(f.id,copy);
+      const p=structuredClone(g.plants[0]);p.id='city-price-fixture';p.construction={monthsLeft:1};g.plants.push(p);
+      const pending=siteInvestmentQuote(site,'small','integrated',copy);
+      p.construction=null;
+      const built=siteInvestmentQuote(site,'small','integrated',copy);
+      const restored=parsePayload(savePayload(s));
+      const counts={...activity,domesticReceipts:activity.domesticReceipts+100};
+      return {initial:index>=100&&index<=200,unchanged:before===JSON.stringify(s),
+        pending:pending===quote,built:built>quote,
+        local:siteInvestmentQuote(other,'small','integrated',copy)===otherQuote,
+        restore:siteInvestmentQuote(site,'small','integrated',restored)===quote,
+        bounded:worldCityDevelopmentIndex({...activity,operatingFacilities:1000000})===200,
+        receipt:worldCityDevelopmentIndex(counts)>index,
+        disconnected:worldCityDevelopmentIndex({...counts,connected:false})===100,
+        legacy:worldCitySiteLandFactor({...s,worldExpansion:null},site)===1,
+        panel:worldCityEconomicActivityPanel(s,city).includes('都市開発・地価指数')};
+    }""")
+    assert all(result.values()), result
+    print("PASS city activity and investment price linkage:",len(result),flush=True)
+
+
 def test_city_facility_management(page):
     page.evaluate("""() => {
       S=newWorldGame({country:'JP',name:'Phase5 施設検証'});VIEW_FIRM=S.playerId;
@@ -529,6 +559,7 @@ def main():
         assert page.locator('[data-page="worldMap"]').count() >= 1
         assert page.evaluate("JSON.stringify(S)===window.__phase5PreUiState")
         test_city_workforce_allocation(page)
+        test_city_development_prices(page)
         test_city_facility_management(page)
         test_historical_air_route(page)
         test_antwerp_and_brussels(page)

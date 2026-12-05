@@ -80,6 +80,9 @@ def main():
           const copy=structuredClone(S);
           copy.world.JP.wealth*=1.2;
           const wealth=worldPhase3ConsumerQuote(copy,'MKT-14','PRD-C01').nationalQuantity>japan.nationalQuantity;
+          const wageCopy=structuredClone(S);wageCopy.world.JP.wage*=1.5;
+          const wageDemand=worldPhase3ConsumerQuote(wageCopy,'MKT-14','PRD-C01').nationalQuantity>japan.nationalQuantity;
+          if(!wageDemand)throw Error('Wage increase must increase consumer demand');
           const industrialCopy=structuredClone(S);industrialCopy.world.JP.industrial=1.5;
           const industryDemand=worldPhase3ConsumerQuote(industrialCopy,'MKT-14','PRD-C01').nationalQuantity>japan.nationalQuantity;
           const priceCopy=structuredClone(S);priceCopy.world.JP.consumerPriceIndex=2;
