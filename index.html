@@ -3508,6 +3508,30 @@ function phase8ModelBrand(s,f,m,code){
   &&p.succession?.brandMove?.models.includes(m.id));
  return p?Math.max(0,p.succession.brandMove.recognition[code]??0):f.brand[code]||0;
 }
+function phase8RunStaffReorganization(s,events){
+ if(!s.worldExpansion)return;
+ const month=ym(s.year,s.month);
+ for(const p of groupMergerPlans(s)){
+  const a=p.succession,f=company(p.toId,s),overlap=a?.staffOverlap??0;
+  if(p.status!=='completed'||month<p.finishedMonth+6||!overlap||!isActiveCorporateFirm(f)||f.player||!f.auto||controller(s,f.id)
+   ||!['auto','manufacturing'].includes(f.industry))continue;
+  const history=(f.marketHistory??[]).filter(r=>r.month>=month-6&&r.month<month);
+  if(history.length<6||f.monthly.profit<=0)continue;
+  // Provisional conservative floor: do not remove a sales position while
+  // actual sales volume or an active regional representation requires it.
+  if(Object.values(f.distribution?.contracts??{}).some(c=>c.channel!=='direct'&&c.dealerId))continue;
+  const peak=Math.max(...history.map(r=>Object.values(r.markets??{}).reduce((n,m)=>n+(m.units??0),0)));
+  const floor=Math.max(3,Math.ceil(peak/3));
+  const prior=p.staffReorganization??[],limit=Math.min(overlap,a.staffMove.source.sales);
+  if(prior.length>=limit||prior.at(-1)?.month===month||f.staff.sales<=floor)continue;
+  const amount=worldNpcWage(s,f);if(worldNpcSpendableCash(s,f)<amount)continue;
+  const before=f.staff.sales,journal=s.seq;
+  post(f,{labor:amount},{cash:amount},'合併後人員再編・退職費 '+p.id,'operating',s);
+  f.staff.sales--;(p.staffReorganization??=[]).push({month,journal,amount,before,after:f.staff.sales,floor});
+  recordRivalAction(s,f,'staff','合併後の重複営業人員再編 '+before+' → '+f.staff.sales);
+  events.push(f.name+'：合併後の営業人員再編（1人）');
+ }
+}
 function phase8RunBrandReview(s,events){
  if(!s.worldExpansion)return;
  const month=ym(s.year,s.month);
@@ -3566,6 +3590,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const transferredEquity=siblingMergerEligibility(s,parent,from,to,actor);
  const sharesToTransfer=mergerHeldShares(s,from,to); // Capture original cost before journal transfer.
  const staffMove=s.worldExpansion?phase8MergerStaffReceipt(from,to):null;
+ const staffOverlap=s.worldExpansion?from.plants.filter(p=>worldDomesticSiteActive(p,p.siteId)&&to.plants.some(q=>worldDomesticSiteActive(q,p.siteId))).length:0;
  const alreadyBranded=new Set((s.groupMergerPlans??[]).filter(p=>p.status==='completed').flatMap(p=>p.succession?.brandMove?.models??[]));
  const brandMove=s.worldExpansion?{name:from.name,models:from.models.filter(m=>!alreadyBranded.has(m.id)).map(m=>m.id),recognition:{...from.brand},targetRecognition:{...to.brand}}:null;
  const restricted=s.worldExpansion?phase7RestrictedCash(s,from):0,loanMoves=s.worldExpansion?from.loans.filter(l=>l.bankLoanId).map(l=>({id:l.id,principal:l.outstanding,interest:l.interestOutstanding??0})):[];
@@ -3617,6 +3642,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
   sourcePost.mergerAccountReceipt=true;targetPost.mergerAccountReceipt=true;
   succession.staffMove=staffMove;from.journals.at(-1).mergerStaff=structuredClone(staffMove);to.journals.at(-1).mergerStaff=structuredClone(staffMove);
   succession.brandMove=brandMove;from.journals.at(-1).mergerBrand=structuredClone(brandMove);to.journals.at(-1).mergerBrand=structuredClone(brandMove);
+  succession.staffOverlap=staffOverlap;from.journals.at(-1).mergerStaffOverlap=staffOverlap;to.journals.at(-1).mergerStaffOverlap=staffOverlap;
   const shareMoves=sharesToTransfer.flatMap(({child,records})=>records.map(l=>({id:l.id,childId:child.id,buyerJournal:l.buyerJournal,cost:Number(l.considerationLocal||0)})));
   succession.shareMoves=shareMoves;from.journals.at(-1).mergerShareMoves=structuredClone(shareMoves);to.journals.at(-1).mergerShareMoves=structuredClone(shareMoves);
   if(depositMoves.length){succession.depositMoves=depositMoves;
@@ -5395,7 +5421,7 @@ async function runMonth(){
   step('MA',()=>processMAMonth(trial,events));
   step('EQUITY',()=>aiCapitalIssuance(trial,events));
   step('FINANCE',()=>{processBankruptcyLiquidations(trial,events);financeMonthly(trial,events);settlePartClaims(trial)});
-   step('GROUP_MERGER',()=>{processGroupMergers(trial,events);phase8RunBrandReview(trial,events)});
+   step('GROUP_MERGER',()=>{processGroupMergers(trial,events);phase8RunBrandReview(trial,events);phase8RunStaffReorganization(trial,events)});
   step('AI_EVOLUTION',()=>{competitorEvolution(trial,events);proposeAIComponentLines(trial,events);if(trial.worldExpansion)for(const f of trial.firms)worldPlanNpcMiningFacility(trial,f,events)});
   step('MARKET_STATS',()=>{
    for(const f of trial.firms)recordDelegationPerformance(trial,f);
@@ -12205,6 +12231,25 @@ function phase8ValidateSuccession(s,p){
    ||keys.some(k=>staff.combined[k]!==staff.source[k]+staff.target[k])||worldLaborHeadcount(from)!==0
    ||(fj&&JSON.stringify(fj.mergerStaff)!==JSON.stringify(staff))||(tj&&JSON.stringify(tj.mergerStaff)!==JSON.stringify(staff)))
    throw Error('合併承継の人員証憑が不正');
+ }
+ const overlap=a.staffOverlap;
+ if(overlap!==undefined&&(!Number.isSafeInteger(overlap)||overlap<0||fj&&fj.mergerStaffOverlap!==overlap||tj&&tj.mergerStaffOverlap!==overlap))
+  throw Error('合併時の重複施設証憑が不正');
+ if(p.staffReorganization!==undefined){
+  const rows=p.staffReorganization;
+  if(!Array.isArray(rows)||!Number.isSafeInteger(overlap)||rows.length>Math.min(overlap,a.staffMove?.source.sales??0))
+   throw Error('合併後の人員再編上限が不正');
+  let last=p.finishedMonth+5;
+  for(const r of rows){
+   const j=to.journals.find(x=>x.id===r.journal),archived=!j&&to.journals.length===10000&&r.journal<to.journals[0].id;
+   if(!Number.isSafeInteger(r.month)||r.month<=last||r.month>ym(s.year,s.month)
+    ||!Number.isSafeInteger(r.journal)||r.journal<=a.targetJournal||r.journal>=s.seq
+    ||!Number.isSafeInteger(r.before)||!Number.isSafeInteger(r.floor)||r.floor<3||r.before<=r.floor||r.after!==r.before-1
+    ||!Number.isSafeInteger(r.amount)||r.amount<1||!archived&&(!j||j.when!==r.month||j.text!=='合併後人員再編・退職費 '+p.id
+    ||journalAccountFlow(j,'labor')!==r.amount||journalAccountFlow(j,'cash')!==-r.amount))
+    throw Error('合併後の人員再編仕訳が不正');
+   last=r.month;
+  }
  }
  phase8ValidateBrandReview(s,p,fj,tj);
  phase8ValidatePartSpecSuccession(s,p,from,to,fj,tj,fail);
