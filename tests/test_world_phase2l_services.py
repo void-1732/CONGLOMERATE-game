@@ -9,6 +9,62 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def verify_cross_border_training(page):
+    result = page.evaluate("""() => {
+      const s = newWorldGame({country:'JP',name:'越境技能教育'});
+      const learner = company(s.playerId,s);
+      const trainer = initFirm(s,{name:'Training provider',country:'US',industry:'service',seedBase:600000});
+      trainer.auto = true;
+      trainer.staff.research = 1;
+      learner.staff.designEngineers = 4;
+      const engineering = learner.partOperations.engineering;
+      engineering.policy.trainingBase = 200000;
+      engineering.policy.trainingProviderId = trainer.id;
+      const payable = localFromBase(engineering.policy.trainingBase,learner.country,s);
+      const received = Math.round(payable*s.world.JP.fx/s.world.US.fx);
+      const learnerCash = acc(learner,'cash'), trainerCash = acc(trainer,'cash');
+      if (!worldEngineeringTrainingProvider(s,learner,trainer) || received === payable)
+        throw Error('Cross-border fixture is unavailable');
+
+      const restricted = structuredClone(s);
+      restricted.year = 1941;
+      restricted.month = 8;
+      const blockedLearner = company(learner.id,restricted), blockedTrainer = company(trainer.id,restricted);
+      processEngineering(restricted,blockedLearner);
+      const restrictions = acc(blockedLearner,'cash') === learnerCash && acc(blockedTrainer,'cash') === trainerCash
+        && !restricted.worldExpansion.trainingServiceReceipts.length;
+
+      const overCapacity = structuredClone(s);
+      company(learner.id,overCapacity).staff.designEngineers = 5;
+      processEngineering(overCapacity,company(learner.id,overCapacity));
+      const capacity = !overCapacity.worldExpansion.trainingServiceReceipts.length;
+      processEngineering(s,learner);
+      processEngineering(s,learner);
+      const receipts = s.worldExpansion.trainingServiceReceipts;
+      const receipt = receipts[0];
+      if (!receipt) throw Error('Actual training receipt absent');
+      const activity = worldServiceActivity(s,'PRD-S09')[0];
+      const macro = worldMacroInputs(s), base = Math.round(payable*s.world.JP.fx);
+      const pair = worldTrainingCashPairs(s)[0];
+      const restored = parsePayload(savePayload(s));
+      const changed = structuredClone(restored);
+      changed.worldExpansion.trainingServiceReceipts[0].payerFx *= 2;
+      let tamper = false;
+      try {worldValidateTrainingServices(changed);} catch (e) {tamper = e.message.includes('通貨換算');}
+      return {restrictions,capacity,tamper,
+        settlement: receipts.length === 1 && receipt.amount === payable && receipt.providerAmount === received
+          && learnerCash-acc(learner,'cash') === payable && acc(trainer,'cash')-trainerCash === received
+          && engineering.policy.skill > receipt.before,
+        activity: activity.amount === received && activity.quantity === 4 && activity.journal === receipt.providerJournal,
+        cashPair: pair.fromCash === received && pair.toCash === -payable,
+        macro: macro.JP.serviceImports === base && macro.US.serviceExports === base,
+        restored: !check(restored).length && !consolidate(restored).errors.length
+          && restored.worldExpansion.trainingServiceReceipts[0].providerAmount === received};
+    }""")
+    assert all(result.values()), result
+    print("PASS cross-border engineering training: 8 checks for capacity, historical restrictions, settlement, reporting, restoration and tamper rejection")
+
+
 def main():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
@@ -20,6 +76,7 @@ def main():
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.set_content((ROOT / "index.html").read_text(encoding="utf-8"))
         page.wait_for_function("STORAGE_READY")
+        verify_cross_border_training(page)
         reservation_cases = page.evaluate("""() => {
           const results=[];
           for(const available of [0,119,120,121]){
