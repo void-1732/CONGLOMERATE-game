@@ -13618,11 +13618,14 @@ function phase7PayDividend(s,payerId,amount){
  const allocations=phase7DividendAllocation(amount,register.owners,shareCount),fromRate=balanceFxRate(s,payer);
  for(const leg of allocations){
   const recipient=leg.ownerId==='PUBLIC'?null:company(leg.ownerId,s);
+  const restriction=leg.paid>0&&recipient&&worldHistoricalCapitalPolicy(s,payer.country,recipient.country);
+  if(restriction)throw Error(restriction.name+'（新規の配当送金には許可が必要）');
   leg.fromRate=fromRate;leg.toRate=recipient?balanceFxRate(s,recipient):null;
   leg.received=recipient?Math.round(leg.paid*fromRate/leg.toRate):0;
   if(!Number.isFinite(fromRate)||fromRate<=0||(recipient&&(!Number.isFinite(leg.toRate)||leg.toRate<=0||!Number.isSafeInteger(leg.received)||!Number.isSafeInteger(acc(recipient,'cash')+leg.received)||(leg.paid>0&&leg.received<1))))throw Error('配当の通貨換算額が不正です');
   leg.fromJournal=null;leg.toJournal=null;
  }
+ s.worldExpansion.dividendCapitalPolicyFromSeq??=s.seq;
  const r={id:'DIV-'+s.seq++,payerId,month:ym(s.year,s.month),amount,shareCount,allocations};
  for(const leg of allocations){
   if(!leg.paid)continue;
@@ -13642,6 +13645,8 @@ function phase7DividendCashPairs(s){
 function phase7ValidateDividends(s){
  const rows=s.worldExpansion?.dividends??[];
  if(!Array.isArray(rows))throw Error('配当台帳が不正');
+ const policyFrom=s.worldExpansion.dividendCapitalPolicyFromSeq;
+ if(policyFrom!==undefined&&(!Number.isSafeInteger(policyFrom)||policyFrom<1||policyFrom>s.seq))throw Error('配当送金規制の適用開始が不正');
  if(!rows.length){if(s.firms.some(f=>acc(f,'dividendsPaid')!==0))throw Error('配当証拠がありません');return;}
  const totals=new Map(),ids=new Set(),match=worldServiceJournalMatcher(s);let prior=0;
  for(const r of rows){
@@ -13657,6 +13662,7 @@ function phase7ValidateDividends(s){
    if(a.fromJournal!==last+1||ids.has(a.fromJournal)||!match(payer,a.fromJournal,r.month,a.paid,'dividendsPaid','cash','financing'))throw Error('配当の支払仕訳が不正');
    ids.add(a.fromJournal);last=a.fromJournal;
    if(recipient){
+    if(id>=(policyFrom??Infinity)&&worldHistoricalCapitalPolicy(s,payer.country,recipient.country,r.month))throw Error('資本取引規制の対象となる配当送金');
     if(!Number.isFinite(a.toRate)||a.toRate<=0||!Number.isSafeInteger(a.received)||a.received<1||a.received!==Math.round(a.paid*a.fromRate/a.toRate)||a.toJournal!==last+1||ids.has(a.toJournal)||!match(recipient,a.toJournal,r.month,a.received,'cash','otherRevenue','financing'))throw Error('配当の受取仕訳が不正');
     ids.add(a.toJournal);last=a.toJournal;
    }else if(a.received!==0||a.toJournal!==null||a.toRate!==null)throw Error('外部株主への配当が不正');
@@ -18093,6 +18099,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.customsHistoricalBoundaryFromSeq=1;
  state.worldExpansion.customsPhilippineBoundaryFromSeq=1;
  state.worldExpansion.historicalTradeRulesFromSeq=1;
+ state.worldExpansion.dividendCapitalPolicyFromSeq=1;
  state.worldExpansion.powerDispatchRangesFromSeq=1;
  state.worldExpansion.powerFuelOriginsFromSeq=1;
  state.worldExpansion.powerAllocationArchiveFromSeq=1;

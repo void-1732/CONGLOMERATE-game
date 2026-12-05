@@ -280,7 +280,10 @@ def main(observe_receipts=None):
           try{worldInternationalInstallWarehouse(S,buyer.id,bp.id,'DE-UK-SEA-1900');}
           catch{unsupportedWarehouse=true;}
           const publicProfileIds=profiles.filter(([id])=>worldInternationalRouteAvailable(S,id)).map(([id])=>id);
-          const sourceGate=startsAfterEvidence&&unsupportedWarehouse&&publicProfileIds.length===5
+          const expectedProfileIds=['FR-UK-CHANNEL-1994','FR-UK-SEA-1900','IE-UK-DUBLIN-HOLYHEAD-1995',
+            'UK-FR-CHANNEL-1994','UK-FR-SEA-1900','US-UK-SEA-1900'];
+          const sourceGate=startsAfterEvidence&&unsupportedWarehouse
+            &&JSON.stringify(publicProfileIds.sort())===JSON.stringify(expectedProfileIds)
             &&publicProfileIds.every(id=>WORLD_INTERNATIONAL_ROUTE_EVIDENCE[id].source.startsWith('https://'))
             &&!worldInternationalTradePanel(seller,true).includes('FR-UK-AIR-1950')
             &&!worldInternationalTradePanel(buyer,true).includes('DE-UK-SEA-1900');
@@ -405,6 +408,41 @@ def main(observe_receipts=None):
           return {cashOnly,reserveProtected,blocksPurchases,blocksSales,europeanTrade,europeanCapital,oldEvidence,merchantTrade,wrongFlow};
         }""")
         assert all(trade_policy.values()),trade_policy
+        dividend_policy=page.evaluate("""() => {
+          S=newWorldGame({country:'JP',name:'Dividend remittance policy'});
+          VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';PAGE='corporateSubsidiaries';render();
+          document.querySelector('#subName').value='US dividend subsidiary';
+          document.querySelector('#subCountry').value='US';
+          document.querySelector('#subIndustry').value='service';
+          document.querySelector('#subCapital').value='650000';
+          createSub();
+          const child=S.firms.find(f=>f.name==='US dividend subsidiary');
+          if(!child)throw Error('Foreign subsidiary was not created');
+          post(child,{cash:1000000},{otherRevenue:1000000},'検証用の配当原資','operating',S);
+          const date=(s,y,m)=>{s.year=y;s.month=m;applyWorldHistory(s);syncWorldIdentities(s);};
+          date(S,1941,7);
+          const before=phase7PayDividend(S,child.id,10000);
+          date(S,1941,8);
+          const snapshot=JSON.stringify(S);
+          let denied=false;
+          try {phase7PayDividend(S,child.id,10000);} catch(e) {denied=e.message.includes('配当送金には許可');}
+          const atomic=denied&&JSON.stringify(S)===snapshot;
+          const alternate=structuredClone(S);alternate.config.history='alternate';
+          const paid=phase7PayDividend(alternate,child.id,10000);
+          alternate.config.history='historical';
+          let rejects=false;
+          try {phase7ValidateDividends(alternate);} catch(e) {rejects=e.message.includes('資本取引規制');}
+          const legacy=structuredClone(alternate);delete legacy.worldExpansion.dividendCapitalPolicyFromSeq;
+          phase7ValidateDividends(legacy);
+          date(S,1945,9);
+          const after=phase7PayDividend(S,child.id,10000);
+          phase7ValidateDividends(S);
+          return {before:before.month===ym(1941,7),atomic,rejects,
+            after:after.month===ym(1945,9),alternate:paid.month===ym(1941,8),
+            legacy:legacy.worldExpansion.dividends.at(-1).id===paid.id};
+        }""")
+        assert all(dividend_policy.values()),dividend_policy
+        print("PASS historical dividend remittance: 6 checks for boundaries, atomic refusal, alternate mode and legacy records")
         agency=page.evaluate("""() => {
           S=newWorldGame({country:'UK',name:'Agency settlement'});
           const maker=company(S.playerId,S),capital=300000,parentJournal=S.seq;
