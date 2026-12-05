@@ -19813,7 +19813,7 @@ function validateWorldMiningPlans(s){
 // Demand must be backed by a real local NPC's unlocked recipe, or installed
 // generator, and a paid stock basis or published in-game regional quote.
 // No buyer plan is fabricated and player/group plans are never rewritten.
-function worldNpcMineDemand(s,seller,plant,productId,unitCost,remaining,prospectiveWorkers=null){
+function worldNpcMineDemand(s,seller,plant,productId,unitCost,remaining,prospectiveWorkers=null,excludeDepositId=null){
  const w=s.worldExpansion,offers=Object.values(WORLD_REGIONAL_SUPPLY).filter(o=>o.siteId===plant.siteId&&o.productId===productId
   &&o.opensAt<=ym(s.year,s.month)&&(o.closesAt==null||ym(s.year,s.month)<o.closesAt));
  const regional=offers.length?Math.min(...offers.map(o=>worldRegionalSupplyPrice(o,s.year,seller.country,s))):Infinity;
@@ -19828,7 +19828,7 @@ function worldNpcMineDemand(s,seller,plant,productId,unitCost,remaining,prospect
   if(!Number.isFinite(reference))continue;
   const price=Math.min(reference,10000000);
   if(!Number.isSafeInteger(price)||price<=unitCost+wage)continue;
-  const inbound=Object.values(other).filter(x=>x.buyerId===buyer.id&&x.productId===productId).reduce((n,x)=>n+x.quantity,0);
+  const inbound=Object.values(other).filter(x=>x.depositId!==excludeDepositId&&x.buyerId===buyer.id&&x.productId===productId).reduce((n,x)=>n+x.quantity,0);
   for(const p of buyer.plants){
    if(!worldDomesticSiteActive(p,plant.siteId))continue;
    const plan=p.worldPlan,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
@@ -19912,9 +19912,19 @@ function worldPlanNpcMining(s,events=[]){
    const owned=Object.values(w.resourceDeposits??{}).filter(d=>d.ownerCompanyId===f.id&&d.plantId===p.id&&d.remaining>0&&d.status!=='PROVISIONAL');
    if(owned.length){
     for(const d of owned){
-     if(w.localSupplyPlans?.[d.id]||s.year<d.availableFromYear||d.requiredTech&&!f.research.tree.done.includes(d.requiredTech))continue;
-     const q=worldNpcMineDemand(s,f,p,d.productId,worldDepositUnitCost(d,unitCost),d.remaining);
-     if(q){worldSetLocalSupplyPlan(s,d.id,q.buyer.id,q.plant.id,q.quantity,q.price);events.push(f.name+'：有限鉱床の地域供給契約 '+d.id);}
+     const prior=w.localSupplyPlans?.[d.id];
+     if(s.year<d.availableFromYear||d.requiredTech&&!f.research.tree.done.includes(d.requiredTech))continue;
+     // Preserve manual schedules and any contract now involving a controlled firm.
+     if(prior&&(!prior.npcManaged||prior.lastDeliveredAt===month||prior.createdAt===month
+      ||controller(s,prior.buyerId)||company(prior.buyerId,s)?.player))continue;
+     const q=worldNpcMineDemand(s,f,p,d.productId,worldDepositUnitCost(d,unitCost),d.remaining,null,d.id);
+     if(!q){
+      if(prior){worldSetLocalSupplyPlan(s,d.id,prior.buyerId,prior.buyerPlantId,0,prior.unitPrice,true);events.push(f.name+'：採掘供給契約終了 '+d.id);}
+      continue;
+     }
+     if(prior&&prior.buyerId===q.buyer.id&&prior.buyerPlantId===q.plant.id&&prior.quantity===q.quantity&&prior.unitPrice===q.price)continue;
+     worldSetLocalSupplyPlan(s,d.id,q.buyer.id,q.plant.id,q.quantity,q.price,true);
+     events.push(f.name+'：有限鉱床の地域供給契約 '+d.id);
     }
     continue;
    }
@@ -19950,7 +19960,7 @@ function worldPlanNpcMining(s,events=[]){
     deposit=attempt.depositId?w.resourceDeposits[attempt.depositId]:null;
     events.push(f.name+'：有償探鉱 '+(deposit?'鉱床発見':'未発見'));
    }
-   if(deposit){const q=choice.q;worldSetLocalSupplyPlan(s,deposit.id,q.buyer.id,q.plant.id,q.quantity,q.price);
+   if(deposit){const q=choice.q;worldSetLocalSupplyPlan(s,deposit.id,q.buyer.id,q.plant.id,q.quantity,q.price,true);
     events.push(f.name+'：有限鉱床取得と地域供給契約 '+deposit.id);}
   }
  }
@@ -19994,14 +20004,15 @@ function produceWorldDeposits(s,events){
 
 /* Explicit contract between known owner and on-site buyer. Pending contracts
    never create material: only real same-month extracted units can settle. */
-function worldSetLocalSupplyPlan(s,depositId,buyerId,buyerPlantId,quantity,price){
+function worldSetLocalSupplyPlan(s,depositId,buyerId,buyerPlantId,quantity,price,npcManaged=false){
  if(!s.worldExpansion||!Number.isSafeInteger(quantity)||quantity<0||quantity>100000
   ||!Number.isSafeInteger(price)||price<1||price>10000000)throw Error('現物供給契約が不正');
  const d=s.worldExpansion.resourceDeposits?.[depositId],seller=d&&company(d.ownerCompanyId,s),
   sp=seller?.plants.find(p=>p.id===d.plantId),buyer=company(buyerId,s),
   bp=buyer?.plants.find(p=>p.id===buyerPlantId);
- if(!d||d.status==='PROVISIONAL'||!isActiveCorporateFirm(seller)||!isActiveCorporateFirm(buyer)||!sp||!bp||seller.id===buyer.id||sp.siteId!==bp.siteId
-  ||sp.paused||bp.paused||sp.construction||bp.construction||sp.renovation||bp.renovation)throw Error('実鉱床と同一地区検収施設が必要');
+ if(!d||d.status==='PROVISIONAL'||!sp||!bp||seller.id===buyer.id||sp.siteId!==bp.siteId
+  ||(!(npcManaged&&quantity===0)&&(!isActiveCorporateFirm(seller)||!isActiveCorporateFirm(buyer)||sp.paused||bp.paused||sp.construction||bp.construction||sp.renovation||bp.renovation)))throw Error('実鉱床と同一地区検収施設が必要');
+ if(npcManaged&&(!worldIndependentMiningFirm(s,seller)||buyer.player||controller(s,buyer.id)||quantity>0&&!buyer.auto))throw Error('独立NPCの現物供給契約のみ自動管理できます');
  validateWorldResourceDeposits(s);
  // Preserve the fulfilled receipt before replacing or cancelling any existing plan.
  // Old saves may have only the plan's receipt reference, including past months.
@@ -20018,7 +20029,7 @@ function worldSetLocalSupplyPlan(s,depositId,buyerId,buyerPlantId,quantity,price
  }
  if(quantity)(s.worldExpansion.localSupplyPlans??={})[depositId]={
   depositId,sellerId:seller.id,sellerPlantId:sp.id,buyerId,buyerPlantId,productId:d.productId,
-  quantity,unitPrice:price,createdAt:ym(s.year,s.month),lastDeliveredAt:null,receiptId:null
+  quantity,unitPrice:price,createdAt:ym(s.year,s.month),lastDeliveredAt:null,receiptId:null,...(npcManaged?{npcManaged:true}:{})
  };
  else delete s.worldExpansion.localSupplyPlans?.[depositId];
 }
@@ -20046,7 +20057,7 @@ function worldValidateLocalSupply(s){
    sp=f?.plants.find(v=>v.id===d.plantId),
    buyer=company(p.buyerId,s),bp=buyer?.plants.find(v=>v.id===p.buyerPlantId),
    r=(s.worldExpansion.physicalDeliveries??[]).find(x=>x.id===p.receiptId);
-  if(!d||d.status==='PROVISIONAL'||p.depositId!==id||p.sellerId!==f.id||p.sellerPlantId!==sp?.id
+  if(!d||d.status==='PROVISIONAL'||(p.npcManaged!==undefined&&p.npcManaged!==true)||p.depositId!==id||p.sellerId!==f.id||p.sellerPlantId!==sp?.id
    ||!bp||sp.siteId!==bp.siteId||p.buyerId===f.id||p.productId!==d.productId
    ||!Number.isSafeInteger(p.quantity)||p.quantity<1||p.quantity>100000
    ||!Number.isSafeInteger(p.unitPrice)||p.unitPrice<1||p.unitPrice>10000000
