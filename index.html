@@ -2551,7 +2551,7 @@ function exportChannel(f,code,s=S){ensureNetwork(f,s);return f.distribution.cont
 function vehicleTransitMonths(from,to){return from===to?0:from==='US'||to==='US'?2:1;}
 function distributionPages(){const f=current();ensureNetwork(f);const edit=canEdit(f);const month=ym(S.year,S.month);return titlePage('販売店網・輸出・地域販売法人','販売店の契約先をゲーム内企業で指定できます。買収・新設した現地子会社も選択可能です。',tag('契約・物流・出荷'))+(!edit?noaccess():'')+`<div class="grid"><section class="panel span8"><h2>国別販売ネットワーク</h2><div class="scroll"><table><thead><tr><th>市場</th><th>販売方式</th><th>契約先企業</th><th class="num">月間出荷上限</th><th class="num">輸送月数</th><th class="num">現地販売法人</th></tr></thead><tbody>${Object.keys(S.world).map(code=>{const c=exportChannel(f,code),agency=f.distribution.salesCorporations[code];return `<tr><td><b>${NAMES[code]}</b></td><td><select id="channel_${code}" ${edit?'':'disabled'}>${[['direct','直接販売'],['dealer','販売店契約'],['distributor','地域販売網'],['subsidiary','地域販売法人代理']].map(([v,label])=>`<option value="${v}" ${c.channel===v?'selected':''} ${v==='subsidiary'&&!agency?'disabled':''}>${label}</option>`).join('')}</select></td><td><select id="dealer_${code}" ${edit?'':'disabled'}>
  <option value="">最終顧客への直接販売</option>${S.firms.filter(x=>x.country===code&&x.id!==f.id&&x.lifecycle?.phase!=='withdrawn'&&x.reorgStatus!=='integrated').map(x=>`<option value="${esc(x.id)}" ${c.dealerId===x.id?'selected':''}>${esc(x.name)}${controller(S,x.id)?'【グループ】':''}</option>`).join('')}</select></td><td class="num"><input id="capacity_${code}" type="number" min="1" max="10000" value="${c.capacity}" style="width:86px" ${edit?'':'disabled'}></td><td class="num">${code===f.country?0:code==='US'||f.country==='US'?2:1}</td><td>${agency?esc(company(agency)?.name||agency):'なし'}</td></tr>`}).join('')}</tbody></table></div><div class="row" style="margin-top:15px"><button class="btn primary" data-action="saveDistribution" ${edit?'':'disabled'}>販売網の契約条件を設定</button></div><p class="footnote">海外出荷は輸送中資産に振替後、到着月に外部売上を計上します。出荷費用は契約方式・輸送距離により変動。国内販売は当月引渡しです。販路の新設・出荷能力増加には投資資金が必要です。</p></section>
- <section class="panel span4"><h2>地域販売法人の設立</h2><div class="field"><label>設立国（自国以外）</label><select id="salesCorpCountry" ${edit?'':'disabled'}>${Object.keys(S.world).filter(c=>c!==f.country&&!f.distribution.salesCorporations[c]).map(c=>`<option value="${c}">${NAMES[c]}</option>`).join('')||'<option value="">設立できる市場なし</option>'}</select></div><p class="hint">現地販売会社を資本金払込で設立します。別法人・別帳簿として保有し、輸出先の販売活動を支援します。契約先企業は国別一覧で選択します。自動的なグループ内現金移動はありません。</p><button class="btn" data-action="establishSalesCorp" ${edit?'':'disabled'}>現地販売法人を設立（450,000円相当）</button><p class="footnote">試作版は現地販売法人が代理店として販売能力を支援し、最終顧客への売上は製造元に帰属します。商品所有権移転を伴うグループ内卸売・移転価格調整は未実装です。</p></section>
+ <section class="panel span4"><h2>地域販売法人の設立</h2><div class="field"><label>設立国（自国以外）</label><select id="salesCorpCountry" ${edit?'':'disabled'}>${Object.keys(S.world).filter(c=>c!==f.country&&!f.distribution.salesCorporations[c]).map(c=>`<option value="${c}">${esc(worldSalesFoundationLabel(S,f,c))}</option>`).join('')||'<option value="">設立できる市場なし</option>'}</select></div><p class="hint">現地販売会社を資本金払込で設立します。別法人・別帳簿として保有し、輸出先の販売活動を支援します。契約先企業は国別一覧で選択します。自動的なグループ内現金移動はありません。</p><button class="btn" data-action="establishSalesCorp" ${edit?'':'disabled'}>現地販売法人を設立${S.worldExpansion?'（選択国の表示額）':'（450,000円相当）'}</button><p class="footnote">試作版は現地販売法人が代理店として販売能力を支援し、最終顧客への売上は製造元に帰属します。商品所有権移転を伴うグループ内卸売・移転価格調整は未実装です。</p></section>
  <section class="panel span12"><h2>輸出輸送中・到着予定</h2><div class="scroll"><table><thead><tr><th>モデル</th><th>販売市場</th><th>台数</th><th>到着月</th><th class="num">受注販売額（円相当）</th><th class="num">輸送中原価（現地通貨）</th></tr></thead><tbody>${f.distribution.outbound.map(x=>`<tr><td>${esc(f.models.find(m=>m.id===x.key)?.name||x.key)}</td><td>${NAMES[x.country]}</td><td>${x.qty}</td><td>${Math.floor(x.due/12)}年${x.due%12+1}月</td><td class="num">${nfmt(x.unitPriceBase*x.qty)}</td><td class="num">${fnum(f,x.bookCost)}</td></tr>`).join('')||'<tr><td colspan="6">輸送中の製品はありません</td></tr>'}</tbody></table></div></section>
  </div>`}
 function saveDistribution(){let before=null;try{
@@ -2576,10 +2576,11 @@ function saveDistribution(){let before=null;try{
  }
  render();toast('販売網契約を更新しました。契約・能力増設費用：'+baseMoney(cents(setupCost)));
  }catch(e){if(before)S=before;render();toast(e.message)}}
-function establishSalesCorporation(){let prior=null;try{const f=current(),code=inputValue('salesCorpCountry');if(!canEdit(f)||!code||code===f.country||!Object.hasOwn(S.world,code))throw Error('設立対象国を確認してください');ensureNetwork(f);if(f.distribution.salesCorporations[code])throw Error('この国にはすでに販売法人があります');worldRequireInitialLabor(S,code,.12);const amount=verifyMoney(f,450000);prior=structuredClone(S);
- post(f,{investment:amount},{cash:amount},'海外地域販売法人への資本払込','investing');const buyerJournal=f.journals.at(-1)?.id;
+function establishSalesCorporation(){let prior=null;try{const f=current(),code=inputValue('salesCorpCountry');if(!canEdit(f)||!code||code===f.country||!Object.hasOwn(S.world,code))throw Error('設立対象国を確認してください');prior=structuredClone(S);ensureNetwork(f);if(f.distribution.salesCorporations[code])throw Error('この国にはすでに販売法人があります');worldRequireInitialLabor(S,code,.12);
+ const base=S.worldExpansion?worldSalesFoundationBase(S,f,code):450000,amount=verifyMoney(f,base);
  const quote=S.worldExpansion?worldFoundationCapital(S,f,code,amount):null;
  if(quote)worldRequireFoundationCapital(S,code,'sales',.12,quote.local);
+ post(f,{investment:amount},{cash:amount},'海外地域販売法人への資本払込','investing');const buyerJournal=f.journals.at(-1)?.id;
  const seedSpotBase=quote?.seedBase??baseFromLocal(amount,f.country)/100;
  const child=initFirm(S,{name:f.name+' '+NAMES[code]+'販売',country:code,industry:'sales',seedBase:seedSpotBase,size:.12,strategy:'balanced',publicOwnership:false});
  child.owners=[{id:f.id,econ:1,vote:1}];child.purpose='regional-sales-agent';
@@ -8919,6 +8920,32 @@ function worldRequireFoundationCapital(s,code,industry,size,local){
  if(!Number.isSafeInteger(local)||local<quote.local)throw Error('必要払込資本を下回ります：'+quote.local+'（設立先通貨の最小単位）');
  return quote;
 }
+// SPEC-051: the fixed legacy sales contribution is a lower bound; the
+// actual destination-currency admission floor may be higher in later eras
+// or after exchange-rate changes. Search the first whole base unit that funds it.
+function worldSalesFoundationBase(s,parent,code){
+ const floor=worldFoundationMinimum(s,code,'sales',.12).local;
+ const from=balanceFxRate(s,parent),to=balanceFxRate(s,{country:code});
+ if(!Number.isFinite(from)||from<=0||!Number.isFinite(to)||to<=0)throw Error('設立為替レートが不正です');
+ const funds=base=>Math.round(localFromBase(base,parent.country,s)*from/to)>=floor;
+ let low=450000,high=low;
+ if(funds(low))return low;
+ while(!funds(high)){
+  if(high>=Number.MAX_SAFE_INTEGER)throw Error('必要払込資本が整数上限を超過');
+  high=Math.min(Number.MAX_SAFE_INTEGER,high*2);
+ }
+ while(high-low>1){
+  const mid=low+Math.floor((high-low)/2);
+  if(funds(mid))high=mid;else low=mid;
+ }
+ if(!Number.isSafeInteger(localFromBase(high,parent.country,s)))throw Error('必要払込資本が整数上限を超過');
+ return high;
+}
+function worldSalesFoundationLabel(s,parent,code){
+ if(!s.worldExpansion)return NAMES[code];
+ try{return NAMES[code]+'（'+nfmt(worldSalesFoundationBase(s,parent,code))+'円相当）'}
+ catch{return NAMES[code]+'（設立条件を確認）'}
+}
 function worldFoundationCapital(s,parent,code,amount){
  const restriction=worldHistoricalCapitalPolicy(s,parent.country,code);
  if(restriction)throw Error(restriction.name+'（新規の資本払込には許可が必要）');
@@ -14872,7 +14899,7 @@ function marketExportPage(){
  <section class="mk-panel"><h2>海外向けの販売契約・輸送条件</h2><p class="mk-sub">現在保存されている条件です。ここで編集せず、販売網タブから変更してください。</p><div class="mk-table-wrap"><table class="mk-table"><thead><tr><th>輸出先</th><th>販売方式</th><th>契約先</th><th class="mk-number">月間出荷上限</th><th class="mk-number">輸送期間</th><th>操作</th></tr></thead><tbody>${rows||'<tr><td colspan="6">海外販売先はありません。</td></tr>'}</tbody></table></div></section>
  <div class="mk-grid">${mkDistributionSimulatorV025(f)}</div>
  <div class="mk-grid"><section class="mk-panel mk-span-8"><h2>完成車の輸送中・到着予定</h2><p class="mk-sub">輸出と販売先配送の実際の未着出荷。到着後の売上計上は現行ルールで行います。</p><div class="mk-table-wrap"><table class="mk-table"><thead><tr><th>製品</th><th>販売先</th><th class="mk-number">台数</th><th>到着予定</th><th class="mk-number">売上予定（円相当）</th><th class="mk-number">輸送中原価</th></tr></thead><tbody>${outbound.slice(0,100).map(x=>`<tr><td>${esc(f.models.find(m=>m.id===x.key)?.name||x.key)}</td><td>${esc(NAMES[x.country]||x.country)}</td><td class="mk-number">${nfmt(x.qty)}</td><td>${Math.floor(x.due/12)}年${x.due%12+1}月</td><td class="mk-number">${nfmt((x.unitPriceBase||0)*x.qty)}</td><td class="mk-number">${fnum(f,x.bookCost)}</td></tr>`).join('')||'<tr><td colspan="6">現在、未到着の完成車はありません。</td></tr>'}</tbody></table></div><p class="mk-note">最大100件を表示。配送一覧は「物流・インフラ → 配送計画」でも確認できます。</p><div class="mk-actions"><button class="btn" data-page="logisticsDelivery">配送計画を表示</button></div></section>
- <section class="mk-panel mk-span-4"><h2>地域販売法人の設立</h2><p class="mk-sub">既存の設立・会計ルールで現地販売法人を設立します。</p><div class="mk-field"><label for="salesCorpCountry">設立国（自国以外）</label><select id="salesCorpCountry" class="mk-control" ${edit?'':'disabled'}>${foreign.filter(c=>!f.distribution.salesCorporations[c]).map(c=>`<option value="${c}">${esc(NAMES[c])}</option>`).join('')||'<option value="">設立可能な国なし</option>'}</select></div><div class="mk-actions"><button class="btn" data-action="establishSalesCorp" ${edit&&foreign.some(c=>!f.distribution.salesCorporations[c])?'':'disabled'}>地域販売法人を設立（450,000円相当）</button></div><p class="mk-note">製造元から現地法人への所有権移転を伴う卸売や自動現金移転は実装していません。</p></section></div></div>`;
+ <section class="mk-panel mk-span-4"><h2>地域販売法人の設立</h2><p class="mk-sub">既存の設立・会計ルールで現地販売法人を設立します。</p><div class="mk-field"><label for="salesCorpCountry">設立国（自国以外）</label><select id="salesCorpCountry" class="mk-control" ${edit?'':'disabled'}>${foreign.filter(c=>!f.distribution.salesCorporations[c]).map(c=>`<option value="${c}">${esc(worldSalesFoundationLabel(S,f,c))}</option>`).join('')||'<option value="">設立可能な国なし</option>'}</select></div><div class="mk-actions"><button class="btn" data-action="establishSalesCorp" ${edit&&foreign.some(c=>!f.distribution.salesCorporations[c])?'':'disabled'}>地域販売法人を設立${S.worldExpansion?'（選択国の表示額）':'（450,000円相当）'}</button></div><p class="mk-note">製造元から現地法人への所有権移転を伴う卸売や自動現金移転は実装していません。</p></section></div></div>`;
 }
 
 function worldRegionSelector(){

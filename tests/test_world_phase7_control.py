@@ -1665,6 +1665,31 @@ try{
 }""",foundation)
         assert actual
         print("PASS SPEC-051 common opening capital boundary, actual incorporation and restore")
+        # SPEC-051: the regional-sales entry route must also remain attainable
+        # when the existing era and destination-currency floor exceed 450000.
+        sales_floor=page.evaluate("""()=>{
+ const old={state:S,view:VIEW_FIRM,country:VIEW_COUNTRY,page:PAGE,render,inputValue,toast};
+ try{
+  S=newWorldGame({country:'JP',name:'Late sales foundation',era:2020});VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';
+  const root=company(S.playerId,S);post(root,{cash:1000000000},{capital:1000000000},'検証資本','financing',S);
+  S.world.US.fx*=1.25;worldMatchLedgerCurrencyRates(S);
+  const base=worldSalesFoundationBase(S,root,'US'),floor=worldFoundationMinimum(S,'US','sales',.12).local;
+  const amount=localFromBase(base,'JP',S),expected=worldFoundationCapital(S,root,'US',amount).local;
+  const previous=Math.round(localFromBase(base-1,'JP',S)*balanceFxRate(S,root)/balanceFxRate(S,{country:'US'}));
+  const before=acc(root,'cash'),label=worldSalesFoundationLabel(S,root,'US');
+  render=()=>{};inputValue=id=>id==='salesCorpCountry'?'US':'';toast=()=>{};
+  establishSalesCorporation();
+  const parent=company(root.id,S),child=company(parent.distribution.salesCorporations.US,S);
+  const loaded=parsePayload(savePayload(S)),saved=child&&company(child.id,loaded);
+  return {higher:base>450000,exact:expected>=floor&&previous<floor,display:label.includes(nfmt(base)),
+   paid:!!child&&before-acc(parent,'cash')===amount&&-acc(child,'capital')===expected&&acc(child,'cash')>=0,
+   ownership:!!child&&child.owners.some(o=>o.id===root.id&&o.econ===1),
+   restored:!!saved&&-acc(saved,'capital')===expected&&acc(saved,'cash')===acc(child,'cash'),
+   clean:!check(S).length&&!consolidate(S).errors.length&&!check(loaded).length&&!consolidate(loaded).errors.length};
+ }finally{S=old.state;VIEW_FIRM=old.view;VIEW_COUNTRY=old.country;PAGE=old.page;render=old.render;inputValue=old.inputValue;toast=old.toast}
+}""")
+        assert all(sales_floor.values()),sales_floor
+        print("PASS SPEC-051 late-era regional-sales funding: attainable FX floor, exact parent debit, ownership and restore")
         assert not errors,errors
         print("PASS Phase 7 SPEC-126: six paid purchase boundaries, cash, ownership, 5 staged and 7 inherited-scope accounting checks")
         print("PASS Phase 7 SPEC-134: 8 live and restored shareholder registry checks")
