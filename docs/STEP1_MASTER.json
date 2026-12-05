@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source_checkpoint": "7374c3af4bb96265f82b060eee8dcdcc6a85694e",
-  "game_candidate": "7c5b1e0ef4a726fd69113d260dfe4895129f0a61",
+  "game_candidate": "a62c8bf9759114539481a41acfb294e5c1fc2d69",
   "last_formally_certified": {
     "sha": "a6a28f02cb130639ff5ce486ae389a753b1174ab",
     "accepted": 32,
@@ -261,8 +261,8 @@
       "current_review_note": "Country monthly sales, capital investment, research, tax accrual, grants, net trade, capital flows, CPI and modeled employment stored and displayed; old months not reconstructed, GDP proxy and full national fiscal/monetary models incomplete; untested.",
       "untested_candidate_change": "Country macro series now preserve matched gross merchandise, agency services, cash equity and loan-principal flows. Nominal flows remain distinct from reference GDP.",
       "implementation_readiness": "PARTIAL_IMPLEMENTATION_UNTESTED",
-      "latest_implementation_note": "Monthly payroll and explicit part manufacturing wage postings split into cash and unpaid compensation, including capitalized wages; prior wage settlements and liquidation wage payments separate. Exclude construction cost allocations and succession, use posting FX, record active firm employment separately from all registered personnel and fixed labor capacity. Optional historical frames; no new coefficients or national household/GDP causal claim. candidate-fast PASS 47508066149; scoped Chromium PASS 47508066165, all seven checks (journal reconciliation, employment, restored accounting, UI, capitalization/employment tamper rejection, legacy). No formal promotion.",
-      "latest_implementation_sha": "32f78779defa37dc8e8f698ac7f85416e2b447bf",
+      "latest_implementation_note": "Record actual monthly currency-group scale, trade including investment income, capital, weighted interest/inflation, before/after rate, reference and bounded FX shock. Recompute from recorded policy and flows, verify existing EUR/SAR linkage and legacy flags; display ledger currency separately from historical reference. Existing response coefficients unchanged. Historical monetary policy approvals remain unresolved. candidate-fast PASS 47509071006; targeted Chromium PASS 47509070941, 11 checks; legacy linkage helper verified, not full legacy replay. No formal promotion.",
+      "latest_implementation_sha": "a62c8bf9759114539481a41acfb294e5c1fc2d69",
       "development_status": "INCOMPLETE",
       "formal_status": "OPEN_SCOPE",
       "work_group": "macro",
@@ -277,7 +277,8 @@
         "tests/test_step1_macro_trade_finance.py",
         "tests/test_step1_macro_customs.py",
         "tests/test_step1_macro_policy.py",
-        "tests/test_step1_macro_labor.py"
+        "tests/test_step1_macro_labor.py",
+        "tests/test_step1_macro_fx.py"
       ],
       "implementation_functions": [
         "updateWorld"
@@ -304,13 +305,15 @@
         "macro-policy-fast",
         "macro-policy-chromium",
         "macro-labor-fast",
-        "macro-labor-chromium"
+        "macro-labor-chromium",
+        "macro-fx-fast",
+        "macro-fx-chromium"
       ],
-      "previous_candidate_change": "Persist actual monthly economic cycle, historical contraction, corporate financial stress, electricity shortage, recession, pre-response rate/inflation, fiscal input and industry growth. Extract existing unchanged reaction equations into shared helper; validate recorded crisis inputs and recomputed cycle, growth, observed rate/inflation. Old frames remain optional; historical approved coefficients and full fiscal/central-bank regime still unresolved. candidate-fast PASS 47507311380; scoped Chromium PASS 47507311397, actual two-month close, save/restore, UI, tamper, legacy and fixed-input directional crisis test (6 checks). No formal promotion.",
+      "previous_candidate_change": "Monthly payroll and explicit part manufacturing wage postings split into cash and unpaid compensation, including capitalized wages; prior wage settlements and liquidation wage payments separate. Exclude construction cost allocations and succession, use posting FX, record active firm employment separately from all registered personnel and fixed labor capacity. Optional historical frames; no new coefficients or national household/GDP causal claim. candidate-fast PASS 47508066149; scoped Chromium PASS 47508066165, all seven checks (journal reconciliation, employment, restored accounting, UI, capitalization/employment tamper rejection, legacy). No formal promotion.",
       "latest_feature_evidence": {
-        "target_sha": "32f78779defa37dc8e8f698ac7f85416e2b447bf",
-        "run_id": 47508066165,
-        "job_id": 145636829148
+        "target_sha": "a62c8bf9759114539481a41acfb294e5c1fc2d69",
+        "run_id": 47509070941,
+        "job_id": 145639956545
       }
     },
     {
@@ -1092,8 +1095,8 @@
       "current_review_note": "Country monthly sales, capital investment, research, tax accrual, grants, net trade, capital flows, CPI and modeled employment stored and displayed; old months not reconstructed, GDP proxy and full national fiscal/monetary models incomplete; untested.",
       "untested_candidate_change": "FX input uses merchandise and cross-border agency services as trade, and cash equity plus intercompany principal disbursement and repayment as capital.",
       "implementation_readiness": "PARTIAL_IMPLEMENTATION_UNTESTED",
-      "latest_implementation_note": "Regional trade-credit, trade advances and pending refund receivable/payable matched at frozen seller transaction rate, using actual dispatch/acceptance/settlement/refund records. Optional monthly tradeFinance history, balance validation, trade-finance and observed current-account partial reporting. No double counting with trade/loan/equity flows; no new FX response or historical coefficient. candidate-fast PASS 47506411036; scoped Chromium PASS 47506411092, unpaid mixed settlement and pending refund, 20 true checks. No formal promotion.",
-      "latest_implementation_sha": "00359237ca74fc11eef1f52e8800c396dfbad459",
+      "latest_implementation_note": "Record actual monthly currency-group scale, trade including investment income, capital, weighted interest/inflation, before/after rate, reference and bounded FX shock. Recompute from recorded policy and flows, verify existing EUR/SAR linkage and legacy flags; display ledger currency separately from historical reference. Existing response coefficients unchanged. Historical monetary policy approvals remain unresolved. candidate-fast PASS 47509071006; targeted Chromium PASS 47509070941, 11 checks; legacy linkage helper verified, not full legacy replay. No formal promotion.",
+      "latest_implementation_sha": "a62c8bf9759114539481a41acfb294e5c1fc2d69",
       "development_status": "INCOMPLETE",
       "formal_status": "OPEN_SCOPE",
       "work_group": "macro",
@@ -1104,7 +1107,8 @@
         "tests/test_world_international_partial_receipts.py",
         "index.html",
         "tests/test_step1_npc_funding.mjs",
-        "tests/test_step1_macro_trade_finance.py"
+        "tests/test_step1_macro_trade_finance.py",
+        "tests/test_step1_macro_fx.py"
       ],
       "implementation_functions": [
         "updateWorld"
@@ -1123,13 +1127,15 @@
         "test_world_phase9_replay.py",
         "international-partial-receipts-macro-freight",
         "macro-trade-finance-fast",
-        "macro-trade-finance-chromium"
+        "macro-trade-finance-chromium",
+        "macro-fx-fast",
+        "macro-fx-chromium"
       ],
-      "previous_candidate_change": "Added settled corporate cross-border interest and dividends to national investment-income reports and FX inputs. Real monthly close, balanced reporting, directional FX response, legacy save compatibility, tamper rejection, 12-month replay and rollback passed in Chromium. Other macro input gaps and approved historical coefficients remain open. macro-investment-income-replay-chromium: PASS at 0b33fd7bdb31c9c21be896c26c5de8b9f99ea0bb. Added accepted international freight to service trade by actual receipt month, original rate and quantity; PASS targeted browser evidence (8/8). Macro completeness and approved coefficients remain open.",
+      "previous_candidate_change": "Regional trade-credit, trade advances and pending refund receivable/payable matched at frozen seller transaction rate, using actual dispatch/acceptance/settlement/refund records. Optional monthly tradeFinance history, balance validation, trade-finance and observed current-account partial reporting. No double counting with trade/loan/equity flows; no new FX response or historical coefficient. candidate-fast PASS 47506411036; scoped Chromium PASS 47506411092, unpaid mixed settlement and pending refund, 20 true checks. No formal promotion.",
       "latest_feature_evidence": {
-        "target_sha": "00359237ca74fc11eef1f52e8800c396dfbad459",
-        "run_id": 47506411092,
-        "job_id": 145631612179
+        "target_sha": "a62c8bf9759114539481a41acfb294e5c1fc2d69",
+        "run_id": 47509070941,
+        "job_id": 145639956545
       }
     },
     {
@@ -2752,8 +2758,8 @@
       "current_review_note": "Country monthly sales, capital investment, research, tax accrual, grants, net trade, capital flows, CPI and modeled employment stored and displayed; old months not reconstructed, GDP proxy and full national fiscal/monetary models incomplete; untested.",
       "untested_candidate_change": "Country view displays gross goods, services, equity and loan principal alongside net balances, CPI and modeled employment.",
       "implementation_readiness": "PARTIAL_IMPLEMENTATION_UNTESTED",
-      "latest_implementation_note": "Monthly payroll and explicit part manufacturing wage postings split into cash and unpaid compensation, including capitalized wages; prior wage settlements and liquidation wage payments separate. Exclude construction cost allocations and succession, use posting FX, record active firm employment separately from all registered personnel and fixed labor capacity. Optional historical frames; no new coefficients or national household/GDP causal claim. candidate-fast PASS 47508066149; scoped Chromium PASS 47508066165, all seven checks (journal reconciliation, employment, restored accounting, UI, capitalization/employment tamper rejection, legacy). No formal promotion.",
-      "latest_implementation_sha": "32f78779defa37dc8e8f698ac7f85416e2b447bf",
+      "latest_implementation_note": "Record actual monthly currency-group scale, trade including investment income, capital, weighted interest/inflation, before/after rate, reference and bounded FX shock. Recompute from recorded policy and flows, verify existing EUR/SAR linkage and legacy flags; display ledger currency separately from historical reference. Existing response coefficients unchanged. Historical monetary policy approvals remain unresolved. candidate-fast PASS 47509071006; targeted Chromium PASS 47509070941, 11 checks; legacy linkage helper verified, not full legacy replay. No formal promotion.",
+      "latest_implementation_sha": "a62c8bf9759114539481a41acfb294e5c1fc2d69",
       "development_status": "INCOMPLETE",
       "formal_status": "OPEN_SCOPE",
       "work_group": "macro",
@@ -2768,7 +2774,8 @@
         "tests/test_step1_macro_trade_finance.py",
         "tests/test_step1_macro_customs.py",
         "tests/test_step1_macro_policy.py",
-        "tests/test_step1_macro_labor.py"
+        "tests/test_step1_macro_labor.py",
+        "tests/test_step1_macro_fx.py"
       ],
       "implementation_functions": [
         "worldPolicyPage"
@@ -2795,13 +2802,15 @@
         "macro-policy-fast",
         "macro-policy-chromium",
         "macro-labor-fast",
-        "macro-labor-chromium"
+        "macro-labor-chromium",
+        "macro-fx-fast",
+        "macro-fx-chromium"
       ],
-      "previous_candidate_change": "Persist actual monthly economic cycle, historical contraction, corporate financial stress, electricity shortage, recession, pre-response rate/inflation, fiscal input and industry growth. Extract existing unchanged reaction equations into shared helper; validate recorded crisis inputs and recomputed cycle, growth, observed rate/inflation. Old frames remain optional; historical approved coefficients and full fiscal/central-bank regime still unresolved. candidate-fast PASS 47507311380; scoped Chromium PASS 47507311397, actual two-month close, save/restore, UI, tamper, legacy and fixed-input directional crisis test (6 checks). No formal promotion.",
+      "previous_candidate_change": "Monthly payroll and explicit part manufacturing wage postings split into cash and unpaid compensation, including capitalized wages; prior wage settlements and liquidation wage payments separate. Exclude construction cost allocations and succession, use posting FX, record active firm employment separately from all registered personnel and fixed labor capacity. Optional historical frames; no new coefficients or national household/GDP causal claim. candidate-fast PASS 47508066149; scoped Chromium PASS 47508066165, all seven checks (journal reconciliation, employment, restored accounting, UI, capitalization/employment tamper rejection, legacy). No formal promotion.",
       "latest_feature_evidence": {
-        "target_sha": "32f78779defa37dc8e8f698ac7f85416e2b447bf",
-        "run_id": 47508066165,
-        "job_id": 145636829148
+        "target_sha": "a62c8bf9759114539481a41acfb294e5c1fc2d69",
+        "run_id": 47509070941,
+        "job_id": 145639956545
       }
     },
     {
@@ -7230,6 +7239,26 @@
         ".github/workflows/step1-candidate-targeted.yml"
       ],
       "execution": "Expected-head fast-forward; lock absent; authenticated CLI unavailable (DNS). Only changed browser suite ran."
+    },
+    {
+      "id": "MACRO-CURRENCY-GROUP-RESPONSE",
+      "status": "PARTIAL_IMPLEMENTATION",
+      "spec_ids": [
+        7,
+        27,
+        70
+      ],
+      "base": "85cb0ee60ff9761b2a1d474df9e850ee6974db78",
+      "candidate_sha": "a62c8bf9759114539481a41acfb294e5c1fc2d69",
+      "changes": "Record actual monthly currency-group scale, trade including investment income, capital, weighted interest/inflation, before/after rate, reference and bounded FX shock. Recompute from recorded policy and flows, verify existing EUR/SAR linkage and legacy flags; display ledger currency separately from historical reference. Existing response coefficients unchanged. Historical monetary policy approvals remain unresolved. candidate-fast PASS 47509071006; targeted Chromium PASS 47509070941, 11 checks; legacy linkage helper verified, not full legacy replay. No formal promotion.",
+      "tested": "candidate-fast PASS 47509071006; scoped Chromium PASS 47509070941 (11 checks).",
+      "paths": [
+        "index.html",
+        "tests/test_step1_npc_funding.mjs",
+        "tests/test_step1_macro_fx.py",
+        ".github/workflows/step1-candidate-targeted.yml"
+      ],
+      "execution": "Expected-head fast-forward; lock absent; authenticated CLI unavailable (DNS). Only changed browser suite ran."
     }
   ],
   "test_records": [
@@ -7891,6 +7920,34 @@
       ],
       "scope": "11 true assertions: all 30 products, income/output/CPI, actual source reference, alternate and missing history, retail quote, panel, save/restore and read-only. Game index unchanged from 7c5b1e0.",
       "evidence_url": "https://github.com/void-1732/CONGLOMERATE-game/actions/runs/47508627402/job/145638583203"
+    },
+    {
+      "id": "macro-fx-fast",
+      "target_sha": "a62c8bf9759114539481a41acfb294e5c1fc2d69",
+      "status": "PASS",
+      "run_id": 47509071006,
+      "job_id": 145639912646,
+      "command": [
+        "node",
+        "tests/test_step1_npc_funding.mjs"
+      ],
+      "scope": "Actual grouped FX response and bounds.",
+      "evidence_url": "https://github.com/void-1732/CONGLOMERATE-game/actions/runs/47509071006/job/145639912646"
+    },
+    {
+      "id": "macro-fx-chromium",
+      "target_sha": "a62c8bf9759114539481a41acfb294e5c1fc2d69",
+      "status": "PASS",
+      "run_id": 47509070941,
+      "job_id": 145639956545,
+      "command": [
+        "python",
+        "-u",
+        "-B",
+        "tests/test_step1_macro_fx.py"
+      ],
+      "scope": "11 true checks: groups, shock, EUR, SAR, legacy link helper, restored, panel, group/shock/peg tamper, old frames.",
+      "evidence_url": "https://github.com/void-1732/CONGLOMERATE-game/actions/runs/47509070941/job/145639956545"
     }
   ],
   "required_final_gates": [
@@ -7914,7 +7971,7 @@
   "official_development_head": "e9682aedf1369a9d082a546ff606035036efc815",
   "fixed_integration_candidate": null,
   "active_tests": [],
-  "last_updated": "2026-12-05T10:19:14.330Z",
+  "last_updated": "2026-12-05T10:26:04.902Z",
   "next_work": {
     "ids": [
       4,
@@ -7947,24 +8004,24 @@
       140,
       160
     ],
-    "task": "Continue SPEC-027/023/007: expose and verify actual currency-group macro response inputs and existing ledger FX linkage; distinguish model currency from historical references, preserve all existing coefficients and booked exchange rates. Review remaining fiscal/monetary historical approvals and actual trade/industry/merger scope. No unchanged successful browser reruns or formal promotion."
+    "task": "Continue macro: reconcile country/era corporate tax configuration, actual audited tax postings, legacy cutoff and monthly fiscal display (SPEC-007/082/023); preserve existing rates. Then remaining macro and dependent groups."
   },
   "last_work": {
-    "id": "MACRO-CONSUMER-DEMAND-BASIS",
+    "id": "MACRO-CURRENCY-GROUP-RESPONSE",
     "status": "PARTIAL_IMPLEMENTATION",
     "spec_ids": [
-      55,
-      97,
-      161
+      7,
+      27,
+      70
     ],
-    "base": "cbecf7a710e879dfa841fece1ff52f7800bbf590",
-    "candidate_sha": "7c5b1e0ef4a726fd69113d260dfe4895129f0a61",
-    "changes": "Existing consumer demand formula factored without changing operation order or coefficients. Expose actual income/industry/CPI/employment/cycle and lagged GDP evidence (observed/missing/alternate), pre-technology and final demand for all 30 consumer products. Operational retail uses same quote; old coefficients remain provisional. Legacy vehicle and other product/industry paths, actual household income linkage and complete country-era-product historical source remain unresolved.",
-    "tested": "candidate-fast PASS 47508501771; initial browser FAIL 47508501752 due to fixture multiplying initially undefined CPI; fixture defaults corrected at 24b6d527778fd598aff523d2b47f072fb1157018; scoped Chromium PASS 47508627402, 11 checks. No formal promotion.",
+    "base": "85cb0ee60ff9761b2a1d474df9e850ee6974db78",
+    "candidate_sha": "a62c8bf9759114539481a41acfb294e5c1fc2d69",
+    "changes": "Record actual monthly currency-group scale, trade including investment income, capital, weighted interest/inflation, before/after rate, reference and bounded FX shock. Recompute from recorded policy and flows, verify existing EUR/SAR linkage and legacy flags; display ledger currency separately from historical reference. Existing response coefficients unchanged. Historical monetary policy approvals remain unresolved. candidate-fast PASS 47509071006; targeted Chromium PASS 47509070941, 11 checks; legacy linkage helper verified, not full legacy replay. No formal promotion.",
+    "tested": "candidate-fast PASS 47509071006; scoped Chromium PASS 47509070941 (11 checks).",
     "paths": [
       "index.html",
       "tests/test_step1_npc_funding.mjs",
-      "tests/test_step1_macro_demand.py",
+      "tests/test_step1_macro_fx.py",
       ".github/workflows/step1-candidate-targeted.yml"
     ],
     "execution": "Expected-head fast-forward; lock absent; authenticated CLI unavailable (DNS). Only changed browser suite ran."
