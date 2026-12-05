@@ -357,6 +357,8 @@ def main():
  rf.plans[Object.keys(rf.plans)[0]]=activeCapacity+1;
  const recoveryReview=groupMergerPlans(recovery).find(x=>x.id===id).postMerger;
  const recoveryPpe=acc(rf,'ppe'),recoveryWorkers=rf.staff.production;
+ const reacquiredReview=structuredClone(recoveryReview);reacquiredReview.soldPlants.push({id:pid});
+ const reacquiredExcluded=!phase8ReopenPostMergerPlant(recovery,rf,reacquiredReview,[])&&rp.paused;
  phase8ReviewPostMerger(recovery,[]);
  const reopened=!rp.paused&&rf.plant.capacity===activeCapacity+rp.capacity&&recoveryReview.reopenedPlants.length===1
   &&recoveryReview.reopenedPlants[0].id===pid&&!recoveryReview.soldPlants.length&&acc(rf,'ppe')===recoveryPpe
@@ -377,7 +379,7 @@ def main():
  let reject=false;try{parsePayload(savePayload(forged))}catch(e){reject=e.message.includes('人員再編仕訳')}
  const forgedSale=structuredClone(saved);groupMergerPlans(forgedSale).find(p=>p.id===id).postMerger.soldPlants[0].price++;
  let rejectSale=false;try{parsePayload(savePayload(forgedSale))}catch(e){rejectSale=e.message.includes('工場売却仕訳')}
- return {completed,protectedReplacement,protectedLocalCapacity,adequateLocalCapacity,paused,firstReceipt,reopened,rejectReopen,sold,workforce,cash,ownership,once,restore,reject,rejectSale};
+ return {reacquiredExcluded,completed,protectedReplacement,protectedLocalCapacity,adequateLocalCapacity,paused,firstReceipt,reopened,rejectReopen,sold,workforce,cash,ownership,once,restore,reject,rejectSale};
 }""")
         assert all(integrated_pmi.values()),integrated_pmi
         brand_receipts=page.evaluate("""()=>{

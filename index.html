@@ -1915,11 +1915,13 @@ function worldSectorKnowledgeFactor(group){
  const knowledge=(group.small.knowledge??0)+(group.large.knowledge??0);
  return 1+.10*knowledge/Math.max(1,knowledge+20*count);
 }
-function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s),pressure=worldPhase3MarketPressureIndex(s),planned=worldPhase3PlannedInputIndex(s),foreign=worldPhase3InternationalProductIndex(s,ym(s.year,s.month)-1,ym(s.year,s.month)-12)){
+function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s),pressure=worldPhase3MarketPressureIndex(s),planned=worldPhase3PlannedInputIndex(s),foreign=worldPhase3InternationalProductIndex(s,ym(s.year,s.month)-1,ym(s.year,s.month)-12),service=null){
  const w=s.world[code],local=aggregate[code];
  const weights={auto:0,manufacturing:0,trade:0,resource:0,service:0};
  const unmet={auto:0,manufacturing:0,trade:0,resource:0,service:0},plannedUnmet={...unmet},exportDemand={...unmet},retailDemand={...unmet};
  const to=ym(s.year,s.month)-1,retail=worldHouseholdMarketIndex(s,to,to-11).get(code);
+ service??=worldPhase3ServiceMarketIndex(s,to,to-11);
+ let serviceDemand=0;
  const diffusion=new Map(),techFirms=new Map();
  for(const f of s.firms){
   if(f.country!==code||!isActiveCorporateFirm(f))continue;
@@ -1940,13 +1942,19 @@ function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s)
   const exportSignal=exported>0?exported/(exported+Math.max(0,supply)):0;
   const sold=retail?.get(product.id)?.quantity??0;
   const retailSignal=sold>0?sold/(sold+Math.max(0,supply)):0;
+  // Provider-attributed observed activity per service, not unlike physical
+  // quantities or loan principal. Bounded repeat-activity signal.
+  if(product.category==='service'){
+   const activity=service.rows.get(service.key(code,product.id));
+   if(activity?.records>0)serviceDemand+=activity.records/(activity.records+Math.max(1,activity.providers.size));
+  }
   for(const sector of sectors){
    weights[sector]++;unmet[sector]+=shortage;plannedUnmet[sector]+=plannedShortage;
    exportDemand[sector]+=exportSignal;retailDemand[sector]+=retailSignal;
   }
  }
  // Separate normalized signals; gross plans and orders can overlap and must not be summed as quantities.
- const pressureFactors=Object.fromEntries(Object.keys(weights).map(k=>[k,1+(.25*unmet[k]+.10*plannedUnmet[k]+.05*exportDemand[k]+.05*retailDemand[k])/Math.max(1,weights[k])]));
+ const pressureFactors=Object.fromEntries(Object.keys(weights).map(k=>[k,1+(.25*unmet[k]+.10*plannedUnmet[k]+.05*exportDemand[k]+.05*retailDemand[k]+(k==='service'?.05*serviceDemand:0))/Math.max(1,weights[k])]));
  // Provisional real-income, capital intensity and price feedback for the five engine sectors.
  // Product availability above still gates the era-specific catalog; this is not historical GDP calibration.
  const income=Math.sqrt(clamp(w.wealth/COUNTRIES[code].wealth,.25,4)),industrial=Math.sqrt(clamp(w.industrial??1,.2,20)),prices=Math.sqrt(clamp(w.consumerPriceIndex??1,.05,1000));
@@ -3971,6 +3979,7 @@ function phase8ReopenPostMergerPlant(s,f,review,events){
  const capacity=f.plants.reduce((n,p)=>n+(!p.paused&&phase8PostMergerLegacyPlant(p)?phase8PostMergerCapacity(p):0),0);
  if(planned<=capacity||Math.floor(f.staff.production*54/40)<=capacity)return false;
  const plant=f.plants.find(p=>p.paused&&review.pausedPlants.includes(p.id)&&phase8PostMergerLegacyPlant(p)
+  &&!(review.soldPlants??[]).some(r=>r.id===p.id)
   &&worldDomesticSiteActive({...p,paused:false},p.siteId)&&phase8PostMergerCapacity(p)>0);
  if(!plant)return false;
  plant.paused=false;
@@ -4009,6 +4018,8 @@ function phase8ReviewPostMerger(s,events){
     if(plant&&phase8SellPostMergerPlant(s,f,plant,review,events))break;
    }
    for(const id of review.plantIds){
+    // A later repurchase is a new investment, not an inherited PMI asset.
+    if((review.soldPlants??[]).some(r=>r.id===id))continue;
     const plant=f.plants.find(q=>q.id===id);
     if(!phase8PostMergerPlantCandidate(s,f,plant))continue;
     plant.paused=true;syncPlant(f);if(!review.pausedPlants.includes(id))review.pausedPlants.push(id);
@@ -22244,8 +22255,24 @@ function worldHouseholdSaleMemo(row){
 function worldClearHouseholdMarkets(s,events=[]){
  const month=ym(s.year,s.month),w=s.worldExpansion,sales=w.householdSales??[];
  if(sales.at(-1)?.month>=month)return;
- const controlled=controlSet(s),outlets=new Map(),holds=new Map(),markets=new Map();
+ const controlled=controlSet(s),outlets=new Map(),holds=new Map(),markets=new Map(),quotes=new Map(),reserves=new Map();
  const key=(id,productId)=>id+'|'+productId;
+ // Share reservations and country/product quotes across configured and automatic outlets.
+ for(const orders of [w.domesticOrders??[],w.internationalOrders??[]])for(const o of orders){
+  if(o.status!=='OPEN'||WORLD_PRODUCT_BY_ID.get(o.productId)?.category!=='consumer')continue;
+  const k=key(phase8LogisticsOrderPartyAt(s,o,'seller'),o.productId);
+  holds.set(k,(holds.get(k)??0)+(o.requestedQty??o.quantity));
+ }
+ const offered=(f,id)=>{
+  const k=key(f.id,id);
+  if(!reserves.has(k))reserves.set(k,worldDomesticPlannedInput(s,f,id));
+  return Math.max(0,(f.stock[id]?.q??0)-(holds.get(k)??0)-reserves.get(k));
+ };
+ const quoteFor=(f,market,id)=>{
+  const k=key(f.country,id);
+  if(!quotes.has(k))quotes.set(k,worldPhase3ConsumerQuoteForEngine(s,market,id,f.country));
+  return quotes.get(k);
+ };
  for(const f of s.firms){
   const manual=f.player||controlled.has(f.id);
   if((!manual&&!f.auto)||!isActiveCorporateFirm(f)||f.distress?.stage>=3
@@ -22254,8 +22281,26 @@ function worldClearHouseholdMarkets(s,events=[]){
   if(!market||w.openMarkets[market.id]==null)continue;
   const merchant=f.industry==='trade';
   for(const p of f.plants){
-   const plan=merchant?p.householdOutlet:p.worldPlan;
-   const productId=plan?.productId,cityId=WORLD_SITE_CITIES[p.siteId];
+   const cityId=WORLD_SITE_CITIES[p.siteId];
+   if(!cityId||!worldDomesticSiteActive(p,p.siteId)||findSite(p.siteId)?.country!==f.country)continue;
+   let plan=merchant?p.householdOutlet:p.worldPlan;
+   // Unconfigured independent merchants may sell actual stock. Explicit zero
+   // is a stop instruction; manual and player-group plans are never inferred.
+   if(merchant&&!manual&&!plan){
+    const capacity=Math.floor(p.capacity*p.condition/100);
+    let best=null;
+    for(const [id,stock] of Object.entries(f.stock??{})){
+     if(WORLD_PRODUCT_BY_ID.get(id)?.category!=='consumer'||!(stock?.q>0))continue;
+     const city=quoteFor(f,market,id).cities.find(c=>c.cityId===cityId);
+     const quantity=Math.min(capacity,offered(f,id),city?.quantity??0);
+     if(quantity<1||city.referencePrice<Math.ceil(stock.v/stock.q))continue;
+     const margin=BigInt(quantity)*BigInt(city.referencePrice)-BigInt(worldStockBookPortion(stock,quantity));
+     if(!best||margin>best.margin||(margin===best.margin&&id.localeCompare(best.productId)<0))
+      best={productId:id,quantity,margin};
+    }
+    if(best)plan=best;
+   }
+   const productId=plan?.productId;
    if(!plan?.quantity||!cityId||WORLD_PRODUCT_BY_ID.get(productId)?.category!=='consumer'||!f.stock[productId]?.q
     ||!worldDomesticSiteActive(p,p.siteId)||findSite(p.siteId)?.country!==f.country)continue;
    if(!merchant){
@@ -22271,24 +22316,16 @@ function worldClearHouseholdMarkets(s,events=[]){
   }
  }
  if(!outlets.size)return;
- for(const orders of [w.domesticOrders??[],w.internationalOrders??[]])for(const o of orders){
-  if(o.status!=='OPEN'||WORLD_PRODUCT_BY_ID.get(o.productId)?.category!=='consumer')continue;
-  const k=key(phase8LogisticsOrderPartyAt(s,o,'seller'),o.productId);
-  if(outlets.has(k))holds.set(k,(holds.get(k)??0)+(o.requestedQty??o.quantity));
- }
- const quotes=new Map();
  for(const [k,sites] of outlets){
   const rows=[...sites.values()].sort((a,b)=>a.id.localeCompare(b.id)),{f,market,productId}=rows[0],stock=f.stock[productId];
-  const offered=Math.max(0,stock.q-(holds.get(k)??0)-worldDomesticPlannedInput(s,f,productId));
-  if(!offered)continue;
-  const quoteKey=key(f.country,productId);
-  if(!quotes.has(quoteKey))quotes.set(quoteKey,worldPhase3ConsumerQuoteForEngine(s,market,productId,f.country));
-  const quote=quotes.get(quoteKey);
+  const availableStock=offered(f,productId);
+  if(!availableStock)continue;
+  const quoteKey=key(f.country,productId),quote=quoteFor(f,market,productId);
   const eligible=rows.flatMap(row=>{
    const city=quote.cities.find(c=>c.cityId===row.cityId);
    return city?.quantity>0&&city.referencePrice>=Math.ceil(stock.v/stock.q)?[{...row,city}]:[];
   });
-  const available=worldAllocatePlannedDemand(eligible,offered);
+  const available=worldAllocatePlannedDemand(eligible,availableStock);
   for(const row of eligible){
    const target=available.get(row.id);
    if(!target)continue;

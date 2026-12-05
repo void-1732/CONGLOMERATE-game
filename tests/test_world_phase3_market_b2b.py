@@ -108,6 +108,11 @@ def main():
           const actualService=serviceMarket?.serviceObservedQuantity===4&&serviceShare?.totalQuantity===4
             &&serviceShare.sellers.length===1&&serviceShare.sellers[0].sellerId===seller.id&&serviceShare.sellers[0].shareBps===10000
             &&worldPhase3ServiceQuarterShares(S,'MKT-14').length===0;
+          const serviceIndex=worldPhase3ServiceMarketIndex(quarter,ym(1970,3),ym(1969,4));
+          const structure=worldIndustryAggregate(quarter),pressure=worldPhase3MarketPressureIndex(quarter),planned=worldPhase3PlannedInputIndex(quarter),foreign=worldPhase3InternationalProductIndex(quarter);
+          const scoreWithService=worldIndependentSectorScores(quarter,'JP',structure,pressure,planned,foreign,serviceIndex);
+          const scoreWithoutService=worldIndependentSectorScores(quarter,'JP',structure,pressure,planned,foreign,{rows:new Map(),key:serviceIndex.key});
+          const serviceEntry=scoreWithService.service>scoreWithoutService.service&&V09_INDUSTRIES.filter(k=>k!=='service').every(k=>scoreWithService[k]===scoreWithoutService[k]);
           const quarterReadOnly=quarterSnapshot===JSON.stringify(quarter);
           const thirds=worldPhase3ShareBps(['C','B','A'].map(sellerId=>({sellerId,quantity:1})));
           const rounding=thirds.reduce((n,x)=>n+x.shareBps,0)===10000&&thirds.find(x=>x.sellerId==='A').shareBps===3334;
@@ -126,7 +131,7 @@ def main():
           const closedIndex=worldProcurementCommitments(S,[buyer.id]).get(buyer.id);
           const indexedClosed=!closedIndex.shipping.size&&!closedIndex.ordered.size&&closedIndex.commitment===0;
           const sectorCleared=worldIndependentSectorScores(S,'JP').resource===worldIndependentSectorScores(S,'JP',worldIndustryAggregate(S),{...worldPhase3MarketPressureIndex(S),orders:new Map()}).resource;
-          return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed,sectorPressure,sectorCleared,currentQuarter,quarterActual,quarterReadOnly,rounding,exactLarge,quarterRestored,catalogPlan,separatePlanOrder,actualService};
+          return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed,sectorPressure,sectorCleared,currentQuarter,quarterActual,quarterReadOnly,rounding,exactLarge,quarterRestored,catalogPlan,separatePlanOrder,actualService,serviceEntry};
         }""")
         assert all(result.values()), result
         local_nonmass = page.evaluate("""()=>{
