@@ -21988,11 +21988,14 @@ function worldNpcCatalogDemand(s){
    const st=f.stock[id],siteStock=new Map(Object.entries(st?.worldSiteQuantities??{}));
    let unknown=Math.max(0,(st?.q??0)-[...siteStock.values()].reduce((n,q)=>n+q,0));
    const strictConsumer=WORLD_PRODUCT_BY_ID.get(id)?.category==='consumer'&&new Set(f.plants.map(p=>p.siteId)).size>1;
+   let freeSpace=Infinity;
    for(const row of a){
     const site=row.plant.siteId,located=siteStock.get(site)??0;
     const local=Math.min(located,row.q);siteStock.set(site,located-local);row.q-=local;
     const covered=strictConsumer?0:Math.min(unknown,row.q);unknown-=covered;row.q-=covered;
-    row.q=Math.min(row.q,Math.max(0,Math.floor(row.plant.capacity*10)-(f.stock[id]?.q??0)));
+    // A corporate stock pool must not advertise the same free receiving space at every plant.
+    freeSpace=Math.min(freeSpace,Math.max(0,Math.floor(row.plant.capacity*10)-(f.stock[id]?.q??0)));
+    row.q=Math.min(row.q,freeSpace);freeSpace-=row.q;
     if(row.q>0){const key=row.plant.siteId+'|'+id,list=map.get(key)??[];list.push(row);map.set(key,list);}
    }
   }
@@ -22180,9 +22183,12 @@ function worldPlanNpcCatalog(s,events,allowProcurement=false){
     if(!quote)continue;
     const cost=Math.ceil(quote.cost/quote.q),price=Math.max(1,Math.ceil(cost*1.12));
     const canRetail=retail&&price<=retail.quote.referencePrice;
-    if(cost>9500000||price>10000000||(!canRetail&&!need.some(x=>worldNpcSpendableCash(s,x.buyer)>=price)))continue;
-    if(!canRetail&&quote.q>b2b)continue;
-    options.push({r,q:quote.q,unit,score:quote.q*(price-cost),need,quote,retail:canRetail?retail:null,b2b,b2bKey});
+    // Evaluate affordable downstream demand, not merely the presence of one solvent buyer.
+    const affordable=new Map();let funded=0;
+    for(const row of need){const left=affordable.get(row.buyer.id)??worldNpcSpendableCash(s,row.buyer);const units=Math.min(row.q,Math.floor(left/price));funded+=units;affordable.set(row.buyer.id,left-units*price);}
+    const fundedB2b=Math.min(b2b,funded);
+    if(cost>9500000||price>10000000||quote.q>fundedB2b+(canRetail?retail.quantity:0))continue;
+    options.push({r,q:quote.q,unit,score:quote.q*(price-cost),need,quote,retail:canRetail?retail:null,b2b:fundedB2b,b2bKey});
    }
    const best=options.sort((a,b)=>b.score-a.score||a.r.id.localeCompare(b.r.id))[0];
    if(!best)continue;
