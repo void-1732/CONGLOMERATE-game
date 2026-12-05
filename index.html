@@ -14457,6 +14457,7 @@ const WORLD_ROUTE_DISTANCE_REFERENCES=Object.freeze({
  'JP-TOMEI-TOKYO-KOMAKI':Object.freeze({km:346.7,roundTo:1,kind:'ROAD_ROUTE',source:'https://www.cbr.mlit.go.jp/kokudokeisei/pdf/Mapjirei.pdf'}),
  'AL-IT-DURRES-BARI-TIMBER':Object.freeze({km:217,roundTo:1,kind:'MODERN_SEA_REFERENCE',source:'https://oeamtc-faehren.at/en/ferry-routes/bari-durres'}),
  'UK-IE-HOLYHEAD-DUBLIN-TEXTILES':Object.freeze({km:58*1.852,roundTo:1,kind:'MODERN_SEA_REFERENCE',source:'https://www.ferryhopper.com/en/ferry-routes/direct/holyhead-dublin'}),
+ 'IE-UK-DUBLIN-HOLYHEAD-1995':Object.freeze({km:58*1.852,roundTo:1,kind:'MODERN_SEA_REFERENCE',source:'https://www.ferryhopper.com/en/ferry-routes/direct/holyhead-dublin'}),
  'GR-FR-PIRAEUS-OLIVE':worldSeaDistanceRef([["Piraievs—Marseille south of Greece",1069]]),
  'PH-US-MANILA-SUGAR':worldSeaDistanceRef([["Manila—San Francisco via Balintang Channel",6221]]),
  'ID-JP-BATAVIA-SUGAR':worldSeaDistanceRef([["Jakarta—Yokohama",3194]]),
@@ -23672,7 +23673,10 @@ function worldInternationalRailProfile(from,to,opensAt,distanceKm,source){
   mode:'rail',vehicles:Object.freeze(['PRD-E16','PRD-E17']),
   truck:'PRD-E16',fuelScale:1200});
 }
+const WORLD_IRELAND_GB_FREIGHT_SOURCE='https://news.cision.com/stena-line-ukie/r/stena-line-marks-25-years-of-dublin-holyhead-service%2Cc3239736';
 const WORLD_INTERNATIONAL_CORRIDORS=Object.freeze({
+ // Stena's documented November 1995 commencement; first complete month.
+ 'IE-UK-DUBLIN-HOLYHEAD-1995':worldSteamshipProfile('IE-DUB','UK-HOL',ym(1995,12),110,28,24,1,WORLD_IRELAND_GB_FREIGHT_SOURCE),
  'LU-FR-LUXEMBOURG-IRON':worldInternationalRailProfile('LU-LUX','FR-LONGWY',ym(1913,4),34,'https://legilux.public.lu/eli/etat/leg/loi/1873/10/25/n1/jo'),
  'YU-IT-ZAGREB-TRIESTE-TIMBER':worldInternationalRailProfile('YU-ZAG','IT-TRI',ym(1922,4),350,'https://muzej.hzinfra.hr/?page_id=1286'),
  'AL-IT-DURRES-BARI-TIMBER':worldSteamshipProfile('AL-DUR','IT-BAR',ym(1937,8),220,28,24,2,'https://www.academia.edu/40973919/Goran_Latinovic_Yugoslav_Italian_Economic_Relations_1918_1941_'),
@@ -23835,6 +23839,7 @@ const WORLD_INTERNATIONAL_CORRIDORS=Object.freeze({
 // the modeled capacity, distance or cost. The playable dates conservatively
 // allow time to pass after dated sources; they are not claimed opening dates.
 const WORLD_INTERNATIONAL_ROUTE_EVIDENCE=Object.freeze({
+ 'IE-UK-DUBLIN-HOLYHEAD-1995':Object.freeze({source:WORLD_IRELAND_GB_FREIGHT_SOURCE,operationSource:'https://www.irishferriesfreight.com/uk-en/freight/route-information/dublin-holyhead/'}),
  'LU-FR-LUXEMBOURG-IRON':Object.freeze({untilMonth:ym(1914,1),products:Object.freeze(['PRD-R01']),source:'https://pubs.usgs.gov/bul/0703/report.pdf',operationSource:'https://legilux.public.lu/eli/etat/leg/loi/1873/10/25/n1/jo'}),
  'YU-IT-ZAGREB-TRIESTE-TIMBER':Object.freeze({untilMonth:ym(1923,1),products:Object.freeze(['PRD-R19']),source:'https://www.academia.edu/40973919/Goran_Latinovic_Yugoslav_Italian_Economic_Relations_1918_1941_',operationSource:'https://muzej.hzinfra.hr/?page_id=1286'}),
  'AL-IT-DURRES-BARI-TIMBER':Object.freeze({untilMonth:ym(1938,1),products:Object.freeze(['PRD-R19']),source:'https://www.academia.edu/40973919/Goran_Latinovic_Yugoslav_Italian_Economic_Relations_1918_1941_',operationSource:'https://www.academia.edu/40973919/Goran_Latinovic_Yugoslav_Italian_Economic_Relations_1918_1941_'}),
@@ -24361,6 +24366,14 @@ function worldInternationalCustomsAtArrival(rule,month){
  return later&&worldInternationalCustomsMonthAllowed(later,month)?later:null;
 }
 const WORLD_CHANNEL_CUSTOMS=Object.freeze({
+ // SI 2024/12 applies from 31 January to goods removed from Ireland.
+ // This month-only model uses February, the first complete affected month,
+ // at customs intake; no qualifying Northern Ireland origin is assumed.
+ 'IE-UK-DUBLIN-HOLYHEAD-1995':Object.freeze({id:'CUSTOMS-GB-IE-2021',fromImportMonth:ym(2021,1),untilImportMonth:ym(2024,2),
+  jurisdictionId:'JUR-UK',currencyId:'CUR-GBP',authority:'英国歳入関税庁',reviewMonths:0,
+  authoritySource:'https://www.gov.uk/guidance/making-an-import-declaration-in-your-records-without-authorisation',
+  laterImportDuty:Object.freeze({id:'CUSTOMS-GB-IE-2024',fromImportMonth:ym(2024,2),untilImportMonth:null,reviewMonths:1,
+   authoritySource:'https://www.legislation.gov.uk/uksi/2024/12/made'})}),
  'UK-FR-CHANNEL-1994':Object.freeze({id:'CUSTOMS-FR-CHANNEL-2021',fromImportMonth:ym(2021,1),
   jurisdictionId:'JUR-FR',currencyId:'CUR-EUR',authority:'フランス税関',reviewMonths:1,
   authoritySource:'https://www.douane.gouv.fr/actualites/brexit-retablissement-des-formalites-douanieres-surete-securite-ics'}),

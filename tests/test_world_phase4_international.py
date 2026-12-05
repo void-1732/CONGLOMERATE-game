@@ -104,6 +104,12 @@ def main(observe_receipts=None):
           const sea='FR-UK-SEA-1900',air='UK-FR-AIR-1950';
           const widerBorders=!rule(sea,2020,12)&&rule(sea,2021,1)?.id==='CUSTOMS-GB-EU-2021'
             &&rule(sea,2022,1)?.id==='CUSTOMS-GB-EU-2022'&&rule(air,2021,1)?.id==='CUSTOMS-FR-GB-2021';
+          const ireland='IE-UK-DUBLIN-HOLYHEAD-1995',irishDeferred=rule(ireland,2024,1);
+          const irelandBorders=!rule(ireland,2020,12)&&rule(ireland,2021,1)?.id==='CUSTOMS-GB-IE-2021'
+            &&rule(ireland,2022,1)?.reviewMonths===0&&irishDeferred?.reviewMonths===0
+            &&rule(ireland,2024,2)?.id==='CUSTOMS-GB-IE-2024'
+            &&worldInternationalCustomsAtArrival(irishDeferred,ym(2024,2))?.reviewMonths===1
+            &&worldInternationalCustomsAtArrival(irishDeferred,ym(2024,2))?.id==='CUSTOMS-GB-IE-2024';
           const legacySea=structuredClone(boundary);
           delete legacySea.worldExpansion.euGbCustomsFromSeq;
           const oldBroaderRoute=!worldInternationalCustomsRule(legacySea,sea,'PRD-R19',ym(2022,1),late.journals.dispatch);
@@ -179,7 +185,7 @@ def main(observe_receipts=None):
             &&JSON.stringify(outsideGroup)===outsideBefore;
           VIEW_FIRM=buyer.id;PAGE='logisticsHubs';render();
           return {assets,earlyDenied,queued,savedOrder,dispatched,refundDenied,
-            channelBoundaries,widerBorders,oldBroaderRoute,legacyChannel,lateIntake,invalidIntake,lateRelease,
+            channelBoundaries,widerBorders,irelandBorders,oldBroaderRoute,legacyChannel,lateIntake,invalidIntake,lateRelease,
             inTransitValid,refunded,delivered,restored,tamper,ui,wrongOwnerDenied,unauthorizedDenied,
             retirementBlockedByOrder,retirementBlockedInTransit};
         }""")
