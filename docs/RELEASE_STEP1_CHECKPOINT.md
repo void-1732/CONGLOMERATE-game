@@ -1,5 +1,16 @@
 # STEP 1 release checkpoint — INCOMPLETE
 
+## 2026-12-05 JST — 月次資金繰り・輸送中資産承継・マクロ統計・歴史通商・調達と買収、累計69群未試験
+
+- 最新候補 `cc4b4af77f38c628d7a0c0f37c7bc93061208d86` を `codex/step1-customs-number-batch` に通常プッシュ済み。前候補 `431b1ad317d8ca32a8503deb4a5ce5ce7aff3b90` と前記録 `432f6008f88519f7475b42c20799dbc43ec66ed4` から継続。開発祖先 `e9682aedf1369a9d082a546ff606035036efc815` に対して ahead 78 / behind 0。
+- `abbd4d1af2f089ea5bbf9211855947245fcb047b` で3群。給与・期日債務の支払と資金難解消、経常債務・工事引当を含む共通のNPC資金枠、実績・人員・回収期間による工場設備投資。48か月の回収上限はゲーム内暫定値。
+- `296e9253c3930cd3190bbc3f55517d5055d9a73b` で1群。完成車輸出、工場間部品、専門モジュールの輸送中在庫を正式合併で簿価承継。残量、数量、経路、検収または廃棄を承継仕訳と照合。
+- `16251c98d4eccf3310412f2a4c82846146c7e49f` で3群。商社・資源の販売輸出の実績化、国別の商品・サービス・株式・借入元本の総額と為替への連動、確定済みの過去年の参考GDPを使う消費需要。GDPの感応度はゲーム内暫定値。［[Maddison Project Database](https://doi.org/10.34894/INZBF2)］
+- `d3fe440c8e6ed1e6249d0b64adb0dc2828ca749d` で2群。英欧の海路・空路への段階通関拡張と旧出荷互換、英独の戦時通商・資本取引、米国の対独・対伊資産凍結と掛代金等の保留。月次の解除境界は、欧州の降伏時点を利用したゲーム内設定。英国向けの対アイルランド猶予、産品別例外と特別許可は未対応。［[英国法令](https://www.legislation.gov.uk/ukpga/Geo6/2-3/89/section/1/enacted?view=extent)／[英国国立公文書館](https://www.nationalarchives.gov.uk/explore-the-collection/explore-by-time-period/second-world-war/ve-day-8-may-1945/)／[米国国務省](https://history.state.gov/historicaldocuments/frus1941v01/d720)／[欧州委員会](https://taxation-customs.ec.europa.eu/customs/international-affairs/united-kingdom_en)］
+- `cc4b4af77f38c628d7a0c0f37c7bc93061208d86` で2群。グループ内調達の現物・原価由来層・双方仕訳と供給者の合併承継、複数月の実績と過去の現金約定による企業評価。NPC買収の提示額と資金枠の通貨単位をそろえた。
+- 今回11群、累計69群。正式32/174、審査待ち93、未解決49。試験・CIの起動や待機なし。過去証拠の移用、正常ジョブ中断、強制プッシュ、開発FF、main統合、STEP2移行なし。
+- 全電力原価経路と旧保存互換、未検収の仕入買い手を含む非物理契約・法的承継、通商制度、全産業のNPC投資・雇用・長期運転が残る。174項目の詳細は [候補台帳](RELEASE_STEP1_ACCEPTANCE_cc4b4af7.json)。
+
 ## 2026-12-05 JST — 英仏通関・発電燃料の由来・商社流動性・販売代行・端末需要、累計58群未試験
 
 - 最新候補 `431b1ad317d8ca32a8503deb4a5ce5ce7aff3b90` を `codex/step1-customs-number-batch` に通常プッシュ済み。起点 `8d2c21a83e9bbdfc765ecf326ac15c95387cdbaf` と対応する記録 `dbe5cc19c379ce51fa55f44b5c294439bb07903e` を確認。開発祖先 `e9682aedf1369a9d082a546ff606035036efc815` から ahead 73 / behind 0。
