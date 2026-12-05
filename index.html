@@ -19299,7 +19299,7 @@ function produceWorldWire(s,events){
    const people=labor[plant.id]?.assigned??0;
    const inputKey=plant.wireInputStockKey??recipe.inputStockKey;
    if(![recipe.inputStockKey,recipe.inputProductId].includes(inputKey))throw Error('銅線の原料台帳が不正です');
-   const copper=firm.stock[inputKey]?.q??0;
+   const copper=worldLocalPhysicalAvailable(firm,inputKey,plant.siteId);
    // Registered factories must draw real electricity, like other catalog
    // manufacturing. The transitional coefficient is one modelled kWh/kg.
    const powerLimit=worldManufacturingPowerLimit(s,plant);
@@ -20139,10 +20139,10 @@ function worldPropertyJournalMemo(t,month=t.month){
  return WORLD_PRODUCT_BY_ID.get(t.productId).name+' '+t.id+' '+t.plantId+' '+t.siteId+' '+t.quantity+' × '+t.unitFee
   +(t.successionVersion===3?' '+partContractDate(month)+' / '+t.leaseMonths+'か月契約':'');
 }
-function worldOfferPropertyService(s,clientId,providerId,plantId,productId,quantity,unitFee,leaseMonths=1){
+function worldOfferPropertyService(s,clientId,providerId,plantId,productId,quantity,unitFee,leaseMonths=1,autonomous=false){
  const ledger=s.worldExpansion,client=company(clientId,s),provider=company(providerId,s);
  const plant=provider?.plants.find(p=>p.id===plantId),month=ym(s.year,s.month);
- if(!ledger||!isActiveCorporateFirm(client)||!controller(s,clientId)||!isActiveCorporateFirm(provider)
+ if(!ledger||!isActiveCorporateFirm(client)||!(autonomous?worldIndependentOperatingPlant(s,provider,plant)&&client.plants.some(p=>worldIndependentOperatingPlant(s,client,p)&&p.siteId===plant.siteId):controller(s,clientId))||!isActiveCorporateFirm(provider)
   ||client===provider||client.country!==provider.country)
   throw Error('同じ法域の別法人に申し込んでください');
  if(!WORLD_PROPERTY_SERVICE_IDS.has(productId)||!Number.isSafeInteger(quantity)||quantity<1
@@ -20193,7 +20193,29 @@ function worldRecordPropertyAcceptance(s,contract,providerId,mode=null){
  if(mode)contract.acceptedMode=mode;
  contract.status='ACCEPTED';
 }
+function worldPlanNpcPropertyServices(s,events){
+ const w=s.worldExpansion;if(!w)return;
+ const month=ym(s.year,s.month),rows=w.propertyContracts??[],observed=new Map();
+ for(const t of rows){
+  if(!worldPropertySettlementRows(t).some(p=>p.month===month-1))continue;
+  const clientId=phase8PropertyPartyAt(s,t,'client'),providerId=phase8PropertyPartyAt(s,t,'provider');
+  const key=clientId+'|'+t.productId;
+  if(!observed.has(key))observed.set(key,{t,clientId,providerId});
+ }
+ for(const {t,clientId,providerId} of observed.values()){
+  const client=company(clientId,s),provider=company(providerId,s),plant=provider?.plants.find(p=>p.id===t.plantId);
+  if(!worldIndependentOperatingPlant(s,provider,plant)||!client?.plants.some(p=>p.siteId===plant.siteId&&worldIndependentOperatingPlant(s,client,p))||client===provider||client.distress?.stage>0)continue;
+  if((w.propertyContracts??[]).some(r=>r.productId===t.productId&&phase8PropertyPartyAt(s,r,'client')===clientId&&worldPropertyCoversMonth(r,month)&&['OFFERED','ACCEPTED','FULFILLED'].includes(r.status)))continue;
+  const amount=t.quantity*t.unitFee,trial={...t,month};
+  const dailyLabor=worldNpcPayroll(s,provider)/Math.max(1,worldLaborHeadcount(provider)*worldPropertyDays(month));
+  if(amount<Math.ceil(worldPropertyUsage(trial,month)*dailyLabor*1.1)||worldNpcSpendableCash(s,client)<amount||!worldPropertySpaceAvailable(s,trial,provider,month))continue;
+  const contract=worldOfferPropertyService(s,clientId,providerId,plant.id,t.productId,t.quantity,t.unitFee,1,true);
+  worldRecordPropertyAcceptance(s,contract,provider.id,'AI');
+  events.push('AI継続賃貸・宿泊契約：'+client.name+' '+contract.id);
+ }
+}
 function worldSettlePropertyServices(s,events){
+ worldPlanNpcPropertyServices(s,events);
  const month=ym(s.year,s.month),contracts=s.worldExpansion?.propertyContracts??[];
  const usage=new Map(),staffUsage=new Map();
  for(const t of contracts.filter(t=>t.status==='OFFERED'&&t.month===month)){
@@ -20799,7 +20821,7 @@ function worldFulfillLocalSupplyPlans(s,events=[]){
   // Do not call the immediate delivery API or mark a receipt until both sites reopen.
   if(!isActiveCorporateFirm(seller)||!isActiveCorporateFirm(buyer)||!worldDomesticSiteActive(sp,sp?.siteId)||!worldDomesticSiteActive(bp,sp?.siteId))continue;
   const available=Math.max(0,Math.floor(bp.capacity*10)-(buyer.stock[p.productId]?.q??0));
-  const q=Math.min(p.quantity,d.lastExtractedQuantity,seller.stock[p.productId]?.q??0,
+  const q=Math.min(p.quantity,d.lastExtractedQuantity,worldLocalPhysicalAvailable(seller,p.productId,sp.siteId),
    Math.floor(worldNpcSpendableCash(s,buyer)/p.unitPrice),available);
   if(q<1)continue;
   const r=worldLocalPhysicalDelivery(s,seller.id,p.sellerPlantId,buyer.id,p.buyerPlantId,
@@ -21246,7 +21268,7 @@ function worldPowerContractReady(s,c){
   ||!buyer.research?.tree?.done.includes('energy-1')||!seller.research?.tree?.done.includes('energy-1')
   ||w.powerGenerators?.[a.id]?.ownerCompanyId!==seller.id||w.powerGenerators[a.id].retiredAt!=null||w.powerLines?.[b.id]||w.powerGenerators?.[b.id])return false;
  const copper=buyer.stock['PRD-M06'],transformer=buyer.stock['PRD-E29'];
- return (copper?.q??0)>=t.quantity&&worldSiteBookPortion(copper,t.quantity,b.siteId)>0&&(!t.regional||((transformer?.q??0)>=1&&worldSiteBookPortion(transformer,1,b.siteId)>0));
+ return worldLocalPhysicalAvailable(buyer,'PRD-M06',b.siteId)>=t.quantity&&worldSiteBookPortion(copper,t.quantity,b.siteId)>0&&(!t.regional||(worldLocalPhysicalAvailable(buyer,'PRD-E29',b.siteId)>=1&&worldSiteBookPortion(transformer,1,b.siteId)>0));
 }
 function worldOfferPowerSupply(s,buyerId,{sellerId,sourcePlantId,targetPlantId,requestKwh,unitPriceBase}){
  const w=s.worldExpansion,buyer=company(buyerId,s),seller=company(sellerId,s),a=seller?.plants.find(x=>x.id===sourcePlantId),b=buyer?.plants.find(x=>x.id===targetPlantId),t=worldGridLineTerms(a,b);
@@ -21516,7 +21538,7 @@ function worldAiPublicPowerQuote(s,f,p,budget){
   ||(w.constructionContracts??[]).some(c=>c.kind==='PG'&&['OFFERED','ACTIVE'].includes(c.status)&&c.buyerPlantId===p.id)
   ||Object.values(w.powerLines??{}).some(l=>l.sourcePlantId===p.id&&l.retiredAt==null)
   ||Object.values(w.publicPowerLines??{}).some(l=>l.retiredAt==null&&(l.cityId===region.city.id||l.plantId===p.id)))return null;
- const unit=(id,q)=>{const st=f.stock[id];return st?.q>=q&&st.v>0?worldSiteBookPortion(st,q,p.siteId):0};
+ const unit=(id,q)=>{const st=f.stock[id];return worldLocalPhysicalAvailable(f,id,p.siteId)>=q&&st?.v>0?worldSiteBookPortion(st,q,p.siteId):0};
  const generatorCost=g?0:unit('PRD-E04',1),lineCost=unit('PRD-M06',t.quantity);
  if((!g&&!generatorCost)||!lineCost||acc(f,'materials')<generatorCost+lineCost)return null;
  const price=localFromBase(3,f.country,s),limit=Math.min(worldPublicPowerDemand(s,p.siteId),Math.floor(budget/price));
@@ -22186,8 +22208,8 @@ function worldCapitalizePowerLine(s,firm,terms,description,siteId=null){
  const wireValue=copper?.q>=terms.quantity?worldSiteBookPortion(copper,terms.quantity,siteId):0;
  const transformValue=terms.regional&&transformer?.q>=1?worldSiteBookPortion(transformer,1,siteId):0;
  const assetValue=wireValue+transformValue;
- if((copper?.q??0)<terms.quantity||wireValue<1||!Number.isSafeInteger(assetValue)
-  ||(terms.regional&&((transformer?.q??0)<1||transformValue<1))||acc(firm,'materials')<assetValue)
+ if((siteId?worldLocalPhysicalAvailable(firm,'PRD-M06',siteId):(copper?.q??0))<terms.quantity||wireValue<1||!Number.isSafeInteger(assetValue)
+  ||(terms.regional&&((siteId?worldLocalPhysicalAvailable(firm,'PRD-E29',siteId):(transformer?.q??0))<1||transformValue<1))||acc(firm,'materials')<assetValue)
   throw Error('実物銅線・広域用変圧器の数量または原価が不足');
  const provenance={};
  consume(firm,'PRD-M06',terms.quantity,provenance,siteId);
@@ -22940,7 +22962,7 @@ function worldRepairManufacturingTool(s,firmId,toolId){
  const before=tool.condition??100;
  if(before>=100||worldToolMaintainedThisMonth(w,toolId,month))throw Error('修理不要または当月保守済みです');
  const input='PRD-M32',parts=firm.stock?.[input];
- if(!parts||!Number.isSafeInteger(parts.q)||parts.q<1||!Number.isSafeInteger(parts.v)||worldSiteBookPortion(parts,1,plant.siteId)<1)
+ if(!parts||!Number.isSafeInteger(parts.q)||worldLocalPhysicalAvailable(firm,input,plant.siteId)<1||!Number.isSafeInteger(parts.v)||worldSiteBookPortion(parts,1,plant.siteId)<1)
   throw Error('取得原価のある現物軸受が必要です');
  const partsCost=worldSiteBookPortion(parts,1,plant.siteId),recovery=Math.min(20,100-before),
   laborCost=Math.max(1,localFromBase(10*recovery*eraCostFactor(s.year),firm.country,s));
@@ -22991,8 +23013,8 @@ function worldServiceManufacturingTool(s,clientId,toolId,providerId,providerPlan
  if(worldToolMaintainedThisMonth(w,toolId,month)||monthly.filter(r=>r.providerId===providerId).length+construction>=provider.staff.production)
   throw Error('当月の設備保守済み、またはサービス人員の不足です');
  const input=worldToolServiceInput(tool),stock=provider.stock[input];
- if(!stock||!Number.isFinite(stock.q)||stock.q<1||!Number.isSafeInteger(stock.v)||stock.v<1)
-  throw Error('サービス法人に原価のある保守部材が必要です');
+ if(!stock||!Number.isFinite(stock.q)||worldLocalPhysicalAvailable(provider,input,plant.siteId)<1||!Number.isSafeInteger(stock.v)||stock.v<1)
+  throw Error('サービス法人に原価のある現地保守部材が必要です');
  const cost=worldSiteBookPortion(stock,1,plant.siteId);
  if(!Number.isSafeInteger(cost)||cost<1||acc(provider,'materials')<cost||phase7AvailableCash(s,client)<fee
   ||![[client,'maintenance',fee],[provider,'cash',fee],[provider,'sales',-fee],[provider,'cogs',cost]]
@@ -23029,9 +23051,9 @@ function worldPlanNpcManufacturingTools(s,events=[]){
    const productId=r.equipment,existing=worldManufacturingTool(s,f.id,p.id,productId);
    if(!existing){
     if(!WORLD_MANUFACTURING_TOOL_IDS.has(productId)||!worldRecipeUnlocked(f,WORLD_SUPPLEMENTAL_BY_ID.get(productId),s.year))continue;
-    if((f.stock[productId]?.q??0)<=worldNpcCatalogInputReserve(s,f,productId))budget-=worldAiPowerProcureLocal(s,f,p,productId,1,budget);
+    if(worldLocalPhysicalAvailable(f,productId,p.siteId)<1||(f.stock[productId]?.q??0)<=worldNpcCatalogInputReserve(s,f,productId))budget-=worldAiPowerProcureLocal(s,f,p,productId,1,budget);
     const stock=f.stock[productId];
-    if((stock?.q??0)<=worldNpcCatalogInputReserve(s,f,productId)||worldSiteBookPortion(stock,1,p.siteId)<1||acc(f,'materials')<worldSiteBookPortion(stock,1,p.siteId))continue;
+    if(worldLocalPhysicalAvailable(f,productId,p.siteId)<1||(stock?.q??0)<=worldNpcCatalogInputReserve(s,f,productId)||worldSiteBookPortion(stock,1,p.siteId)<1||acc(f,'materials')<worldSiteBookPortion(stock,1,p.siteId))continue;
     worldInstallManufacturingTool(s,f.id,p.id,productId,true);
     events.push('AI製造設備投資：'+f.name+' '+p.name+' '+productId);
     continue;
@@ -23046,7 +23068,7 @@ function worldPlanNpcManufacturingTools(s,events=[]){
      (w.constructionContracts??[]).filter(c=>c.status==='ACTIVE'&&phase8ConstructionSellerAt(s,c)===provider.id).reduce((n,c)=>n+c.workers,0);
     if(jobs>=provider.staff.production)continue;
     const stock=provider.stock[input];
-    if(!stock||stock.q<1||stock.v<1)continue;
+    if(!stock||worldLocalPhysicalAvailable(provider,input,sp.siteId)<1||stock.v<1)continue;
     const cost=worldSiteBookPortion(stock,1,sp.siteId);
     if(cost<1||acc(provider,'materials')<cost)continue;
     const fee=Math.ceil((cost+worldToolServiceLaborReserve(s,provider.country,existing.condition))*1.1);
@@ -28807,7 +28829,7 @@ function produceWorldSupplemental(state,events){
    if(powerPerUnit)quantity=Math.min(quantity,Math.floor(powerLimit/powerPerUnit));
    const requirements=new Map();
    for(const [input,amount] of recipe.inputs)requirements.set(input,(requirements.get(input)??0)+amount);
-   for(const [input,amount] of requirements)quantity=Math.min(quantity,Math.floor((firm.stock[input]?.q??0)/amount));
+   for(const [input,amount] of requirements)quantity=Math.min(quantity,Math.floor(worldLocalPhysicalAvailable(firm,input,plant.siteId)/amount));
    if(quantity<=0)continue;
    let inputCost=0;
    const provenance={};
