@@ -460,7 +460,11 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
   &&!!parsePayload(savePayload(loaded));
  const forged=structuredClone(loaded);forged.worldExpansion.mergedTransitReceipts[0].qty++;
  let quantityTamper=false;try{parsePayload(savePayload(forged))}catch{quantityTamper=true;}
- return {transferred,routeTamper,priceTamper,completed,quantityTamper,supplierSuccession,buyerSuccession};
+ const memoTamper=rejected(state=>{phase8PowerJournalAt(company(buyer.id,state),bought.journal).text='調達品受領：ゴム 1';});
+ const legacy=structuredClone(loaded);
+ phase8PowerJournalAt(company(buyer.id,legacy),bought.journal).text+='単位';
+ const legacyMemo=!!parsePayload(savePayload(legacy));
+ return {transferred,routeTamper,priceTamper,completed,quantityTamper,supplierSuccession,buyerSuccession,memoTamper,legacyMemo};
 }""")
         assert all(transit_succession.values()),transit_succession
 

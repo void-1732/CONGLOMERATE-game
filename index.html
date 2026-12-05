@@ -12461,9 +12461,11 @@ function phase8ValidateMergedPurchase(s,receipt,step,firm,procurements,match){
    &&t.materialTransfer.orderId===terms.id&&t.materialTransfer.type===terms.type
    &&t.materialTransfer.qty===receipt.qty&&t.materialTransfer.amount===amount;
  }
+ const posting=phase8PowerJournalAt(firm,journal);
+ const memo='調達品受領：'+SUPPLY_LABELS[terms.type]+' '+receipt.qty;
  return supplierId===null&&cancellation===null&&amount===localFromBase(terms.quotedUnitBase*receipt.qty,firm.country,s)
-  &&(!amount||journal===sequence-1&&match(firm,journal,receipt.month,amount,'materials','payable','operating',
-   '調達品受領：'+SUPPLY_LABELS[terms.type]+' '+receipt.qty+'単位'));
+  &&(!amount||journal===sequence-1&&match(firm,journal,receipt.month,amount,'materials','payable','operating')
+   &&(!posting||posting.text===memo||posting.text===memo+'単位'));
 }
 function phase8ValidateMergedTransit(s){
  const inventory=new Map(),unmarked=new Set(),chains=new Map(),match=worldServiceJournalMatcher(s);
