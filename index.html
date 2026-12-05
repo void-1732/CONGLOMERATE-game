@@ -4249,8 +4249,8 @@ function worldMacroCurrencyRoot(s,code){
 function worldEconomicStress(s,code,w,r,scale){
  const prior=worldReferenceGdp(code,s.year-2),last=worldReferenceGdp(code,s.year-1);
  const historical=s.config.history==='historical'&&prior>0&&last>0?clamp((prior-last)/prior,0,.35):0;
- const financial=clamp(r.arrears/scale*4,0,1);
- const supply=clamp(r.powerShortage/Math.max(1,r.powerDemand),0,1);
+ const financial=clamp((r.arrears??0)/scale*4,0,1);
+ const supply=clamp((r.powerShortage??0)/Math.max(1,r.powerDemand??0),0,1);
  const recession=clamp(-w.cycle*5,0,1);
  return {historical,financial,supply,recession};
 }
@@ -26627,6 +26627,15 @@ function worldPlanDomesticPurchases(s,events=[]){
  const routes=Object.values(w.domesticRoutes??{}).filter(r=>r.profileId&&r.retiredAt==null);
  if(!routes.length)return;
  const controlled=controlSet(s),receivers=new Map();
+ // Warehouses are alternative receiving locations, not extra production demand.
+ const addNeed=(byProduct,id,plant,kind,quantity,h)=>{
+  if(quantity<=0)return;
+  const need=byProduct.get(id)??{quantity:0,warehouses:[],requirements:new Set()};
+  const key=plant.id+'|'+kind;
+  if(!need.requirements.has(key)){need.requirements.add(key);need.quantity+=quantity;}
+  if(!need.warehouses.includes(h))need.warehouses.push(h);
+  byProduct.set(id,need);
+ };
  for(const h of warehouses){
   const buyer=company(h.ownerCompanyId,s),profile=WORLD_DOMESTIC_WAREHOUSE_PROFILES[h.profileId];
   if(controlled.has(h.ownerCompanyId)||!isActiveCorporateFirm(buyer)||!buyer.auto||buyer.distress?.stage>=3)continue;
@@ -26635,22 +26644,19 @@ function worldPlanDomesticPurchases(s,events=[]){
   const byProduct=receivers.get(buyer.id)??new Map();
   const g=w.powerGenerators?.[plant.id];
   if(g&&g.retiredAt==null&&g.ownerCompanyId===buyer.id&&g.monthlyFuelQty>0&&worldProductUnitClass(g.fuelProductId)==='mass'&&(!profile.products||profile.products.includes(g.fuelProductId))){
-   const need=byProduct.get(g.fuelProductId)??{quantity:0,warehouses:[]};
-   need.quantity+=Math.min(g.monthlyFuelQty,worldGeneratorFuelCapacity(plant,g));need.warehouses.push(h);
-   byProduct.set(g.fuelProductId,need);
+   addNeed(byProduct,g.fuelProductId,plant,'fuel',Math.min(g.monthlyFuelQty,worldGeneratorFuelCapacity(plant,g)),h);
   }
   if(byProduct.size)receivers.set(buyer.id,byProduct);
   if(!canPlanWireProduction(plant))continue;
+  if(plant.wirePlan>0&&plant.wireInputStockKey===WIRE_RECIPE.inputProductId&&(!profile.products||profile.products.includes(WIRE_RECIPE.inputProductId)))addNeed(byProduct,WIRE_RECIPE.inputProductId,plant,'wire',Math.min(plant.capacity,plant.wirePlan)*WIRE_RECIPE.inputPerUnit,h);
+  if(byProduct.size)receivers.set(buyer.id,byProduct);
   const plan=plant.worldPlan,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
   if(!plan?.quantity||!recipe||!worldRecipeUnlocked(buyer,recipe,s.year)
    ||(recipe.plantKind&&recipe.plantKind!==plant.kind))continue;
   for(const [id,perUnit] of recipe.inputs){
    if(!WORLD_PRODUCT_BY_ID.has(id)||worldProductUnitClass(id)!=='mass'
     ||(profile.products&&!profile.products.includes(id)))continue;
-   const need=byProduct.get(id)??{quantity:0,warehouses:[]};
-   need.quantity+=worldPhase3ConsumerProductionLimit(s,buyer,plant,recipe,Math.min(plant.capacity,plan.quantity))*perUnit;
-   need.warehouses.push(h);
-   byProduct.set(id,need);
+   addNeed(byProduct,id,plant,'recipe',worldPhase3ConsumerProductionLimit(s,buyer,plant,recipe,Math.min(plant.capacity,plan.quantity))*perUnit,h);
   }
   if(byProduct.size)receivers.set(buyer.id,byProduct);
  }
