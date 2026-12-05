@@ -262,6 +262,37 @@ def main():
 }""")
         assert all(independent_resale.values()),independent_resale
         print("PASS independent merchant stock resale and manual/contract protections:",len(independent_resale),flush=True)
+        auto_wholesale=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Independent wholesale and retail'}),id='PRD-C02';
+ const buyer=initFirm(s,{name:'Wholesale buyer',country:'JP',industry:'trade',seedBase:600000});
+ const seller=initFirm(s,{name:'Wholesale supplier',country:'JP',industry:'manufacturing',seedBase:600000});
+ const bp=buyer.plants[0],sp=seller.plants[0];
+ for(const f of [buyer,seller]){f.plants[0].siteId='JP-TOK';f.auto=true;f.staff.sales=10;f.marketPresence=['JP'];}
+ bp.householdOutlet={productId:id,quantity:4};
+ const stock=6;post(seller,{materials:stock},{cash:stock},'検証用卸売在庫','operating',s);seller.stock[id]={q:stock,v:stock};
+ syncPlant(buyer);syncPlant(seller);syncWorldIdentities(s);
+ const cash=acc(buyer,'cash'),sellerCash=acc(seller,'cash'),opening=seller.stock[id].q;
+ const clone=()=>structuredClone(s),blocked=z=>worldPlanSameSitePurchases(z).every(r=>r.buyerId!==buyer.id)&&!company(buyer.id,z).stock[id]?.q;
+ const manual=clone();company(buyer.id,manual).auto=false;
+ const stop=clone();company(buyer.id,stop).plants[0].householdOutlet.quantity=0;
+ const reserve=clone();reserve.worldExpansion.internationalOrders.push({id:'IO-'+reserve.seq++,sellerId:seller.id,buyerId:s.playerId,productId:id,quantity:stock,status:'OPEN'});
+ const expensive=clone(),es=company(seller.id,expensive),market=WORLD_MARKET_BY_ID.get('MKT-14');
+ const quote=worldPhase3ConsumerQuoteForEngine(s,market,id,'JP').cities.find(c=>c.cityId===WORLD_SITE_CITIES['JP-TOK']);
+ const value=stock*(quote.referencePrice+1);post(es,{materials:value-stock},{cash:value-stock},'検証用原価増加','operating',expensive);es.stock[id].v=value;
+ const protection=blocked(manual)&&blocked(stop)&&blocked(reserve)&&blocked(expensive);
+ const automatic=clone();delete company(buyer.id,automatic).plants[0].householdOutlet;
+ const autonomous=worldPlanSameSitePurchases(automatic).some(r=>r.buyerId===buyer.id&&r.productId===id&&r.quantity>0);
+ const receipts=worldPlanSameSitePurchases(s),r=receipts.find(x=>x.buyerId===buyer.id);
+ const bought=!!r&&r.quantity===4&&r.sellerId===seller.id&&buyer.stock[id].q===4&&seller.stock[id].q===opening-4&&cash-acc(buyer,'cash')===r.amount&&acc(seller,'cash')-sellerCash===r.amount;
+ const snapshot=JSON.stringify(s),once=worldPlanSameSitePurchases(s).every(x=>x.buyerId!==buyer.id)&&JSON.stringify(s)===snapshot;
+ worldClearHouseholdMarkets(s,[]);
+ const sold=(s.worldExpansion.householdSales??[]).find(x=>x.sellerId===buyer.id&&x.productId===id);
+ const resale=!!sold&&sold.quantity===4&&sold.bookCost===r.amount&&acc(buyer,'cash')-cash===sold.quantity*sold.unitPrice-r.amount;
+ const restore=!check(parsePayload(savePayload(s))).length;
+ return {protection,autonomous,bought,once,resale,restore};
+}""")
+        assert all(auto_wholesale.values()),auto_wholesale
+        print("PASS independent merchant funded same-site wholesale and retail, protection and save:",len(auto_wholesale),flush=True)
         integer_boundaries=page.evaluate("""()=>{const s=newWorldGame({country:'JP',name:'SPEC102 audit'});let count=0,fail=[],extremeCount=0,extremeFail=[];const exact=(qty,area)=>{const shares=worldPhase3CityShares(area),n=BigInt(qty),a=shares.map((x,i)=>({i,q:n*BigInt(x.shareBps)/10000n,r:n*BigInt(x.shareBps)%10000n}));const remaining=Number(n-a.reduce((v,x)=>v+x.q,0n));for(const x of [...a].sort((x,y)=>x.r===y.r?x.i-y.i:x.r>y.r?-1:1).slice(0,remaining))x.q++;return a.map(x=>Number(x.q))};
 for(const year of [1900,1925,1970,2020]){s.year=year;s.month=1;applyWorldHistory(s);syncWorldIdentities(s);for(const market of WORLD_MARKETS){if(s.worldExpansion.openMarkets[market.id]==null)continue;for(const country of worldMarketEngineCodes(s,market)){const area=worldEngineMarketArea(s,market,country);for(const qty of [0,1,2,7,9999,10000,10001,123456789,Number.MAX_SAFE_INTEGER-1,Number.MAX_SAFE_INTEGER]){const isExtreme=qty>1000000000000;let ok,error=null;try{const a=worldPhase3AllocateQuantity(qty,area),e=exact(qty,area);ok=JSON.stringify(a.map(x=>x.quantity))===JSON.stringify(e)&&a.reduce((n,x)=>n+x.quantity,0)===qty&&a.every(x=>Number.isSafeInteger(x.quantity)&&x.quantity>=0)}catch(e){ok=false;error=e.message}if(isExtreme){extremeCount++;if(!ok)extremeFail.push({year,country,qty,error})}else{count++;if(!ok)fail.push({year,country,qty,error})}}}}}return {count,fail,extremeCount,extremeFails:extremeFail.length,example:extremeFail.slice(0,8)};}""")
         assert integer_boundaries["count"]>=1000 and integer_boundaries["extremeCount"]>=300,integer_boundaries

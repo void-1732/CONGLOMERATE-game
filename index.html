@@ -5212,7 +5212,8 @@ async function runMonth(){
    worldResolvePhysicalOrders(trial,events);
    if(trial.worldExpansion){
     const plans=worldPhase3PlannedInputIndex(trial);
-    const observations=plans.byFirm.size?worldProcurementObservations(trial,plans.byFirm.keys()):null;
+    const controlled=controlSet(trial),hasMerchant=trial.firms.some(f=>f.industry==='trade'&&f.auto&&!f.player&&!controlled.has(f.id)&&isActiveCorporateFirm(f)&&!(f.distress?.stage>=3)&&f.staff.sales>0);
+    const observations=plans.byFirm.size||hasMerchant?worldProcurementObservations(trial,plans.byFirm.keys()):null;
     worldPlanSameSitePurchases(trial,events,plans,observations);
     worldPlanDomesticPurchases(trial,events,plans,observations);
    }
@@ -24260,7 +24261,69 @@ function worldProcurementCommitments(s,buyerIds){
  return rows;
 }
 function worldProcurementObservations(s,buyers){
- return {commitments:worldProcurementCommitments(s,buyers),receipts:worldPhase3DomesticReceiptIndex(s),pressure:worldPhase3MarketPressureIndex(s)};
+ const ids=new Set(buyers),controlled=controlSet(s),holds=new Map();
+ for(const f of s.firms)if(f.industry==='trade'&&f.auto&&!f.player&&!controlled.has(f.id)&&isActiveCorporateFirm(f)&&!(f.distress?.stage>=3))ids.add(f.id);
+ for(const orders of [s.worldExpansion.domesticOrders??[],s.worldExpansion.internationalOrders??[]])for(const o of orders){
+  if(o.status!=='OPEN')continue;
+  const key=phase8LogisticsOrderPartyAt(s,o,'seller')+'|'+o.productId;
+  holds.set(key,(holds.get(key)??0)+(o.requestedQty??o.quantity));
+ }
+ return {commitments:worldProcurementCommitments(s,ids),receipts:worldPhase3DomesticReceiptIndex(s),pressure:worldPhase3MarketPressureIndex(s),holds};
+}
+// Reuse the same observed price and contract snapshot as recipe procurement.
+// Buy only from a non-trading independent firm at the same registered site;
+// no new freight route, synthetic inventory, inter-company subsidy or circular resale.
+function worldPlanMerchantPurchases(s,events,plans,observations,firms,bySite){
+ const {commitments,receipts:observed,pressure,holds}=observations;
+ const month=ym(s.year,s.month),quotes=new Map(),prior=new Set();
+ for(const r of s.worldExpansion.physicalDeliveries??[])if(r.month===month&&WORLD_PRODUCT_BY_ID.get(r.productId)?.category==='consumer')prior.add(r.buyerId);
+ const result=[];
+ for(const buyer of firms){
+  if(buyer.industry!=='trade'||prior.has(buyer.id)||!(buyer.staff.sales>0)||!buyer.marketPresence.includes(buyer.country))continue;
+  const market=WORLD_MARKET_BY_ID.get(WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY[buyer.country])?.marketId);
+  if(!market||s.worldExpansion.openMarkets[market.id]==null)continue;
+  const commitment=commitments.get(buyer.id);
+  if(!commitment)continue;
+  const budget=Math.max(0,Math.min(phase7AvailableCash(s,buyer),Math.floor(acc(buyer,'cash')/10)-commitment.commitment));
+  if(budget<1)continue;
+  let best=null;
+  for(const bp of buyer.plants??[]){
+   const cityId=WORLD_SITE_CITIES[bp.siteId],plan=bp.householdOutlet;
+   if(!cityId||!worldDomesticSiteActive(bp,bp.siteId)||findSite(bp.siteId)?.country!==buyer.country||plan?.quantity===0)continue;
+   // An unconfigured merchant sells existing consumer stock before seeking another line.
+   if(!plan&&Object.entries(buyer.stock??{}).some(([id,stock])=>WORLD_PRODUCT_BY_ID.get(id)?.category==='consumer'&&stock?.q>0))continue;
+   for(const {f:seller,p:sp} of bySite.get(buyer.country+'|'+bp.siteId)??[]){
+    if(seller===buyer||seller.industry==='trade')continue;
+    for(const [id,stock] of Object.entries(seller.stock??{})){
+     if(WORLD_PRODUCT_BY_ID.get(id)?.category!=='consumer'||(plan&&plan.productId!==id)||!Number.isSafeInteger(stock?.q)||stock.q<1||!Number.isSafeInteger(stock.v)||stock.v<1)continue;
+     const quoteKey=buyer.country+'|'+id;
+     if(!quotes.has(quoteKey))quotes.set(quoteKey,worldPhase3ConsumerQuoteForEngine(s,market,id,buyer.country));
+     const city=quotes.get(quoteKey).cities.find(c=>c.cityId===cityId);
+     if(!city?.quantity)continue;
+     const target=Math.min(city.quantity,Math.floor(bp.capacity*bp.condition/100),plan?.quantity??Number.MAX_SAFE_INTEGER);
+     const existing=buyer.stock[id]?.q??0;
+     const missing=target-existing-(commitment.ordered.get(id)??0)-(commitment.shipping.get(id)??0);
+     if(missing<1)continue;
+     const reserve=Math.max(plans.byFirm.get(seller.id)?.get(id)?.quantity??0,worldDomesticPlannedInput(s,seller,id))+(holds.get(seller.id+'|'+id)??0);
+     if(stock.q<=reserve)continue;
+     const price=worldPhase3RegionalB2BUnitPrice(s,seller,id,bp.siteId,pressure,observed);
+     if(price>=city.referencePrice||price>10000000)continue;
+     const quantity=Math.min(missing,stock.q-reserve,Math.max(0,Math.floor(bp.capacity*10)-existing),Math.floor(budget/price));
+     if(quantity<1)continue;
+     // Existing higher-cost layers must not turn the combined retail stock into a loss.
+     if((buyer.stock[id]?.v??0)+quantity*price>(existing+quantity)*city.referencePrice)continue;
+     const margin=BigInt(quantity)*BigInt(city.referencePrice-price),tie=[id,seller.id,bp.id].join('|');
+     if(!best||margin>best.margin||(margin===best.margin&&tie<best.tie))best={seller,sp,bp,id,price,quantity,margin,tie};
+    }
+   }
+  }
+  if(!best)continue;
+  const {seller,sp,bp,id,price,quantity}=best;
+  const receipt=worldLocalPhysicalDelivery(s,seller.id,sp.id,buyer.id,bp.id,id,quantity,price);
+  pressure.recordReceipt(receipt);result.push(receipt);prior.add(buyer.id);
+  events.push(buyer.name+'：家計向け販売在庫を '+quantity+' 検収 '+WORLD_PRODUCT_BY_ID.get(id).name);
+ }
+ return result;
 }
 // Direct inspection for catalog inputs at the same active site, including bulk inputs.
 // Both counterparties must be independent automatic firms. No implicit player consent,
@@ -24268,16 +24331,17 @@ function worldProcurementObservations(s,buyers){
 function worldPlanSameSitePurchases(s,events=[],plans=null,observations=null){
  if(!s.worldExpansion)return [];
  plans??=worldPhase3PlannedInputIndex(s);
- if(!plans.byFirm.size)return [];
  const controlled=controlSet(s),eligible=f=>f.auto&&!f.player&&!controlled.has(f.id)&&isActiveCorporateFirm(f)&&!(f.distress?.stage>=3);
  const firms=s.firms.filter(eligible).sort((a,b)=>a.id.localeCompare(b.id)),bySite=new Map(),receipts=[];
+ if(!plans.byFirm.size&&!firms.some(f=>f.industry==='trade'&&f.staff.sales>0))return [];
  for(const f of firms)for(const p of f.plants??[]){
   if(!p.siteId||!worldDomesticSiteActive(p,p.siteId))continue;
   const key=f.country+'|'+p.siteId,rows=bySite.get(key)??[];
   if(!rows.some(x=>x.f.id===f.id))rows.push({f,p});
   bySite.set(key,rows);
  }
- const {commitments,receipts:receiptsByProduct,pressure}=observations??worldProcurementObservations(s,plans.byFirm.keys());
+ observations??=worldProcurementObservations(s,plans.byFirm.keys());
+ const {commitments,receipts:receiptsByProduct,pressure,holds}=observations;
  for(const buyer of firms){
   const needs=plans.byFirm.get(buyer.id);
   if(!needs?.size)continue;
@@ -24292,7 +24356,7 @@ function worldPlanSameSitePurchases(s,events=[],plans=null,observations=null){
     if(seller===buyer||!stock||!Number.isSafeInteger(stock.q)||stock.q<=0||!Number.isSafeInteger(stock.v)||stock.v<=0)continue;
     // Bulk inventory keeps the same conservative reserve as routed dispatch.
     const planned=plans.byFirm.get(seller.id)?.get(id)?.quantity??0;
-    const reserve=worldProductUnitClass(id)==='mass'?Math.max(planned,worldDomesticPlannedInput(s,seller,id)):planned;
+    const reserve=(worldProductUnitClass(id)==='mass'?Math.max(planned,worldDomesticPlannedInput(s,seller,id)):planned)+(holds.get(seller.id+'|'+id)??0);
     if(stock.q<=reserve)continue;
     const price=worldPhase3RegionalB2BUnitPrice(s,seller,id,bp.siteId,pressure,receiptsByProduct);
     if(price<=10000000)offers.push({seller,sp,bp,price,reserve});
@@ -24310,6 +24374,7 @@ function worldPlanSameSitePurchases(s,events=[],plans=null,observations=null){
    }
   }
  }
+ receipts.push(...worldPlanMerchantPurchases(s,events,plans,observations,firms,bySite));
  return receipts;
 }
 function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
