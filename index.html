@@ -2818,11 +2818,12 @@ function competitorEvolution(s,events){
  const code=countryRanking[Math.floor(random(s)*Math.min(3,countryRanking.length))];
  const industry=V09_INDUSTRIES[Math.floor(random(s)*V09_INDUSTRIES.length)];
  if(worldLaborAvailable(s,code)<worldInitialLaborRequired(.65))return;
- const entryNo=(s.competition.entryCount||0)+1;s.competition.entryCount=entryNo;
+ const entryNo=(s.competition.entryCount||0)+1;
  const name=`${NAMES[code]} 新興${{auto:'自動車',manufacturing:'製造',trade:'商社',resource:'資源',service:'技術サービス'}[industry]} ${entryNo}`;
  const seed=industry==='auto'||industry==='manufacturing'?1800000:520000;
  const seedBase=Math.round(seed*eraCostFactor(s.year));
- if(s.worldExpansion)worldRequireFoundationCapital(s,code,industry,.65,localFromBase(seedBase,code,s));
+ if(s.worldExpansion&&localFromBase(seedBase,code,s)<worldFoundationMinimum(s,code,industry,.65).local)return;
+ s.competition.entryCount=entryNo;
  const f=initFirm(s,{name,country:code,industry,size:.65,seedBase,strategy:['balanced','growth','profit','tech'][entryNo%4]});
  ensureV09Firm(f,s);ensureCompetitionPolicy(f,s);for(const p of f.plants)ensurePlantLocation(f,p);f.lifecycle.founded=month;f.lifecycle.lastAction='新規創業';
  s.competition.lastEntry=month;
@@ -3506,7 +3507,9 @@ function phase8ModelBrand(s,f,m,code){
  if(!s.worldExpansion||!m.mergerBrandSource)return f.brand[code]||0;
  const p=(s.groupMergerPlans??[]).find(p=>p.fromId===m.mergerBrandSource&&p.status==='completed'&&p.brandDecision?.decision==='RETAIN'
   &&p.succession?.brandMove?.models.includes(m.id));
- return p?Math.max(0,p.succession.brandMove.recognition[code]??0):f.brand[code]||0;
+ if(!p)return f.brand[code]||0;
+ const recognition=Math.max(0,p.succession.brandMove.recognition[code]??0),month=ym(s.year,s.month);
+ return month<=p.brandDecision.month+1||p.brandLastCharged===month-1||p.brandLastCharged===month?recognition:Math.min(recognition,f.brand[code]||0);
 }
 function phase8RunStaffReorganization(s,events){
  if(!s.worldExpansion)return;
