@@ -3450,6 +3450,9 @@ function siblingMergerEligibility(s,parent,from,to,actor='player'){
  mergerHeldShares(s,from,to);
  if(from.plants.some(p=>p.construction||p.renovation||lineSiteJobs(s,p).some(lineUnderConstruction)))throw Error('統合元の工場工事を完了してください');
  const transferableProjects=s.worldExpansion?phase8DevelopmentMoves(s,from,to).filter(m=>m.project).map(m=>m.project.id):[];
+ const standalone=s.worldExpansion?phase8StandaloneEngineeringMoves(s,from,to,transferableProjects):[];
+ if(standalone===null)throw Error('独立設計案件の承継条件が不正');
+ transferableProjects.push(...standalone.map(p=>p.id));
  if((s.worldExpansion?phase8ModelProjectMoves(from,to)===null:from.projects?.length)||from.partOperations?.engineering?.projects?.some(p=>!engineeringFinished(p)&&!transferableProjects.includes(p.id)))throw Error('統合元の未承継開発・研究案件を完了してください');
  if((s.worldExpansion?phase8PartLotMoves(s,from,to)===null:from.partOperations?.inventoryLots?.length)||from.partOperations?.productionPlans?.length||from.partOperations?.approvedModels?.length||from.models.some(m=>m.componentMode==='detailed'))throw Error('BOM・部品の取引や在庫を解消してください');
  if(from.factoryOps?.mode!==to.factoryOps?.mode)throw Error('製造方式をそろえてください');
@@ -3661,6 +3664,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const partLicensorMoves=s.worldExpansion?phase8PartLicensorMoves(s,from,to):[];
  const developmentMoves=s.worldExpansion?phase8DevelopmentMoves(s,from,to):[];
  const modelProjectMoves=s.worldExpansion?phase8ModelProjectMoves(from,to):[];
+ const standaloneEngineeringMoves=s.worldExpansion?phase8StandaloneEngineeringMoves(s,from,to,developmentMoves.filter(m=>m.project).map(m=>m.project.id)):[];
  const partOrderBuyerMoves=s.worldExpansion?phase8PartOrderBuyerMoves(s,from,to):[];
  const partLotMoves=s.worldExpansion?phase8PartLotMoves(s,from,to):[];
  const partOrderSellerMoves=s.worldExpansion?phase8PartOrderSellerMoves(s,from,to):[];
@@ -3728,6 +3732,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
   if(partDebtMoves.length){succession.partDebtMoves=structuredClone(partDebtMoves);from.journals.at(-1).mergerPartDebts=structuredClone(partDebtMoves);to.journals.at(-1).mergerPartDebts=structuredClone(partDebtMoves);}
   if(partOrderSellerMoves.length){succession.partOrderSellerMoves=structuredClone(partOrderSellerMoves);from.journals.at(-1).mergerPartSaleOrders=structuredClone(partOrderSellerMoves);to.journals.at(-1).mergerPartSaleOrders=structuredClone(partOrderSellerMoves);}
   if(partOrderBuyerMoves.length){succession.partOrderBuyerMoves=structuredClone(partOrderBuyerMoves);from.journals.at(-1).mergerPartOrders=structuredClone(partOrderBuyerMoves);to.journals.at(-1).mergerPartOrders=structuredClone(partOrderBuyerMoves);}
+  if(standaloneEngineeringMoves.length){succession.standaloneEngineeringMoves=structuredClone(standaloneEngineeringMoves);from.journals.at(-1).mergerStandaloneEngineering=structuredClone(standaloneEngineeringMoves);to.journals.at(-1).mergerStandaloneEngineering=structuredClone(standaloneEngineeringMoves);}
   if(modelProjectMoves.length){succession.modelProjectMoves=structuredClone(modelProjectMoves);from.journals.at(-1).mergerModelProjects=structuredClone(modelProjectMoves);to.journals.at(-1).mergerModelProjects=structuredClone(modelProjectMoves);}
   if(developmentMoves.length){succession.developmentMoves=structuredClone(developmentMoves);from.journals.at(-1).mergerDevelopmentContracts=structuredClone(developmentMoves);to.journals.at(-1).mergerDevelopmentContracts=structuredClone(developmentMoves);}
   s.worldExpansion.partSpecSuccessionFromSeq??=sourceJournal;
@@ -3785,10 +3790,12 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  for(const k of ['production','research','sales','designEngineers']){to.staff[k]=staffMove?staffMove.combined[k]:(to.staff[k]||0)+(from.staff[k]||0);from.staff[k]=0;}
  // Carry live joint-development projects, while leaving completed design
  // releases in the original legal entity's historical engineering ledger.
- if(developmentMoves.some(m=>m.project)){
+ if(developmentMoves.some(m=>m.project)||standaloneEngineeringMoves.length){
+  if(!succession)throw Error('設計案件の承継仕訳がありません');
   const source=from.partOperations.engineering,target=to.partOperations.engineering;
-  for(const m of developmentMoves.filter(m=>m.project)){
-   const index=source.projects.findIndex(x=>x.id===m.project.id);
+  for(const moved of [...developmentMoves.filter(m=>m.project).map(m=>m.project),...standaloneEngineeringMoves]){
+   const index=source.projects.findIndex(x=>x.id===moved.id);
+   if(index<0)throw Error('承継対象の設計案件がありません');
    const [project]=source.projects.splice(index,1);
    if(engineeringScheduled(project))project.status='ON_HOLD';
    target.projects.push(project);
@@ -12033,13 +12040,32 @@ function phase8DevelopmentParticipantAt(s,a,slot,journal=Infinity){
 function phase8DevelopmentOwnerAt(s,a,journal=Infinity){
  return phase8DevelopmentParticipantAt(s,a,a.rightOwnerFirmId,journal);
 }
+// Independent engineering work has already expensed actual prototype cost.
+// Preserve its progress and budget; never silently duplicate spending or rights.
+function phase8StandaloneEngineeringMoves(s,from,to,jointIds){
+ const rows=(from.partOperations?.engineering?.projects??[]).filter(p=>!engineeringFinished(p)&&!jointIds.includes(p.id));
+ if(!rows.length)return [];
+ if(!engineeringEligible(from)||!engineeringEligible(to)||from.industry!==to.industry||from.country!==to.country||
+  validateEngineering(from,s,from.partOperations.engineering).length)return null;
+ const ids=new Set((to.partOperations?.engineering?.projects??[]).map(p=>p.id));
+ for(const p of rows){
+  if(ids.has(p.id)||(s.partEconomy?.developmentAgreements??[]).some(a=>a.projectId===p.id&&a.endedAt===null))return null;
+  if(p.part?.parent&&phase8PartSpecOwnerAt(s,partRecord(s,p.part.parent))!==from.id)return null;
+  ids.add(p.id);
+ }
+ return structuredClone(rows);
+}
+function phase8EngineeringProjectAfter(s,id,initialOwner,afterJournal=-1){
+ let owner=initialOwner;
+ const moves=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.targetJournal>afterJournal&&
+  (p.succession.developmentMoves?.some(m=>m.project?.id===id)||p.succession.standaloneEngineeringMoves?.some(m=>m.id===id))).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
+ for(const p of moves)if(p.fromId===owner)owner=p.toId;
+ return company(owner,s)?.partOperations?.engineering?.projects?.find(p=>p.id===id);
+}
 function phase8DevelopmentProject(s,a){
  // Projects have globally allocated D+sequence IDs. Follow only legal
  // project-move receipts, including moves made under a later agreement.
- let owner=a.rightOwnerFirmId;
- const steps=(s.groupMergerPlans??[]).filter(p=>p.status==='completed'&&p.succession?.developmentMoves?.some(m=>m.project?.id===a.projectId)).sort((a,b)=>a.succession.targetJournal-b.succession.targetJournal);
- for(const p of steps)if(p.fromId===owner)owner=p.toId;
- return company(owner,s)?.partOperations?.engineering?.projects?.find(p=>p.id===a.projectId);
+ return phase8EngineeringProjectAfter(s,a.projectId,a.rightOwnerFirmId);
 }
 function developmentParticipantIds(s,a){return a.shares.map(x=>phase8DevelopmentParticipantAt(s,a,x.firmId));}
 function phase8DevelopmentTerms(a,journal=Infinity){
@@ -12543,6 +12569,19 @@ function phase8ValidateSuccession(s,p){
  phase8ValidatePartSpecSuccession(s,p,from,to,fj,tj,fail);
  phase8ValidatePartLicenseSuccession(s,p,from,to,fj,tj,fail);
  phase8ValidateDevelopmentSuccession(s,p,from,to,fj,tj,fail);
+ const standalone=a.standaloneEngineeringMoves??[];
+ if(!Array.isArray(standalone)||(fj&&JSON.stringify(fj.mergerStandaloneEngineering??[])!==JSON.stringify(standalone))||(tj&&JSON.stringify(tj.mergerStandaloneEngineering??[])!==JSON.stringify(standalone)))throw fail();
+ const standaloneIds=new Set((a.developmentMoves??[]).filter(m=>m.project).map(m=>m.project.id));
+ for(const old of standalone){
+  const current=phase8EngineeringProjectAfter(s,old?.id,to.id,a.targetJournal);
+  if(!current||standaloneIds.has(old.id)||engineeringFinished(old)||!Object.hasOwn(ENGINEERING_STATUS,old.status)||!/^D[1-9]\d*$/.test(old.id)||
+   !Number.isSafeInteger(old.work)||old.work<1||!Number.isSafeInteger(old.progress)||old.progress<0||old.progress>=old.work||
+   old.actual!==Math.floor(old.estimate*old.progress/old.work)||old.lastAppliedMonth>p.finishedMonth||
+   current.progress<old.progress||current.actual<old.actual||current.name!==old.name||current.work!==old.work||current.estimate!==old.estimate||
+   JSON.stringify(current.part?{...current.part,output:null}:null)!==JSON.stringify(old.part??null)||
+   from.partOperations?.engineering?.projects?.some(x=>x.id===old.id))throw fail();
+  standaloneIds.add(old.id);
+ }
  const modelMoves=a.modelProjectMoves??[];
  if(!Array.isArray(modelMoves)||(fj&&JSON.stringify(fj.mergerModelProjects??[])!==JSON.stringify(modelMoves))||(tj&&JSON.stringify(tj.mergerModelProjects??[])!==JSON.stringify(modelMoves)))throw fail();
  if(modelMoves.length){
@@ -12924,7 +12963,7 @@ function phase8ValidateSuccession(s,p){
 function phase8MergerSettlementSafe(s,buyer,target){
  // Do not implicitly reassign an unsupported third-party claim, reservation, or world ledger.
  const lenderMoves=phase8BankLenderMoves(s,target,buyer);
- if(phase8ModelProjectMoves(target,buyer)===null||phase7ReservedCash(s,buyer.id)||phase7ReservedCash(s,target.id)||!phase8BankBorrowerSuccessionSafe(s,target,buyer)||lenderMoves===null||phase8DepositMoves(s,target,buyer)===null||!phase8ScheduledClaimsSafe(target,lenderMoves.reduce((n,m)=>n+(m.interest??0),0))
+ if(phase8ModelProjectMoves(target,buyer)===null||phase8StandaloneEngineeringMoves(s,target,buyer,(phase8DevelopmentMoves(s,target,buyer)??[]).filter(m=>m.project).map(m=>m.project.id))===null||phase7ReservedCash(s,buyer.id)||phase7ReservedCash(s,target.id)||!phase8BankBorrowerSuccessionSafe(s,target,buyer)||lenderMoves===null||phase8DepositMoves(s,target,buyer)===null||!phase8ScheduledClaimsSafe(target,lenderMoves.reduce((n,m)=>n+(m.interest??0),0))
   ||phase8InternationalCargoMoves(s,target,buyer)===null||phase8InsuranceMoves(s,target,buyer)===null||phase8CargoSellerMoves(s,target,buyer)===null||phase8CargoBuyerMoves(s,target,buyer)===null||phase8StorageMoves(s,target,buyer)===null||phase8StorageProviderMoves(s,target,buyer)===null||phase8MedicalClientMoves(s,target,buyer)===null||phase8MedicalProviderSelfContract(s,target,buyer)||phase8PassengerMoves(s,target,buyer)===null||phase8PropertyMoves(s,target,buyer)===null||phase8ConstructionBuyerMoves(s,target,buyer)===null||phase8ConstructionSellerMoves(s,target,buyer)===null||phase8LogisticsOrderMoves(s,target,buyer)===null||worldDomesticBlocksReorganization(s,target.id,null,true)||phase8PowerMergerSelfContract(s,target.id,buyer.id))return false;
  return !Object.values(s.worldExpansion?.powerGenerators??{}).some(g=>g.ownerCompanyId===target.id&&!phase8InfrastructureMoves(s,target).some(m=>m.id===g.id))
   &&!Object.values(s.worldExpansion?.powerLines??{}).some(g=>g.ownerCompanyId===target.id&&!phase8InfrastructureMoves(s,target).some(m=>m.id===g.id));
