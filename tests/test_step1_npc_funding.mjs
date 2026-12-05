@@ -115,16 +115,23 @@ assert.equal(macroCtx.worldMacroInputs(state).GB.wageArrearsPaid,59);
 console.log('PASS: compensation, capitalized wages, prior arrears, liquidation and allocation exclusion');
 
 // SPEC-161: same existing equation and source-year semantics; no policy changes.
-const demandCtx=vm.createContext({clamp:(x,a,b)=>Math.max(a,Math.min(b,x)),worldReferenceGdp:(code,year)=>({2018:100,2019:110,2020:80}[year]??null)});
+const demandCtx=vm.createContext({ym:(year,month)=>year*12+month-1,clamp:(x,a,b)=>Math.max(a,Math.min(b,x)),worldReferenceGdp:(code,year)=>({2018:100,2019:110,2020:80}[year]??null)});
 vm.runInContext(extract('worldConsumerHistoryEvidence','worldConsumerPhoneTechnologyTrend'),demandCtx);
-const ds={year:2020,config:{history:'historical'},world:{JP:{pop:100,wealth:2,unemployment:.1,cycle:.05,industrial:1.4,consumerPriceIndex:1.2,inflation:.03}}};
+const ds={year:2020,month:1,config:{history:'historical'},world:{JP:{pop:100,wealth:2,unemployment:.1,cycle:.05,industrial:1.4,consumerPriceIndex:1.2,inflation:.03}}};
 const recipe={cost:17},w=ds.world.JP,quantity=demandCtx.worldConsumerBaseQuantity(ds,'JP',recipe);
 assert.equal(quantity,Math.round(w.pop*100*w.wealth*(1-w.unemployment)*(1+w.cycle)*Math.sqrt(12/recipe.cost)*Math.sqrt(w.industrial)/Math.sqrt(w.consumerPriceIndex)/(1+w.inflation)*1.05));
 assert.equal(demandCtx.worldConsumerHistoryEvidence(ds,'JP').latestYear,2019);
 ds.year=2021;assert.equal(demandCtx.worldConsumerHistoryFactor(ds,'JP'),.9);
 ds.year=1900;assert.equal(demandCtx.worldConsumerHistoryEvidence(ds,'JP').status,'missing');
 ds.year=2020;ds.config.history='alternate';assert.equal(demandCtx.worldConsumerHistoryFactor(ds,'JP'),1);
-console.log('PASS: unchanged demand equation, lagged observed GDP, contraction cap, missing and alternate history');
+const m=ds.year*12+ds.month-1;
+ds.worldExpansion={macroHistory:{frames:[{month:m-13,gdp:[['JP',100]]},{month:m-1,gdp:[['JP',120]]},{month:m,gdp:[['JP',1]]}]}};
+assert.equal(demandCtx.worldConsumerHistoryEvidence(ds,'JP').status,'simulated');
+assert.equal(demandCtx.worldConsumerHistoryFactor(ds,'JP'),1.1);
+assert.equal(demandCtx.worldConsumerHistoryFactor(ds,'US'),1);
+ds.worldExpansion.macroHistory.frames[0].month=m-12;
+assert.equal(demandCtx.worldConsumerHistoryFactor(ds,'JP'),1);
+console.log('PASS: unchanged demand equation, lagged observed/model GDP, contraction cap, market isolation, no lookahead and missing comparison');
 
 // Existing grouped FX response: direction, cap and base numeraire inputs.
 const group={scale:100,trade:0,capital:0,rate:5,inflation:2},baseFx={...group};
