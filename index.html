@@ -20294,16 +20294,22 @@ function worldActOnPropertyService(s,actorId,id,action){
  if(!worldPropertySpaceAvailable(s,contract,provider,month))throw Error('予約できる賃貸・宿泊容量が不足しています');
  worldRecordPropertyAcceptance(s,contract,provider.id);
 }
-function worldPropertySpaceAvailable(s,contract,provider,month){
+// Include completed same-month contracts as well as live reservations so
+// repeated planning and different products cannot overbook shared staff.
+function worldPropertyFreeCapacity(s,contract,provider,month){
  const plant=provider?.plants.find(p=>p.id===contract.plantId);
- if(!plant||plant.siteId!==contract.siteId)return false;
- const held=(s.worldExpansion.propertyContracts??[]).filter(t=>t.status==='ACCEPTED'&&worldPropertyCoversMonth(t,month)
-  &&phase8PropertyPartyAt(s,t,'provider')===provider?.id);
- const plantUsed=held.filter(t=>t.plantId===contract.plantId).reduce((sum,t)=>sum+worldPropertyUsage(t,month),0);
+ if(!plant||plant.siteId!==contract.siteId||!isActiveCorporateFirm(provider))return 0;
+ const held=(s.worldExpansion.propertyContracts??[]).filter(t=>t.id!==contract.id
+  &&phase8PropertyPartyAt(s,t,'provider')===provider.id
+  &&((t.status==='ACCEPTED'&&worldPropertyCoversMonth(t,month))
+    ||worldPropertySettlementRows(t).some(p=>p.month===month)));
+ const plantUsed=held.filter(t=>t.plantId===plant.id).reduce((sum,t)=>sum+worldPropertyUsage(t,month),0);
  const staffUsed=held.reduce((sum,t)=>sum+worldPropertyUsage(t,month),0);
- const requested=worldPropertyUsage(contract,month);
- return plantUsed+requested<=worldPropertyCapacity(s,provider,plant)
-  &&staffUsed+requested<=provider.staff.sales*worldPropertyDays(month);
+ return Math.max(0,Math.min(worldPropertyCapacity(s,provider,plant)-plantUsed,
+  provider.staff.sales*worldPropertyDays(month)-staffUsed));
+}
+function worldPropertySpaceAvailable(s,contract,provider,month){
+ return worldPropertyUsage(contract,month)<=worldPropertyFreeCapacity(s,contract,provider,month);
 }
 function worldRecordPropertyAcceptance(s,contract,providerId,mode=null){
  contract.accepted=s.seq++;
@@ -20314,42 +20320,62 @@ function worldRecordPropertyAcceptance(s,contract,providerId,mode=null){
 function worldPlanNpcPropertyServices(s,events){
  const w=s.worldExpansion;if(!w)return;
  const month=ym(s.year,s.month),rows=w.propertyContracts??[],observed=new Map();
+ // Retain each actual paid price band and aggregate all prior uses, rather than
+ // dropping all but the first contract for a city and service.
  for(const t of rows){
   if(!worldPropertySettlementRows(t).some(p=>p.month===month-1))continue;
-  const clientId=phase8PropertyPartyAt(s,t,'client'),providerId=phase8PropertyPartyAt(s,t,'provider');
-  const key=clientId+'|'+t.siteId+'|'+t.productId;
-  if(!observed.has(key))observed.set(key,{t,clientId,providerId});
+  const clientId=phase8PropertyPartyAt(s,t,'client'),key=JSON.stringify([clientId,t.siteId,t.productId,t.unitFee]);
+  const a=observed.get(key)??{t,clientId,quantity:0};
+  a.quantity+=t.quantity;observed.set(key,a);
  }
- for(const {t,clientId,providerId} of observed.values()){
+ const planned=new Map();
+ for(const t of rows){
+  if(!worldPropertyCoversMonth(t,month)||!['OFFERED','ACCEPTED','FULFILLED'].includes(t.status))continue;
+  const key=JSON.stringify([phase8PropertyPartyAt(s,t,'client'),t.siteId,t.productId,t.unitFee]);
+  planned.set(key,(planned.get(key)??0)+t.quantity);
+ }
+ for(const [key,{t,clientId,quantity}] of [...observed.entries()].sort((a,b)=>a[0].localeCompare(b[0]))){
   const client=company(clientId,s);
   if(!client?.plants.some(p=>p.siteId===t.siteId&&worldIndependentOperatingPlant(s,client,p))||client.distress?.stage>0)continue;
-  if((w.propertyContracts??[]).some(r=>r.productId===t.productId&&r.siteId===t.siteId&&phase8PropertyPartyAt(s,r,'client')===clientId&&worldPropertyCoversMonth(r,month)&&['OFFERED','ACCEPTED','FULFILLED'].includes(r.status)))continue;
-  const amount=t.quantity*t.unitFee;
-  if(worldNpcSpendableCash(s,client)<amount)continue;
-  const alternatives=[];
+  let remaining=Math.min(Math.max(0,quantity-(planned.get(key)??0)),Math.floor(worldNpcSpendableCash(s,client)/t.unitFee));
+  if(!Number.isSafeInteger(remaining)||remaining<1)continue;
+  const perUnit=t.productId==='PRD-S12'?worldPropertyDays(month):1,alternatives=[];
   for(const provider of s.firms){
    if(provider===client||provider.country!==client.country)continue;
+   const dailyLabor=worldNpcPayroll(s,provider)/Math.max(1,worldLaborHeadcount(provider)*worldPropertyDays(month));
+   const floor=Math.ceil(perUnit*dailyLabor*1.1);
+   if(t.unitFee<floor)continue;
    for(const plant of provider.plants??[]){
     if(plant.siteId!==t.siteId||!worldIndependentOperatingPlant(s,provider,plant))continue;
-    const trial={...t,providerId:provider.id,plantId:plant.id,month,leaseMonths:1};
-    const dailyLabor=worldNpcPayroll(s,provider)/Math.max(1,worldLaborHeadcount(provider)*worldPropertyDays(month));
-    const floor=Math.ceil(worldPropertyUsage(trial,month)*dailyLabor*1.1);
-    if(amount<floor||!worldPropertySpaceAvailable(s,trial,provider,month))continue;
-    alternatives.push({provider,plant,floor});
+    const trial={providerId:provider.id,plantId:plant.id,siteId:t.siteId,productId:t.productId,month,quantity:1};
+    if(worldPropertyFreeCapacity(s,trial,provider,month)>=perUnit)alternatives.push({provider,plant,floor,trial});
    }
   }
   alternatives.sort((a,b)=>a.floor-b.floor||a.provider.id.localeCompare(b.provider.id)||a.plant.id.localeCompare(b.plant.id));
-  const selected=alternatives[0];if(!selected)continue;
-  const {provider,plant}=selected;
-  const contract=worldOfferPropertyService(s,clientId,provider.id,plant.id,t.productId,t.quantity,t.unitFee,1,true);
-  worldRecordPropertyAcceptance(s,contract,provider.id,'AI');
-  events.push('AI継続賃貸・宿泊契約：'+client.name+' '+contract.id);
+  for(const {provider,plant,trial} of alternatives){
+   if(remaining<1)break;
+   const q=Math.min(remaining,Math.floor(worldPropertyFreeCapacity(s,trial,provider,month)/perUnit),
+    Math.floor(worldNpcSpendableCash(s,client)/t.unitFee));
+   if(!Number.isSafeInteger(q)||q<1||!Number.isSafeInteger(q*t.unitFee))continue;
+   const contract=worldOfferPropertyService(s,clientId,provider.id,plant.id,t.productId,q,t.unitFee,1,true);
+   worldRecordPropertyAcceptance(s,contract,provider.id,'AI');
+   remaining-=q;planned.set(key,(planned.get(key)??0)+q);
+   events.push('AI継続賃貸・宿泊契約：'+client.name+' '+contract.id+' / '+q);
+  }
  }
 }
 function worldSettlePropertyServices(s,events){
  worldPlanNpcPropertyServices(s,events);
  const month=ym(s.year,s.month),contracts=s.worldExpansion?.propertyContracts??[];
  const usage=new Map(),staffUsage=new Map();
+ // Already booked receipts are immutable; count their capacity before
+ // settling any still-open contract in this month.
+ for(const t of contracts){
+  if(!worldPropertySettlementRows(t).some(p=>p.month===month))continue;
+  const providerId=phase8PropertyPartyAt(s,t,'provider'),used=worldPropertyUsage(t,month);
+  usage.set(t.plantId,(usage.get(t.plantId)??0)+used);
+  staffUsage.set(providerId,(staffUsage.get(providerId)??0)+used);
+ }
  for(const t of contracts.filter(t=>t.status==='OFFERED'&&t.month===month)){
   const provider=company(phase8PropertyPartyAt(s,t,'provider'),s),client=company(phase8PropertyPartyAt(s,t,'client'),s);
   if(t.successionVersion>=2&&provider?.auto&&!controller(s,provider.id)&&isActiveCorporateFirm(provider)
@@ -20370,10 +20396,7 @@ function worldSettlePropertyServices(s,events){
   const needed=worldPropertyUsage(t,month),amount=t.quantity*t.unitFee;
   const next=(usage.get(t.plantId)??0)+needed,staffNext=(staffUsage.get(provider?.id)??0)+needed;
   const prior=t.periods?.at(-1);
-  if(prior?.month===month){
-   if(prior.journal!==null){usage.set(t.plantId,next);staffUsage.set(provider.id,staffNext);}
-   continue;
-  }
+  if(prior?.month===month)continue;
   if(!isActiveCorporateFirm(client)||plant?.siteId!==t.siteId||next>worldPropertyCapacity(s,provider,plant)
    ||staffNext>provider.staff.sales*worldPropertyDays(month)
    ||worldNpcSpendableCash(s,client,1,t.id)<amount||!Number.isSafeInteger(acc(provider,'cash')+amount)
@@ -24997,29 +25020,38 @@ function worldPerformMedicalService(s,providerId,requestId,quantity,autonomous=f
 function worldPlanNpcMedicalRequests(s,events=[]){
  const w=s.worldExpansion;if(!w)return;
  const month=ym(s.year,s.month),fee=worldMedicalFee(s),observed=new Map();
+ const requests=w.medicalRequests??[],byId=new Map(requests.map(r=>[r.id,r]));
+ // Observe by surviving client and real client site, not by former clinic.
  for(const t of w.medicalTreatments??[]){
   if(t.month!==month-1)continue;
-  const key=t.clientId+'|'+t.clinicId;
-  const r=(w.medicalRequests??[]).find(r=>r.id===t.requestId);
-  if(!r)continue;
-  const a=observed.get(key)??{clientId:t.clientId,clinicId:t.clinicId,plantId:r.plantId,quantity:0};
+  const r=byId.get(t.requestId);if(!r)continue;
+  const clientId=phase8MedicalClientAt(s,r),key=JSON.stringify([clientId,r.plantId]);
+  const a=observed.get(key)??{clientId,plantId:r.plantId,quantity:0};
   a.quantity+=t.quantity;observed.set(key,a);
  }
- for(const a of [...observed.values()].sort((x,y)=>x.clientId.localeCompare(y.clientId)||x.clinicId.localeCompare(y.clinicId))){
-  const client=company(a.clientId,s),clinic=w.medicalClinics?.[a.clinicId],provider=company(clinic?.ownerCompanyId,s);
-  if(!worldIndependentOperatingPlant(s,client,client?.plants.find(p=>p.id===a.plantId))||client.distress?.stage>0)continue;
-  if((w.medicalRequests??[]).some(r=>phase8MedicalClientAt(s,r)===client.id&&(r.month===month||['OPEN','PARTIAL'].includes(r.status))))continue;
-  // Compare independently operated clinics for the actual returning customer; do not transfer existing requests.
+ for(const a of [...observed.values()].sort((x,y)=>x.clientId.localeCompare(y.clientId)||x.plantId.localeCompare(y.plantId))){
+  const client=company(a.clientId,s),plant=client?.plants.find(p=>p.id===a.plantId);
+  if(!worldIndependentOperatingPlant(s,client,plant)||client.country!=='JP'||plant.siteId!==WORLD_MEDICAL_PROFILE.siteId||client.distress?.stage>0)continue;
+  const existing=(w.medicalRequests??[]).filter(r=>phase8MedicalClientAt(s,r)===client.id&&r.status!=='CANCELLED');
+  const occupied=r=>r.month===month?r.quantity:['OPEN','PARTIAL'].includes(r.status)?r.quantity-r.performedQuantity:0;
+  const siteUsed=existing.filter(r=>r.plantId===a.plantId).reduce((n,r)=>n+occupied(r),0);
+  const staffUsed=existing.reduce((n,r)=>n+occupied(r),0);
+  let remaining=Math.min(Math.max(0,a.quantity-siteUsed),Math.max(0,client.staff.sales-staffUsed),
+   Math.floor(worldNpcSpendableCash(s,client)/fee));
+  if(!Number.isSafeInteger(remaining)||remaining<1)continue;
   const alternatives=Object.values(w.medicalClinics??{}).filter(t=>{
-   const f=company(t.ownerCompanyId,s);
-   return t.retiredAt==null&&f!==client&&worldIndependentOperatingPlant(s,f,f?.plants.find(p=>p.id===t.plantId))&&worldMedicalOpenSlots(s,t,true,false)>0;
+   const f=company(t.ownerCompanyId,s),p=f?.plants.find(p=>p.id===t.plantId);
+   return t.retiredAt==null&&f!==client&&worldIndependentOperatingPlant(s,f,p)
+    &&p.siteId===WORLD_MEDICAL_PROFILE.siteId&&worldMedicalOpenSlots(s,t,true,false)>0;
   }).sort((x,y)=>worldMedicalOpenSlots(s,y,true,false)-worldMedicalOpenSlots(s,x,true,false)||x.id.localeCompare(y.id));
-  const chosen=alternatives[0];
-  if(!chosen)continue;
-  const q=Math.min(a.quantity,client.staff.sales,worldMedicalOpenSlots(s,chosen,true,false),Math.floor(worldNpcSpendableCash(s,client)/fee));
-  if(!Number.isSafeInteger(q)||q<1)continue;
-  worldRequestMedicalService(s,client.id,chosen.id,a.plantId,q,true);
-  events.push('AI継続医療依頼：'+client.name+' '+q+'件');
+  for(const chosen of alternatives){
+   if(remaining<1)break;
+   const q=Math.min(remaining,worldMedicalOpenSlots(s,chosen,true,false),Math.floor(worldNpcSpendableCash(s,client)/fee));
+   if(!Number.isSafeInteger(q)||q<1)continue;
+   worldRequestMedicalService(s,client.id,chosen.id,a.plantId,q,true);
+   remaining-=q;
+   events.push('AI継続医療依頼：'+client.name+' '+q+'件');
+  }
  }
 }
 function worldPerformAiMedicalServices(s,events){
