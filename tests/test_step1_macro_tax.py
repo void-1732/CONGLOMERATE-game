@@ -21,7 +21,17 @@ def main():
   const t=totals.get(firm.country),fx=j.fxAtPost??worldReferenceFx(firm.country,saved),tax=Math.round(j.dr.reduce((n,[a,v])=>n+(a==='taxExpense'?v:0),0)*fx);
   if(j.taxAssessment){t[0]+=tax;t[1]+=Math.round(j.taxAssessment.taxableProfit*fx);t[2]++;}else t[3]+=tax;
  }
- out.journalReconcile=p.rows.every(r=>JSON.stringify(r.slice(5))===JSON.stringify(totals.get(r[0])))&&p.rows.some(r=>r[7]>0);
+ out.journalReconcile=p.rows.every(r=>JSON.stringify(r.slice(5))===JSON.stringify(totals.get(r[0])));
+ // A real initial month can have zero profitable firms. Exercise positive
+ // taxable profit separately through the same production financeMonthly path.
+ const fixture=structuredClone(saved),payer=fixture.firms.find(f=>f.id===fixture.playerId);
+ for(const firm of fixture.firms)firm._profitStart=financials(firm).profit;
+ post(payer,{cash:100000000},{otherRevenue:100000000},'TEST FIXTURE: taxable operating revenue','operating',fixture);
+ financeMonthly(fixture,[]);
+ const assessment=payer.journals.findLast(j=>j.when===ym(fixture.year,fixture.month)&&j.taxAssessment),profile=phase7TaxProfileForState(fixture,payer.country);
+ const inputs=worldMacroInputs(fixture);
+ out.positiveAssessment=!!assessment&&assessment.taxAssessment.bps===profile.bps&&assessment.amount===Math.round(assessment.taxAssessment.taxableProfit*profile.bps/10000)&&inputs[payer.country].taxAudited>=Math.round(assessment.amount*assessment.fxAtPost)&&inputs[payer.country].taxAssessmentCount>0;
+ out.positiveAssessmentValidation=(()=>{try{phase7ValidateTaxAssessments(fixture);return true}catch{return false}})();
  out.cashSeparate=p.rows.every(r=>r[5]+r[8]===frame.flows.find(f=>f[0]===r[0])[4]);
  out.ukBoundary=phase7CorporateTaxProfile('UK',2023,3).bps===1900&&phase7CorporateTaxProfile('UK',2023,4).bps===2500;
  out.usBoundary=phase7CorporateTaxProfile('US',1908,12).bps===0&&phase7CorporateTaxProfile('US',1909,1).bps>0;
