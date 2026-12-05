@@ -142,6 +142,25 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
 }""")
         assert all(sectors.values()),sectors
         print("PASS provisional sector entry:",len(sectors),flush=True)
+        aggregate = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Aggregate employment'});
+ const before=JSON.stringify(s),rows=worldIndustryAggregate(s);
+ const exact=Object.keys(s.world).every(code=>{
+  const local=s.firms.filter(f=>f.country===code&&isActiveCorporateFirm(f));
+  return rows[code].active===local.length&&rows[code].employment===local.reduce((n,f)=>n+worldLaborHeadcount(f),0)
+   &&V09_INDUSTRIES.every(k=>Math.abs((rows[code].sectors[k]??0)-local.filter(f=>f.industry===k).reduce((n,f)=>n+Math.max(1,(f.plant?.capacity??0)/45),0))<1e-9);
+ });
+ const unchanged=before===JSON.stringify(s),inputs=worldMacroInputs(s),employment=inputs.JP.employment===rows.JP.employment;
+ const base=structuredClone(s);worldMacroApply(base,inputs);
+ const stable=structuredClone(base),loss=structuredClone(base),hire=structuredClone(base);
+ const lower=structuredClone(inputs),higher=structuredClone(inputs);
+ lower.JP.employment=Math.floor(inputs.JP.employment*.8);higher.JP.employment=Math.ceil(inputs.JP.employment*1.2);
+ worldMacroApply(stable,inputs);worldMacroApply(loss,lower);worldMacroApply(hire,higher);
+ return {exact,unchanged,employment,stable:stable.world.JP.unemployment===base.world.JP.unemployment,
+  loss:loss.world.JP.unemployment>stable.world.JP.unemployment,hire:hire.world.JP.unemployment<stable.world.JP.unemployment};
+}""")
+        assert all(aggregate.values()),aggregate
+        print("PASS aggregated sector and employment feedback:",len(aggregate),flush=True)
         macro_inputs = page.evaluate("""()=>{
 const s=newWorldGame({country:'JP',name:'Macro integration'}),f=company(s.playerId,s);
 const before=worldMacroInputs(s),initial=structuredClone(s),q=worldPhase3ConsumerQuote(s,'MKT-14','PRD-C01');

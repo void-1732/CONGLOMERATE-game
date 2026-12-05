@@ -230,7 +230,8 @@ def main():
  const labor=worldLaborAvailable(s,f.country)===available+released;
  const preserved=f.staff.research+f.staff.sales+engineers(f)===other;
  const once=worldIndependentWorkforceReview(s,f,events,review)===0;
- s.month=4;const second=worldIndependentWorkforceReview(s,f,events,review);
+ s.month=4;review.soldPlants=[{id:f.plants[0].id}];f.plants[0].paused=false;syncPlant(f);
+ const second=worldIndependentWorkforceReview(s,f,events,review);
  s.month=7;const cap=worldIndependentWorkforceReview(s,f,events,review)===0;
  return {first,payment,labor,preserved,once,second:second===2,cap:cap&&review.releasedProduction===12};
 }""")
@@ -252,7 +253,15 @@ def main():
  const cash=acc(f,'cash'),buyerCash=acc(b,'cash'),ppe=acc(f,'ppe'),buyerPpe=acc(b,'ppe'),macro=worldMacroInputs(s).JP.investment;
  const blocked=!phase8PostMergerSaleBuyer(s,f,b,p,buyerCash+1);
  const receipt=phase8SellPostMergerPlant(s,f,p,review,[]);
- return {blocked,receipt:!!receipt,once:phase8SellPostMergerPlant(s,f,p,review,[])===null,
+ if(!receipt)throw Error('No paid sale');
+ const plan={toId:f.id,finishedMonth:receipt.month-3},valid=phase8PostMergerSaleReceiptValid(s,plan,review,receipt);
+ const corrupt={...receipt,dep:receipt.dep+1};
+ const archived=structuredClone(s),sf=company(f.id,archived),bf=company(b.id,archived);
+ for(const [firm,jid] of [[sf,receipt.sellerJournal],[bf,receipt.buyerJournal]]){const removed=firm.journals.splice(0,firm.journals.findIndex(j=>j.id===jid)+1);phase7ArchiveFunding(archived,firm,removed);}
+ const rollover=phase8PostMergerSaleReceiptValid(archived,plan,review,receipt);
+ delete sf.phase7FundingArchive.pmiJournals[receipt.sellerJournal];
+ const missing=!phase8PostMergerSaleReceiptValid(archived,plan,review,receipt);
+ return {blocked,receipt:!!receipt,valid,tamper:!phase8PostMergerSaleReceiptValid(s,plan,review,corrupt),rollover,missing,once:phase8SellPostMergerPlant(s,f,p,review,[])===null,
   cash:acc(f,'cash')-cash===basis.price&&buyerCash-acc(b,'cash')===basis.price,
   ppe:ppe-acc(f,'ppe')===basis.gross&&acc(b,'ppe')-buyerPpe===basis.price,
   physical:!f.plants.some(q=>q.id===p.id)&&b.plants.some(q=>q.id===p.id&&!q.paused),
