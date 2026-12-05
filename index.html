@@ -4213,15 +4213,50 @@ function worldNpcServiceStaffing(s,f,crisis,runway){
   if(current!==f.staff[field])recordRivalAction(s,f,'staff',(field==='production'?'建設・保守人員':'診療・賃貸・通信・営業人員')+' '+current+' → '+f.staff[field]+'（履行実績・契約・給与資金）');
  }
 }
+// Specialist mining staff follow accepted finite offtake, not legacy sales.
+// Preserve manually configured mine capacity; NPC hiring is funded and bounded.
+function worldNpcFiniteMineStaffing(s,f,crisis,runway){
+ const w=s.worldExpansion,old=f.staff.production,month=ym(s.year,s.month);
+ let target=0,margin=0,capacity=0;
+ const wage=worldNpcWage(s,f),base=Math.max(1,Math.min(1000000,Math.ceil(wage/5)));
+ for(const p of f.plants){
+  if(!worldDomesticSiteActive(p,p.siteId))continue;
+  const limit=Math.max(0,Math.floor(p.capacity*p.condition/100));
+  capacity+=limit;
+  let best=0,bestMargin=0;
+  for(const d of Object.values(w.resourceDeposits??{})){
+   const c=w.localSupplyPlans?.[d.id];
+   if(d.ownerCompanyId!==f.id||d.plantId!==p.id||d.status==='PROVISIONAL'||d.remaining<1
+    ||s.year<d.availableFromYear||d.requiredTech&&!f.research.tree.done.includes(d.requiredTech)
+    ||!c||c.lastDeliveredAt===month)continue;
+   const buyer=company(c.buyerId,s),bp=buyer?.plants.find(x=>x.id===c.buyerPlantId);
+   if(!isActiveCorporateFirm(buyer)||!worldDomesticSiteActive(bp,p.siteId))continue;
+   const unit=worldDepositUnitCost(d,base);
+   if(c.unitPrice<=unit+wage)continue;
+   const q=Math.min(limit,d.remaining,c.quantity,Math.max(0,Math.floor(bp.capacity*10)-(buyer.stock[d.productId]?.q??0)),
+    Math.floor(worldNpcSpendableCash(s,buyer)/c.unitPrice));
+   if(q*(c.unitPrice-unit-wage)>bestMargin){best=q;bestMargin=q*(c.unitPrice-unit-wage);}
+  }
+  // An explicitly configured production plan is never downsized here.
+  if(p.worldMiningPlan?.quantity>0)best=Math.max(best,Math.min(limit,p.worldMiningPlan.quantity));
+  target+=best;margin+=bestMargin;
+ }
+ if(crisis>=.9&&runway>=4&&margin>0&&target>old&&old<capacity){
+  f.staff.production+=Math.min(3,target-old,capacity-old,worldNpcHireAllowance(s,f));
+ }else if((crisis<.8||runway<2)&&old>Math.max(3,target)&&f.monthly.profit<=0){
+  f.staff.production=Math.max(3,target,old-1);
+ }
+ if(f.staff.production!==old)recordRivalAction(s,f,'staff','有限鉱床生産人員 '+old+' → '+f.staff.production+'（現物供給・給与資金）');
+}
 function worldNpcCommercialStaffing(s,f,crisis,runway){
  if(f.industry==='service'){worldNpcServiceStaffing(s,f,crisis,runway);return;}
+ if(f.industry==='resource'&&(f.plants.some(p=>p.worldMiningPlan?.quantity>0||p.worldExplorationFacility)||Object.values(s.worldExpansion.resourceDeposits??{}).some(d=>d.ownerCompanyId===f.id&&d.status!=='PROVISIONAL'))){worldNpcFiniteMineStaffing(s,f,crisis,runway);return;}
  const resource=f.industry==='resource',field=resource?'production':'sales',current=f.staff[field],month=ym(s.year,s.month);
  const history=f.marketHistory?.at(-1);
  if(history?.month!==month-1)return;
  const sales=Object.values(history.markets??{}).reduce((n,row)=>n+Math.max(0,Number(row.units)||0),0);
  let minimum=resource?3:1,target=0;
  if(resource){
-  if(f.plants.some(p=>p.worldMiningPlan?.quantity>0||p.worldExplorationFacility))return;
   target=Math.ceil(40*Math.max(sales,f._produced??0)/Math.max(1,f.plant.capacity));
  }else target=Math.ceil(sales/3);
  const capacity=f.plants.reduce((n,p)=>n+(worldDomesticSiteActive(p,p.siteId)?p.capacity:0),0);
