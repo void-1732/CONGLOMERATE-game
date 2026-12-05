@@ -313,6 +313,53 @@ def main():
             &&origin.componentLines.some(x=>x.lineId===line.lineId)&&acc(parent,'constructionAssets')===0;
 
           const lost=ship(2);
+          // Independent underwriting must be atomic on refusal and use actual
+          // completed route history, not the player's control permissions.
+          const trial=structuredClone(S),tc=company(parent.id,trial),tb=company(warehouseFirm.id,trial);
+          const independent=initFirm(trial,{name:'Independent cargo insurer',country:'JP',industry:'service',seedBase:600000});
+          syncWorldIdentities(trial);
+          const risk=worldCargoInsuranceRisk(trial.worldExpansion,lost.routeId,ym(trial.year,trial.month),20);
+          const sampleMonth=ym(trial.year,trial.month),mock={domesticShipments:[
+            {routeId:lost.routeId,bookCost:100,status:'DELIVERED',receivedAt:sampleMonth-1},
+            {routeId:lost.routeId,bookCost:100,status:'REFUNDED',refundedAt:sampleMonth-2},
+            {routeId:lost.routeId,bookCost:999,status:'REFUNDED',refundedAt:sampleMonth},
+            {routeId:lost.routeId,bookCost:999,status:'REFUNDED',refundedAt:sampleMonth-13}]};
+          const observed=worldCargoInsuranceRisk(mock,lost.routeId,sampleMonth,100);
+          let independentChecks=!controller(trial,independent.id)&&risk.minimumPremium>=1
+            &&observed.shipments===2&&observed.lossBps===5000&&observed.minimumPremium===52;
+          function refuses(premium){
+            const before=JSON.stringify(trial);let rejected=false;
+            try{worldBuyCargoInsurance(trial,tc.id,independent.id,lost.id,20,premium);}catch(e){rejected=true;}
+            return rejected&&JSON.stringify(trial)===before;
+          }
+          independent.auto=false;independentChecks=independentChecks&&refuses(20);
+          independent.auto=true;independent.distress.stage=2;
+          independentChecks=independentChecks&&refuses(20);independent.distress.stage=0;
+          independentChecks=independentChecks&&refuses(risk.minimumPremium-1);
+          const excess=acc(independent,'cash')-19;
+          post(independent,{otherExpense:excess},{cash:excess},'検証用資金制限','operating',trial);
+          independentChecks=independentChecks&&refuses(20);
+          post(independent,{cash:1},{capital:1},'検証用資本追加','financing',trial);
+          const premium=risk.minimumPremium,preCash=acc(tc,'cash');
+          const independentPolicy=worldBuyCargoInsurance(trial,tc.id,independent.id,lost.id,20,premium);
+          independentChecks=independentChecks&&independentPolicy.acceptance.minimumPremium===premium
+            &&acc(independent,'cash')===premium&&acc(independent,'worldInsuranceReserve')===20
+            &&acc(tc,'cash')===preCash-premium&&refuses(premium);
+          worldValidateCargoInsurance(trial);
+          const corrupted=structuredClone(trial);
+          corrupted.worldExpansion.cargoInsurance.at(-1).acceptance.lossBps++;
+          let badRisk=false;try{worldValidateCargoInsurance(corrupted);}catch(e){badRisk=true;}
+          tb.plants.find(p=>p.id===destination.id).paused=true;syncPlant(tb);
+          trial.month+=2;while(trial.month>12){trial.month-=12;trial.year++;}
+          trial.monthCommitted=ym(trial.year,trial.month)-1;
+          applyWorldHistory(trial);syncWorldIdentities(trial);
+          worldRefundDomesticShipment(trial,lost.id);
+          worldValidateCargoInsurance(trial);
+          independentChecks=independentChecks&&badRisk&&independentPolicy.payout===20
+            &&acc(independent,'worldInsuranceReserve')===0&&acc(independent,'worldInsuranceUnearned')===0
+            &&-acc(independent,'serviceRevenue')===premium&&acc(independent,'otherExpense')===excess+20;
+          const independentRestored=parsePayload(savePayload(trial));
+          independentChecks=independentChecks&&!check(independentRestored).length&&!consolidate(independentRestored).errors.length;
           const claim=worldBuyCargoInsurance(S,parent.id,insurer.id,lost.id,20,4);
           destination.paused=true;syncPlant(warehouseFirm);
           date(S.month+2);
@@ -339,7 +386,7 @@ def main():
           bad.worldExpansion.storageServices[0].unitFee++;
           let rejectsSpoof=false;
           try{worldValidateDomesticLogistics(bad);}catch(e){rejectsSpoof=e.message.includes('精算仕訳');}
-          return {hasCustody,capacity,noEarly,custodySettled,actualSales,realTraining,realResearch,realConstruction,realLoan,noEarlyPremium,noClaim,lossClaim,coverageComplete,persisted,rejectsSpoof};
+          return {hasCustody,capacity,noEarly,custodySettled,actualSales,realTraining,realResearch,realConstruction,realLoan,noEarlyPremium,noClaim,lossClaim,independentChecks,coverageComplete,persisted,rejectsSpoof};
         }""")
         assert all(result.values()), result
         assert not errors, errors

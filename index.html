@@ -25699,6 +25699,26 @@ function worldPlanDomesticPurchases(s,events=[]){
   }
  }
 }
+// Game underwriting assumptions, not historical actuarial rates. Only closed
+// journeys in the twelve completed months before the quote enter the loss pool.
+function worldCargoInsuranceRisk(w,routeId,month,coverage){
+ let exposure=0n,loss=0n,shipments=0;
+ for(const t of w.domesticShipments??[]){
+  const closed=t.receivedAt??t.refund?.cancelledAt??t.refundedAt;
+  if(t.routeId!==routeId||!Number.isSafeInteger(closed)||closed<month-12||closed>=month
+   ||!Number.isSafeInteger(t.bookCost)||t.bookCost<1)continue;
+  exposure+=BigInt(t.bookCost);shipments++;
+  if(t.status==='REFUNDED'||t.status==='REFUND_PENDING')loss+=BigInt(worldDomesticRemainingCargo(t).bookCost);
+ }
+ const lossBps=exposure?Number((loss*10000n+exposure-1n)/exposure):500;
+ const rateBps=Math.min(10000,Math.max(100,lossBps)+200);
+ const minimumPremium=Number((BigInt(coverage)*BigInt(rateBps)+9999n)/10000n);
+ return {version:1,mode:'AI',shipments,exposure:exposure.toString(),loss:loss.toString(),lossBps,rateBps,minimumPremium};
+}
+function worldCargoInsurerEligible(s,provider){
+ return isActiveCorporateFirm(provider)&&provider.industry==='service'
+  &&(controller(s,provider.id)||(provider.auto&&provider.distress.stage<2));
+}
 function worldBuyCargoInsurance(s,clientId,providerId,shipmentId,coverage,premium){
  const w=s.worldExpansion,client=company(clientId,s),provider=company(providerId,s),month=ym(s.year,s.month);
  const cargo=(w?.domesticShipments??[]).find(t=>t.id===shipmentId),
@@ -25706,20 +25726,26 @@ function worldBuyCargoInsurance(s,clientId,providerId,shipmentId,coverage,premiu
  if(!cargo||phase8CargoSellerAt(s,cargo)!==clientId||cargo.status!=='IN_TRANSIT'||cargo.dispatchedAt!==month
   ||!route?.profileId||!isActiveCorporateFirm(client)||!isActiveCorporateFirm(provider)
   ||clientId===providerId||client.country!==provider.country||provider.industry!=='service'
-  ||!controller(s,clientId)||!controller(s,providerId)
+  ||!controller(s,clientId)||!worldCargoInsurerEligible(s,provider)
   ||(w.cargoInsurance??[]).some(t=>t.shipmentId===shipmentId))
   throw Error('出荷当月の確認済み貨物・引受法人・操作権限を確認してください');
  if(!Number.isSafeInteger(coverage)||coverage<1||coverage>cargo.bookCost
   ||!Number.isSafeInteger(premium)||premium<1||premium>coverage)
   throw Error('補償・保険料の金額が現物簿価の範囲外です');
- if(phase7AvailableCash(s,client)<premium||phase7AvailableCash(s,provider)<coverage)
-  throw Error('保険料と全額の補償準備金に必要な現預金が不足しています');
+ const acceptance=controller(s,providerId)?null:worldCargoInsuranceRisk(w,cargo.routeId,month,coverage);
+ if(acceptance&&premium<acceptance.minimumPremium)
+  throw Error('独立保険法人の最低保険料：'+acceptance.minimumPremium);
+ if(phase7AvailableCash(s,client)<premium||phase7AvailableCash(s,provider)<coverage
+  ||![[client,'worldInsurancePrepaid',premium],[provider,'cash',premium],[provider,'worldInsuranceUnearned',-premium],
+   [provider,'worldInsuranceReserve',coverage]].every(([f,key,delta])=>Number.isSafeInteger(acc(f,key)+delta)))
+  throw Error('保険料と全額の補償準備金に必要な現預金が不足、または仕訳上限超過です');
  const journal=s.seq;
  post(client,{worldInsurancePrepaid:premium},{cash:premium},'世界貨物保険料の前払','operating',s);
  post(provider,{cash:premium},{worldInsuranceUnearned:premium},'世界貨物保険料の前受','operating',s);
  post(provider,{worldInsuranceReserve:coverage},{cash:coverage},'世界貨物保険の現金準備','investing',s);
  const policy={id:'WIN-'+s.seq++,clientId,providerId,shipmentId,coverage,premium,
-  month,journal,closedAt:null,closeJournal:null,payout:0};
+  month,journal,closedAt:null,closeJournal:null,payout:0,...(acceptance?{acceptance}:{})};
+ if(acceptance)provider.journals.at(-2).cargoInsuranceAcceptance={...acceptance};
  (w.cargoInsurance??=[]).push(policy);
  return policy;
 }
@@ -26645,6 +26671,13 @@ function worldValidateCargoInsurance(s){
    ||origin.industry!=='service'||!matches(origin,p.journal+1,p.month,'cash','worldInsuranceUnearned',p.premium)
    ||!matches(origin,p.journal+2,p.month,'worldInsuranceReserve','cash',p.coverage))
    throw Error('貨物保険の契約・前払・準備金が不正：'+p?.id);
+  const acceptanceJournal=journals.get(origin.id)?.get(p.journal+1);
+  if(p.acceptance!==undefined||acceptanceJournal?.cargoInsuranceAcceptance!==undefined){
+   const expected=worldCargoInsuranceRisk(w,cargo.routeId,p.month,p.coverage);
+   if(JSON.stringify(p.acceptance)!==JSON.stringify(expected)||p.premium<expected.minimumPremium
+    ||(acceptanceJournal&&JSON.stringify(acceptanceJournal.cargoInsuranceAcceptance)!==JSON.stringify(expected)))
+    throw Error('独立貨物保険の引受履歴・最低保険料が不正：'+p.id);
+  }
   if(cargo.status==='IN_TRANSIT'){
    if(p.closedAt!==null||p.closeJournal!==null||p.payout!==0)throw Error('未着貨物の保険は確定できません：'+p.id);
    prepaid.set(client.id,(prepaid.get(client.id)??0)+p.premium);
@@ -27298,10 +27331,10 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
   +number('fee','利用料（kg・月、通貨最小単位）',10000000)));
  const pendingInsurance=shipments.filter(t=>phase8CargoSellerAt(S,t)===firm.id&&t.status==='IN_TRANSIT'
   &&t.dispatchedAt===month&&w.domesticRoutes[t.routeId]?.profileId&&!(w.cargoInsurance??[]).some(p=>p.shipmentId===t.id));
- const insurers=S.firms.filter(f=>f!==firm&&f.country===firm.country&&f.industry==='service'&&canEdit(f));
+ const insurers=S.firms.filter(f=>f!==firm&&f.country===firm.country&&worldCargoInsurerEligible(S,f));
  if(pendingInsurance.length&&insurers.length)actions.push(form('cargo-insurance','貨物保険に加入',
   select('shipment','当月の出荷',pendingInsurance.map(t=>option(t.id,t.id+' / 簿価 '+fnum(firm,t.bookCost))).join(''))
-  +select('provider','引受法人',insurers.map(f=>option(f.id,f.name)).join(''))
+  +select('provider','引受法人',insurers.map(f=>option(f.id,f.name+(canEdit(f)?'':' / 独立・最低保険料審査'))).join(''))
   +number('coverage','補償上限（通貨最小単位）',100000000)+number('premium','保険料（通貨最小単位）',100000000)));
  const exchangeSites=firm.plants.filter(p=>worldCanInstallTelephone(S,firm,p));
  const exchanges=Object.values(w.telephoneExchanges??{}).filter(t=>t.retiredAt==null);
