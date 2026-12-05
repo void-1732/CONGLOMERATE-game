@@ -364,10 +364,14 @@ def main():
           for(let i=4;i<=8&&project.status!=='COMPLETED';i++){
             date(i);processEngineering(S,parent);refreshPartContracts(S);
           }
-          const training=worldServiceActivity(S,'PRD-S09')[0],research=worldServiceActivity(S,'PRD-S15')[0];
+          const training=worldServiceActivity(S,'PRD-S09')[0],research=worldServiceActivity(S,'PRD-S15');
           const realTraining=training?.amount>0&&training.quantity===12&&engineering.policy.skill>0;
-          const realResearch=noResearchBefore&&research?.ref===agreement.agreementId&&research.amount>0
-            &&project.status==='COMPLETED'&&Math.abs(acc(warehouseFirm,'rndExpense')-research.amount)===0;
+          const contributions=agreement.settlements.flatMap(t=>t.payments);
+          const realResearch=noResearchBefore&&research.length>0&&research.length===contributions.length
+            &&research.every((r,i)=>r.contractId===agreement.agreementId&&r.customerId===warehouseFirm.id
+              &&r.providerId===parent.id&&r.amount>0&&r.amount===contributions[i].amount
+              &&r.payerJournal===contributions[i].payerJournal&&r.journal===contributions[i].ownerJournal)
+            &&project.status==='COMPLETED'&&acc(warehouseFirm,'rndExpense')===research.reduce((n,r)=>n+r.amount,0);
           VIEW_FIRM=parent.id;PAGE='financeFunding';render();
           const beforeLoan=acc(parent,'cash'),salesBefore=acc(parent,'serviceRevenue');
           document.getElementById('borrowBase').value='5000000';
@@ -455,7 +459,7 @@ def main():
           const persisted=!check(stored).length&&!consolidate(stored).errors.length
             &&worldServiceActivity(stored,'PRD-S04')[0].amount===120
             &&worldServiceActivity(stored,'PRD-S13')[0].amount===retail.amount
-            &&worldServiceActivity(stored,'PRD-S15')[0].amount===research.amount
+            &&JSON.stringify(worldServiceActivity(stored,'PRD-S15'))===JSON.stringify(research)
             &&worldServiceActivity(stored,'PRD-S06')[0].principal===loan.principal
             &&worldServiceActivity(stored,'PRD-S11')[0].ref===line.planId;
           const bad=structuredClone(stored);
