@@ -20356,7 +20356,7 @@ function worldSettlePropertyServices(s,events){
    &&isActiveCorporateFirm(client)&&provider!==client&&provider.distress.stage<3){
    const dailyLabor=worldNpcPayroll(s,provider)/Math.max(1,worldLaborHeadcount(provider)*worldPropertyDays(month));
    const fee=worldPropertyUsage(t,month)*dailyLabor;
-   if(t.quantity*t.unitFee>=Math.ceil(fee)&&worldNpcSpendableCash(s,client)>=t.quantity*t.unitFee*(t.leaseMonths??1)
+   if(t.quantity*t.unitFee>=Math.ceil(fee)&&worldNpcSpendableCash(s,client)>=t.quantity*t.unitFee*((client.auto&&!client.player&&!controller(s,client.id))?(t.leaseMonths??1):1)
     &&worldPropertySpaceAvailable(s,t,provider,month)){
     worldRecordPropertyAcceptance(s,t,provider.id,'AI');
     continue;
@@ -22191,7 +22191,9 @@ function worldPlanNpcCatalog(s,events,allowProcurement=false){
     if(!quote)continue;
     const cost=Math.ceil(quote.cost/quote.q),price=Math.max(1,Math.ceil(cost*1.12));
     const canRetail=retail&&price<=retail.quote.referencePrice;
-    const affordableB2b=Math.min(b2b,need.reduce((n,x)=>n+Math.min(x.q,Math.floor(worldNpcSpendableCash(s,x.buyer)/price)),0));
+    const demandByBuyer=new Map();
+    for(const x of need){const row=demandByBuyer.get(x.buyer.id)??{buyer:x.buyer,q:0};row.q+=x.q;demandByBuyer.set(x.buyer.id,row);}
+    const affordableB2b=Math.min(b2b,[...demandByBuyer.values()].reduce((n,x)=>n+Math.min(x.q,Math.floor(worldNpcSpendableCash(s,x.buyer)/price)),0));
     if(cost>9500000||price>10000000||quote.q>affordableB2b+(canRetail?retail.quantity:0))continue;
     options.push({r,q:quote.q,unit,score:quote.q*(price-cost),need,quote,retail:canRetail?retail:null,b2b:affordableB2b,b2bKey});
    }
@@ -25608,7 +25610,10 @@ function worldProcessDomesticOrders(s,events,pending,controlled){
   const limit=Math.min(requestedQty,10,storage,transport,(seller.stock[productId]?.q??0)-protectedCargo);
   for(let quantity=limit;quantity>=1;quantity--){
    const quote=worldDomesticQuote(cargo,quantity,unitPrice,s,order.settlementVersion===1&&order.paymentTerms.paymentDays>0);
-   if(quote.problem||quote.freight>maxFreight||worldNpcSpendableCash(s,cargo.buyer)<quote.prepay)continue;
+   if(quote.problem||quote.freight>maxFreight)continue;
+   const deferred=order.settlementVersion===1&&order.paymentTerms.paymentDays>0;
+   const independent=cargo.buyer.auto&&!cargo.buyer.player&&!controlled.has(cargo.buyer.id);
+   if((!deferred||independent)&&worldNpcSpendableCash(s,cargo.buyer)<quote.prepay)continue;
    if(auto&&(quote.amount<quote.bookCost
      ||(seller.stock[fuelId]?.q??0)-quote.fuelRequired-(productId===fuelId?quantity:0)<protectedFuel))continue;
    if(auto){order.sellerDecision='AI';order.decisionAt=month;}
@@ -26710,7 +26715,7 @@ function worldProcessInternationalOrders(s,events,pending,controlled){
    if(load.loadKg>capacity)continue;
    const quote=worldInternationalQuote(s,route,o.productId,q,o.unitPriceSeller,buyer.id,paymentDays,load.cargoLitres);
    if(quote.problem||quote.totalBuyer>o.maxPaymentBuyer||quote.goodsSeller<quote.bookCost
-    ||worldNpcSpendableCash(s,buyer)<quote.totalBuyer)continue;
+    ||((!paymentDays||buyer.auto&&!buyer.player&&!controlled.has(buyer.id))&&worldNpcSpendableCash(s,buyer)<quote.totalBuyer))continue;
    const start=s.seq,provenance={},fuelProvenance={};
    const spentCargo=consume(seller,o.productId,q,provenance,profile.from);
    const spentFuel=consume(seller,profile.fuel,quote.fuelRequired,fuelProvenance,profile.from);
