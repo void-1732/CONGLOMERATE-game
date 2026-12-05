@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source_checkpoint": "7374c3af4bb96265f82b060eee8dcdcc6a85694e",
-  "game_candidate": "3aa2bf3ac5af1c3224a6a9e22c640c02e2e7bf8d",
+  "game_candidate": "fe3a6fcc312082cba062915609fbe3fc70d2ab26",
   "last_formally_certified": {
     "sha": "a6a28f02cb130639ff5ce486ae389a753b1174ab",
     "accepted": 32,
@@ -261,15 +261,16 @@
       "current_review_note": "Country monthly sales, capital investment, research, tax accrual, grants, net trade, capital flows, CPI and modeled employment stored and displayed; old months not reconstructed, GDP proxy and full national fiscal/monetary models incomplete; untested.",
       "untested_candidate_change": "Country macro series now preserve matched gross merchandise, agency services, cash equity and loan-principal flows. Nominal flows remain distinct from reference GDP.",
       "implementation_readiness": "PARTIAL_IMPLEMENTATION_UNTESTED",
-      "latest_implementation_note": "Added settled corporate cross-border interest and dividends to national investment-income reports and FX inputs. Real monthly close, balanced reporting, directional FX response, legacy save compatibility, tamper rejection, 12-month replay and rollback passed in Chromium. Other macro input gaps and approved historical coefficients remain open. macro-investment-income-replay-chromium: PASS at 0b33fd7bdb31c9c21be896c26c5de8b9f99ea0bb.",
-      "latest_implementation_sha": "0b33fd7bdb31c9c21be896c26c5de8b9f99ea0bb",
+      "latest_implementation_note": "Added settled corporate cross-border interest and dividends to national investment-income reports and FX inputs. Real monthly close, balanced reporting, directional FX response, legacy save compatibility, tamper rejection, 12-month replay and rollback passed in Chromium. Other macro input gaps and approved historical coefficients remain open. macro-investment-income-replay-chromium: PASS at 0b33fd7bdb31c9c21be896c26c5de8b9f99ea0bb. Added accepted international freight to service trade by actual receipt month, original rate and quantity; RUNNING targeted browser evidence. Macro completeness and approved coefficients remain open.",
+      "latest_implementation_sha": "fe3a6fcc312082cba062915609fbe3fc70d2ab26",
       "development_status": "INCOMPLETE",
       "formal_status": "OPEN_SCOPE",
       "work_group": "macro",
-      "individual_test_status": "PARTIAL_FEATURE_BROWSER_PASS_NOT_FULL_CRITERION",
+      "individual_test_status": "TARGETED_BROWSER_RUNNING",
       "related_files": [
         "tests/test_world_phase8_competitive_bids.py",
-        "tests/test_world_phase9_replay.py"
+        "tests/test_world_phase9_replay.py",
+        "tests/test_world_international_partial_receipts.py"
       ],
       "implementation_functions": [
         "updateWorld"
@@ -285,7 +286,8 @@
       },
       "test_ids": [
         "test_world_phase8_competitive_bids.py",
-        "test_world_phase9_replay.py"
+        "test_world_phase9_replay.py",
+        "international-partial-receipts-macro-freight"
       ]
     },
     {
@@ -1050,15 +1052,16 @@
       "current_review_note": "Country monthly sales, capital investment, research, tax accrual, grants, net trade, capital flows, CPI and modeled employment stored and displayed; old months not reconstructed, GDP proxy and full national fiscal/monetary models incomplete; untested.",
       "untested_candidate_change": "FX input uses merchandise and cross-border agency services as trade, and cash equity plus intercompany principal disbursement and repayment as capital.",
       "implementation_readiness": "PARTIAL_IMPLEMENTATION_UNTESTED",
-      "latest_implementation_note": "Added settled corporate cross-border interest and dividends to national investment-income reports and FX inputs. Real monthly close, balanced reporting, directional FX response, legacy save compatibility, tamper rejection, 12-month replay and rollback passed in Chromium. Other macro input gaps and approved historical coefficients remain open. macro-investment-income-replay-chromium: PASS at 0b33fd7bdb31c9c21be896c26c5de8b9f99ea0bb.",
-      "latest_implementation_sha": "0b33fd7bdb31c9c21be896c26c5de8b9f99ea0bb",
+      "latest_implementation_note": "Added settled corporate cross-border interest and dividends to national investment-income reports and FX inputs. Real monthly close, balanced reporting, directional FX response, legacy save compatibility, tamper rejection, 12-month replay and rollback passed in Chromium. Other macro input gaps and approved historical coefficients remain open. macro-investment-income-replay-chromium: PASS at 0b33fd7bdb31c9c21be896c26c5de8b9f99ea0bb. Added accepted international freight to service trade by actual receipt month, original rate and quantity; RUNNING targeted browser evidence. Macro completeness and approved coefficients remain open.",
+      "latest_implementation_sha": "fe3a6fcc312082cba062915609fbe3fc70d2ab26",
       "development_status": "INCOMPLETE",
       "formal_status": "OPEN_SCOPE",
       "work_group": "macro",
-      "individual_test_status": "PARTIAL_FEATURE_BROWSER_PASS_NOT_FULL_CRITERION",
+      "individual_test_status": "TARGETED_BROWSER_RUNNING",
       "related_files": [
         "tests/test_world_catalog_integrity.py",
-        "tests/test_world_phase9_replay.py"
+        "tests/test_world_phase9_replay.py",
+        "tests/test_world_international_partial_receipts.py"
       ],
       "implementation_functions": [
         "updateWorld"
@@ -1074,7 +1077,8 @@
       },
       "test_ids": [
         "test_world_catalog_integrity.py",
-        "test_world_phase9_replay.py"
+        "test_world_phase9_replay.py",
+        "international-partial-receipts-macro-freight"
       ]
     },
     {
@@ -6954,6 +6958,24 @@
         "tests/test_world_phase7_control.py"
       ],
       "execution": "GitHub API expected-head fast-forward; lock absent before push; CLI guard not executed."
+    },
+    {
+      "id": "MACRO-ACCEPTED-INTERNATIONAL-FREIGHT",
+      "status": "PARTIAL_IMPLEMENTATION",
+      "spec_ids": [
+        7,
+        27
+      ],
+      "base": "2690dd8897e545273e6aa85a347778874cfbdcc0",
+      "candidate_sha": "fe3a6fcc312082cba062915609fbe3fc70d2ab26",
+      "changes": "Explicit earned international freight allocated to exporter/importer service flows at actual acceptance, using frozen seller FX and partial-receipt proportions. Excludes legacy fuel reimbursement, unaccepted cargo, domestic-jurisdiction routes and absent engine regions. No new economic coefficient; no separate cash-event duplication. Extended existing international partial receipt suite and targeted selector.",
+      "tested": "Full inline JS compilation PASS; candidate-fast PASS; international partial receipts RUNNING. No formal promotion.",
+      "paths": [
+        "index.html",
+        "tests/test_world_international_partial_receipts.py",
+        ".github/workflows/step1-candidate-targeted.yml"
+      ],
+      "execution": "GitHub API expected-head fast-forward; lock absent before push; CLI guard unavailable."
     }
   ],
   "test_records": [
@@ -7392,6 +7414,30 @@
       ],
       "scope": "Existing Phase 7 browser suite; changed-input rerun after actual failed boundary; no acceptance promotion.",
       "observed_log_extract": "2026-12-05T09:22:08.3533221Z PASS SPEC-051 common opening capital boundary, actual incorporation and restore\n2026-12-05T09:22:08.4176247Z PASS SPEC-051 late-era regional-sales funding: attainable FX floor, exact parent debit, ownership and restore\n2026-12-05T09:22:08.4178044Z PASS Phase 7 SPEC-126: six paid purchase boundaries, cash, ownership, 5 staged and 7 inherited-scope accounting checks"
+    },
+    {
+      "id": "candidate-fast-macro-accepted-freight",
+      "target_sha": "fe3a6fcc312082cba062915609fbe3fc70d2ab26",
+      "status": "PASS",
+      "run_id": 47504285192,
+      "job_id": 145624961570,
+      "evidence_url": "https://github.com/void-1732/CONGLOMERATE-game/actions/runs/47504285192",
+      "scope": "Candidate fast syntax/NPC checks; not formal gate"
+    },
+    {
+      "id": "international-partial-receipts-macro-freight",
+      "target_sha": "fe3a6fcc312082cba062915609fbe3fc70d2ab26",
+      "status": "RUNNING",
+      "run_id": 47504285147,
+      "job_id": 145625004678,
+      "evidence_url": "https://github.com/void-1732/CONGLOMERATE-game/actions/runs/47504285147/job/145625004678",
+      "command": [
+        "python",
+        "-u",
+        "-B",
+        "tests/test_world_international_partial_receipts.py"
+      ],
+      "scope": "Existing eight real browser international partial receipt scenarios plus macro allocation, nonrecognition before acceptance, save/restore, refunds and settlement."
     }
   ],
   "required_final_gates": [
@@ -7414,8 +7460,24 @@
   "step": 1,
   "official_development_head": "e9682aedf1369a9d082a546ff606035036efc815",
   "fixed_integration_candidate": null,
-  "active_tests": [],
-  "last_updated": "2026-12-05T09:22:49.700Z",
+  "active_tests": [
+    {
+      "id": "international-partial-receipts-macro-freight",
+      "target_sha": "fe3a6fcc312082cba062915609fbe3fc70d2ab26",
+      "status": "RUNNING",
+      "run_id": 47504285147,
+      "job_id": 145625004678,
+      "evidence_url": "https://github.com/void-1732/CONGLOMERATE-game/actions/runs/47504285147/job/145625004678",
+      "command": [
+        "python",
+        "-u",
+        "-B",
+        "tests/test_world_international_partial_receipts.py"
+      ],
+      "scope": "Existing eight real browser international partial receipt scenarios plus macro allocation, nonrecognition before acceptance, save/restore, refunds and settlement."
+    }
+  ],
+  "last_updated": "2026-12-05T09:27:37.099Z",
   "next_work": {
     "ids": [
       4,
@@ -7448,25 +7510,27 @@
       140,
       160
     ],
-    "task": "Phase 7 browser passed at 3aa2bf3ac5af1c3224a6a9e22c640c02e2e7bf8d; review SPEC-051 evidence (not formal until fixed integration candidate), continue macro work group in dependency order, prioritizing 007/027, then industry/trade/merger. Do not rerun unchanged Phase 7 or Phase 8 individual inputs. Recovered full 174-item specification summary, v0.1 detailed design, 40-market city candidate JSON, master prompt and v1.0 final proposal report from Library; approval-pending v1.0 report is not proof of final approval; historical coefficient approval still unresolved. Preserve provisional data labels and eight final gates."
+    "task": "SPEC-051 Phase 7 PASS at 3aa2bf3ac5af1c3224a6a9e22c640c02e2e7bf8d. SPEC-007/027 accepted-freight candidate fe3a6fcc312082cba062915609fbe3fc70d2ab26: targeted RUNNING, run 47504285147 job 145625004678. Read existing run first; do not restart. Do not repeat unchanged individual tests. Review semantics and fix integration SHA only after remaining scope. Recovered full 174-spec summary, v0.1 design, city candidate JSON, master prompt and v1.0 proposal from Library; approval/coefficients remain unresolved. Preserve eight final gates."
   },
   "last_work": {
-    "id": "PHASE7-FOUNDATION-REJECTED-UI-ATOMICITY",
+    "id": "MACRO-ACCEPTED-INTERNATIONAL-FREIGHT",
     "status": "PARTIAL_IMPLEMENTATION",
     "spec_ids": [
-      51
+      7,
+      27
     ],
-    "base": "b34695fe7ff1a8c898f118c68670ab42f0e38237",
-    "candidate_sha": "3aa2bf3ac5af1c3224a6a9e22c640c02e2e7bf8d",
-    "changes": "Initial browser run failed at the pre-existing SPEC-051 assertion of unchanged JSON after one-below UI click. Removed unconditional generic save request for the two incorporation actions; successful transactions explicitly request the same protected save, rejected ones return false. A delayed operation save cannot target a different state object. Added diagnostic changed-top-level-key output without relaxing equality.",
-    "tested": "Full inline JS syntax PASS; candidate-fast PASS; Phase 7 browser PASS. No formal promotion.",
+    "base": "2690dd8897e545273e6aa85a347778874cfbdcc0",
+    "candidate_sha": "fe3a6fcc312082cba062915609fbe3fc70d2ab26",
+    "changes": "Explicit earned international freight allocated to exporter/importer service flows at actual acceptance, using frozen seller FX and partial-receipt proportions. Excludes legacy fuel reimbursement, unaccepted cargo, domestic-jurisdiction routes and absent engine regions. No new economic coefficient; no separate cash-event duplication. Extended existing international partial receipt suite and targeted selector.",
+    "tested": "Full inline JS compilation PASS; candidate-fast PASS; international partial receipts RUNNING. No formal promotion.",
     "paths": [
       "index.html",
-      "tests/test_world_phase7_control.py"
+      "tests/test_world_international_partial_receipts.py",
+      ".github/workflows/step1-candidate-targeted.yml"
     ],
-    "execution": "GitHub API expected-head fast-forward; lock absent before push; CLI guard not executed."
+    "execution": "GitHub API expected-head fast-forward; lock absent before push; CLI guard unavailable."
   },
-  "stop_reason": "Regular chat direct Git CLI/network checkout inaccessible; full-browser verification via existing targeted GitHub Actions. Work paused at safe checkpoint; PASS Phase 7 result; fixed integration candidate not yet established. No formal changes.",
+  "stop_reason": "Regular chat Git CLI inaccessible (DNS), connector expected-head pushes and targeted CI available. Safe checkpoint; latest macro browser RUNNING; no formal certification or fixed integration candidate. Remaining scope not complete.",
   "historical_integration": {
     "official_head": "e9682aedf1369a9d082a546ff606035036efc815",
     "successful_run_count": 12,
