@@ -36,11 +36,23 @@ def main():
  const warehouse=worldInternationalInstallWarehouse(S,buyer.id,bp.id,'FR-UK-CHANNEL-1994');
  const order=worldInternationalPlaceOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R19',
   quantity:8,cargoLitres:8,unitPriceSeller:101,maxPaymentBuyer:100000000,paymentDays:kind==='credit-delivery'?90:0,orderDay:15});
+ const reserveTrial=quantity=>{
+  const state=structuredClone(S),exporter=company(seller.id,state),o=state.worldExpansion.internationalOrders[0];
+  const plant=exporter.plants[0];plant.kind='integrated';plant.componentLines=[];
+  if(!exporter.research.tree.done.includes('materials-1'))exporter.research.tree.done.push('materials-1');
+  worldPlanSave(exporter,plant,'PRD-M12',quantity);
+  exporter.auto=true;state.month=2;state.monthCommitted=ym(state.year,state.month)-1;
+  worldProcessInternationalOrders(state,[],[o],new Set());
+  return {order:o,stock:exporter.stock['PRD-R19'].q,shipments:state.worldExpansion.internationalShipments};
+ };
+ const reserved=kind==='delivery'?reserveTrial(10):null,spare=kind==='delivery'?reserveTrial(9):null;
  worldInternationalActOrder(S,seller.id,order.id,'approve');
  advance();worldInternationalResolveOrders(S);
  let t=S.worldExpansion.internationalShipments[0];if(!t||t.quantity<4)throw Error('cargo fixture '+order.result);
  const id=t.id,read=()=>S.worldExpansion.internationalShipments.find(x=>x.id===id),f=id=>company(id,S);
  const out={},reject=fn=>{try{fn();return false}catch{return true}},refused=fn=>{const snap=JSON.stringify(S);return reject(fn)&&JSON.stringify(S)===snap};
+ if(kind==='delivery')out.automaticReserve=reserved.order.status==='REJECTED'&&reserved.stock===20&&!reserved.shipments.length
+  &&spare.order.status==='PARTIAL'&&spare.order.sellerDecision==='AI'&&spare.stock===18&&spare.shipments[0]?.quantity===2;
  const clean=()=>!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;
  const accept=q=>worldInternationalAcceptShipment(S,buyer.id,id,q);
  // Trade counts only merchandise receipts, not advances, freight or duties.
@@ -81,6 +93,11 @@ def main():
  const withoutExports=worldIndependentSectorScores(S,'FR',groups,pressure,planned,{rows:new Map(),key:idx.key});
  out.productMarket=ex?.exportQty===qty&&ex.exportBase===converted(qty)&&ex.importQty===0&&im?.importQty===qty&&im.importBase===converted(qty)&&im.exportQty===0&&catalog?.internationalExportQty===qty&&catalog.internationalExportBase===converted(qty)&&snap===JSON.stringify(S);
  out.actualExportEntrySignal=withExports.resource>withoutExports.resource&&V09_INDUSTRIES.filter(k=>k!=='resource').every(k=>withExports[k]===withoutExports[k]);
+ if(kind==='delivery'){
+  const entryState=structuredClone(S);entryState.year++;entryState.month=1;
+  const annual=worldIndependentSectorScores(entryState,'FR'),monthly=worldIndependentSectorScores(entryState,'FR',undefined,undefined,undefined,worldPhase3InternationalProductIndex(entryState));
+  out.annualExportSignal=annual.resource>monthly.resource&&V09_INDUSTRIES.filter(k=>k!=='resource').every(k=>annual[k]===monthly[k]);
+ }
  out.first=f(buyer.id).stock[t.productId].q===qty&&f(buyer.id).stock[t.productId].v===lot.totalBuyer
   &&acc(f(seller.id),'worldShipmentStock')===rest.bookCost&&acc(f(buyer.id),'worldSupplierAdvances')===rest.prepaidBuyer
   &&-acc(f(seller.id),'worldCustomerAdvances')===rest.prepaidSeller&&acc(f(buyer.id),'worldImportDutyPrepaid')===rest.dutyBuyer

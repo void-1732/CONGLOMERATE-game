@@ -315,6 +315,15 @@ def main():
  const protectedState=structuredClone(s),pf=company(f.id,protectedState),pp=pf.plants.find(q=>q.id===pid);
  for(const q of pf.plants)if(q.id!==pid)q.worldPlan={productId:'PRD-C02',quantity:1};
  const protectedReplacement=!phase8PostMergerPlantCandidate(protectedState,pf,pp);
+ const alternate=pf.plants.find(q=>q.id!==pid);
+ delete alternate.worldPlan;
+ alternate.capacity=1;alternate.condition=100;
+ pp.capacity=8;pp.condition=100;
+ pf.plans=Object.fromEntries(Object.keys(pf.plans).map((id,i)=>[id,i===0?8:0]));
+ pf.plants.push({...alternate,id:'PMI-REMOTE-REPLACEMENT',siteId:'JP-NGO',capacity:100});
+ const protectedLocalCapacity=!phase8PostMergerPlantCandidate(protectedState,pf,pp);
+ alternate.capacity=8;
+ const adequateLocalCapacity=phase8PostMergerPlantCandidate(protectedState,pf,pp);
  phase8ReviewPostMerger(s,[]);
  const paused=plant.paused&&review.pausedPlants.includes(pid)&&review.soldPlants.length===0;
  const first=review.releasedProduction,firstReceipt=first>0&&review.workforceReceipts.length===1&&!check(s).length;
@@ -331,7 +340,7 @@ def main():
  let reject=false;try{parsePayload(savePayload(forged))}catch(e){reject=e.message.includes('人員再編仕訳')}
  const forgedSale=structuredClone(saved);groupMergerPlans(forgedSale).find(p=>p.id===id).postMerger.soldPlants[0].price++;
  let rejectSale=false;try{parsePayload(savePayload(forgedSale))}catch(e){rejectSale=e.message.includes('工場売却仕訳')}
- return {completed,protectedReplacement,paused,firstReceipt,sold,workforce,cash,ownership,once,restore,reject,rejectSale};
+ return {completed,protectedReplacement,protectedLocalCapacity,adequateLocalCapacity,paused,firstReceipt,sold,workforce,cash,ownership,once,restore,reject,rejectSale};
 }""")
         assert all(integrated_pmi.values()),integrated_pmi
         brand_receipts=page.evaluate("""()=>{

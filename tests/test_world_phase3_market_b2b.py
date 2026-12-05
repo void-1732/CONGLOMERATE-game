@@ -61,7 +61,7 @@ def main():
           const planIndex=worldPhase3PlannedInputIndex(S),groupKey=buyer.country+'|'+buyer.industry+'|'+worldFirmSizeBucket(buyer);
           const catalogPlan=initialRice.grossInputPlan===4&&initialRice.stockQty===8&&initialRice.openOrders===0
             &&planIndex.groups.get(groupKey)?.get('PRD-R23')===4&&planIndex.byPlant.get(bp.id)===2&&planIndex.byFirm.get(buyer.id)?.get('PRD-R23')?.quantity===4&&beforeCatalogState===JSON.stringify(S);
-          worldPlanDomesticPurchases(S);
+          worldPlanDomesticPurchases(S,[],planIndex);
           const afterRice=worldPhase3CatalogMarket(S,'MKT-14').find(q=>q.productId==='PRD-R23');
           const separatePlanOrder=afterRice.grossInputPlan===4&&afterRice.openOrders===4&&afterRice.stockQty===8;
           const sectorOrdered=worldIndependentSectorScores(S,'JP');
@@ -139,25 +139,60 @@ def main():
  worldPlanSave(buyer,bp,recipe.id,1);
  post(seller,{materials:100},{cash:100},'検証用部品在庫','operating',s);seller.stock[id]={q:10,v:100};
  const manual=structuredClone(s);company(seller.id,manual).auto=false;
- const manualBefore=JSON.stringify(manual),manualProtected=worldPlanLocalNonMassPurchases(manual).length===0&&manualBefore===JSON.stringify(manual);
+ const manualBefore=JSON.stringify(manual),manualProtected=worldPlanSameSitePurchases(manual).length===0&&manualBefore===JSON.stringify(manual);
  const reserved=structuredClone(s),rs=company(seller.id,reserved),rp=rs.plants[0];
  if(!rs.research.tree.done.includes(recipe.tech))rs.research.tree.done.push(recipe.tech);
  rp.componentLines=[];worldPlanSave(rs,rp,recipe.id,5);
- const reservedBefore=JSON.stringify(reserved),ownReserve=worldPlanLocalNonMassPurchases(reserved).length===0&&reservedBefore===JSON.stringify(reserved);
+ const reservedBefore=JSON.stringify(reserved),ownReserve=worldPlanSameSitePurchases(reserved).length===0&&reservedBefore===JSON.stringify(reserved);
+ const priced=structuredClone(s),ps=company(seller.id,priced),pb=company(buyer.id,priced),store=company(priced.playerId,priced);
+ store.plants[0].siteId=bp.siteId;syncWorldIdentities(priced);
+ worldLocalPhysicalDelivery(priced,ps.id,ps.plants[0].id,store.id,store.plants[0].id,id,1,100);
+ const sameMonth=worldPhase3CatalogMarket(priced,'MKT-14').find(x=>x.productId===id);
+ priced.month=2;priced.monthCommitted=ym(priced.year,priced.month)-1;
+ const catalog=worldPhase3CatalogMarket(priced,'MKT-14').find(x=>x.productId===id),plain=worldPhase3RegionalB2BUnitPrice(priced,ps,id,bp.siteId);
+ const reference=worldPlanSameSitePurchases(priced).find(x=>x.productId===id);
+ const feedback=sameMonth.domesticReceiptQty===0&&sameMonth.domesticRealizedUnitPrice===null
+  &&catalog.domesticReceiptQty===1&&catalog.domesticRealizedUnitPrice===100
+  &&reference?.buyerId===pb.id&&reference.unitPrice===plain+1&&!check(parsePayload(savePayload(priced))).length;
  const bc=acc(buyer,'cash'),sc=acc(seller,'cash'),price=worldPhase3RegionalB2BUnitPrice(s,seller,id,bp.siteId);
- const receipts=worldPlanLocalNonMassPurchases(s),receipt=receipts.find(x=>x.productId===id);
+ const receipts=worldPlanSameSitePurchases(s),receipt=receipts.find(x=>x.productId===id);
  const actual=receipts.length===1&&receipt?.quantity===2&&receipt.unitPrice===price&&buyer.stock[id].q===2&&seller.stock[id].q===8
   &&bc-acc(buyer,'cash')===receipt.amount&&acc(seller,'cash')-sc===receipt.amount;
- const once=worldPlanLocalNonMassPurchases(s).length===0;
+ const once=worldPlanSameSitePurchases(s).length===0;
  const monthly=worldPhase3B2BMarketSnapshot(s,'MKT-14').find(x=>x.productId===id);
  const observed=monthly?.deliveredQty===2&&monthly.realizedUnitPrice===price;
  const saved=parsePayload(savePayload(s));saved.month=4;
  const share=worldPhase3B2BQuarterShares(saved,'MKT-14').find(x=>x.productId===id);
  const quarter=share?.totalQuantity===2&&share.sellers.length===1&&share.sellers[0].sellerId===seller.id&&share.sellers[0].shareBps===10000;
- return {manualProtected,ownReserve,actual,once,observed,quarter,books:!check(s).length};
+ return {manualProtected,ownReserve,actual,once,observed,quarter,feedback,books:!check(s).length};
 }""")
         assert all(local_nonmass.values()),local_nonmass
         print("PASS same-site independent non-mass input trade, manual protection and actual receipt shares:",len(local_nonmass),flush=True)
+        local_mass = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Same-site bulk trade'}),buyer=initFirm(s,{name:'Local mill',country:'JP',seedBase:5000000}),seller=initFirm(s,{name:'Local timber supplier',country:'JP',seedBase:5000000});
+ const id='PRD-R19',bp=buyer.plants[0],sp=seller.plants[0];
+ for(const f of [buyer,seller]){
+  const p=f.plants[0];p.siteId='JP-TOK';p.kind='integrated';p.componentLines=[];
+  f.auto=true;if(!f.research.tree.done.includes('materials-1'))f.research.tree.done.push('materials-1');
+  syncPlant(f);worldPlanSave(f,p,'PRD-M12',f===buyer?3:2);
+ }
+ syncWorldIdentities(s);
+ post(seller,{materials:100},{cash:100},'検証用原木','operating',s);seller.stock[id]={q:10,v:100};
+ const remote=structuredClone(s);company(seller.id,remote).plants[0].siteId='JP-YOK';syncWorldIdentities(remote);
+ const differentSite=worldPlanSameSitePurchases(remote).length===0;
+ const open=structuredClone(s),order={id:'DO-'+open.seq++,status:'OPEN',buyerId:buyer.id,productId:id,requestedQty:6,unitPrice:11,maxFreight:1};
+ open.worldExpansion.domesticOrders.push(order);
+ const noDuplicate=worldPlanSameSitePurchases(open).length===0;
+ const plans=worldPhase3PlannedInputIndex(s),cash=acc(buyer,'cash'),receipt=worldPlanSameSitePurchases(s,[],plans)[0];
+ worldPlanDomesticPurchases(s,[],plans);
+ const market=worldPhase3B2BMarketSnapshot(s,'MKT-14').find(x=>x.productId===id);
+ return {differentSite,noDuplicate,actual:receipt?.sellerId===seller.id&&receipt?.buyerId===buyer.id&&receipt.quantity===6
+  &&buyer.stock[id]?.q===6&&seller.stock[id]?.q===4&&cash-acc(buyer,'cash')===receipt.amount,
+  booked:market?.deliveredQty===6&&market.deliveredAmount===receipt?.amount&&!check(parsePayload(savePayload(s))).length,
+  noFreight:!s.worldExpansion.domesticShipments.length&&!s.worldExpansion.domesticOrders.length};
+}""")
+        assert all(local_mass.values()),local_mass
+        print("PASS same-site mass trade, own production reserve, outstanding orders and accounting:",len(local_mass),flush=True)
         pressure = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Market aggregate audit'}),f=company(s.playerId,s);
  const buyer=initFirm(s,{name:'Aggregate buyer',country:'JP',industry:'manufacturing',seedBase:2000000});
