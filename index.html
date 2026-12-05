@@ -4735,6 +4735,7 @@ function consume(f,key,q,provenance=null,siteId=null){
  // An origin statement is limited to the undivided extraction lot. Any
  // withdrawal (including an ordinary domestic sale) invalidates that marker.
  delete st.mineralOrigin;
+ delete st.localMineralReceipt;
  worldMoveCostLayers(st,provenance,q,st.q);
  worldMoveInternationalLayers(st,provenance,q,st.q);
  worldDebitSiteStock(st,q,siteId,amount);
@@ -20508,6 +20509,81 @@ function worldMineralExtractionIndex(s){
  }
  return index;
 }
+// Physical input evidence is not a determination of preferential origin.
+function worldProcessingMineralInput(s,firm,siteId,productId,quantity){
+ const st=firm.stock[productId];if(!st||st.q!==quantity||!worldSiteCostCovered(st,quantity,siteId))return null;
+ const cost=worldSiteBookPortion(st,quantity,siteId);
+ if(st.mineralOrigin){
+  const r=(s.worldExpansion.mineralExtractionReceipts??[]).find(r=>r.id===st.mineralOrigin);
+  if(r?.singleLot&&r.firmId===firm.id&&r.siteId===siteId&&r.productId===productId&&r.quantity===quantity&&r.cost===cost&&st.v===cost)
+   return {productId,quantity,cost,extractionId:r.id,deliveryId:null,country:r.country};
+ }
+ if(st.localMineralReceipt){
+  const d=(s.worldExpansion.physicalDeliveries??[]).find(x=>x.id===st.localMineralReceipt);
+  const r=d?.mineralExtractionId&&(s.worldExpansion.mineralExtractionReceipts??[]).find(x=>x.id===d.mineralExtractionId);
+  if(r&&d.buyerId===firm.id&&d.siteId===siteId&&d.productId===productId&&d.quantity===quantity&&d.amount===cost&&st.v===cost)
+   return {productId,quantity,cost,extractionId:r.id,deliveryId:d.id,country:r.country};
+ }
+ return null;
+}
+function worldRecordProcessingOrigins(s,firm,plant,recipe,quantity,inputs,journal,outputs,inputCost,energyCost,processingCost){
+ if(!inputs.length)return;
+ const row={journal,firmId:firm.id,plantId:plant.id,siteId:plant.siteId,month:ym(s.year,s.month),productId:recipe.id,quantity,
+  inputs,outputs,inputCost,energyCost,processingCost,originStatus:'PARTIAL_INPUT_EVIDENCE_NO_PREFERENCE'};
+ const j=phase8PowerJournalAt(firm,journal);
+ if(!j)throw Error('加工原料来歴の仕訳がありません');
+ j.processingOriginEvidence=structuredClone(row);
+ (s.worldExpansion.processingOriginEvidence??=[]).push(row);
+}
+function worldValidateProcessingOrigins(s,index,used){
+ const w=s.worldExpansion,deliveries=new Map(),consumed=new Set(),held=new Set();
+ const rows=w.processingOriginEvidence??[];
+ if(!Array.isArray(rows))throw Error('加工原料来歴台帳が不正');
+ for(const d of w.physicalDeliveries??[]){
+  if(d.mineralExtractionId===undefined)continue;
+  const r=index.get(d.mineralExtractionId),a=company(d.sellerId,s),b=company(d.buyerId,s);
+  const sj=d.costReceipt?.sellerJournal,bj=d.costReceipt?.buyerJournal;
+  const journalValid=(f,n)=>{const j=phase8PowerJournalAt(f,n);return j?.localMineralExtractionId===d.mineralExtractionId||(!j&&f?.journals.length===10000&&n<f.journals[0].id)};
+  if(!r?.singleLot||used.has(r.id)||r.firmId!==d.sellerId||r.siteId!==d.siteId||r.productId!==d.productId||r.quantity!==d.quantity||r.cost!==d.bookCost
+   ||!a||!b||a.country!==b.country||!Number.isSafeInteger(sj)||!Number.isSafeInteger(bj)||r.journal>=sj||sj>=bj||r.month>d.month||!journalValid(a,sj)||!journalValid(b,bj))
+   throw Error('現物受入の採掘原料来歴が不正：'+d.id);
+  used.add(r.id);deliveries.set(d.id,d);
+ }
+ for(const f of s.firms)for(const [productId,st] of Object.entries(f.stock??{})){
+  if(st.localMineralReceipt===undefined)continue;
+  const d=deliveries.get(st.localMineralReceipt);
+  if(!d||held.has(d.id)||d.buyerId!==f.id||d.productId!==productId||st.q<d.quantity||st.v<d.amount)
+   throw Error('受入原料の在庫来歴が不正：'+st.localMineralReceipt);
+  held.add(d.id);
+ }
+ let previous=0;
+ for(const row of rows){
+  const f=company(row?.firmId,s),recipe=WORLD_SUPPLEMENTAL_BY_ID.get(row?.productId),j=f&&phase8PowerJournalAt(f,row.journal);
+  const archived=!j&&f?.journals.length===10000&&row.journal<f.journals[0].id;
+  if(!f||!recipe||!Number.isSafeInteger(row.journal)||row.journal<=previous||row.journal>=s.seq||!Number.isSafeInteger(row.month)||row.month<ym(recipe.year,1)||row.month>ym(s.year,s.month)
+   ||findSite(row.siteId)?.country!==f.country||typeof row.plantId!=='string'||!Number.isSafeInteger(row.quantity)||row.quantity<1
+   ||row.originStatus!=='PARTIAL_INPUT_EVIDENCE_NO_PREFERENCE'||!Array.isArray(row.inputs)||!row.inputs.length||!Array.isArray(row.outputs)
+   ||![row.inputCost,row.energyCost,row.processingCost].every(x=>Number.isSafeInteger(x)&&x>=0)||row.processingCost<1
+   ||(!archived&&(!j||j.when!==row.month||journalAccountFlow(j,'materials')!==row.processingCost||journalAccountFlow(j,'cash')!==-row.processingCost||JSON.stringify(j.processingOriginEvidence)!==JSON.stringify(row))))
+   throw Error('加工原料来歴と加工仕訳が不正：'+row?.journal);
+  const requirements=new Map();for(const [id,n] of recipe.inputs)requirements.set(id,(requirements.get(id)??0)+n);
+  const keys=new Set();
+  for(const input of row.inputs){
+   const r=index.get(input.extractionId),d=input.deliveryId===null?null:deliveries.get(input.deliveryId);
+   if(!r?.singleLot||keys.has(input.productId)||r.productId!==input.productId||r.country!==input.country||r.siteId!==row.siteId||r.quantity!==input.quantity
+    ||input.quantity!==row.quantity*requirements.get(input.productId)||r.journal>=row.journal
+    ||(input.deliveryId===null?(used.has(r.id)||r.firmId!==f.id||r.cost!==input.cost):(!d||consumed.has(d.id)||held.has(d.id)||d.mineralExtractionId!==r.id||d.buyerId!==f.id||d.amount!==input.cost||d.costReceipt.buyerJournal>=row.journal)))
+    throw Error('加工原料の数量・重複・採掘来歴が不正：'+row.journal);
+   keys.add(input.productId);if(d)consumed.add(d.id);else used.add(r.id);
+  }
+  const validOutputs=[recipe.id,...(recipe.id===WORLD_REFINERY_JOINT_RECIPE?[WORLD_REFINERY_BYPRODUCT,WORLD_REFINERY_DIESEL]:[])];
+  if(!row.outputs.length||row.outputs[0].productId!==recipe.id||new Set(row.outputs.map(x=>x.productId)).size!==row.outputs.length||
+   row.outputs.some(x=>!validOutputs.includes(x.productId)||x.quantity!==row.quantity||!Number.isSafeInteger(x.cost)||x.cost<0)
+   ||row.outputs.reduce((n,x)=>n+x.cost,0)!==row.inputCost+row.energyCost+row.processingCost||row.inputs.reduce((n,x)=>n+x.cost,0)>row.inputCost)
+   throw Error('加工来歴の産出品・原価が不正：'+row.journal);
+  previous=row.journal;
+ }
+}
 function worldValidateMineralOrigins(s){
  const w=s.worldExpansion,index=worldMineralExtractionIndex(s),used=new Set();
  // The marker may be stale after an inflow, but never authorizes a mixed lot.
@@ -20525,6 +20601,7 @@ function worldValidateMineralOrigins(s){
    throw Error('鉱物の輸出原産地証明が不正または重複：'+t.id);
   used.add(r.id);
  }
+ worldValidateProcessingOrigins(s,index,used);
 }
 function validateWorldMiningPlans(s){
  for(const f of s.firms)for(const p of f.plants){
@@ -20860,6 +20937,11 @@ function worldLocalPhysicalDelivery(s,sellerId,sellerPlantId,buyerId,buyerPlantI
  if(!Number.isSafeInteger(costQuote)||costQuote<0||acc(seller,'materials')<costQuote
   ||changes.some(([f,key,delta])=>!Number.isSafeInteger(acc(f,key))||!Number.isSafeInteger(acc(f,key)+delta)))
   throw Error('現物検収の原価・仕訳残高が不正です');
+ // Only an undivided extraction lot into empty receiving stock is evidence.
+ const extraction=stock.mineralOrigin&&(s.worldExpansion.mineralExtractionReceipts??[]).find(r=>r.id===stock.mineralOrigin);
+ const sourceProof=extraction?.singleLot&&extraction.firmId===seller.id&&extraction.siteId===sp.siteId&&extraction.productId===productId
+  &&extraction.quantity===quantity&&stock.q===quantity&&stock.v===extraction.cost&&costQuote===extraction.cost
+  &&destination.q===0&&destination.v===0?extraction.id:null;
  const provenance={},sellerJournal=s.seq;
  const cost=consume(seller,productId,quantity,provenance,sp.siteId);
  post(seller,{cash:total},{sales:total},'世界現物引渡・'+product.name,'operating',s);
@@ -20876,6 +20958,11 @@ function worldLocalPhysicalDelivery(s,sellerId,sellerPlantId,buyerId,buyerPlantI
   worldMergeCostLayers(dest,provenance.domesticCostLayers,receipt.id);
   worldMergeCostLayers(dest,{[receipt.id]:total-cost});
   worldMergeInternationalLayers(dest,provenance.internationalCostLayers,receipt.id);
+ }
+ if(sourceProof&&receipt.costReceipt){
+  receipt.mineralExtractionId=sourceProof;dest.localMineralReceipt=receipt.id;
+  phase8PowerJournalAt(seller,sellerJournal).localMineralExtractionId=sourceProof;
+  phase8PowerJournalAt(buyer,buyerJournal).localMineralExtractionId=sourceProof;
  }
  (s.worldExpansion.physicalDeliveries??=[]).push(receipt);
  return receipt;
@@ -28832,9 +28919,13 @@ function produceWorldSupplemental(state,events){
    for(const [input,amount] of requirements)quantity=Math.min(quantity,Math.floor(worldLocalPhysicalAvailable(firm,input,plant.siteId)/amount));
    if(quantity<=0)continue;
    let inputCost=0;
-   const provenance={};
-   for(const [input,amount] of requirements)inputCost+=consume(firm,input,quantity*amount,provenance,plant.siteId);
-   const processingCost=quantity*conversion;
+   const provenance={},origins=[];
+   for(const [input,amount] of requirements){
+    const proof=worldProcessingMineralInput(state,firm,plant.siteId,input,quantity*amount);
+    if(proof)origins.push(proof);
+    inputCost+=consume(firm,input,quantity*amount,provenance,plant.siteId);
+   }
+   const processingCost=quantity*conversion,processingJournal=state.seq;
    if(!plan.collectByproduct&&!plan.jointRefining)post(firm,{materials:processingCost},{cash:processingCost},
     '世界商品加工費・'+WORLD_PRODUCT_BY_ID.get(recipe.id).name,'operating',state);
    const energyCost=powerPerUnit?worldManufacturingPowerDraw(state,plant,quantity*powerPerUnit,'CATALOG',provenance,explicitPower):0;
@@ -28867,6 +28958,10 @@ function produceWorldSupplemental(state,events){
    worldCreditSiteStock(output,plant.siteId,quantity,jointCost-(batch?.byproductCost??0)-(batch?.dieselCost??0));
    worldMergeCostLayers(output,provenance.domesticCostLayers);
    worldMergeInternationalLayers(output,provenance.internationalCostLayers);
+   const outputs=[{productId:recipe.id,quantity,cost:jointCost-(batch?.byproductCost??0)-(batch?.dieselCost??0)}];
+   if(batch)outputs.push({productId:WORLD_REFINERY_BYPRODUCT,quantity,cost:batch.byproductCost});
+   if(batch?.dieselCost!==undefined)outputs.push({productId:WORLD_REFINERY_DIESEL,quantity,cost:batch.dieselCost});
+   worldRecordProcessingOrigins(state,firm,plant,recipe,quantity,origins,batch?.journal??processingJournal,outputs,inputCost,energyCost,processingCost);
    plant.worldProductionMonth=month;
    plant.lastCatalogProduction={month,productId:recipe.id,quantity};
    worldRecordCatalogUtilization(state,firm,plant,quantity);
