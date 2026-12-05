@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source_checkpoint": "7374c3af4bb96265f82b060eee8dcdcc6a85694e",
-  "game_candidate": "00359237ca74fc11eef1f52e8800c396dfbad459",
+  "game_candidate": "1b6efa2125ed96ffb43acaf48a3d568fe83f13fc",
   "last_formally_certified": {
     "sha": "a6a28f02cb130639ff5ce486ae389a753b1174ab",
     "accepted": 32,
@@ -261,8 +261,8 @@
       "current_review_note": "Country monthly sales, capital investment, research, tax accrual, grants, net trade, capital flows, CPI and modeled employment stored and displayed; old months not reconstructed, GDP proxy and full national fiscal/monetary models incomplete; untested.",
       "untested_candidate_change": "Country macro series now preserve matched gross merchandise, agency services, cash equity and loan-principal flows. Nominal flows remain distinct from reference GDP.",
       "implementation_readiness": "PARTIAL_IMPLEMENTATION_UNTESTED",
-      "latest_implementation_note": "Regional trade-credit, trade advances and pending refund receivable/payable matched at frozen seller transaction rate, using actual dispatch/acceptance/settlement/refund records. Optional monthly tradeFinance history, balance validation, trade-finance and observed current-account partial reporting. No double counting with trade/loan/equity flows; no new FX response or historical coefficient. candidate-fast PASS 47506411036; scoped Chromium PASS 47506411092, unpaid mixed settlement and pending refund, 20 true checks. No formal promotion.",
-      "latest_implementation_sha": "00359237ca74fc11eef1f52e8800c396dfbad459",
+      "latest_implementation_note": "Actual import-duty advances and mixed credit settlements plus excess duty refunds enter country fiscal cash and existing growth response. No duplicate recognition at receipt, no inclusion of returned goods principal or merger transfers; 5-field old fiscal rows remain readable with missing customs columns. Advance duty is explicitly reversible cash, not final assessed revenue. No new historical or policy coefficients. candidate-fast PASS 47506961287; scoped Chromium PASS 47506961272 (16 assertions over real mixed credit and prepaid retained-duty refund). Synthetic posting test covers positive customs refund and bank remittance offset; positive real refund browser coverage remains open. No formal promotion.",
+      "latest_implementation_sha": "1b6efa2125ed96ffb43acaf48a3d568fe83f13fc",
       "development_status": "INCOMPLETE",
       "formal_status": "OPEN_SCOPE",
       "work_group": "macro",
@@ -274,7 +274,8 @@
         "index.html",
         "tests/test_step1_macro_actuals.py",
         "tests/test_step1_npc_funding.mjs",
-        "tests/test_step1_macro_trade_finance.py"
+        "tests/test_step1_macro_trade_finance.py",
+        "tests/test_step1_macro_customs.py"
       ],
       "implementation_functions": [
         "updateWorld"
@@ -295,13 +296,15 @@
         "macro-fiscal-bank-actuals-fast",
         "macro-fiscal-bank-actuals-chromium",
         "macro-trade-finance-fast",
-        "macro-trade-finance-chromium"
+        "macro-trade-finance-chromium",
+        "macro-customs-fast",
+        "macro-customs-chromium"
       ],
-      "previous_candidate_change": "Actual public electricity purchases from current receipt journals feed existing fiscal response without new coefficients. Optional country-month fiscal balances and registered bank disbursement, principal repayment, interest, outstanding principal, allowances and deposits; legacy frames preserved; panels and validation. No full sovereign fiscal/central-bank model or new historical approval. candidate-fast PASS 47505717590; scoped Chromium PASS 47505995851 after fixing duplicate fixture declaration (first run 47505851082 FAIL before application execution); 19 true checks. No formal promotion.",
+      "previous_candidate_change": "Regional trade-credit, trade advances and pending refund receivable/payable matched at frozen seller transaction rate, using actual dispatch/acceptance/settlement/refund records. Optional monthly tradeFinance history, balance validation, trade-finance and observed current-account partial reporting. No double counting with trade/loan/equity flows; no new FX response or historical coefficient. candidate-fast PASS 47506411036; scoped Chromium PASS 47506411092, unpaid mixed settlement and pending refund, 20 true checks. No formal promotion.",
       "latest_feature_evidence": {
-        "target_sha": "00359237ca74fc11eef1f52e8800c396dfbad459",
-        "run_id": 47506411092,
-        "job_id": 145631612179
+        "target_sha": "1b6efa2125ed96ffb43acaf48a3d568fe83f13fc",
+        "run_id": 47506961272,
+        "job_id": 145633379180
       }
     },
     {
@@ -785,8 +788,8 @@
       ],
       "untested_candidate_change": "Monthly scheduled collections precede outflows in world mode, accrued wages and debts use available cash, and distress clears when arrears resolve.",
       "implementation_readiness": "PARTIAL_IMPLEMENTATION_UNTESTED",
-      "latest_implementation_note": "Actual public electricity purchases from current receipt journals feed existing fiscal response without new coefficients. Optional country-month fiscal balances and registered bank disbursement, principal repayment, interest, outstanding principal, allowances and deposits; legacy frames preserved; panels and validation. No full sovereign fiscal/central-bank model or new historical approval. candidate-fast PASS 47505717590; scoped Chromium PASS 47505995851 after fixing duplicate fixture declaration (first run 47505851082 FAIL before application execution); 19 true checks. No formal promotion.",
-      "latest_implementation_sha": "81bd10c440ef14c3790e8ba3ea8e341c4e7ada44",
+      "latest_implementation_note": "Actual import-duty advances and mixed credit settlements plus excess duty refunds enter country fiscal cash and existing growth response. No duplicate recognition at receipt, no inclusion of returned goods principal or merger transfers; 5-field old fiscal rows remain readable with missing customs columns. Advance duty is explicitly reversible cash, not final assessed revenue. No new historical or policy coefficients. candidate-fast PASS 47506961287; scoped Chromium PASS 47506961272 (16 assertions over real mixed credit and prepaid retained-duty refund). Synthetic posting test covers positive customs refund and bank remittance offset; positive real refund browser coverage remains open. No formal promotion.",
+      "latest_implementation_sha": "1b6efa2125ed96ffb43acaf48a3d568fe83f13fc",
       "development_status": "INCOMPLETE",
       "formal_status": "OPEN_SCOPE",
       "work_group": "macro",
@@ -795,7 +798,8 @@
         "tests/test_world_phase8_competitive_bids.py",
         "index.html",
         "tests/test_step1_macro_actuals.py",
-        "tests/test_step1_npc_funding.mjs"
+        "tests/test_step1_npc_funding.mjs",
+        "tests/test_step1_macro_customs.py"
       ],
       "implementation_functions": [
         "updateWorld"
@@ -812,13 +816,15 @@
       "test_ids": [
         "test_world_phase8_competitive_bids.py",
         "macro-fiscal-bank-actuals-fast",
-        "macro-fiscal-bank-actuals-chromium"
+        "macro-fiscal-bank-actuals-chromium",
+        "macro-customs-fast",
+        "macro-customs-chromium"
       ],
-      "previous_candidate_change": "Multi-plant autonomous catalog planning under shared cash budget and downstream demand allocation; price comparison uses unit reference rather than total market value; existing independent suppliers compete for actual site stock demand; recent metered power basis informs expected production margin; unpaid component orders reserve liquid funds; recurring property and passenger activity is deduplicated per site/route; actual corporate tax cash receipts, arrears and power shortage/demand are recorded and exposed per country; recursive processing journal references show upstream documented extraction countries, unknown inputs and depth without granting tariff preference. No tests run, historical coefficient approvals or formal status promotion; full industry, jurisdictional succession, power, origin and remaining requirements still open.",
+      "previous_candidate_change": "Actual public electricity purchases from current receipt journals feed existing fiscal response without new coefficients. Optional country-month fiscal balances and registered bank disbursement, principal repayment, interest, outstanding principal, allowances and deposits; legacy frames preserved; panels and validation. No full sovereign fiscal/central-bank model or new historical approval. candidate-fast PASS 47505717590; scoped Chromium PASS 47505995851 after fixing duplicate fixture declaration (first run 47505851082 FAIL before application execution); 19 true checks. No formal promotion.",
       "latest_feature_evidence": {
-        "target_sha": "5844d70817d800f68b5fd29a062e66d2b85c8083",
-        "run_id": 47505995851,
-        "job_id": 145630333136
+        "target_sha": "1b6efa2125ed96ffb43acaf48a3d568fe83f13fc",
+        "run_id": 47506961272,
+        "job_id": 145633379180
       }
     },
     {
@@ -2726,8 +2732,8 @@
       "current_review_note": "Country monthly sales, capital investment, research, tax accrual, grants, net trade, capital flows, CPI and modeled employment stored and displayed; old months not reconstructed, GDP proxy and full national fiscal/monetary models incomplete; untested.",
       "untested_candidate_change": "Country view displays gross goods, services, equity and loan principal alongside net balances, CPI and modeled employment.",
       "implementation_readiness": "PARTIAL_IMPLEMENTATION_UNTESTED",
-      "latest_implementation_note": "Regional trade-credit, trade advances and pending refund receivable/payable matched at frozen seller transaction rate, using actual dispatch/acceptance/settlement/refund records. Optional monthly tradeFinance history, balance validation, trade-finance and observed current-account partial reporting. No double counting with trade/loan/equity flows; no new FX response or historical coefficient. candidate-fast PASS 47506411036; scoped Chromium PASS 47506411092, unpaid mixed settlement and pending refund, 20 true checks. No formal promotion.",
-      "latest_implementation_sha": "00359237ca74fc11eef1f52e8800c396dfbad459",
+      "latest_implementation_note": "Actual import-duty advances and mixed credit settlements plus excess duty refunds enter country fiscal cash and existing growth response. No duplicate recognition at receipt, no inclusion of returned goods principal or merger transfers; 5-field old fiscal rows remain readable with missing customs columns. Advance duty is explicitly reversible cash, not final assessed revenue. No new historical or policy coefficients. candidate-fast PASS 47506961287; scoped Chromium PASS 47506961272 (16 assertions over real mixed credit and prepaid retained-duty refund). Synthetic posting test covers positive customs refund and bank remittance offset; positive real refund browser coverage remains open. No formal promotion.",
+      "latest_implementation_sha": "1b6efa2125ed96ffb43acaf48a3d568fe83f13fc",
       "development_status": "INCOMPLETE",
       "formal_status": "OPEN_SCOPE",
       "work_group": "macro",
@@ -2739,7 +2745,8 @@
         "index.html",
         "tests/test_step1_macro_actuals.py",
         "tests/test_step1_npc_funding.mjs",
-        "tests/test_step1_macro_trade_finance.py"
+        "tests/test_step1_macro_trade_finance.py",
+        "tests/test_step1_macro_customs.py"
       ],
       "implementation_functions": [
         "worldPolicyPage"
@@ -2760,13 +2767,15 @@
         "macro-fiscal-bank-actuals-fast",
         "macro-fiscal-bank-actuals-chromium",
         "macro-trade-finance-fast",
-        "macro-trade-finance-chromium"
+        "macro-trade-finance-chromium",
+        "macro-customs-fast",
+        "macro-customs-chromium"
       ],
-      "previous_candidate_change": "Actual public electricity purchases from current receipt journals feed existing fiscal response without new coefficients. Optional country-month fiscal balances and registered bank disbursement, principal repayment, interest, outstanding principal, allowances and deposits; legacy frames preserved; panels and validation. No full sovereign fiscal/central-bank model or new historical approval. candidate-fast PASS 47505717590; scoped Chromium PASS 47505995851 after fixing duplicate fixture declaration (first run 47505851082 FAIL before application execution); 19 true checks. No formal promotion.",
+      "previous_candidate_change": "Regional trade-credit, trade advances and pending refund receivable/payable matched at frozen seller transaction rate, using actual dispatch/acceptance/settlement/refund records. Optional monthly tradeFinance history, balance validation, trade-finance and observed current-account partial reporting. No double counting with trade/loan/equity flows; no new FX response or historical coefficient. candidate-fast PASS 47506411036; scoped Chromium PASS 47506411092, unpaid mixed settlement and pending refund, 20 true checks. No formal promotion.",
       "latest_feature_evidence": {
-        "target_sha": "00359237ca74fc11eef1f52e8800c396dfbad459",
-        "run_id": 47506411092,
-        "job_id": 145631612179
+        "target_sha": "1b6efa2125ed96ffb43acaf48a3d568fe83f13fc",
+        "run_id": 47506961272,
+        "job_id": 145633379180
       }
     },
     {
@@ -5961,8 +5970,8 @@
       ],
       "current_review_note": "NPC staffing, training, cash/wage/payable reserve and utilization-constrained equipment investment added; long-run viability, staffing across all industries, and other investment/decision paths not established; untested.",
       "implementation_readiness": "PARTIAL_IMPLEMENTATION_UNTESTED",
-      "latest_implementation_note": "Actual public electricity purchases from current receipt journals feed existing fiscal response without new coefficients. Optional country-month fiscal balances and registered bank disbursement, principal repayment, interest, outstanding principal, allowances and deposits; legacy frames preserved; panels and validation. No full sovereign fiscal/central-bank model or new historical approval. candidate-fast PASS 47505717590; scoped Chromium PASS 47505995851 after fixing duplicate fixture declaration (first run 47505851082 FAIL before application execution); 19 true checks. No formal promotion.",
-      "latest_implementation_sha": "81bd10c440ef14c3790e8ba3ea8e341c4e7ada44",
+      "latest_implementation_note": "Actual import-duty advances and mixed credit settlements plus excess duty refunds enter country fiscal cash and existing growth response. No duplicate recognition at receipt, no inclusion of returned goods principal or merger transfers; 5-field old fiscal rows remain readable with missing customs columns. Advance duty is explicitly reversible cash, not final assessed revenue. No new historical or policy coefficients. candidate-fast PASS 47506961287; scoped Chromium PASS 47506961272 (16 assertions over real mixed credit and prepaid retained-duty refund). Synthetic posting test covers positive customs refund and bank remittance offset; positive real refund browser coverage remains open. No formal promotion.",
+      "latest_implementation_sha": "1b6efa2125ed96ffb43acaf48a3d568fe83f13fc",
       "development_status": "INCOMPLETE",
       "formal_status": "OPEN_SCOPE",
       "work_group": "macro",
@@ -5971,7 +5980,8 @@
         "tests/test_world_phase9_replay.py",
         "index.html",
         "tests/test_step1_macro_actuals.py",
-        "tests/test_step1_npc_funding.mjs"
+        "tests/test_step1_npc_funding.mjs",
+        "tests/test_step1_macro_customs.py"
       ],
       "implementation_functions": [
         "updateWorld"
@@ -5988,13 +5998,15 @@
       "test_ids": [
         "test_world_phase9_replay.py",
         "macro-fiscal-bank-actuals-fast",
-        "macro-fiscal-bank-actuals-chromium"
+        "macro-fiscal-bank-actuals-chromium",
+        "macro-customs-fast",
+        "macro-customs-chromium"
       ],
-      "previous_candidate_change": "Multi-plant autonomous catalog planning under shared cash budget and downstream demand allocation; price comparison uses unit reference rather than total market value; existing independent suppliers compete for actual site stock demand; recent metered power basis informs expected production margin; unpaid component orders reserve liquid funds; recurring property and passenger activity is deduplicated per site/route; actual corporate tax cash receipts, arrears and power shortage/demand are recorded and exposed per country; recursive processing journal references show upstream documented extraction countries, unknown inputs and depth without granting tariff preference. No tests run, historical coefficient approvals or formal status promotion; full industry, jurisdictional succession, power, origin and remaining requirements still open.",
+      "previous_candidate_change": "Actual public electricity purchases from current receipt journals feed existing fiscal response without new coefficients. Optional country-month fiscal balances and registered bank disbursement, principal repayment, interest, outstanding principal, allowances and deposits; legacy frames preserved; panels and validation. No full sovereign fiscal/central-bank model or new historical approval. candidate-fast PASS 47505717590; scoped Chromium PASS 47505995851 after fixing duplicate fixture declaration (first run 47505851082 FAIL before application execution); 19 true checks. No formal promotion.",
       "latest_feature_evidence": {
-        "target_sha": "5844d70817d800f68b5fd29a062e66d2b85c8083",
-        "run_id": 47505995851,
-        "job_id": 145630333136
+        "target_sha": "1b6efa2125ed96ffb43acaf48a3d568fe83f13fc",
+        "run_id": 47506961272,
+        "job_id": 145633379180
       }
     },
     {
@@ -7079,6 +7091,27 @@
         ".github/workflows/step1-candidate-targeted.yml"
       ],
       "execution": "Expected-head fast-forward on candidate branch; main and Draft PR unchanged."
+    },
+    {
+      "id": "MACRO-CUSTOMS-FISCAL-CASH",
+      "status": "PARTIAL_IMPLEMENTATION",
+      "spec_ids": [
+        7,
+        20,
+        70,
+        159
+      ],
+      "base": "5c23e10079ea346c7f2e63931f9c1813e40e7d13",
+      "candidate_sha": "1b6efa2125ed96ffb43acaf48a3d568fe83f13fc",
+      "changes": "Actual import-duty advances and mixed credit settlements plus excess duty refunds enter country fiscal cash and existing growth response. No duplicate recognition at receipt, no inclusion of returned goods principal or merger transfers; 5-field old fiscal rows remain readable with missing customs columns. Advance duty is explicitly reversible cash, not final assessed revenue. No new historical or policy coefficients.",
+      "tested": "candidate-fast PASS 47506961287; scoped Chromium PASS 47506961272 (16 assertions over real mixed credit and prepaid retained-duty refund). Synthetic posting test covers positive customs refund and bank remittance offset; positive real refund browser coverage remains open. No formal promotion.",
+      "paths": [
+        "index.html",
+        "tests/test_step1_npc_funding.mjs",
+        "tests/test_step1_macro_customs.py",
+        ".github/workflows/step1-candidate-targeted.yml"
+      ],
+      "execution": "Expected-head fast-forward; no force, main or PR change."
     }
   ],
   "test_records": [
@@ -7613,6 +7646,34 @@
       ],
       "scope": "Actual mixed unpaid cargo and pending refund: 20 true assertions for dispatch, partial, settlement, restore, history, UI, tamper and legacy.",
       "evidence_url": "https://github.com/void-1732/CONGLOMERATE-game/actions/runs/47506411092/job/145631612179"
+    },
+    {
+      "id": "macro-customs-fast",
+      "target_sha": "1b6efa2125ed96ffb43acaf48a3d568fe83f13fc",
+      "status": "PASS",
+      "run_id": 47506961287,
+      "job_id": 145633341685,
+      "command": [
+        "node",
+        "tests/test_step1_npc_funding.mjs"
+      ],
+      "scope": "Syntax; advance, mixed bank remittance, cash excess, refunded duty, unfunded accrual and unrelated journal exclusion.",
+      "evidence_url": "https://github.com/void-1732/CONGLOMERATE-game/actions/runs/47506961287/job/145633341685"
+    },
+    {
+      "id": "macro-customs-chromium",
+      "target_sha": "1b6efa2125ed96ffb43acaf48a3d568fe83f13fc",
+      "status": "PASS",
+      "run_id": 47506961272,
+      "job_id": 145633379180,
+      "command": [
+        "python",
+        "-u",
+        "-B",
+        "tests/test_step1_macro_customs.py"
+      ],
+      "scope": "16 true assertions over actual credit and prepaid cargo, duty cash timing, retained duty, persisted fiscal balance, UI, tamper, old rows and accounting.",
+      "evidence_url": "https://github.com/void-1732/CONGLOMERATE-game/actions/runs/47506961272/job/145633379180"
     }
   ],
   "required_final_gates": [
@@ -7636,7 +7697,7 @@
   "official_development_head": "e9682aedf1369a9d082a546ff606035036efc815",
   "fixed_integration_candidate": null,
   "active_tests": [],
-  "last_updated": "2026-12-05T09:56:12.380Z",
+  "last_updated": "2026-12-05T10:00:12.833Z",
   "next_work": {
     "ids": [
       4,
@@ -7669,27 +7730,28 @@
       140,
       160
     ],
-    "task": "Trade finance browser PASS. Next connect actual customs prepayment, settlement and refund cash to fiscal reporting without duplicate recognition; remaining macro approvals and linked trade/industry/merger remain open."
+    "task": "Customs cash fiscal browser PASS. Next persist and validate actual monthly cycle, crisis stress and policy response using existing model without new coefficients; then remaining macro and dependent trade/industry/merger."
   },
   "last_work": {
-    "id": "MACRO-INTERNATIONAL-TRADE-FINANCE",
+    "id": "MACRO-CUSTOMS-FISCAL-CASH",
     "status": "PARTIAL_IMPLEMENTATION",
     "spec_ids": [
       7,
-      27,
-      70
+      20,
+      70,
+      159
     ],
-    "base": "a8924ebed0e1a1007f8bbfd6a0d07ae86b09a242",
-    "candidate_sha": "00359237ca74fc11eef1f52e8800c396dfbad459",
-    "changes": "Regional trade-credit, trade advances and pending refund receivable/payable matched at frozen seller transaction rate, using actual dispatch/acceptance/settlement/refund records. Optional monthly tradeFinance history, balance validation, trade-finance and observed current-account partial reporting. No double counting with trade/loan/equity flows; no new FX response or historical coefficient.",
-    "tested": "candidate-fast PASS 47506411036; scoped Chromium PASS 47506411092, unpaid mixed settlement and pending refund, 20 true checks. No formal promotion.",
+    "base": "5c23e10079ea346c7f2e63931f9c1813e40e7d13",
+    "candidate_sha": "1b6efa2125ed96ffb43acaf48a3d568fe83f13fc",
+    "changes": "Actual import-duty advances and mixed credit settlements plus excess duty refunds enter country fiscal cash and existing growth response. No duplicate recognition at receipt, no inclusion of returned goods principal or merger transfers; 5-field old fiscal rows remain readable with missing customs columns. Advance duty is explicitly reversible cash, not final assessed revenue. No new historical or policy coefficients.",
+    "tested": "candidate-fast PASS 47506961287; scoped Chromium PASS 47506961272 (16 assertions over real mixed credit and prepaid retained-duty refund). Synthetic posting test covers positive customs refund and bank remittance offset; positive real refund browser coverage remains open. No formal promotion.",
     "paths": [
       "index.html",
       "tests/test_step1_npc_funding.mjs",
-      "tests/test_step1_macro_trade_finance.py",
+      "tests/test_step1_macro_customs.py",
       ".github/workflows/step1-candidate-targeted.yml"
     ],
-    "execution": "Expected-head fast-forward on candidate branch; main and Draft PR unchanged."
+    "execution": "Expected-head fast-forward; no force, main or PR change."
   },
   "stop_reason": "Checkpoint only; continue next macro implementation.",
   "historical_integration": {
