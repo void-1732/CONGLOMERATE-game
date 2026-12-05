@@ -2764,7 +2764,10 @@ function worldNpcFactoryInvestment(s,f){
  if(net<=0||worldNpcSpendableCash(s,f,3)<amount+staff*wage*3)return null;
  const payback=Math.ceil(amount/net);
  if(payback>48)return null;
- const plant=activeFactories(f).filter(p=>p.lastUtilization>=.8&&p.condition>=60)
+ const plant=activeFactories(f).filter(p=>p.lastUtilization>=.8&&p.condition>=60&&!p.paused&&!p.construction&&!p.renovation
+  &&['integrated','assembly'].includes(p.kind)&&!p.worldExplorationFacility&&!p.aiPowerSupplyPlan
+  &&!(p.worldPlan?.quantity>0)&&!(p.wirePlan>0)&&!p.componentLines?.length
+  &&!(f.partOperations?.productionPlans??[]).some(x=>x.plantId===p.id&&x.quantity>0))
   .sort((a,b)=>b.lastUtilization-a.lastUtilization||a.id.localeCompare(b.id))[0];
  return plant?{plant,capacity,staff,basis,amount,payback}:null;
 }
@@ -3511,28 +3514,55 @@ function phase8ModelBrand(s,f,m,code){
  const recognition=Math.max(0,p.succession.brandMove.recognition[code]??0),month=ym(s.year,s.month);
  return month<=p.brandDecision.month+1||p.brandLastCharged===month-1||p.brandLastCharged===month?recognition:Math.min(recognition,f.brand[code]||0);
 }
+// SPEC-138: retain the legal transfer snapshot, then separately review redundant
+// departments. Conservative provisional floors; do not reduce assigned personnel.
+function phase8StaffReviewFloors(s,f,history){
+ const floors={};
+ const peak=Math.max(...history.map(r=>Object.values(r.markets??{}).reduce((n,m)=>n+Math.max(0,m.units??0),0)));
+ const representation=Object.values(f.distribution?.contracts??{}).some(c=>c.channel!=='direct'&&c.dealerId);
+ if(!representation&&['auto','manufacturing','trade'].includes(f.industry)){
+  floors.sales=Math.max(3,Math.ceil(peak/3));
+ }
+ if(f.industry==='service'){
+  const work=worldNpcServiceWorkload(s,f);
+  // Construction and repair work can be allocated beyond consumer sales.
+  // Keep this category conservative when there is an installed or active workload.
+  if(work.observed)floors.production=Math.max(3,work.productionFloor,work.productionTarget);
+ }
+ if(['auto','manufacturing'].includes(f.industry)){
+  const activeProjects=(f.partOperations?.engineering?.projects??[]).some(p=>!engineeringFinished(p));
+  // Do not interrupt an approved design, active research, or a funded program.
+  if(!activeProjects&&!(f.research?.tree?.active??[]).length&&!(f.rnd?.budgetBase>0))
+   floors.research=2;
+  if(!activeProjects&&!f.models.some(m=>m.componentMode==='detailed')
+   &&!(f.partOperations?.approvedModels??[]).length)floors.designEngineers=1;
+ }
+ return floors;
+}
 function phase8RunStaffReorganization(s,events){
  if(!s.worldExpansion)return;
  const month=ym(s.year,s.month);
  for(const p of groupMergerPlans(s)){
   const a=p.succession,f=company(p.toId,s),overlap=a?.staffOverlap??0;
-  if(p.status!=='completed'||month<p.finishedMonth+6||!overlap||!isActiveCorporateFirm(f)||f.player||!f.auto||controller(s,f.id)
-   ||!['auto','manufacturing'].includes(f.industry))continue;
+  if(p.status!=='completed'||month<p.finishedMonth+6||!overlap||!a.staffMove||!isActiveCorporateFirm(f)||f.player||!f.auto||controller(s,f.id))continue;
   const history=(f.marketHistory??[]).filter(r=>r.month>=month-6&&r.month<month);
   if(history.length<6||f.monthly.profit<=0)continue;
-  // Provisional conservative floor: do not remove a sales position while
-  // actual sales volume or an active regional representation requires it.
-  if(Object.values(f.distribution?.contracts??{}).some(c=>c.channel!=='direct'&&c.dealerId))continue;
-  const peak=Math.max(...history.map(r=>Object.values(r.markets??{}).reduce((n,m)=>n+(m.units??0),0)));
-  const floor=Math.max(3,Math.ceil(peak/3));
-  const prior=p.staffReorganization??[],limit=Math.min(overlap,a.staffMove.source.sales);
-  if(prior.length>=limit||prior.at(-1)?.month===month||f.staff.sales<=floor)continue;
-  const amount=worldNpcWage(s,f);if(worldNpcSpendableCash(s,f)<amount)continue;
-  const before=f.staff.sales,journal=s.seq;
+  const prior=p.staffReorganization??[];
+  if(prior.length>=overlap||prior.at(-1)?.month===month)continue;
+  const floors=phase8StaffReviewFloors(s,f,history);
+  const eligible=Object.entries(floors).filter(([field,floor])=>Number.isSafeInteger(floor)
+   &&(f.staff[field]??0)>floor&&prior.filter(r=>(r.department??'sales')===field).length<a.staffMove.source[field]);
+  eligible.sort((a,b)=>(f.staff[b[0]]-b[1])-(f.staff[a[0]]-a[1])||a[0].localeCompare(b[0]));
+  if(!eligible.length)continue;
+  const [department,floor]=eligible[0],amount=worldNpcWage(s,f);
+  if(!Number.isSafeInteger(amount)||amount<1||worldNpcSpendableCash(s,f)<amount)continue;
+  const before=f.staff[department],journal=s.seq;
   post(f,{labor:amount},{cash:amount},'合併後人員再編・退職費 '+p.id,'operating',s);
-  f.staff.sales--;(p.staffReorganization??=[]).push({month,journal,amount,before,after:f.staff.sales,floor});
-  recordRivalAction(s,f,'staff','合併後の重複営業人員再編 '+before+' → '+f.staff.sales);
-  events.push(f.name+'：合併後の営業人員再編（1人）');
+  f.journals.at(-1).mergerStaffDepartment=department;
+  f.staff[department]--;(p.staffReorganization??=[]).push({month,journal,amount,before,after:f.staff[department],floor,department});
+  const label={sales:'営業',production:'生産・建設',research:'研究',designEngineers:'設計'}[department];
+  recordRivalAction(s,f,'staff','合併後の重複'+label+'人員再編 '+before+' → '+f.staff[department]);
+  events.push(f.name+'：合併後の'+label+'人員再編（1人）');
  }
 }
 function phase8RunBrandReview(s,events){
@@ -12240,16 +12270,20 @@ function phase8ValidateSuccession(s,p){
   throw Error('合併時の重複施設証憑が不正');
  if(p.staffReorganization!==undefined){
   const rows=p.staffReorganization;
-  if(!Array.isArray(rows)||!Number.isSafeInteger(overlap)||rows.length>Math.min(overlap,a.staffMove?.source.sales??0))
+  if(!Array.isArray(rows)||!Number.isSafeInteger(overlap)||rows.length>overlap||!a.staffMove)
    throw Error('合併後の人員再編上限が不正');
-  let last=p.finishedMonth+5;
+  let last=p.finishedMonth+5;const departments={};
   for(const r of rows){
+   const field=r.department??'sales',minimum={sales:3,production:3,research:2,designEngineers:1}[field];
+   if(!Number.isSafeInteger(minimum)||!Object.hasOwn(a.staffMove.source,field))throw Error('合併後の再編部門が不正');
+   departments[field]=(departments[field]??0)+1;
+   if(departments[field]>a.staffMove.source[field])throw Error('合併後の部門別再編上限が不正');
    const j=to.journals.find(x=>x.id===r.journal),archived=!j&&to.journals.length===10000&&r.journal<to.journals[0].id;
    if(!Number.isSafeInteger(r.month)||r.month<=last||r.month>ym(s.year,s.month)
     ||!Number.isSafeInteger(r.journal)||r.journal<=a.targetJournal||r.journal>=s.seq
-    ||!Number.isSafeInteger(r.before)||!Number.isSafeInteger(r.floor)||r.floor<3||r.before<=r.floor||r.after!==r.before-1
+    ||!Number.isSafeInteger(r.before)||!Number.isSafeInteger(r.floor)||r.floor<minimum||r.before<=r.floor||r.after!==r.before-1
     ||!Number.isSafeInteger(r.amount)||r.amount<1||!archived&&(!j||j.when!==r.month||j.text!=='合併後人員再編・退職費 '+p.id
-    ||journalAccountFlow(j,'labor')!==r.amount||journalAccountFlow(j,'cash')!==-r.amount))
+    ||j.mergerStaffDepartment!==r.department||journalAccountFlow(j,'labor')!==r.amount||journalAccountFlow(j,'cash')!==-r.amount))
     throw Error('合併後の人員再編仕訳が不正');
    last=r.month;
   }
