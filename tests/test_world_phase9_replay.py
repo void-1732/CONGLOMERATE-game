@@ -128,6 +128,20 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
 }""")
         assert all(adaptive.values()), adaptive
         print("PASS independent adaptive production, workforce and entry:",len(adaptive),flush=True)
+        sectors=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Sector entry'}),code='JP';
+ s.world[code].cycle=0;s.world[code].unemployment=.03;s.world[code].rate=.02;s.world[code].war=false;
+ const before=worldIndependentSectorScores(s,code),chosen=worldIndependentEntryIndustry(s,code);
+ const f=initFirm(s,{name:'New competing sector',country:code,industry:chosen,seedBase:2000000});
+ const after=worldIndependentSectorScores(s,code);
+ const territory=WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY[code]);
+ const open=worldIndependentEntryAllowed(s,code);s.worldExpansion.openMarkets[territory.marketId]=null;
+ return {finite:Object.values(before).every(Number.isFinite),choice:V09_INDUSTRIES.includes(chosen),
+  supply:after[chosen]<before[chosen],other:V09_INDUSTRIES.filter(x=>x!==chosen).every(x=>after[x]===before[x]),
+  opening:open&&!worldIndependentEntryAllowed(s,code)};
+}""")
+        assert all(sectors.values()),sectors
+        print("PASS provisional sector entry:",len(sectors),flush=True)
         macro_inputs = page.evaluate("""()=>{
 const s=newWorldGame({country:'JP',name:'Macro integration'}),f=company(s.playerId,s);
 const before=worldMacroInputs(s),initial=structuredClone(s),q=worldPhase3ConsumerQuote(s,'MKT-14','PRD-C01');

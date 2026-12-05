@@ -219,7 +219,7 @@ def main():
         workforce=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'PMI workforce scenario'});
  const f=initFirm(s,{name:'AI production successor',country:'JP',industry:'manufacturing',seedBase:2000000});
- ensureV09Firm(f,s);syncWorldIdentities(s);
+ ensureV09Firm(f,s);ensureCompetitionPolicy(f,s);syncWorldIdentities(s);
  s.month=1;f.monthly.profit=-1000;f.staff.production=100;
  f.plants[0].paused=true;syncPlant(f);
  const review={pausedPlants:[f.plants[0].id],inheritedProduction:12,releasedProduction:0,workforceCost:0};
@@ -236,6 +236,31 @@ def main():
 }""")
         assert all(workforce.values()),workforce
         print("PASS partial SPEC-138 PMI workforce review:",len(workforce),flush=True)
+        sale=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'PMI sale fixture'}),f=initFirm(s,{name:'Seller',country:'JP',industry:'manufacturing',seedBase:2000000}),b=initFirm(s,{name:'Buyer',country:'JP',industry:'manufacturing',seedBase:2000000});
+ for(const q of [f,b]){ensureV09Firm(q,s);ensureCompetitionPolicy(q,s);q.factoryOps.staffAssignments={};q.step4OrgV1=undefined;}
+ const p={...structuredClone(f.plants[0]),id:'P-PMI-'+s.seq++,name:'Inherited idle plant',capacity:5,paused:true,lastProduced:0,lastUtilization:0};
+ f.plants.push(p);post(f,{ppe:10000},{cash:10000},'検証工場取得','investing',s);
+ f.plans=Object.fromEntries(Object.keys(f.plans).map(id=>[id,0]));syncPlant(f);ensureFactoryV21(f);syncWorldIdentities(s);
+ b.monthly.profit=1000;b.staff.production=200;
+ b.plans=Object.fromEntries(Object.keys(b.plans).map(id=>[id,b.plant.capacity]));
+ b.competitive.annualCapexBudgetBase=100000000;b.competitive.reserveBase=0;
+ post(b,{cash:1000000000},{capital:1000000000},'検証資本','financing',s);
+ for(const q of s.firms)if(q!==f&&q!==b)q.auto=false;
+ const basis=phase8PostMergerSaleBasis(s,f,p),review={pausedPlants:[p.id],soldPlants:[]};
+ if(!basis)throw Error('No sale basis');
+ const cash=acc(f,'cash'),buyerCash=acc(b,'cash'),ppe=acc(f,'ppe'),buyerPpe=acc(b,'ppe'),macro=worldMacroInputs(s).JP.investment;
+ const blocked=!phase8PostMergerSaleBuyer(s,f,b,p,buyerCash+1);
+ const receipt=phase8SellPostMergerPlant(s,f,p,review,[]);
+ return {blocked,receipt:!!receipt,once:phase8SellPostMergerPlant(s,f,p,review,[])===null,
+  cash:acc(f,'cash')-cash===basis.price&&buyerCash-acc(b,'cash')===basis.price,
+  ppe:ppe-acc(f,'ppe')===basis.gross&&acc(b,'ppe')-buyerPpe===basis.price,
+  physical:!f.plants.some(q=>q.id===p.id)&&b.plants.some(q=>q.id===p.id&&!q.paused),
+  owner:s.worldExpansion.facilities['FAC-'+p.id]?.ownerCompanyId===b.id,
+  macro:worldMacroInputs(s).JP.investment===macro};
+}""")
+        assert all(sale.values()),sale
+        print("PASS partial SPEC-123 used plant cash sale:",len(sale),flush=True)
         mirror_audit=page.evaluate("""()=>{
  const {restored,source,successor}=window.mergerArchiveFixture;
  const p=restored.groupMergerPlans.find(x=>x.fromId===source&&x.toId===successor&&x.status==='completed'),a=p.succession;
