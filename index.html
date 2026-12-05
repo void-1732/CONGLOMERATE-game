@@ -5476,7 +5476,7 @@ async function runMonth(){
   step('LEGACY_RECEIPTS',()=>deliverInterplant(trial,events));
   step('MODULE_RECEIPTS',()=>deliverModulesV21(trial,events));
   step('BOM_RECEIPTS',()=>{dispatchExternalPartOrders(trial);receiveBomParts(trial);acceptPartOrders(trial)});
-  step('WORLD_GRID_DISPATCH',()=>{worldPlanAiEquipmentSupply(trial,events,true);worldPlanNpcCatalog(trial,events,true);worldDispatchGrid(trial,events);worldPerformAiMedicalServices(trial,events)});
+  step('WORLD_GRID_DISPATCH',()=>{worldPlanAiEquipmentSupply(trial,events,true);worldPlanNpcManufacturingTools(trial,events);worldPlanNpcCatalog(trial,events,true);worldDispatchGrid(trial,events);worldPerformAiMedicalServices(trial,events)});
   step('BOM_PARTS',()=>produceBomParts(trial));
   step('LEGACY_PARTS',()=>produceSupportParts(trial,events));
   step('MODULE_PRODUCTION',()=>produceModulesV21(trial,events));
@@ -22466,10 +22466,10 @@ function worldManufacturingTool(s,firmId,plantId,productId){
  return Object.values(s.worldExpansion?.manufacturingTools??{}).find(tool=>
   tool.ownerCompanyId===firmId&&tool.plantId===plantId&&tool.productId===productId&&tool.retiredAt==null);
 }
-function worldInstallManufacturingTool(s,firmId,plantId,productId){
+function worldInstallManufacturingTool(s,firmId,plantId,productId,autonomous=false){
  const firm=company(firmId,s),plant=firm?.plants.find(p=>p.id===plantId),recipe=WORLD_SUPPLEMENTAL_BY_ID.get(productId);
  if(!s.worldExpansion||!worldDomesticSiteActive(plant,plant?.siteId)||!canPlanWireProduction(plant)
-  ||!isActiveCorporateFirm(firm)||!controller(s,firmId)||!WORLD_MANUFACTURING_TOOL_IDS.has(productId)
+  ||!isActiveCorporateFirm(firm)||!(autonomous?worldIndependentOperatingPlant(s,firm,plant):controller(s,firmId))||!WORLD_MANUFACTURING_TOOL_IDS.has(productId)
   ||!worldRecipeUnlocked(firm,recipe,s.year)||worldManufacturingTool(s,firmId,plantId,productId))
   throw Error('稼働工場・設備年代と研究・所有権を確認してください');
  const cost=worldCapitalizeDomesticEquipment(s,firm,[productId],'世界製造専用設備の取得');
@@ -22583,11 +22583,11 @@ function worldToolServiceMemo(t){
 function worldToolServiceLaborReserve(s,country,condition,year=s.year){
  return Math.max(1,localFromBase(10*Math.min(20,100-condition)*eraCostFactor(year),country,s));
 }
-function worldServiceManufacturingTool(s,clientId,toolId,providerId,providerPlantId,fee){
+function worldServiceManufacturingTool(s,clientId,toolId,providerId,providerPlantId,fee,autonomous=false){
  const w=s.worldExpansion,tool=w?.manufacturingTools?.[toolId],client=company(clientId,s),provider=company(providerId,s);
  const plant=provider?.plants.find(p=>p.id===providerPlantId),month=ym(s.year,s.month);
  const independent=!!provider&&!controller(s,providerId);
- if(!tool||!isActiveCorporateFirm(client)||!provider||!controller(s,clientId)
+ if(!tool||!isActiveCorporateFirm(client)||!provider||!(autonomous?worldIndependentOperatingPlant(s,client,client.plants.find(p=>p.id===tool.plantId))&&worldIndependentOperatingPlant(s,provider,plant):controller(s,clientId))
   ||(independent&&(!provider.auto||provider.distress.stage>=2))
   ||!worldToolServiceReady(client,tool,provider,plant)||!Number.isSafeInteger(fee)||fee<1)
   throw Error('同じ拠点で稼働中の設備と保守を引き受けられるサービス法人が必要です');
@@ -22619,6 +22619,53 @@ function worldServiceManufacturingTool(s,clientId,toolId,providerId,providerPlan
  (w.toolServiceReceipts??=[]).push(t);
  tool.condition=100;tool.lastServiceId=t.id;
  return t;
+}
+// Actual production plans and worn installed tools trigger physical investment
+// and independent maintenance, not unconditional infrastructure grants.
+function worldPlanNpcManufacturingTools(s,events=[]){
+ const w=s.worldExpansion;if(!w)return;
+ const month=ym(s.year,s.month);
+ for(const f of s.firms){
+  if(!['auto','manufacturing'].includes(f.industry)||!f.auto||f.player||controller(s,f.id)||!isActiveCorporateFirm(f)||(f.distress?.stage??0)>=2)continue;
+  let budget=Math.floor(worldNpcSpendableCash(s,f)/10);
+  if(budget<1)continue;
+  for(const p of activeFactories(f)){
+   if(!worldIndependentOperatingPlant(s,f,p)||!canPlanWireProduction(p))continue;
+   const plan=p.worldPlan,r=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
+   if(!r?.equipment||!plan.quantity||!worldRecipeUnlocked(f,r,s.year)||(r.plantKind&&r.plantKind!==p.kind))continue;
+   const productId=r.equipment,existing=worldManufacturingTool(s,f.id,p.id,productId);
+   if(!existing){
+    if(!WORLD_MANUFACTURING_TOOL_IDS.has(productId)||!worldRecipeUnlocked(f,WORLD_SUPPLEMENTAL_BY_ID.get(productId),s.year))continue;
+    if((f.stock[productId]?.q??0)<=worldNpcCatalogInputReserve(s,f,productId))budget-=worldAiPowerProcureLocal(s,f,p,productId,1,budget);
+    const stock=f.stock[productId];
+    if((stock?.q??0)<=worldNpcCatalogInputReserve(s,f,productId)||worldStockBookPortion(stock,1)<1||acc(f,'materials')<worldStockBookPortion(stock,1))continue;
+    worldInstallManufacturingTool(s,f.id,p.id,productId,true);
+    events.push('AI製造設備投資：'+f.name+' '+p.name+' '+productId);
+    continue;
+   }
+   if(existing.condition>80||worldToolMaintainedThisMonth(w,existing.id,month))continue;
+   const input=worldToolServiceInput(existing),offers=[];
+   for(const provider of s.firms){
+    if(provider===f||provider.industry!=='service'||provider.country!==f.country||(provider.distress?.stage??0)>=2)continue;
+    const sp=provider.plants.find(x=>worldIndependentOperatingPlant(s,provider,x)&&x.siteId===p.siteId);
+    if(!sp||!worldToolServiceReady(f,existing,provider,sp))continue;
+    const jobs=(w.toolServiceReceipts??[]).filter(t=>t.providerId===provider.id&&t.month===month).length+
+     (w.constructionContracts??[]).filter(c=>c.status==='ACTIVE'&&phase8ConstructionSellerAt(s,c)===provider.id).reduce((n,c)=>n+c.workers,0);
+    if(jobs>=provider.staff.production)continue;
+    const stock=provider.stock[input];
+    if(!stock||stock.q<1||stock.v<1)continue;
+    const cost=worldStockBookPortion(stock,1);
+    if(cost<1||acc(provider,'materials')<cost)continue;
+    const fee=Math.ceil((cost+worldToolServiceLaborReserve(s,provider.country,existing.condition))*1.1);
+    if(Number.isSafeInteger(fee)&&fee<=budget&&fee<=worldNpcSpendableCash(s,f))offers.push({provider,sp,fee});
+   }
+   const best=offers.sort((a,b)=>a.fee-b.fee||a.provider.id.localeCompare(b.provider.id))[0];
+   if(!best)continue;
+   const receipt=worldServiceManufacturingTool(s,f.id,existing.id,best.provider.id,best.sp.id,best.fee,true);
+   budget-=receipt.fee;
+   events.push('AI製造設備保守：'+best.provider.name+' → '+f.name+' '+existing.id);
+  }
+ }
 }
 function worldToolServiceCashPairs(s){
  return (s.worldExpansion?.toolServiceReceipts??[]).map(t=>({kind:'domesticTradeCash',seller:t.providerId,buyer:t.clientId,
@@ -28201,6 +28248,7 @@ function produceWorldSupplemental(state,events){
    const people=labor[plant.id]?.assigned??0;
    const conversion=Math.max(1,localFromBase(recipe.cost*eraCostFactor(state.year),firm.country,state));
    let quantity=Math.min(plan.quantity,staffedProductionCapacity(firm,capacity,people),Math.floor(phase7AvailableCash(state,firm)/conversion));
+   if(firm.auto&&!firm.player&&!controller(state,firm.id))quantity=worldPhase3ConsumerProductionLimit(state,firm,plant,recipe,quantity);
    // Explicit recipe coefficients take precedence; registered factories without
    // one reuse the provisional one-kWh manufacturing model.
    const explicitPower=!!recipe.powerKwh;
