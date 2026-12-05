@@ -53,6 +53,47 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
 }""")
         assert all(opening.values()), opening
         print("PASS initial world firm and facility allocation:", len(opening), flush=True)
+        diffusion = page.evaluate("""()=>{
+const s=newWorldGame({country:'JP',name:'Knowledge diffusion'}),f=company(s.playerId,s);
+const n=TECH_NODES.find(x=>x.year<=1900&&!x.prereq.length);
+if(!n)throw Error('Missing early technology');
+const local={id:'diffusion-local',country:f.country,research:{tree:{done:[n.id]},completed:[{techId:n.id,month:ym(s.year,s.month)-12}]}};
+const foreign=structuredClone(local);foreign.id='diffusion-foreign';foreign.country='US';
+const empty=new Map(),base=worldTechResearchMultiplier(s,f,n,empty);
+const peerState={...s,firms:[f,local]},foreignState={...s,firms:[f,foreign]};
+const localRate=worldTechResearchMultiplier(peerState,f,n);
+const recent=worldTechResearchMultiplier(foreignState,f,n);
+foreign.research.completed[0].month-=24;
+const foreignRate=worldTechResearchMultiplier(foreignState,f,n);
+const older={...s,year:s.year+30},advanced={...older,world:{...s.world,JP:{...s.world.JP,industrial:2}}};
+const future={...n,year:s.year+20},before=JSON.stringify(s);
+const futureRate=worldTechResearchMultiplier(peerState,f,future);
+const restored=parsePayload(savePayload(s));
+return {local:localRate<base,foreignDelay:recent===base,foreign:foreignRate<base&&foreignRate>localRate,
+  age:worldTechResearchMultiplier(older,f,n,empty)<base,
+  industry:worldTechResearchMultiplier(advanced,f,n,empty)<worldTechResearchMultiplier({...older,world:{...s.world,JP:{...s.world.JP,industrial:.2}}},f,n,empty),
+  future:futureRate===techPenalty(s,future),legacy:worldTechResearchMultiplier({...s,worldExpansion:null},f,n)===techPenalty(s,n),
+  noUnlock:JSON.stringify(s)===before,restore:worldTechResearchMultiplier(restored,company(restored.playerId,restored),n)===worldTechResearchMultiplier(s,f,n),
+  bounded:localRate>=.6};
+}""")
+        assert all(diffusion.values()), diffusion
+        print("PASS knowledge diffusion:", len(diffusion), flush=True)
+        crisis = page.evaluate("""()=>{
+const s=newWorldGame({country:'JP',name:'Crisis production planning'});
+const f=s.firms.find(x=>!x.player&&!controller(s,x.id)&&x.models.some(m=>m.status==='active')&&x.plant.capacity>0);
+if(!f)throw Error('Missing independent producer');
+f.auto=true;
+const w=s.world[f.country],healthy={...w,cycle:0,rate:.02,unemployment:.03,war:false};
+s.world[f.country]=healthy;planAILegacy(f,s);
+const units=()=>f.models.filter(m=>m.status==='active').reduce((sum,m)=>sum+(f.plans[m.id]??0),0);
+const normal=units(),budget=f.rnd.budgetBase;
+s.world[f.country]={...healthy,cycle:-.2,unemployment:.2,rate:.15,war:true};planAILegacy(f,s);
+const reduced=units(),reducedBudget=f.rnd.budgetBase;
+s.world[f.country]=healthy;planAILegacy(f,s);
+return {production:normal>0&&reduced<normal,budget:reducedBudget<budget,recovery:units()===normal&&f.rnd.budgetBase===budget};
+}""")
+        assert all(crisis.values()), crisis
+        print("PASS crisis production and research plans:", len(crisis), flush=True)
         macro_inputs = page.evaluate("""()=>{
 const s=newWorldGame({country:'JP',name:'Macro integration'}),f=company(s.playerId,s);
 const before=worldMacroInputs(s),initial=structuredClone(s),q=worldPhase3ConsumerQuote(s,'MKT-14','PRD-C01');

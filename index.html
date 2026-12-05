@@ -1167,6 +1167,31 @@ function techEraCap(year){return year<1930?1:year<1955?2:year<1980?3:year<2005?4
 function techSlotLimit(f,s=S){const realBudget=f.rnd.budgetBase/eraCostFactor(s?.year||1900);return Math.max(1,Math.min(techEraCap(s?.year||1900),7,1+Math.min(Math.floor((f.staff.research||0)/12),Math.floor(realBudget/15000))));}
 function techReady(f,id){ensureResearchTree(f);const t=TECH_BY_ID[id];return !!t&&t.prereq.every(x=>f.research.tree.done.includes(x));}
 function techPenalty(s,t){const ahead=Math.max(0,t.year-s.year);return 1+Math.pow(ahead/8,2.15)*5;}
+// SPEC-022/064: knowledge diffusion reduces required research effort, not prerequisites.
+// Only dated, already public-era completions can contribute. PROVISIONAL coefficients.
+function worldTechDiffusionEvidence(s,f){
+ const evidence=new Map();
+ if(!s.worldExpansion)return evidence;
+ const month=ym(s.year,s.month);
+ for(const peer of s.firms){
+  if(peer.id===f.id)continue;
+  const local=peer.country===f.country,delay=local?12:36,bonus=local?.18:.08;
+  for(const row of peer.research?.completed??[]){
+   if(!TECH_BY_ID[row.techId]||!Number.isSafeInteger(row.month)||row.month>month-delay
+    ||!peer.research?.tree?.done?.includes(row.techId))continue;
+   evidence.set(row.techId,Math.max(evidence.get(row.techId)??0,bonus));
+  }
+ }
+ return evidence;
+}
+function worldTechResearchMultiplier(s,f,t,evidence=worldTechDiffusionEvidence(s,f)){
+ const original=techPenalty(s,t);
+ if(!s.worldExpansion||s.year<t.year||!s.world[f.country])return original;
+ const age=Math.min(1,Math.max(0,s.year-t.year)/30);
+ const industry=clamp(s.world[f.country].industrial??1,.2,2);
+ const discount=Math.min(.40,.15*age*industry+(evidence.get(t.id)??0));
+ return original*(1-discount);
+}
 function startTech(id){try{const f=current();if(!canEdit(f))throw Error('この法人は変更できません');ensureResearchTree(f);
  const n=TECH_BY_ID[id];if(!n)throw Error('研究テーマが不正です');const tr=f.research.tree;
  if(tr.done.includes(id)||tr.active.some(x=>x.id===id))throw Error('すでに研究済み・進行中です');
@@ -1201,7 +1226,7 @@ function redrawResearchPanel({detailOnly=false,centerSelected=false}={}){
 /* v0.16: player-controlled research roadmap (topological prerequisites, no permanent cost changes). */
 function techPathOrder(id){const out=[],seen=new Set();function visit(x){if(seen.has(x)||!TECH_BY_ID[x])return;seen.add(x);for(const d of TECH_BY_ID[x].prereq)visit(d);out.push(x);}visit(id);return out;}
 function techTargetStatus(f,id,s=S){ensureResearchTree(f);const done=new Set(f.research.tree.done),active=new Map(f.research.tree.active.map(x=>[x.id,x]));const order=techPathOrder(id),pending=order.filter(x=>!done.has(x));const ready=pending.filter(x=>!active.has(x)&&TECH_BY_ID[x].prereq.every(p=>done.has(p)));
- const needed=order.length,completed=needed-pending.length;const weighted=pending.reduce((sum,key)=>{const n=TECH_BY_ID[key],left=n.cost-(active.get(key)?.progress||0);return sum+Math.max(0,left)*techPenalty(s,n);},0);
+ const evidence=worldTechDiffusionEvidence(s,f),needed=order.length,completed=needed-pending.length;const weighted=pending.reduce((sum,key)=>{const n=TECH_BY_ID[key],left=n.cost-(active.get(key)?.progress||0);return sum+Math.max(0,left)*worldTechResearchMultiplier(s,f,n,evidence);},0);
  return {order,pending,ready,needed,completed,weighted,active:pending.filter(x=>active.has(x))};
 }
 function researchMonthlyCapacity(f,s=S){if(!f.staff.research||!f.rnd.budgetBase)return 0;const benefit=1+enterpriseSynergy(s,f).researchBoost;return Math.max(0,(f.staff.research/5)*6*(f.rnd.budgetBase/(10000*eraCostFactor(s.year)))*(.6+f.tech*.3)*benefit);}
@@ -1220,7 +1245,7 @@ function recordResearchMonth(s,f){ensureResearchTree(f);const month=ym(s.year,s.
 function researchTimelineUI(f){const rows=(f.research.timeline||[]).slice(-8).reverse();return `<details class="research-history"><summary><b>研究進捗・投資履歴（直近8か月）</b></summary>${rows.length?`<div class="scroll"><table><thead><tr><th>年月</th><th class="num">研究予算/円相当</th><th class="num">研究者</th><th class="num">研究中</th><th>完成技術</th></tr></thead><tbody>${rows.map(x=>`<tr><td>${Math.floor(x.month/12)}年${x.month%12+1}月</td><td class="num">${baseMoney(cents(x.budgetBase))}</td><td class="num">${nfmt(x.researchers)}</td><td class="num">${x.active.length}</td><td>${x.finished.map(id=>esc(TECH_BY_ID[id]?.name||id)).join('、')||'なし'}</td></tr>`).join('')}</tbody></table></div>`:'<p class="hint">月末処理後に研究投資と完成実績を記録します。</p>'}</details>`;}
 
 function autoSelectTech(f,s){ensureResearchTree(f);if(!f.staff.research||!f.rnd.budgetBase)return;
- const act=f.research.tree.active,done=f.research.tree.done,limit=techSlotLimit(f),doneSet=new Set(done),activeSet=new Set(act.map(x=>x.id));
+ const act=f.research.tree.active,done=f.research.tree.done,limit=techSlotLimit(f,s),doneSet=new Set(done),activeSet=new Set(act.map(x=>x.id)),evidence=worldTechDiffusionEvidence(s,f);
  const domainFocus=f.strategy==='tech'?'powertrain':f.strategy==='quality'?'safety':f.strategy==='profit'?'production':null;
  const selectedEffects=TECH_FOCUS_EFFECTS[f.research.focus]||[];
  while(act.length<limit){
@@ -1232,7 +1257,7 @@ function autoSelectTech(f,s){ensureResearchTree(f);if(!f.staff.research||!f.rnd.
    const focusRank=selectedEffects.indexOf(n.effect);
    const focusBonus=path?1:(focusRank<0?1:focusRank===0?.12:focusRank===1?.32:.55);
    const domainBonus=path?1:n.domain===domainFocus?.86:1;
-   const value=techPenalty(s,n)*n.cost*focusBonus*domainBonus;
+   const value=worldTechResearchMultiplier(s,f,n,evidence)*n.cost*focusBonus*domainBonus;
    if(value<score){best=n;score=value;}
   }
   // No ready goal prerequisites: wait for already-running projects, rather than investing in unrelated projects.
@@ -1244,7 +1269,8 @@ function progressTechTree(s,f,events){ensureResearchTree(f);const list=f.researc
  const budget=Math.max(0,f.rnd.budgetBase),researchers=Math.max(0,f.staff.research);
  const benefit=(1+enterpriseSynergy(s,f).researchBoost);
  const capacity=(researchers/5)*6*(budget/(10000*eraCostFactor(s.year)))*(.6+f.tech*.3)*benefit;
- for(const p of [...list]){const n=TECH_BY_ID[p.id];const points=capacity/list.length/techPenalty(s,n);
+ const evidence=worldTechDiffusionEvidence(s,f);
+ for(const p of [...list]){const n=TECH_BY_ID[p.id];const points=capacity/list.length/worldTechResearchMultiplier(s,f,n,evidence);
   p.progress=Math.min(n.cost,p.progress+points);if(p.progress+1e-6<n.cost)continue;
   f.research.tree.done.push(n.id);f.research.tree.active=f.research.tree.active.filter(x=>x!==p);
   f.research.levels[n.domain]=(f.research.levels[n.domain]||0)+1;
@@ -1291,7 +1317,7 @@ function researchTreePanel(f,edit){
  <div class="note" style="margin:7px 0 12px"><b>同月内に複数研究を開始可能：</b>空き枠 ${freeSlots} 件。${freeSlots?'下記の研究可能技術から連続して開始できます。':'枠が満杯です。研究を中止するか、次月の完成を待ってください。'} 研究者・予算と年代によって枠数が変わります。自動ロードマップが枠を使用している場合もあります。</div>
  <div class="tech-progress-summary"><span>表示カテゴリ：${esc(family.name)}</span><span>表示技術：${ns.length}</span><span>時代費用指数：×${nfmt(eraCostFactor(S.year))}</span><span>研究済：${t.done.length}/${TECH_NODES.length}</span></div>
  <div class="tech-key">${tag('実用化済','good')} ${tag('研究中')} ${tag('前提不足','warn')} <span>● 基礎・共通技術　◆ 高級化・軽量化など専門枝　／ 横線は同分野、点線は分野横断の前提関係</span></div>
- <div class="tech-workspace"><div class="tech-board" id="techBoard" tabindex="0" aria-label="統合技術ツリー、縦横にスクロール可能"><div class="tech-canvas" style="width:${layout.width}px;height:${layout.height}px"><svg width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" aria-hidden="true">${paths}</svg>${labels}${nodes}</div></div><div class="tech-detail"><h3>${esc(select.name)}</h3><div class="tech-tiny">${esc(RND_DOMAINS[select.domain].name)} / ${esc(select.subfield)} / ${select.special?'専門枝':'基礎枝'} / 基準${select.year}年</div><div class="sep"></div>${rowstat('研究成果',TECH_EFFECT_LABELS[select.effect])}${rowstat('効果の増加幅',Object.hasOwn(TECH_EFFECT_STEP,select.effect)?'1研究あたり＋'+nfmt(TECH_EFFECT_STEP[select.effect]*100)+'ポイント（累積上限'+nfmt(TECH_EFFECT_CAPS[select.effect]*100)+'%）':'基本性能・研究水準を向上')}${rowstat('進行状態',done?'研究済み':running?'進行中':'未着手')}${rowstat('要求研究点',nfmt(select.cost))}${rowstat('前倒し研究倍率',nfmt(techPenalty(S,select))+'倍')}${rowstat('研究費用指数',nfmt(eraCostFactor(S.year))+'倍')}${rowstat('研究者',nfmt(f.staff.research)+'人')}<div class="tech-tiny">前提技術（他の上位カテゴリの研究も含む）：</div><div class="tech-dependencies">${prereq}</div><div class="tech-tiny">この研究から派生・合流する技術：</div><div class="tech-dependencies">${nextButtons}</div><div class="progress"><span style="width:${running?Math.round(running.progress/select.cost*100):done?100:0}%"></span></div><p class="tech-tiny">${esc(RND_DOMAINS[select.domain].info)}。高級車・軽量車・スポーツ車などに適した枝の研究で、用途に応じた製品品質・市場訴求・工場効率が変化します。各値は上限付きの試作係数です。</p><button class="btn primary" data-action="startTech" data-tech-id="${select.id}" ${edit&&ready&&!done&&!running&&t.active.length<slots?'':'disabled'}>この技術を研究する</button><div class="sep"></div><h3>研究可能な技術（表示カテゴリ内）</h3><p class="tech-tiny">空き枠があれば、1か月に何件でも枠上限まで着手できます。</p><div class="tech-quick-list">${available.slice(0,24).map(n=>`<div class="tech-quick-row"><button type="button" data-tech-select="${n.id}" class="tech-quick-name">${esc(n.name)}</button><button type="button" class="btn sm" data-action="startTech" data-tech-id="${n.id}" ${edit&&freeSlots?'':'disabled'}>開始</button></div>`).join('')||'<div class="hint">このカテゴリには着手可能な未開始技術がありません。</div>'}</div><div class="sep"></div><h3>研究中の技術</h3>${t.active.map(p=>{const n=TECH_BY_ID[p.id];return `<div class="tech-quick-row"><button type="button" class="tech-quick-name" data-tech-select="${p.id}">${esc(n.name)}（${nfmt(100*p.progress/n.cost)}%）</button><button type="button" class="btn sm" data-action="cancelTech" data-tech-id="${p.id}" ${edit?'':'disabled'}>中止</button></div>`}).join('')||'<div class="hint">研究中の技術はありません。</div>'}<p class="footnote">研究枠は年代により1→7へ増加。研究者・実質予算も必要です。未来技術の前倒しは非常に高コストで、研究前提も省略できません。</p></div></div>
+ <div class="tech-workspace"><div class="tech-board" id="techBoard" tabindex="0" aria-label="統合技術ツリー、縦横にスクロール可能"><div class="tech-canvas" style="width:${layout.width}px;height:${layout.height}px"><svg width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" aria-hidden="true">${paths}</svg>${labels}${nodes}</div></div><div class="tech-detail"><h3>${esc(select.name)}</h3><div class="tech-tiny">${esc(RND_DOMAINS[select.domain].name)} / ${esc(select.subfield)} / ${select.special?'専門枝':'基礎枝'} / 基準${select.year}年</div><div class="sep"></div>${rowstat('研究成果',TECH_EFFECT_LABELS[select.effect])}${rowstat('効果の増加幅',Object.hasOwn(TECH_EFFECT_STEP,select.effect)?'1研究あたり＋'+nfmt(TECH_EFFECT_STEP[select.effect]*100)+'ポイント（累積上限'+nfmt(TECH_EFFECT_CAPS[select.effect]*100)+'%）':'基本性能・研究水準を向上')}${rowstat('進行状態',done?'研究済み':running?'進行中':'未着手')}${rowstat('要求研究点',nfmt(select.cost))}${rowstat('前倒し研究倍率',nfmt(techPenalty(S,select))+'倍')}${S.worldExpansion?rowstat('技術普及を反映した研究負荷',Math.round(worldTechResearchMultiplier(S,f,select)*100)+'%（暫定）'):''}${rowstat('研究費用指数',nfmt(eraCostFactor(S.year))+'倍')}${rowstat('研究者',nfmt(f.staff.research)+'人')}<div class="tech-tiny">前提技術（他の上位カテゴリの研究も含む）：</div><div class="tech-dependencies">${prereq}</div><div class="tech-tiny">この研究から派生・合流する技術：</div><div class="tech-dependencies">${nextButtons}</div><div class="progress"><span style="width:${running?Math.round(running.progress/select.cost*100):done?100:0}%"></span></div><p class="tech-tiny">${esc(RND_DOMAINS[select.domain].info)}。高級車・軽量車・スポーツ車などに適した枝の研究で、用途に応じた製品品質・市場訴求・工場効率が変化します。各値は上限付きの試作係数です。</p><button class="btn primary" data-action="startTech" data-tech-id="${select.id}" ${edit&&ready&&!done&&!running&&t.active.length<slots?'':'disabled'}>この技術を研究する</button><div class="sep"></div><h3>研究可能な技術（表示カテゴリ内）</h3><p class="tech-tiny">空き枠があれば、1か月に何件でも枠上限まで着手できます。</p><div class="tech-quick-list">${available.slice(0,24).map(n=>`<div class="tech-quick-row"><button type="button" data-tech-select="${n.id}" class="tech-quick-name">${esc(n.name)}</button><button type="button" class="btn sm" data-action="startTech" data-tech-id="${n.id}" ${edit&&freeSlots?'':'disabled'}>開始</button></div>`).join('')||'<div class="hint">このカテゴリには着手可能な未開始技術がありません。</div>'}</div><div class="sep"></div><h3>研究中の技術</h3>${t.active.map(p=>{const n=TECH_BY_ID[p.id];return `<div class="tech-quick-row"><button type="button" class="tech-quick-name" data-tech-select="${p.id}">${esc(n.name)}（${nfmt(100*p.progress/n.cost)}%）</button><button type="button" class="btn sm" data-action="cancelTech" data-tech-id="${p.id}" ${edit?'':'disabled'}>中止</button></div>`}).join('')||'<div class="hint">研究中の技術はありません。</div>'}<p class="footnote">研究枠は年代により1→7へ増加。研究者・実質予算も必要です。未来技術の前倒しは非常に高コストで、研究前提も省略できません。</p></div></div>
  <div class="formgrid" style="margin-top:12px"><div class="field"><label>月次研究予算（円相当）</label><input type="number" id="rndBudget" min="0" max="100000000" value="${f.rnd.budgetBase}" ${edit?'':'disabled'}></div><button class="btn primary" data-action="changeBudget" ${edit?'':'disabled'}>予算を更新</button></div></section>`;
 }
 function chooseTech(id){if(!TECH_BY_ID[id])return;const n=TECH_BY_ID[id],oldFamily=TECH_FAMILY;TECH_DOMAIN=n.domain;TECH_FAMILY=TECH_FAMILY_OF[n.domain];TECH_SELECTED=id;redrawResearchPanel({detailOnly:oldFamily===TECH_FAMILY,centerSelected:oldFamily!==TECH_FAMILY});}
@@ -3806,7 +3832,7 @@ function planAI(f,s){ensureGameplayV07(f);
  }
  planAILegacy(f,s);
 }
-function planAILegacy(f,s){if(!f.auto)return;const runway=acc(f,'cash')/(Math.max(1,(f.staff.production+f.staff.research+f.staff.sales+engineers(f))*localFromBase(s.world[f.country].wage,f.country,s)));const target=f.plant.capacity*(runway<1?.4:.83);for(const m of f.models.filter(m=>m.status==='active'))f.plans[m.id]=Math.round(target/Math.max(1,f.models.filter(m=>m.status==='active').length));if(f.strategy==='tech')f.rnd.budgetBase=16000;else if(f.strategy==='profit')f.rnd.budgetBase=5000;else if(f.strategy==='growth')f.rnd.budgetBase=9500;else f.rnd.budgetBase=8000;if(f.competitive&&f.lifecycle?.phase==='active')f.rnd.budgetBase=f.strategy==='tech'?18000:f.strategy==='quality'?13000:f.strategy==='profit'?4500:8000;if(s.worldExpansion&&!f.player&&!controller(s,f.id))f.rnd.budgetBase=Math.floor(f.rnd.budgetBase*phase8CrisisFactor(s.world[f.country]));autoSelectTech(f,s);}
+function planAILegacy(f,s){if(!f.auto)return;const runway=acc(f,'cash')/(Math.max(1,(f.staff.production+f.staff.research+f.staff.sales+engineers(f))*localFromBase(s.world[f.country].wage,f.country,s)));const crisis=s.worldExpansion&&!f.player&&!controller(s,f.id)?phase8CrisisFactor(s.world[f.country]):1;const target=f.plant.capacity*(runway<1?.4:.83)*crisis;for(const m of f.models.filter(m=>m.status==='active'))f.plans[m.id]=Math.round(target/Math.max(1,f.models.filter(m=>m.status==='active').length));if(f.strategy==='tech')f.rnd.budgetBase=16000;else if(f.strategy==='profit')f.rnd.budgetBase=5000;else if(f.strategy==='growth')f.rnd.budgetBase=9500;else f.rnd.budgetBase=8000;if(f.competitive&&f.lifecycle?.phase==='active')f.rnd.budgetBase=f.strategy==='tech'?18000:f.strategy==='quality'?13000:f.strategy==='profit'?4500:8000;if(crisis<1)f.rnd.budgetBase=Math.floor(f.rnd.budgetBase*crisis);autoSelectTech(f,s);}
 function procureOld(s,events){const avail={};for(const [c,w] of Object.entries(s.world))avail[c]={steel:w.steelSupply*(w.war?.75:1),rubber:w.rubberSupply*(w.war?.8:1)};for(const typ of ['steel','rubber'])for(const code of Object.keys(s.world)){const buyers=s.firms.filter(f=>f.country===code&&(f.industry==='auto'||f.industry==='manufacturing'));let req=buyers.map(f=>({f,q:Math.max(0,Math.round(f.plant.capacity*1.1)-f.stock[typ].q)}));const total=req.reduce((a,b)=>a+b.q,0);const limit=Math.floor(avail[code][typ]);const ratio=total?Math.min(1,limit/total):1;let assigned=0;for(let i=0;i<req.length;i++){const {f,q}=req[i];let amount=Math.min(q,i===req.length-1?Math.max(0,limit-assigned):Math.floor(q*ratio));if(amount<=0)continue;assigned+=amount;const basePrice=currentMonthPrice(s,code,typ),amountLocal=localFromBase(amount*basePrice,code,s);post(f,{materials:amountLocal},{payable:amountLocal},'原材料受領：'+(typ==='steel'?'鋼材':'ゴム')+' '+amount+'単位','operating',s);f.stock[typ].q+=amount;f.stock[typ].v+=amountLocal;f.payables.push({amount:amountLocal,due:ym(s.year,s.month)+1,note:'材料仕入',account:'payable'});}if(total>limit)events.push(`${NAMES[code]}：${typ==='steel'?'鋼材':'ゴム'}の供給不足 ${total-limit}単位`);}}
 // Keep the existing weighted-average legal cost. Trace each domestic acquisition's
 // embedded profit alongside it so reporting can follow mixed stock without repricing it.
