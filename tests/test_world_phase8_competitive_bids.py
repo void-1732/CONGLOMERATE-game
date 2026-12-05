@@ -358,6 +358,50 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
         assert len(staff_succession)==12 and all(staff_succession.values()),staff_succession
         print("PASS Phase 8 SPEC-138 staff succession receipts: 12/12")
 
+        transit_succession=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'In-transit asset succession'}),root=company(s.playerId,s);
+ const make=name=>initFirm(s,{name,country:'JP',industry:'manufacturing',seedBase:650000,publicOwnership:true});
+ const source=make('Transit origin'),survivor=make('Transit successor');
+ syncWorldIdentities(s);ensureMAState(s);
+ post(root,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
+ for(const f of [source,survivor])executeMADeal(s,root.id,f.id,100,2.5);
+ const model=source.models[0],factory=source.plants[0];
+ post(source,{goods:800},{cash:800},'検証用完成車取得','operating',s);
+ source.goods[model.id]={q:2,v:800};
+ exportShipment(s,source,model.id,2,7500,'UK',[]);
+ const components={...structuredClone(factory),id:'P-TRANSIT-COMPONENT',kind:'components',assetTracked:0};
+ source.plants.push(components);syncPlant(source);syncWorldIdentities(s);
+ post(source,{materials:500},{cash:500},'検証用部品取得','operating',s);
+ source.stock.components={q:2,v:500};
+ source.interplant.siteComponents[components.id]=2;
+ issueInterplantShipment(source,components.id,factory.id,2,s);
+ const p=startGroupMerger(s,root.id,source.id,survivor.id);
+ for(let n=0;n<p.duration;n++){
+  const month=ym(s.year,s.month)+1;s.year=Math.floor(month/12);s.month=month%12+1;s.monthCommitted=month-1;
+  applyWorldHistory(s);processGroupMergers(s,[]);
+ }
+ const done=groupMergerPlans(s).find(m=>m.id===p.id);
+ if(done.status!=='completed')throw Error(done.issue);
+ const loaded=parsePayload(savePayload(s)),buyer=company(survivor.id,loaded);
+ const transferred=acc(buyer,'goodsTransit')===800&&acc(buyer,'materialsTransit')===500
+  &&done.succession.transitMoves.length===2&&acc(company(source.id,loaded),'goodsTransit')===0;
+ const rejected=mutate=>{const bad=structuredClone(loaded);mutate(bad);try{parsePayload(savePayload(bad));return false}catch{return true}};
+ const routeTamper=rejected(state=>{company(survivor.id,state).distribution.outbound[0].country='FR';});
+ const month=Math.max(ym(loaded.year,loaded.month),...done.succession.transitMoves.map(m=>m.due));
+ loaded.year=Math.floor(month/12);loaded.month=month%12+1;loaded.monthCommitted=month;
+ applyWorldHistory(loaded);syncWorldIdentities(loaded);
+ buyer._salesNow=0;buyer._unitsNow=0;buyer.marketThisMonth={};
+ deliverInterplant(loaded,[]);deliverExports(loaded,[]);
+ const receipts=loaded.worldExpansion.mergedTransitReceipts;
+ const completed=acc(buyer,'goodsTransit')===0&&acc(buyer,'materialsTransit')===0
+  &&receipts.length===2&&receipts.every(r=>r.firmId===buyer.id)
+  &&buyer.interplant.siteComponents[factory.id]===2&&!!parsePayload(savePayload(loaded));
+ const forged=structuredClone(loaded);forged.worldExpansion.mergedTransitReceipts[0].qty++;
+ let quantityTamper=false;try{parsePayload(savePayload(forged))}catch{quantityTamper=true;}
+ return {transferred,routeTamper,completed,quantityTamper};
+}""")
+        assert all(transit_succession.values()),transit_succession
+
         held_share_succession=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Held share succession'}),root=company(s.playerId,s),make=name=>initFirm(s,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
  const a=make('Origin'),b=make('First'),c=make('Last'),d=make('Investment');syncWorldIdentities(s);ensureMAState(s);post(root,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
