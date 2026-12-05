@@ -15445,7 +15445,8 @@ function worldPolicyPage(){
  const month=latest?.month,jurisdiction=latest?.row[1];
  const trade=jurisdiction?phase8TradeByJurisdiction(S,month,month).find(row=>row.jurisdictionId===jurisdiction):null;
  const anchor=S.worldExpansion?.macroHistory?.gdpAnchors?.[code];
- const worldStats=S.worldExpansion?`<div data-world-macro-gdp>${rowstat(S.year+'年の史料GDP（百万国際ドル）',gdp===null?'資料なし':nfmt(gdp))}</div>
+ const opening=S.worldExpansion?.openingEconomyBaseline?.rows?.[code];
+ const worldStats=S.worldExpansion?`<div data-world-opening-baseline>${opening?rowstat('初期基準年',opening.year+'年')+rowstat('初期基準人口（百万人）',nfmt(opening.population)+' / '+opening.populationBasis)+rowstat('初期基準GDP（百万国際ドル）',opening.gdp===null?'資料なし':nfmt(opening.gdp))+rowstat('初期基準賃金（ゲーム係数）',nfmt(opening.wage)):'旧保存：初期経済基準台帳なし'}</div><div data-world-macro-gdp>${rowstat(S.year+'年の史料GDP（百万国際ドル）',gdp===null?'資料なし':nfmt(gdp))}</div>
   <div data-world-model-gdp>${rowstat('確定月のモデルGDP（年率換算の規模推計）',latest?.gdp===undefined?'基準未確定':nfmt(latest.gdp)+' 百万国際ドル')}${anchor?rowstat('固定史料基準年',anchor.year+'年'):''}</div>
   <div data-world-macro-prices>${rowstat('消費者物価指数（モデル値・基準100）',nfmt(100*(w.consumerPriceIndex??1)))}</div>
   <div data-world-macro-trade>${rowstat(jurisdiction?Math.floor(month/12)+'年'+(month%12+1)+'月の商品貿易収支':'確定月の商品貿易収支',
@@ -17575,6 +17576,13 @@ const WORLD_EVENTS=[
 function worldHistoryThrough(month,registryVersion){
  return WORLD_EVENTS.filter(event=>event.month<=month&&(event.registryVersion??0)<=registryVersion);
 }
+// Historical affiliation lookup shares the same event replay as the live world.
+function worldTerritoryJurisdictionsAt(month,registryVersion=WORLD_MARKET_REGISTRY_VERSION){
+ if(!Number.isSafeInteger(month)||month<WORLD_START_MONTH)throw Error('歴史照会月が不正');
+ const state=makeWorldExpansion(registryVersion);
+ for(const event of worldHistoryThrough(month,registryVersion))recordWorldEvent(state,event);
+ return state.territoryJurisdictions;
+}
 function worldEngineCountriesAt(month,registryVersion=WORLD_MARKET_REGISTRY_VERSION){
  const opened=new Set(worldInitialEngineCountries(registryVersion));
  for(const event of worldHistoryThrough(month,registryVersion)){
@@ -17686,29 +17694,61 @@ function validateWorldCatalog(){
  }
  return true;
 }
-function worldCityLocation(s,cityId){
+function worldCityLocation(s,cityId,atMonth=ym(s.year,s.month)){
  const city=WORLD_CITIES.get(cityId);
  if(!city||!s?.worldExpansion)throw Error('都市または世界状態がありません：'+cityId);
  const territory=WORLD_TERRITORIES.get(city.territoryId);
  const market=WORLD_MARKET_BY_ID.get(territory.marketId);
- const jurisdictionId=s.worldExpansion.territoryJurisdictions[territory.id];
- const historicalMoney=worldHistoricalMonetaryReference(territory.id,ym(s.year,s.month));
+ const version=s.worldExpansion.marketRegistryVersion??0;
+ const current=atMonth===ym(s.year,s.month);
+ const jurisdictionId=(current?s.worldExpansion.territoryJurisdictions:worldTerritoryJurisdictionsAt(atMonth,version))[territory.id];
+ const historicalMoney=worldHistoricalMonetaryReference(territory.id,atMonth);
  // A shared market and a recorded jurisdiction do not create local facilities or firms.
  const code=WORLD_ENGINE_BY_TERRITORY.get(territory.id);
- const version=s.worldExpansion.marketRegistryVersion??0;
  const economicEngineConnected=!!code&&(WORLD_MARKET_ONBOARDING[code]?.introducedIn??0)<=version;
  return {cityId,territoryId:territory.id,marketId:market.id,jurisdictionId,
   historicalMoney,economicEngineConnected,ledgerCurrencyId:code?worldLedgerCurrencyId(s,code):null,
-  marketOpen:s.worldExpansion.openMarkets[market.id]!==null&&jurisdictionId!=null
-    &&economicEngineConnected&&Object.hasOwn(s.world,code)};
+  marketOpen:s.worldExpansion.openMarkets[market.id]!==null&&s.worldExpansion.openMarkets[market.id]<=atMonth&&jurisdictionId!=null
+    &&economicEngineConnected&&(current?Object.hasOwn(s.world,code):worldEngineCountriesAt(atMonth,version).includes(code))};
 }
 
+// SPEC-146: keep immutable seed inputs distinct from evolving simulation data.
+function worldEconomicOpeningBaseline(code,year){
+ const seed=seedEngineMarket(code,year),gdp=worldReferenceGdp(code,year);
+ const points=POPULATION_ANCHORS[code],years=points?Object.keys(points).map(Number).sort((a,b)=>a-b):[];
+ const populationBasis=!years.length?'MODEL':Object.hasOwn(points,year)?'OBSERVED':year>years[0]&&year<years.at(-1)?'INTERPOLATED':'ENDPOINT_PROXY';
+ return {year,population:seed.referencePopulation,populationBasis,gdp:gdp??null,wage:seed.wage,
+  wealth:seed.wealth,demand:seed.demand,wageBasis:'PROVISIONAL_GAME_COEFFICIENT'};
+}
+function worldRecordOpeningBaseline(s,code,year){
+ const book=s.worldExpansion?.openingEconomyBaseline;
+ if(!book)return;
+ if(Object.hasOwn(book.rows,code))return;
+ book.rows[code]=worldEconomicOpeningBaseline(code,year);
+}
+function worldValidateOpeningBaseline(s){
+ const book=s.worldExpansion.openingEconomyBaseline;
+ // Existing saves have no immutable opening snapshot; never reconstruct one
+ // from current values or overwrite their historical accounting.
+ if(book===undefined)return;
+ if(book?.version!==1||!book.rows||typeof book.rows!=='object'||Array.isArray(book.rows))throw Error('初期経済基準台帳の形式が不正');
+ const codes=Object.keys(s.world);
+ if(Object.keys(book.rows).length!==codes.length)throw Error('初期経済基準の地域数が不一致');
+ for(const code of codes){
+  const row=book.rows[code],opening=s.world[code].referencePopulationYear;
+  if(!row||!Number.isSafeInteger(opening)||opening<s.startYear||opening>s.year||
+    JSON.stringify(row)!==JSON.stringify(worldEconomicOpeningBaseline(code,opening))||
+    row.population!==s.world[code].referencePopulation)throw Error('初期経済基準が不一致：'+code);
+ }
+}
 function newWorldGame(setup,legacyCurrency=false){
  validateWorldCatalog();
  const era=Number(setup.era??1900);
  if(!WORLD_START_YEARS.includes(era))throw Error('世界ゲームの開始年が不正です');
  const state=newGame({...setup,era,difficulty:'normal',history:'historical',scenario:'world'},!legacyCurrency);
  state.worldExpansion=makeWorldExpansion();
+ state.worldExpansion.openingEconomyBaseline={version:1,rows:{}};
+ for(const code of Object.keys(state.world))worldRecordOpeningBaseline(state,code,era);
  state.worldExpansion.uniformDutyFromSeq=1;
  state.worldExpansion.corporateTaxFromSeq=1;
  state.worldExpansion.corporateTaxJPFromSeq=1;
@@ -17792,6 +17832,7 @@ function applyWorldHistory(s){
   const code=event.openMarketId===null?null:WORLD_ENGINE_BY_TERRITORY.get(event.territoryId);
   if(code&&!Object.hasOwn(s.world,code)){
    s.world[code]=seedEngineMarket(code,Math.floor(event.month/12));
+   worldRecordOpeningBaseline(s,code,Math.floor(event.month/12));
    for(const firm of s.firms)ensureNetwork(firm,s);
    ensureSupplyNetwork(s);
   }
@@ -17810,8 +17851,10 @@ function upgradeWorldMarketRegistry(s){
  for(const [code,row] of Object.entries(WORLD_MARKET_ONBOARDING)){
   if(row.introducedIn<=previous)continue;
   const marketId=WORLD_TERRITORIES.get(row.territoryId).marketId;
-  if(world.openMarkets[marketId]!==null&&month>=(row.opensAt??WORLD_START_MONTH))
+  if(world.openMarkets[marketId]!==null&&month>=(row.opensAt??WORLD_START_MONTH)){
    s.world[code]=seedEngineMarket(code,s.year);
+   worldRecordOpeningBaseline(s,code,s.year);
+  }
  }
  // Existing dispatches retain their agreed duty and historical journals.
  if(previous<WORLD_WEIGHT_DUTY_REGISTRY_VERSION)world.weightDutyFromSeq=s.seq;
@@ -17862,6 +17905,7 @@ function validateWorldExpansion(s){
   if(w.consumerPriceIndex!==undefined&&(!Number.isFinite(w.consumerPriceIndex)||w.consumerPriceIndex<.05||w.consumerPriceIndex>1000))throw Error('消費物価指数が不正です');
   if(w.industrial!==undefined&&(!Number.isFinite(w.industrial)||w.industrial<.2||w.industrial>20))throw Error('産業指数が不正です');
  }
+ worldValidateOpeningBaseline(s);
  worldValidateMacroHistory(s);
  worldValidateCityGrowth(s);
  worldValidateTechnologyAdoptions(s);
@@ -18150,9 +18194,7 @@ function phase8TradeByJurisdiction(s,fromMonth,toMonth,raw=false){
  const history=new Map(),rows=[];
  function jurisdictionAt(territoryId,month){
   if(!history.has(month)){
-   const snapshot=makeWorldExpansion(w.marketRegistryVersion??0);
-   for(const event of worldHistoryThrough(month,w.marketRegistryVersion??0))recordWorldEvent(snapshot,event);
-   history.set(month,snapshot.territoryJurisdictions);
+   history.set(month,worldTerritoryJurisdictionsAt(month,w.marketRegistryVersion??0));
   }
   return history.get(month)[territoryId];
  }
