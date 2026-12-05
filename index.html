@@ -10958,8 +10958,9 @@ function phase8ControlledCompanies(s){
 // merger case. Only observable overlapping facilities and actually incurred PMI
 // fees support savings; valuation remains the standalone price reference.
 function phase8MergerEconomics(s,buyer,target){
- const size=groupMergerSize(s,target,buyer),overlap=target.plants.filter(p=>worldDomesticSiteActive(p,p.siteId)
-  &&buyer.plants.some(q=>worldDomesticSiteActive(q,p.siteId))).length;
+ const size=groupMergerSize(s,target,buyer);
+ const buyerSites=new Set(buyer.plants.filter(p=>p.siteId&&worldDomesticSiteActive(p,p.siteId)).map(p=>p.siteId));
+ const overlap=new Set(target.plants.filter(p=>buyerSites.has(p.siteId)&&worldDomesticSiteActive(p,p.siteId)).map(p=>p.siteId)).size;
  const history=(target.history??[]).slice(-6),profit=history.length>=3?Math.round(history.reduce((n,r)=>n+(r.profit??0),0)/history.length):target.monthly?.profit??0;
  const pmi=(s.maPlans??[]).filter(p=>p.buyer===buyer.id&&p.target===target.id&&p.done&&p.mode==='completed');
  const paid=pmi.reduce((n,p)=>n+localFromBase(p.costBase,buyer.country,s)*p.months,0);

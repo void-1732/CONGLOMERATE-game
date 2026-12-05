@@ -163,6 +163,13 @@ def main():
  const p=s.maPlans.find(x=>x.buyer===buyer.id&&x.target===target.id);
  const early=phase8PlanWhollyOwnedMergers(s,[]).length===0;
  p.done=true;p.mode='completed';p.months=p.duration;p.progress=100;
+ const expensive=phase8MergerEconomics(s,buyer,target);
+ const highCostRetains=!expensive.eligible&&expensive.months>36;
+ const sameSite={...target,plants:[...target.plants,{...target.plants[0],id:'fixture-same-site'}]};
+ const uniqueSites=phase8MergerEconomics(s,buyer,sameSite).overlap===expensive.overlap;
+ // Use the existing completed PMI fixture with a lower monthly cost for the
+ // eligible case. The standard cost above must still reject the merger.
+ p.costBase=Math.floor(p.costBase/4);
  const saved=parsePayload(savePayload(s));const b=company(buyer.id,saved),t=company(target.id,saved);
  const count=saved.firms.filter(isActiveCorporateFirm).length,assets=acc(b,'ppe')+acc(t,'ppe'),cash=acc(b,'cash')+acc(t,'cash'),staff=b.staff.production+t.staff.production;
  b.brand.JP=30;t.brand.JP=75;b.dealers.JP=65;t.dealers.JP=20;b.integratedBrands=['Shared legacy'];t.integratedBrands=['Earlier brand','Shared legacy'];
@@ -180,7 +187,7 @@ def main():
  if(!completed)throw Error('Merger incomplete: '+plan.issue);
  const restored=parsePayload(savePayload(saved));
  window.mergerArchiveFixture={restored,source:t2.id,successor:b2.id,month:plan.finishedMonth};
- return {business,notPlayer,early,planned,once,completed,
+ return {business,notPlayer,early,highCostRetains,uniqueSites,planned,once,completed,
   activeCount:saved.firms.filter(isActiveCorporateFirm).length===count-1,
   archive:t2.reorgStatus==='integrated'&&t2.integrationInto===b2.id,
   assetSuccession:acc(b2,'ppe')===assets&&acc(b2,'cash')===cash&&b2.staff.production===staff,
@@ -192,7 +199,7 @@ def main():
   saved:!check(restored).length,
   clean:!check(saved).length&&!consolidate(saved,b2.id).errors.length};
 }""")
-        assert len(merger)==16 and all(merger.values()),merger
+        assert len(merger)==18 and all(merger.values()),merger
         print("PASS SPEC-139 partial brand carryover: 4/4 within merger fixture")
         mirror_audit=page.evaluate("""()=>{
  const {restored,source,successor}=window.mergerArchiveFixture;
