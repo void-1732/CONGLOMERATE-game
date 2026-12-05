@@ -18086,7 +18086,7 @@ function worldConsumerBaseQuantity(s,code,recipe){
   Math.sqrt(12/recipe.cost)*Math.sqrt(w.industrial??1)/Math.sqrt(w.consumerPriceIndex??1)/Math.max(.5,1+(w.inflation??0))
   *worldConsumerHistoryFactor(s,code)));
 }
-function worldConsumerPhoneSubstitution(s,code,productId){
+function worldConsumerPhoneTechnologyTrend(s,code,productId){
  const basic='PRD-C28',smart='PRD-C29';
  if(productId!==basic&&productId!==smart)return null;
  const oldRecipe=WORLD_SUPPLEMENTAL_BY_ID.get(basic),newRecipe=WORLD_SUPPLEMENTAL_BY_ID.get(smart);
@@ -18098,10 +18098,12 @@ function worldConsumerPhoneSubstitution(s,code,productId){
   manufacturers++;
   if(firm.research?.tree?.done.includes(newRecipe.tech)&&firm.researchRights?.includes(newRecipe.tech))adopters++;
  }
- // A provisional maximum of 75% keeps a basic-phone market at full domestic adoption.
+ // SPEC-085/087: each product has its own independent technology demand
+ // curve. Never transfer one product's unsatisfied demand or quantities
+ // into another product. These coefficients remain provisional.
  const adoptionBps=manufacturers?Math.floor(adopters*10000/manufacturers):0;
- const transferred=worldRoundCostPortion(worldConsumerBaseQuantity(s,code,oldRecipe),adoptionBps*3,40000);
- return {adopters,manufacturers,adoptionBps,units:productId===basic?-transferred:transferred};
+ const demandFactorBps=productId===basic?10000-Math.floor(adoptionBps*3/4):10000+Math.floor(adoptionBps/2);
+ return {adopters,manufacturers,adoptionBps,demandFactorBps};
 }
 function worldPhase3ConsumerQuoteForEngine(s,market,productId,code){
  const product=WORLD_PRODUCT_BY_ID.get(productId);
@@ -18118,15 +18120,15 @@ function worldPhase3ConsumerQuoteForEngine(s,market,productId,code){
  const price=available?Math.max(1,Math.round(
   localFromBase(recipe.cost*eraCostFactor(s.year),code,s)*
   (1.25+clamp(w.inflation??0,-.2,.3)*.4+clamp(w.cycle??0,-.3,.3)*.2)*(w.consumerPriceIndex??1))):0;
- const substitution=worldConsumerPhoneSubstitution(s,code,productId);
- const quantity=available?worldConsumerBaseQuantity(s,code,recipe)+(substitution?.units??0):0;
+ const technologyTrend=worldConsumerPhoneTechnologyTrend(s,code,productId);
+ const quantity=available?Math.round(worldConsumerBaseQuantity(s,code,recipe)*(technologyTrend?.demandFactorBps??10000)/10000):0;
  const cities=worldPhase3AllocateQuantity(quantity,area).map(c=>({
   ...c,referencePrice:price?Math.max(1,Math.round(
    price*(1+(c.shareBps*area.cities.length-10000)/100000))):0
  }));
  return {marketId,productId,country:code,month:ym(s.year,s.month),
   unit:worldProductUnit(productId),available,referencePrice:price,
-  nationalQuantity:quantity,cities,status:'PROVISIONAL',...(substitution?{substitution}:{})};
+  nationalQuantity:quantity,cities,status:'PROVISIONAL',...(technologyTrend?{technologyTrend}:{})};
 }
 // Actual domestic B2B evidence, never a synthetic market clearing or sale.
 function worldPhase3B2BMarketSnapshot(s,marketId,month=ym(s.year,s.month),code=WORLD_ENGINE_BY_MARKET[marketId]){
@@ -18174,10 +18176,10 @@ function worldPhase3Preview(s,market,playable){
 function worldPhase3PreviewForEngine(s,market,code){
  const quotes=WORLD_PRODUCTS.filter(p=>p.category==='consumer')
   .map(p=>worldPhase3ConsumerQuoteForEngine(s,market,p.id,code));
- const sample=[...quotes.filter(q=>q.available).slice(0,4),...quotes.filter(q=>q.substitution)];
+ const sample=[...quotes.filter(q=>q.available).slice(0,4),...quotes.filter(q=>q.technologyTrend)];
  const rows=sample.map(q=>{
   const p=WORLD_PRODUCT_BY_ID.get(q.productId);
-  const adoption=q.substitution?`<div class="hint">国内メーカーの対応技術保有 ${q.substitution.adopters}/${q.substitution.manufacturers}社</div>`:'';
+  const adoption=q.technologyTrend?`<div class="hint">国内メーカーの対応技術保有 ${q.technologyTrend.adopters}/${q.technologyTrend.manufacturers}社</div>`:'';
   return `<tr><td>${esc(p.name)}${adoption}</td><td class="num">${nfmt(q.nationalQuantity)} ${esc(q.unit)}</td><td class="num">${nfmt(q.referencePrice)}</td></tr>`;
  }).join('');
  const trades=worldPhase3B2BMarketSnapshot(s,market.id,ym(s.year,s.month)-1,code);
