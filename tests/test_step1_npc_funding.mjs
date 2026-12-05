@@ -113,3 +113,15 @@ assert.equal(labor.JP.wagesPaid,0);
 gb.journals.push({...journal(19,month,'倒産清算・未払賃金弁済',[['wagesDue',9]],[['cash',9]],3),kind:'financing'});
 assert.equal(macroCtx.worldMacroInputs(state).GB.wageArrearsPaid,59);
 console.log('PASS: compensation, capitalized wages, prior arrears, liquidation and allocation exclusion');
+
+// SPEC-161: same existing equation and source-year semantics; no policy changes.
+const demandCtx=vm.createContext({clamp:(x,a,b)=>Math.max(a,Math.min(b,x)),worldReferenceGdp:(code,year)=>({2018:100,2019:110,2020:80}[year]??null)});
+vm.runInContext(extract('worldConsumerHistoryEvidence','worldConsumerPhoneTechnologyTrend'),demandCtx);
+const ds={year:2020,config:{history:'historical'},world:{JP:{pop:100,wealth:2,unemployment:.1,cycle:.05,industrial:1.4,consumerPriceIndex:1.2,inflation:.03}}};
+const recipe={cost:17},w=ds.world.JP,quantity=demandCtx.worldConsumerBaseQuantity(ds,'JP',recipe);
+assert.equal(quantity,Math.round(w.pop*100*w.wealth*(1-w.unemployment)*(1+w.cycle)*Math.sqrt(12/recipe.cost)*Math.sqrt(w.industrial)/Math.sqrt(w.consumerPriceIndex)/(1+w.inflation)*1.05));
+assert.equal(demandCtx.worldConsumerHistoryEvidence(ds,'JP').latestYear,2019);
+ds.year=2021;assert.equal(demandCtx.worldConsumerHistoryFactor(ds,'JP'),.9);
+ds.year=1900;assert.equal(demandCtx.worldConsumerHistoryEvidence(ds,'JP').status,'missing');
+ds.year=2020;ds.config.history='alternate';assert.equal(demandCtx.worldConsumerHistoryFactor(ds,'JP'),1);
+console.log('PASS: unchanged demand equation, lagged observed GDP, contraction cap, missing and alternate history');

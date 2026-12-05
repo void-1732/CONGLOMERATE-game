@@ -18538,18 +18538,28 @@ function worldPhase3ConsumerQuote(s,marketId,productId){
 function worldConsumerRecipeAvailable(s,recipe){
  return s.year>=Math.max(recipe.year,TECH_BY_ID[recipe.tech]?.year??recipe.year);
 }
-function worldConsumerHistoryFactor(s,code){
- if(s.config?.history!=='historical')return 1;
- const latest=worldReferenceGdp(code,s.year-1),previous=worldReferenceGdp(code,s.year-2);
- return latest>0&&previous>0?1+.5*clamp(latest/previous-1,-.2,.2):1;
+// SPEC-161: expose the actual existing demand inputs, not a second forecast.
+function worldConsumerHistoryEvidence(s,code){
+ const latestYear=s.year-1,previousYear=s.year-2;
+ if(s.config?.history!=='historical')return {status:'alternate',latestYear,previousYear,latest:null,previous:null,factor:1};
+ const latest=worldReferenceGdp(code,latestYear),previous=worldReferenceGdp(code,previousYear);
+ const observed=latest>0&&previous>0;
+ return {status:observed?'observed':'missing',latestYear,previousYear,latest,previous,
+  factor:observed?1+.5*clamp(latest/previous-1,-.2,.2):1};
+}
+function worldConsumerHistoryFactor(s,code){return worldConsumerHistoryEvidence(s,code).factor;}
+function worldConsumerDemandBasis(s,code){
+ const w=s.world[code];
+ return {population:Math.max(0,w.pop),income:Math.max(.1,w.wealth),
+  employment:1-clamp(w.unemployment??0,0,.9),cycle:1+clamp(w.cycle??0,-.5,.5),
+  industry:w.industrial??1,cpi:w.consumerPriceIndex??1,inflation:Math.max(.5,1+(w.inflation??0)),
+  history:worldConsumerHistoryEvidence(s,code)};
 }
 function worldConsumerBaseQuantity(s,code,recipe){
- const w=s.world[code];
- return Math.max(0,Math.round(
-  Math.max(0,w.pop)*100*Math.max(.1,w.wealth)*
-  (1-clamp(w.unemployment??0,0,.9))*(1+clamp(w.cycle??0,-.5,.5))*
-  Math.sqrt(12/recipe.cost)*Math.sqrt(w.industrial??1)/Math.sqrt(w.consumerPriceIndex??1)/Math.max(.5,1+(w.inflation??0))
-  *worldConsumerHistoryFactor(s,code)));
+ const b=worldConsumerDemandBasis(s,code);
+ // Preserve the prior equation, operation order and provisional coefficients.
+ return Math.max(0,Math.round(b.population*100*b.income*b.employment*b.cycle*
+  Math.sqrt(12/recipe.cost)*Math.sqrt(b.industry)/Math.sqrt(b.cpi)/b.inflation*b.history.factor));
 }
 function worldConsumerPhoneTechnologyTrend(s,code,productId){
  const basic='PRD-C28',smart='PRD-C29';
@@ -18586,14 +18596,15 @@ function worldPhase3ConsumerQuoteForEngine(s,market,productId,code){
   localFromBase(recipe.cost*eraCostFactor(s.year),code,s)*
   (1.25+clamp(w.inflation??0,-.2,.3)*.4+clamp(w.cycle??0,-.3,.3)*.2)*(w.consumerPriceIndex??1))):0;
  const technologyTrend=worldConsumerPhoneTechnologyTrend(s,code,productId);
- const quantity=available?Math.round(worldConsumerBaseQuantity(s,code,recipe)*(technologyTrend?.demandFactorBps??10000)/10000):0;
+ const baseNationalQuantity=available?worldConsumerBaseQuantity(s,code,recipe):0;
+ const quantity=available?Math.round(baseNationalQuantity*(technologyTrend?.demandFactorBps??10000)/10000):0;
  const cities=worldPhase3AllocateQuantity(quantity,area).map(c=>({
   ...c,referencePrice:price?Math.max(1,Math.round(
    price*(1+(c.shareBps*area.cities.length-10000)/100000))):0
  }));
  return {marketId,productId,country:code,month:ym(s.year,s.month),
   unit:worldProductUnit(productId),available,referencePrice:price,
-  nationalQuantity:quantity,cities,status:'PROVISIONAL',...(technologyTrend?{technologyTrend}:{})};
+  nationalQuantity:quantity,baseNationalQuantity,cities,status:'PROVISIONAL',...(technologyTrend?{technologyTrend}:{})};
 }
 // Actual domestic B2B evidence, never a synthetic market clearing or sale.
 function worldPhase3B2BMarketSnapshot(s,marketId,month=ym(s.year,s.month),code=WORLD_ENGINE_BY_MARKET[marketId]){
@@ -18688,12 +18699,16 @@ function worldPhase3Preview(s,market,playable){
 function worldPhase3PreviewForEngine(s,market,code){
  const quotes=WORLD_PRODUCTS.filter(p=>p.category==='consumer')
   .map(p=>worldPhase3ConsumerQuoteForEngine(s,market,p.id,code));
- const sample=[...quotes.filter(q=>q.available).slice(0,4),...quotes.filter(q=>q.technologyTrend)];
- const rows=sample.map(q=>{
+ const basis=worldConsumerDemandBasis(s,code),history=basis.history;
+ const sample=[...new Map([...quotes.filter(q=>q.available).slice(0,4),...quotes.filter(q=>q.technologyTrend)].map(q=>[q.productId,q])).values()];
+ const renderQuote=q=>{
   const p=WORLD_PRODUCT_BY_ID.get(q.productId);
   const adoption=q.technologyTrend?`<div class="hint">国内メーカーの対応技術保有 ${q.technologyTrend.adopters}/${q.technologyTrend.manufacturers}社</div>`:'';
-  return `<tr><td>${esc(p.name)}${adoption}</td><td class="num">${nfmt(q.nationalQuantity)} ${esc(q.unit)}</td><td class="num">${nfmt(q.referencePrice)}</td></tr>`;
- }).join('');
+  return `<tr data-consumer-product="${esc(q.productId)}"><td>${esc(p.name)}${adoption}${q.available?'':'<div class="hint">年代未解禁</div>'}</td><td class="num">${nfmt(q.baseNationalQuantity)} ${esc(q.unit)}</td><td class="num">${nfmt(q.nationalQuantity)} ${esc(q.unit)}</td><td class="num">${nfmt(q.referencePrice)}</td></tr>`;
+ };
+ const rows=sample.map(renderQuote).join(''),allRows=quotes.map(renderQuote).join('');
+ const hist=history.status==='observed'?history.previousYear+'年 '+nfmt(history.previous)+' → '+history.latestYear+'年 '+nfmt(history.latest)+'（百万国際ドル）':history.status==='alternate'?'仮想歴史：史料補正なし':'参照年の史料不足：補正なし';
+ const factors=`<p class="hint" data-consumer-demand-basis>需要算定入力（モデル）：相対所得 ${nfmt(basis.income)} ／ 産業規模 ${nfmt(basis.industry)} ／ CPI ${nfmt(basis.cpi*100)} ／ 就業補正 ${nfmt(basis.employment*100)}% ／ 景気補正 ${nfmt(basis.cycle*100)}% ／ 過年度GDP補正 ${(history.factor*100).toFixed(2)}%（${esc(hist)}）。実際の給与総額・実測GDPそのものではありません。</p>`;
  const trades=worldPhase3B2BMarketSnapshot(s,market.id,ym(s.year,s.month)-1,code);
  const physical=trades.filter(x=>x.acceptedQty||x.deliveredQty).slice(0,5);
  const physicalRows=physical.map(t=>{
@@ -18709,7 +18724,8 @@ function worldPhase3PreviewForEngine(s,market,code){
  return `<section data-phase3-market="${market.id}" data-phase3-country="${esc(code)}"><h4>Phase 3：${referenceArea}国別消費需要・都市固定配分（暫定）</h4>
   <p class="hint">${referenceArea}30消費財の参考推計。独立NPCおよび販売方針を設定した支配法人は現物在庫と営業人員の範囲で小売販売します。複数拠点法人は所在地を確認した生産・現物検収・倉庫返還分（翌月繰越を含む）に限定します。所在地未確認の在庫は配賦しません。係数はPROVISIONALです。</p>
   <ul>${cities}</ul>
-  <div class="scroll"><table><thead><tr><th>消費財（例）</th><th>国別月間推計</th><th>参考市場価格</th></tr></thead><tbody>${rows}</tbody></table></div>
+  <div class="scroll"><table><thead><tr><th>消費財（例）</th><th>技術補正前</th><th>国別月間推計</th><th>参考市場価格</th></tr></thead><tbody>${rows}</tbody></table></div>
+  ${factors}<details><summary>全30消費財の需要内訳</summary><div class="scroll"><table><thead><tr><th>商品</th><th>技術補正前</th><th>国別月間推計</th><th>参考市場価格</th></tr></thead><tbody>${allRows}</tbody></table></div></details>
   <p class="hint">推計対象 ${quotes.length}品目／登場済み ${quotes.filter(q=>q.available).length}品目。保存状態から決定的に再計算します。</p>
   <h4>${referenceArea}前月の国内B2B実取引</h4>${actualB2B}
   ${worldCatalogActualMarketPanel(s,code)}
