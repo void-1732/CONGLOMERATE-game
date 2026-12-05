@@ -241,13 +241,14 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
  });
  const hierarchy=Object.values(rows).every(row=>Object.values(row.groups).reduce((n,g)=>n+g.small.count+g.large.count,0)===row.active&&Object.values(row.groups).reduce((n,g)=>n+g.small.employment+g.large.employment,0)===row.employment);
  const flows=Object.keys(s.world).every(code=>rows[code].sales===s.firms.filter(f=>f.country===code).reduce((n,f)=>n+(f.monthly?.units||0),0)&&rows[code].prod===s.firms.filter(f=>f.country===code).reduce((n,f)=>n+(f._produced||0),0));
- const unchanged=before===JSON.stringify(s),inputs=worldMacroInputs(s,rows),employment=inputs.JP.employment===rows.JP.employment&&JSON.stringify(inputs)===JSON.stringify(worldMacroInputs(s));
+ const journalGroups=new Map(),unchanged=before===JSON.stringify(s),inputs=worldMacroInputs(s,rows,journalGroups),employment=inputs.JP.employment===rows.JP.employment&&JSON.stringify(inputs)===JSON.stringify(worldMacroInputs(s));
+ const groupedFlows=journalGroups.size>0&&[...journalGroups.values()].every(g=>['small','large'].includes(g.size)&&s.world[g.country])&&Object.keys(s.world).every(code=>['sales','investment','research','tax','grant'].every(k=>inputs[code][k]===[...journalGroups.values()].filter(g=>g.country===code).reduce((n,g)=>n+g[k],0)));
  const base=structuredClone(s);worldMacroApply(base,inputs);
  const stable=structuredClone(base),loss=structuredClone(base),hire=structuredClone(base);
  const lower=structuredClone(inputs),higher=structuredClone(inputs);
  lower.JP.employment=Math.floor(inputs.JP.employment*.8);higher.JP.employment=Math.ceil(inputs.JP.employment*1.2);
  worldMacroApply(stable,inputs);worldMacroApply(loss,lower);worldMacroApply(hire,higher);
- return {exact,hierarchy,flows,unchanged,employment,stable:stable.world.JP.unemployment===base.world.JP.unemployment,
+ return {groupedFlows,exact,hierarchy,flows,unchanged,employment,stable:stable.world.JP.unemployment===base.world.JP.unemployment,
   loss:loss.world.JP.unemployment>stable.world.JP.unemployment,hire:hire.world.JP.unemployment<stable.world.JP.unemployment};
 }""")
         assert all(aggregate.values()),aggregate

@@ -55,7 +55,9 @@ def main():
  const converted=q=>Number((BigInt(q*t.unitPriceSeller)*BigInt(t.sellerRate)+50000n)/100000n);
  const tradeMatches=(rows,expected)=>rows.reduce((n,r)=>n+r.exports,0)===expected
   &&rows.reduce((n,r)=>n+r.imports,0)===expected;
- out.noTradeBeforeReceipt=trade().length===0;
+ const productIndex=()=>worldPhase3InternationalProductIndex(S,ym(S.year,S.month),ym(1900,1));
+ const productRows=(idx,code)=>idx.rows.get(idx.key(code,'PRD-R19'));
+ out.noTradeBeforeReceipt=trade().length===0&&productIndex().rows.size===0;
  out.early=refused(()=>accept(1));
  while(ym(S.year,S.month)<t.dueAt)advance();
  if(t.credit){
@@ -71,6 +73,14 @@ def main():
  S.world.FR.fx*=1.2;worldMatchLedgerCurrencyRates(S);
  accept(qty);
  out.partialTrade=tradeMatches(trade(),converted(qty));
+ const snap=JSON.stringify(S),idx=productIndex(),ex=productRows(idx,'FR'),im=productRows(idx,'UK');
+ const frMarket=WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY.FR).marketId;
+ const catalog=worldPhase3CatalogMarket(S,frMarket,'FR',{international:idx}).find(q=>q.productId==='PRD-R19');
+ const groups=worldIndustryAggregate(S),pressure=worldPhase3MarketPressureIndex(S),planned=worldPhase3PlannedInputIndex(S);
+ const withExports=worldIndependentSectorScores(S,'FR',groups,pressure,planned,idx);
+ const withoutExports=worldIndependentSectorScores(S,'FR',groups,pressure,planned,{rows:new Map(),key:idx.key});
+ out.productMarket=ex?.exportQty===qty&&ex.exportBase===converted(qty)&&ex.importQty===0&&im?.importQty===qty&&im.importBase===converted(qty)&&im.exportQty===0&&catalog?.internationalExportQty===qty&&catalog.internationalExportBase===converted(qty)&&snap===JSON.stringify(S);
+ out.actualExportEntrySignal=withExports.resource>withoutExports.resource&&V09_INDUSTRIES.filter(k=>k!=='resource').every(k=>withExports[k]===withoutExports[k]);
  out.first=f(buyer.id).stock[t.productId].q===qty&&f(buyer.id).stock[t.productId].v===lot.totalBuyer
   &&acc(f(seller.id),'worldShipmentStock')===rest.bookCost&&acc(f(buyer.id),'worldSupplierAdvances')===rest.prepaidBuyer
   &&-acc(f(seller.id),'worldCustomerAdvances')===rest.prepaidSeller&&acc(f(buyer.id),'worldImportDutyPrepaid')===rest.dutyBuyer
@@ -107,6 +117,8 @@ def main():
  }
  const expectedTrade=converted(qty)+(kind.endsWith('refund')||qty===original.quantity?0:converted(original.quantity-qty));
  out.finalTrade=tradeMatches(trade(),expectedTrade);
+ const finalIndex=productIndex(),expectedQty=kind.endsWith('refund')?qty:original.quantity;
+ out.finalProductMarket=productRows(finalIndex,'FR')?.exportQty===expectedQty&&productRows(finalIndex,'UK')?.importQty===expectedQty&&productRows(finalIndex,'FR')?.exportBase===expectedTrade;
  out.closed=acc(f(seller.id),'worldShipmentStock')===0&&acc(f(buyer.id),'worldSupplierAdvances')===0
   &&acc(f(seller.id),'worldCustomerAdvances')===0&&acc(f(buyer.id),'worldImportDutyPrepaid')===0
   &&acc(f(buyer.id),'worldInternationalReceivable')===0&&acc(f(seller.id),'worldInternationalPayable')===0

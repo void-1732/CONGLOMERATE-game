@@ -311,7 +311,11 @@ def main():
  buyer.competitive.annualCapexBudgetBase=100000000;buyer.competitive.reserveBase=0;
  for(const q of s.firms)if(q!==f&&q!==buyer)q.auto=false;
  let m=plan.finishedMonth+3;while(![1,4,7,10].includes(m%12+1))m++;
- date(m);phase8ReviewPostMerger(s,[]);
+ date(m);
+ const protectedState=structuredClone(s),pf=company(f.id,protectedState),pp=pf.plants.find(q=>q.id===pid);
+ for(const q of pf.plants)if(q.id!==pid)q.worldPlan={productId:'PRD-C02',quantity:1};
+ const protectedReplacement=!phase8PostMergerPlantCandidate(protectedState,pf,pp);
+ phase8ReviewPostMerger(s,[]);
  const paused=plant.paused&&review.pausedPlants.includes(pid)&&review.soldPlants.length===0;
  const first=review.releasedProduction,firstReceipt=first>0&&review.workforceReceipts.length===1&&!check(s).length;
  const sellerCash=acc(f,'cash'),buyerCash=acc(buyer,'cash'),firstCost=review.workforceCost;
@@ -327,7 +331,7 @@ def main():
  let reject=false;try{parsePayload(savePayload(forged))}catch(e){reject=e.message.includes('人員再編仕訳')}
  const forgedSale=structuredClone(saved);groupMergerPlans(forgedSale).find(p=>p.id===id).postMerger.soldPlants[0].price++;
  let rejectSale=false;try{parsePayload(savePayload(forgedSale))}catch(e){rejectSale=e.message.includes('工場売却仕訳')}
- return {completed,paused,firstReceipt,sold,workforce,cash,ownership,once,restore,reject,rejectSale};
+ return {completed,protectedReplacement,paused,firstReceipt,sold,workforce,cash,ownership,once,restore,reject,rejectSale};
 }""")
         assert all(integrated_pmi.values()),integrated_pmi
         brand_receipts=page.evaluate("""()=>{
