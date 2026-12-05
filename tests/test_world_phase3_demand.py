@@ -95,6 +95,7 @@ def main():
             &&catalog.filter(q=>q.category==='service').every(q=>q.stockQty===null&&q.grossInputPlan===null&&q.openOrders===null)
             &&catalog.find(q=>q.productId==='PRD-C01').householdForecast===japan.nationalQuantity;
           const catalogRestore=JSON.stringify(catalog)===JSON.stringify(worldPhase3CatalogMarket(saved,'MKT-14'));
+          const serviceNoFabrication=catalog.filter(q=>q.category==='service').every(q=>q.serviceObservedQuantity===null&&q.serviceUnit===worldServiceTerms(q.productId).unit);
           copy.world.JP.inflation=.15;
           const prices=worldPhase3ConsumerQuote(copy,'MKT-14','PRD-C01').referencePrice>japan.referencePrice;
           return {markets:WORLD_MARKETS.length===40&&opened.some(m=>m.id==='MKT-27')
@@ -109,7 +110,7 @@ def main():
             available:japan.nationalQuantity>0&&japan.referencePrice>0,
             era:!years.available&&years.nationalQuantity===0&&years.referencePrice===0,
             tiny:tiny.map(c=>c.quantity).join(',')==='3,2,1,1',
-            closed,service,preview,compositePreview,separateB2B,wrongCountry,untouched,restored,wealth,prices,industryDemand,priceLevel,wageDemand,gdpConsistent,catalogComplete,catalogRestore};
+            closed,service,preview,compositePreview,separateB2B,wrongCountry,untouched,restored,wealth,prices,industryDemand,priceLevel,wageDemand,gdpConsistent,catalogComplete,catalogRestore,serviceNoFabrication};
         }""")
         assert all(result.values()),result
         integer_boundaries=page.evaluate("""()=>{const s=newWorldGame({country:'JP',name:'SPEC102 audit'});let count=0,fail=[],extremeCount=0,extremeFail=[];const exact=(qty,area)=>{const shares=worldPhase3CityShares(area),n=BigInt(qty),a=shares.map((x,i)=>({i,q:n*BigInt(x.shareBps)/10000n,r:n*BigInt(x.shareBps)%10000n}));const remaining=Number(n-a.reduce((v,x)=>v+x.q,0n));for(const x of [...a].sort((x,y)=>x.r===y.r?x.i-y.i:x.r>y.r?-1:1).slice(0,remaining))x.q++;return a.map(x=>Number(x.q))};
