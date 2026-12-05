@@ -5496,7 +5496,7 @@ async function runMonth(){
   step('GROUP_ADMIN',()=>chargeGroupAdministration(trial,events));
   step('MA',()=>processMAMonth(trial,events));
   step('EQUITY',()=>aiCapitalIssuance(trial,events));
-  step('FINANCE',()=>{processBankruptcyLiquidations(trial,events);financeMonthly(trial,events);settlePartClaims(trial)});
+  step('FINANCE',()=>{processBankruptcyLiquidations(trial,events);worldPlanNpcOperatingCredit(trial,events);financeMonthly(trial,events);settlePartClaims(trial)});
    step('GROUP_MERGER',()=>{processGroupMergers(trial,events);phase8RunBrandReview(trial,events);phase8RunStaffReorganization(trial,events)});
   step('AI_EVOLUTION',()=>{competitorEvolution(trial,events);proposeAIComponentLines(trial,events);if(trial.worldExpansion)for(const f of trial.firms)worldPlanNpcMiningFacility(trial,f,events)});
   step('MARKET_STATS',()=>{
@@ -23689,9 +23689,9 @@ function worldBankCanReceive(s,bank){
   &&bank.plants.some(plant=>worldDomesticSiteActive(plant,profile.siteId));
 }
 // SPEC-021: ordinary bank lending, using the existing verified deposit bank site.
-function phase7IssueBankLoan(s,bankId,borrowerId,principal,months){
+function phase7IssueBankLoan(s,bankId,borrowerId,principal,months,autonomous=false){
  const bank=company(bankId,s),borrower=company(borrowerId,s);
- if(!s.worldExpansion||!worldBankCanReceive(s,bank)||!isActiveCorporateFirm(borrower)||!controller(s,borrowerId)
+ if(!s.worldExpansion||!worldBankCanReceive(s,bank)||!isActiveCorporateFirm(borrower)||!(autonomous?worldIndependentLoanParty(s,bank)&&worldIndependentLoanParty(s,borrower):controller(s,borrowerId))
   ||![12,24,36].includes(months)||!worldBankCreditReady(s,bank,borrower,principal))throw Error('銀行融資の操作権限・流動性・自己資本・集中リスクまたは借入上限を確認してください');
  const month=ym(s.year,s.month),rate=Math.max(.02,s.world[bank.country].rate+.02);
  if(!Number.isFinite(rate)||rate<0||!Number.isSafeInteger(acc(bank,'loanrec')+principal)||!Number.isSafeInteger(acc(borrower,'cash')+principal)||!Number.isSafeInteger(acc(borrower,'debt')-principal))throw Error('融資契約金額が不正です');
@@ -23701,6 +23701,49 @@ function phase7IssueBankLoan(s,bankId,borrowerId,principal,months){
  const toJournal=s.seq;
  post(borrower,{cash:principal},{debt:principal},'銀行事業からの普通借入','financing',s);
  return phase7RegisterBankLoan(s,bank,borrower,{principal,month,months,rate,restricted,fromJournal,toJournal});
+}
+function worldIndependentLoanParty(s,f){
+ return !!f&&f.auto&&!f.player&&!controller(s,f.id)&&isActiveCorporateFirm(f)&&(f.distress?.stage??0)<2;
+}
+// NPC operating credit covers a real near-term cash shortfall only. It never
+// creates a recurring loan solely to increase the firm's available cash.
+function worldPlanNpcOperatingCredit(s,events=[]){
+ if(!s.worldExpansion)return;
+ const month=ym(s.year,s.month),months=12;
+ const banks=s.firms.filter(f=>worldIndependentLoanParty(s,f)&&worldBankCanReceive(s,f));
+ if(!banks.length)return;
+ for(const borrower of s.firms){
+  if(!worldIndependentLoanParty(s,borrower)||worldBankCanReceive(s,borrower)||phase8CrisisFactor(s.world[borrower.country])<.8)continue;
+  if((borrower.loans??[]).some(l=>l.outstanding>0||l.interestOutstanding>0))continue;
+  // Require observed positive earnings in three completed months. The
+  // smallest of the three is a conservative proxy for debt-service capacity.
+  const history=borrower.history??[],last=history.slice(-3);
+  if(last.length!==3||last.some((h,i)=>{const m=month-3+i;return h.date!==Math.floor(m/12)+'/'+(m%12+1)||!Number.isFinite(h.profit)||h.profit<=0;}))continue;
+  const profit=Math.floor(Math.min(...last.map(h=>h.profit)));
+  const due=(borrower.payables??[]).filter(p=>isPastOrDue(p,s)).reduce((n,p)=>n+p.amount,0)+Math.max(0,-acc(borrower,'wagesDue'));
+  if(due<1)continue;
+  // Collect scheduled receivables using the ordinary ledger path first.
+  // This is the same collection that financeMonthly would perform.
+  settleScheduledReceivables(borrower,s);
+  const gap=due-phase7AvailableCash(s,borrower);
+  if(gap<1||!Number.isSafeInteger(gap))continue;
+  const candidates=[];
+  for(const bank of banks){
+   if(bank===borrower||bank.country!==borrower.country||!worldIndependentLoanParty(s,bank))continue;
+   const rate=Math.max(.02,s.world[bank.country].rate+.02);
+   // Disbursement month already accrues interest; finance the gap plus that
+   // cost, while requiring coverage of subsequent monthly principal and interest.
+   const principal=Math.ceil(gap/(1-rate/12));
+   if(!Number.isSafeInteger(principal)||principal<1||principal>worldNpcSpendableCash(s,bank,3)
+    ||Math.ceil(principal/months)+Math.ceil(principal*rate/12)>Math.floor(profit/2)
+    ||!worldBankCreditReady(s,bank,borrower,principal))continue;
+   candidates.push({bank,principal,rate});
+  }
+  const best=candidates.sort((a,b)=>a.rate-b.rate||a.bank.id.localeCompare(b.bank.id))[0];
+  if(!best)continue;
+  const loan=phase7IssueBankLoan(s,best.bank.id,borrower.id,best.principal,months,true);
+  events.push('AI運転資金融資：'+best.bank.name+' → '+borrower.name+' '+loan.id);
+ }
 }
 function phase7RegisterBankLoan(s,bank,borrower,{principal,month,months,rate,restricted,fromJournal,toJournal,infrastructureContractId}){
  const id='L'+s.seq++,due=month+months;
