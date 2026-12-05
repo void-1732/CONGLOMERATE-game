@@ -369,7 +369,19 @@ def main(observe_receipts=None):
           const revenue=acc(trader,'sales');
           sellMonthly(S,[]);
           const blocksSales=stock.q===originalQuantity+2&&acc(trader,'sales')===revenue;
-          return {cashOnly,reserveProtected,blocksPurchases,blocksSales};
+          S.year=2000;S.month=1;S.monthCommitted=ym(2000,1);
+          applyWorldHistory(S);syncWorldIdentities(S);
+          sellGoods(S,trader,'TRADE',1,1550,'US',[]);
+          worldValidateCommercialExportReceipts(S);
+          const receipt=S.worldExpansion.commercialExportReceipts[0],macro=worldMacroInputs(S);
+          const booked=Math.round(receipt.goodsSeller*receipt.sellerRate/100000);
+          const merchantTrade=macro.JP.goodsExports===booked&&macro.US.goodsImports===booked
+            &&macro.JP.trade===booked&&macro.US.trade===-booked;
+          worldRecordMacroHistory(S,macro);worldValidateMacroHistory(S);
+          const changed=structuredClone(S);
+          changed.worldExpansion.macroHistory.frames.at(-1).external.find(row=>row[0]==='JP')[1]++;
+          let wrongFlow=false;try{worldValidateMacroHistory(changed);}catch{wrongFlow=true;}
+          return {cashOnly,reserveProtected,blocksPurchases,blocksSales,merchantTrade,wrongFlow};
         }""")
         assert all(trade_policy.values()),trade_policy
         agency=page.evaluate("""() => {
@@ -408,7 +420,11 @@ def main(observe_receipts=None):
           delete oldReceipt.payerFx;delete oldReceipt.providerFx;delete oldReceipt.turnover;
           worldValidateAgencyServices(old);
           const legacyCashLegs=worldAgencyCashPairs(old)[0].fromCash===receipt.fee;
-          return {settled,cashLegs,rateTamper,turnoverTamper,legacyCashLegs};
+          const national=worldMacroInputs(S),base=Math.round(receipt.payerAmount*receipt.payerFx);
+          const serviceFlows=national.FR.serviceExports===base&&national.UK.serviceImports===base
+            &&national.FR.trade===base&&national.UK.trade===-base
+            &&national.UK.sales===Math.round((turnover-receipt.payerAmount)*receipt.payerFx);
+          return {settled,cashLegs,rateTamper,turnoverTamper,legacyCashLegs,serviceFlows};
         }""")
         assert all(agency.values()),agency
         browser.close()
