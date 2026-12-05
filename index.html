@@ -1903,9 +1903,10 @@ function worldIndustryAggregate(s,withMembers=false){
   if(withMembers)(row.members??=[]).push(f);
   row.sectors[f.industry]=(row.sectors[f.industry]??0)+weight;
   // A read-only hierarchy, never a replacement for firm-owned balances or transactions.
-  const group=row.groups[f.industry]??={small:{count:0,capacity:0,employment:0,weight:0,revenue:0,knowledge:0},large:{count:0,capacity:0,employment:0,weight:0,revenue:0,knowledge:0}};
+  const group=row.groups[f.industry]??={small:{count:0,capacity:0,employment:0,weight:0,revenue:0,knowledge:0,profit:0},large:{count:0,capacity:0,employment:0,weight:0,revenue:0,knowledge:0,profit:0}};
   const bucket=group[worldFirmSizeBucket(f,staff)];
   bucket.count++;bucket.capacity+=capacity;bucket.employment+=staff;bucket.weight+=weight;bucket.revenue+=Math.max(0,f.monthly?.sales??0);
+  bucket.profit+=Number.isFinite(f.monthly?.profit)?f.monthly.profit:0;
   bucket.knowledge+=(f.research?.tree?.done??[]).reduce((n,id)=>n+(TECH_BY_ID[id]?.year<=s.year?1:0),0);
  }
  return rows;
@@ -1978,7 +1979,11 @@ function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s,
     types++;readiness+=(diffusion.get(industry+'|'+recipe.tech)??0)/Math.max(1,techFirms.get(industry)??0);
    }
   }
-  scores[industry]=weights[industry]*pressureFactors[industry]*worldSectorKnowledgeFactor(group)*(1+.10*readiness/Math.max(1,types))/(1+supply);
+  // Bounded local realized profitability; share the size-bucket totals rather than rescan legal firms.
+  const revenue=(group?.small.revenue??0)+(group?.large.revenue??0);
+  const profit=(group?.small.profit??0)+(group?.large.profit??0);
+  const profitability=revenue>0?1+.10*clamp(profit/revenue,-1,1):1;
+  scores[industry]=weights[industry]*pressureFactors[industry]*worldSectorKnowledgeFactor(group)*profitability*(1+.10*readiness/Math.max(1,types))/(1+supply);
  }
  return scores;
 }
@@ -3941,6 +3946,10 @@ function phase8PostMergerSaleBasis(s,f,p){
  const price=Math.max(1,Math.round(net*.8*clamp(p.condition/100,.2,1)));
  return {gross,dep,net,price};
 }
+function phase8PostMergerBuyerPressure(f){
+ const planned=Object.values(f.plans??{}).reduce((n,q)=>n+Math.max(0,q),0);
+ return planned/Math.max(1,f.plant.capacity);
+}
 function phase8PostMergerSaleBuyer(s,seller,buyer,p,price){
  if(!buyer||buyer===seller||buyer.player||controller(s,buyer.id)||!buyer.auto||!isActiveCorporateFirm(buyer)
   ||buyer.country!==seller.country||buyer.industry!==seller.industry||(buyer.monthly?.profit??0)<=0
@@ -3957,7 +3966,8 @@ function phase8SellPostMergerPlant(s,seller,p,review,events){
  if(!p||!seller.plants.includes(p)||!review.pausedPlants.includes(p.id)||(review.soldPlants??[]).some(q=>q.id===p.id))return null;
  const basis=phase8PostMergerSaleBasis(s,seller,p);
  if(!basis)return null;
- const buyer=s.firms.filter(f=>phase8PostMergerSaleBuyer(s,seller,f,p,basis.price)).sort((a,b)=>phase7AvailableCash(s,b)-phase7AvailableCash(s,a)||a.id.localeCompare(b.id))[0];
+ // Among already cash-funded and staffed buyers, prefer greater actual planned capacity pressure.
+ const buyer=s.firms.filter(f=>phase8PostMergerSaleBuyer(s,seller,f,p,basis.price)).sort((a,b)=>phase8PostMergerBuyerPressure(b)-phase8PostMergerBuyerPressure(a)||phase7AvailableCash(s,b)-phase7AvailableCash(s,a)||a.id.localeCompare(b.id))[0];
  if(!buyer)return null;
  const {gross,dep,net,price}=basis,gain=price-net;
  const sellerJournal=s.seq;
@@ -24488,11 +24498,13 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
  }
  if(!receivers.size)return;
  // Queueing an order does not transfer stock or cash. Update only the order aggregate.
- const {commitments,receipts,pressure}=observations??worldProcurementObservations(s,receivers.keys());
+ const {commitments,receipts,pressure,holds}=observations??worldProcurementObservations(s,receivers.keys());
+ const held=(seller,id)=>holds.get(seller.id+'|'+id)??0;
+ const free=(seller,id)=>Math.max(0,(seller.stock?.[id]?.q??0)-reserve(seller,id)-held(seller,id));
  for(const [buyerId,byProduct] of receivers){
   const buyer=company(buyerId,s),{commitment,ordered:orderedByProduct,shipping:shippingByProduct}=commitments.get(buyerId);
   // A provisional 10% budget forecasts the next turn. Actual cash is checked again at dispatch.
-  let budget=Math.floor(Math.max(0,acc(buyer,'cash'))/10)-commitment;
+  let budget=Math.max(0,Math.min(phase7AvailableCash(s,buyer),Math.floor(Math.max(0,acc(buyer,'cash'))/10)-commitment));
   for(const [productId,need] of byProduct){
    const ordered=orderedByProduct.get(productId)??0;
    const shipping=shippingByProduct.get(productId)??0;
@@ -24508,7 +24520,7 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
      const from=seller.plants.find(p=>worldDomesticSiteActive(p,route.fromSiteId));
      const cargo=worldDomesticCargo(s,route.id,seller.id,from?.id,buyerId,h.plantId,productId);
      if(cargo.problem)continue;
-     const capacity=Math.min(stock.q-reserve(seller,productId),Math.floor(route.capacityQty*(route.condition??100)/100),cargo.receiving.capacity);
+     const capacity=Math.min(free(seller,productId),Math.floor(route.capacityQty*(route.condition??100)/100),cargo.receiving.capacity);
      if(capacity>0)sources.push({cargo,capacity});
     }
    }
@@ -24517,10 +24529,10 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
     for(const [index,{cargo,capacity}] of sources.entries()){
      const unitPrice=worldPhase3RegionalB2BUnitPrice(s,cargo.seller,productId,cargo.to.siteId,pressure,receipts);
      if(!Number.isSafeInteger(unitPrice)||unitPrice<1||unitPrice>10000000)continue;
-     for(let quantity=Math.min(missing,capacity);quantity>=1;quantity--){
+     for(let quantity=Math.min(missing,capacity,free(cargo.seller,productId));quantity>=1;quantity--){
       const quote=worldDomesticQuote(cargo,quantity,unitPrice,s);
       if(quote.problem||quote.prepay>budget||quote.freight>100000000)continue;
-      if((cargo.seller.stock[quote.fuelId]?.q??0)-quote.fuelRequired-(quote.fuelId===productId?quantity:0)<reserve(cargo.seller,quote.fuelId))continue;
+      if(free(cargo.seller,quote.fuelId)<quote.fuelRequired+(quote.fuelId===productId?quantity:0))continue;
       // Compare the actual total per delivered unit, inclusive of freight.
       if(!best||BigInt(quote.prepay)*BigInt(best.quote.quantity)<BigInt(best.quote.prepay)*BigInt(quote.quantity))
        best={index,cargo,quote};
@@ -24531,6 +24543,9 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
     const {cargo,quote}=best;
     const order=worldQueueDomesticOrder(s,cargo,quote.quantity,quote.unitPrice,quote.freight,'AI');
     pressure.addOrder(order);
+    // Open orders are not sales; conservatively reserve their requested stock for later AI buyers.
+    const holdKey=cargo.seller.id+'|'+productId;
+    holds.set(holdKey,(holds.get(holdKey)??0)+quote.quantity);
     budget-=quote.prepay;missing-=quote.quantity;
     sources.splice(best.index,1);
     events.push('国内B2B '+order.id+' 生産用原料を発注');

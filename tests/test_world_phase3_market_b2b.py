@@ -658,6 +658,24 @@ def main():
           worldPlanDomesticPurchases(reserved);
           const protectedOrders=reserved.worldExpansion.domesticOrders;
           const ownReserve=ownNeeds===10&&protectedOrders.length===1&&protectedOrders[0].routeId===road.id&&protectedOrders[0].requestedQty===4&&reservedSeller.stock[product].q===10;
+          // A different buyer's earlier real order must not be promised again to this buyer.
+          const held=structuredClone(S),hs=company(sellerB.id,held);
+          const other=initFirm(held,{name:'Earlier rail customer',country:'JP',seedBase:5000000});
+          other.auto=false;other.plants[0].siteId=railSite;
+          if(!other.research.tree.done.includes('production-1'))other.research.tree.done.push('production-1');
+          post(other,{materials:240},{cash:240},'検証用倉庫設備','operating',held);other.stock['PRD-E20']={q:1,v:240};
+          syncPlant(other);syncWorldIdentities(held);
+          worldInstallDomesticWarehouse(held,other.id,other.plants[0].id,'JP-YOKOHAMA-SHINKO');
+          const earlier=worldDomesticCargo(held,rail.id,hs.id,hs.plants[0].id,other.id,other.plants[0].id,product);
+          const earlierQuote=worldDomesticQuote(earlier,8,railPrice.unitPrice,held);
+          if(earlier.problem||earlierQuote.problem)throw Error('earlier order fixture');
+          worldQueueDomesticOrder(held,earlier,8,earlierQuote.unitPrice,earlierQuote.freight,'MANUAL');
+          const heldCash=acc(hs,'cash'),heldStock=hs.stock[product].q;
+          worldPlanDomesticPurchases(held);
+          const added=held.worldExpansion.domesticOrders.filter(o=>o.buyerId===buyer.id);
+          const priorHold=added.reduce((n,o)=>n+o.requestedQty,0)===4
+            &&added.filter(o=>o.routeId===rail.id).reduce((n,o)=>n+o.requestedQty,0)<=2
+            &&hs.stock[product].q===heldStock&&acc(hs,'cash')===heldCash;
           const stock=JSON.stringify(buyer.stock),cash=acc(buyer,'cash');
           worldPlanDomesticPurchases(S);worldPlanDomesticPurchases(S);
           worldPlanDomesticPurchases(fallback);worldPlanDomesticPurchases(limited);
@@ -674,9 +692,9 @@ def main():
           const restore=JSON.stringify(saved.worldExpansion.domesticOrders)===JSON.stringify(orders)
             &&JSON.stringify(savedFallback.worldExpansion.domesticOrders)===JSON.stringify(backup)
             &&!check(saved).length&&!check(savedFallback).length;
-          return {costComparison,cheapest,available,residual,ownReserve,unchanged,restore,roadPrice,railPrice};
+          return {costComparison,cheapest,available,residual,ownReserve,priorHold,unchanged,restore,roadPrice,railPrice};
         }""")
-        assert all(landed_cost[name] for name in ("costComparison", "cheapest", "available", "residual", "ownReserve", "unchanged", "restore")), landed_cost
+        assert all(landed_cost[name] for name in ("costComparison", "cheapest", "available", "residual", "ownReserve", "priorHold", "unchanged", "restore")), landed_cost
         print("PASS AI B2B compares landed prices and falls back when the cheapest route lacks fuel")
         browser.close()
     print("PASS Phase 3: demand-aware AI purchase, regional price, real stock, "

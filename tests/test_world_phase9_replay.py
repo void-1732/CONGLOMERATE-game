@@ -264,6 +264,20 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
 }""")
         assert all(sector_knowledge.values()),sector_knowledge
         print("PASS sector entry responds to actual acquired technology:",len(sector_knowledge),flush=True)
+        sector_profit=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Sector profit feedback',era:2020}),code='JP';
+ const f=s.firms.find(q=>q.country===code&&isActiveCorporateFirm(q));
+ f.monthly.sales=100000;f.monthly.profit=-100000;
+ const low=worldIndustryAggregate(s,true),a=worldIndependentSectorScores(s,code,low);
+ f.monthly.profit=100000;
+ const high=worldIndustryAggregate(s,true),before=JSON.stringify(s),b=worldIndependentSectorScores(s,code,high);
+ const sum=g=>g.small.profit+g.large.profit;
+ return {profit:sum(high[code].groups[f.industry])-sum(low[code].groups[f.industry])===200000,
+  sector:b[f.industry]>a[f.industry],others:V09_INDUSTRIES.filter(k=>k!==f.industry).every(k=>b[k]===a[k]),
+  readOnly:before===JSON.stringify(s)};
+}""")
+        assert all(sector_profit.values()),sector_profit
+        print("PASS realized sector profitability feedback and size-bucket conservation:",len(sector_profit),flush=True)
         aggregate = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Aggregate employment'});
  const before=JSON.stringify(s),rows=worldIndustryAggregate(s);
