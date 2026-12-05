@@ -1456,7 +1456,7 @@ function segmentCompatibility(f,m,seg,s,code){const def=MARKET_SEGMENTS[seg],d=m
  };
  affinity*=appearance[d.exterior||'balanced']?.[seg]||1;
  const priceTerm=Math.pow(7500/Math.max(100,m.priceBase),def.elasticity);
- const score=(.36+derived.performance/100*def.performance+derived.quality/100*def.quality)*derived.desirability*affinity*priceTerm*modelAgeFactor(m)*(.2+(f.brand[code]||0)/100)*(.2+(f.dealers[code]||0)/100);
+ const score=(.36+derived.performance/100*def.performance+derived.quality/100*def.quality)*derived.desirability*affinity*priceTerm*modelAgeFactor(m)*(.2+Math.max(f.brand[code]||0,code===f.country?(m.mergerBrandRecognition??0):0)/100)*(.2+(f.dealers[code]||0)/100);
  return Math.max(.0001,score);
 }
 function segmentMarketPanel(){const code=VIEW_COUNTRY,w=S.world[code],f=current(),count=Math.max(0,Math.round(w.demand*(1+w.cycle)*(w.war?.6:1))),groups=segmentedDemandUnits(S,code,count),last=f?.marketHistory?.at(-1),segments=last?.markets?.[code]?.segments||{};
@@ -3562,6 +3562,9 @@ function validateGroupMergerPlans(s){
   if(!p||typeof p!=='object'||typeof p.id!=='string'||ids.has(p.id)){issues.push('合併計画ID重複・形式不正');continue}
   ids.add(p.id);
   if((p.actor!==undefined&&!['ai','player'].includes(p.actor))||!['pending','blocked','completed','cancelled'].includes(p.status)||![2,5,12].includes(p.duration)||!Number.isSafeInteger(p.progress)||p.progress<0||p.progress>p.duration||!Number.isSafeInteger(p.startedMonth)||!Number.isSafeInteger(p.lastProcessedMonth)||!company(p.parentId,s)||!company(p.fromId,s)||!company(p.toId,s)||p.fromId===p.toId)issues.push(p.id+'：合併計画の値または参照が不正');
+  if(p.postMerger!==undefined){const q=p.postMerger;
+   if(p.actor!=='ai'||p.status!=='completed'||!q||!Array.isArray(q.modelIds)||!Array.isArray(q.plantIds)||!Array.isArray(q.pausedPlants)||!Number.isFinite(q.recognition)||q.recognition<0||q.recognition>100||!['pending','retain','integrate','retire'].includes(q.decision)||!(q.lastReview===null||Number.isSafeInteger(q.lastReview)&&q.lastReview>=p.finishedMonth+3)||!q.pausedPlants.every(id=>q.plantIds.includes(id)))issues.push(p.id+'：合併後再編記録が不正');
+  }
   if(p.exchange!==undefined){
    if(p.parentId!==p.toId||!phase8ExchangePlanValid(p.exchange,p.parentId))issues.push(p.id+'：少数株主株式交換計画が不正');
    if(p.status==='completed'){const r=p.exchangeReceipt,b=company(p.parentId,s);
@@ -3634,6 +3637,62 @@ function validateGroupMergerPlans(s){
  }
  return issues;
 }
+// SPEC-123/139: PMI begins only after complete legal succession.
+// Provisional quarterly brand policy, based on actual recent model sales.
+function phase8BrandDecision(strength,sales,cost,affordable){
+ if(strength>=60&&sales>=cost*20&&affordable)return 'retain';
+ if(strength>=30||sales>=cost*5)return 'integrate';
+ return 'retire';
+}
+function phase8PostMergerSnapshot(s,from){
+ return {modelIds:from.models.map(m=>m.id),plantIds:from.plants.map(p=>p.id),
+  recognition:Math.max(0,...Object.values(from.brand??{})),lastReview:null,decision:'pending',pausedPlants:[]};
+}
+function phase8PostMergerPlantCandidate(s,f,p){
+ if(!['auto','manufacturing'].includes(f.industry)||!p||p.paused||p.construction||p.renovation
+  ||!['integrated','assembly'].includes(p.kind)||p.lastUtilization!==0||p.lastProduced!==0
+  ||p.focus&&p.focus!=='all'||p.worldPlan?.quantity>0||p.wirePlan>0||(p.componentLines??[]).length
+  ||Object.keys(f.factoryOps?.staffAssignments??{}).length||(f.step4OrgV1?.departments??[]).length
+  ||(f.factoryOps?.shipments??[]).length||(f.interplant?.shipments??[]).length
+  ||(f.interplant?.siteComponents?.[p.id]??0)>0
+  ||Object.values(f.factoryOps?.siteModules?.[p.id]??{}).some(q=>q>0)
+  ||Object.entries(f.factoryOps?.routes??{}).some(([id,q])=>q.enabled&&(id===p.id||q.to===p.id))
+  ||lineSiteJobs(s,p).length||bomPlantInUse(s,f,p.id)||worldDomesticBlocksReorganization(s,f.id,p))return false;
+ const other=f.plants.filter(q=>q.id!==p.id&&!q.paused&&!q.construction&&!q.renovation&&['integrated','assembly'].includes(q.kind));
+ const remaining=other.reduce((n,q)=>n+Math.floor(q.capacity*q.condition/100),0);
+ const planned=Object.values(f.plans??{}).reduce((n,q)=>n+Math.max(0,q),0);
+ return other.some(q=>q.siteId===p.siteId)&&remaining>=Math.max(1,Math.ceil(planned*1.25));
+}
+function phase8ReviewPostMerger(s,events){
+ if(!s.worldExpansion||!phase7MAReviewDue(s))return;
+ const month=ym(s.year,s.month);
+ for(const p of s.groupMergerPlans??[]){
+  const review=p.postMerger,f=company(p.toId,s);
+  if(p.status!=='completed'||p.actor!=='ai'||!review||month<p.finishedMonth+3
+   ||review.lastReview===month||!isActiveCorporateFirm(f)||!f.auto||controller(s,f.id))continue;
+  const cost=localFromBase(Math.round(1200*eraCostFactor(s.year)),f.country,s);
+  const sales=review.modelIds.reduce((n,id)=>n+Math.max(0,f.modelEconomics?.[id]?.sales??0),0);
+  const affordable=phase7AvailableCash(s,f)>=cost&&capitalBudgetAvailable(s,f,Math.round(1200*eraCostFactor(s.year)));
+  const decision=phase8BrandDecision(review.recognition,sales,cost,affordable);
+  if(decision==='retain'){
+   post(f,{advert:cost},{cash:cost},'承継ブランド維持費：'+p.id,'operating',s);
+  }
+  review.decision=decision;review.lastReview=month;
+  for(const id of review.modelIds){
+   const m=f.models.find(x=>x.id===id);if(m)m.mergerBrandRecognition=decision==='retain'?review.recognition:null;
+  }
+  if((f.monthly?.profit??0)<0){
+   for(const id of review.plantIds){
+    if(review.pausedPlants.includes(id))continue;
+    const plant=f.plants.find(q=>q.id===id);
+    if(!phase8PostMergerPlantCandidate(s,f,plant))continue;
+    plant.paused=true;syncPlant(f);review.pausedPlants.push(id);
+    events.push(f.name+'：合併承継工場を休止（資産保有継続） '+plant.name);break;
+   }
+  }
+  events.push(f.name+'：承継ブランド方針 '+({retain:'維持',integrate:'統合',retire:'廃止'}[decision]));
+ }
+}
 function processGroupMergers(s,events){
  const month=ym(s.year,s.month);
  for(const old of [...groupMergerPlans(s)].filter(mergerPlanActive)){
@@ -3645,6 +3704,7 @@ function processGroupMergers(s,events){
   try{
    const trial=structuredClone(s),record=groupMergerPlans(trial).find(x=>x.id===p.id);
    if(record.exchange)record.exchangeReceipt=phase8ApplyMinorityExchange(trial,company(p.parentId,trial),company(p.fromId,trial),record.exchange);
+   if(trial.worldExpansion&&record.actor==='ai')record.postMerger=phase8PostMergerSnapshot(trial,company(p.fromId,trial));
    const entry=mergeWhollyOwnedSubsidiaries(trial,p.parentId,p.fromId,p.toId,p.actor??'player');
    record.status='completed';record.issue='';record.finishedMonth=month;
    if(entry.succession)record.succession=entry.succession;
@@ -4759,7 +4819,7 @@ async function runMonth(){
   step('WORLD',()=>{if(trial.worldExpansion&&trial.worldExpansion.appliedEvents.length<worldHistoryThrough(ym(trial.year,trial.month),trial.worldExpansion.marketRegistryVersion??0).length){applyWorldHistory(trial);syncWorldIdentities(trial);}phase7ExpireMAReservations(trial);maybeWar(trial);ensureV11(trial);ensureV20(trial);if(!trial.worldExpansion)recoverLegacyFormalMergerShares(trial);refreshPartContracts(trial)});
   step('SUPPLY_RISK',()=>advanceSupplierRisks(trial,events));
   step('FACTORY_JOBS',()=>{advanceFactoryJobsV21(trial,events);advanceComponentLines(trial,events)});
-  step('AI_PREPARE',()=>{for(const f of trial.firms){ensureFirmGameplay(f,trial);f.marketThisMonth={};f._profitStart=financials(f).profit;rivalMonthlyStrategy(trial,f,events);planAI(f,trial);autoOperations(trial,f)}});
+  step('AI_PREPARE',()=>{for(const f of trial.firms){ensureFirmGameplay(f,trial);f.marketThisMonth={};f._profitStart=financials(f).profit;rivalMonthlyStrategy(trial,f,events);planAI(f,trial);autoOperations(trial,f)}phase8ReviewPostMerger(trial,events)});
   step('PEOPLE',()=>processHumanResources(trial,events));
   step('WORLD_INFRA_DEPRECIATION',()=>worldDepreciateInfrastructure(trial));
   step('RESOURCE_PRODUCTION',()=>{laborAndPlant(trial,events,'resource');produceWorldDeposits(trial,events);worldFulfillLocalSupplyPlans(trial,events)});
@@ -8870,9 +8930,14 @@ function corporateArchivePanel(s){
   <tbody>${rows.map(row=>row.html).join('')}</tbody></table></div></details></section>`;
 }
 
+function phase8PostMergerPanel(s){
+ const rows=(s.groupMergerPlans??[]).filter(p=>p.postMerger).slice(-20).reverse();
+ if(!rows.length)return '';
+ return '<section class="panel span12"><h2>AI合併後再編</h2><p class="hint">法的承継後3か月以降の四半期レビュー。ブランド維持には費用を計上し、余剰工場は資産を保全したまま休止します。</p><div class="scroll"><table><thead><tr><th>承継元</th><th>存続企業</th><th>ブランド方針</th><th>休止工場数</th></tr></thead><tbody>'+rows.map(p=>'<tr><td>'+esc(company(p.fromId,s)?.name??p.fromId)+'</td><td>'+esc(company(p.toId,s)?.name??p.toId)+'</td><td>'+esc(({pending:'承継後経過待ち',retain:'維持',integrate:'統合',retire:'廃止'})[p.postMerger.decision])+'</td><td>'+p.postMerger.pausedPlants.length+'</td></tr>').join('')+'</tbody></table></div></section>';
+}
 function corporateMergerPage(){
  const f=current(),edit=canEdit(f),plans=groupMergerPlans(S),active=plans.filter(mergerPlanActive).length;
- return titlePage('合併・再編','100%子会社の合併申請、進捗・取消、既存の簿価事業移管を管理します。',tag('月末処理・会計検証を維持'))+(!edit?noaccess():'')+`<div class="kpis">${card('進行・保留中',active+'件','月末処理で進行する合併','')}${card('合併計画の総件数',plans.length+'件','取消・完了を含む履歴','')}${card('事業移管履歴',nfmt(S.reorgHistory?.length||0)+'件','既存の簿価事業移管','')}</div><div class="grid">${siblingMergerPanel(f,edit)}${reorganizationPanel(f,edit)}${corporateArchivePanel(S)}<section class="panel span12"><p class="hint">合併は申請後に所定の月次処理で進行します。旧「全事業を移管」は法的合併ではなく、法人の会計台帳を残したまま事業資産を移転します。株式そのものの売買はM&Aから実行してください。</p><div class="row"><button class="btn" data-page="ma">M&A・経営統合へ</button><button class="btn" data-page="corporateHoldings">保有株式の確認へ</button></div></section></div>`;
+ return titlePage('合併・再編','100%子会社の合併申請、進捗・取消、既存の簿価事業移管を管理します。',tag('月末処理・会計検証を維持'))+(!edit?noaccess():'')+`<div class="kpis">${card('進行・保留中',active+'件','月末処理で進行する合併','')}${card('合併計画の総件数',plans.length+'件','取消・完了を含む履歴','')}${card('事業移管履歴',nfmt(S.reorgHistory?.length||0)+'件','既存の簿価事業移管','')}</div><div class="grid">${siblingMergerPanel(f,edit)}${reorganizationPanel(f,edit)}${phase8PostMergerPanel(S)}${corporateArchivePanel(S)}<section class="panel span12"><p class="hint">合併は申請後に所定の月次処理で進行します。旧「全事業を移管」は法的合併ではなく、法人の会計台帳を残したまま事業資産を移転します。株式そのものの売買はM&Aから実行してください。</p><div class="row"><button class="btn" data-page="ma">M&A・経営統合へ</button><button class="btn" data-page="corporateHoldings">保有株式の確認へ</button></div></section></div>`;
 }
 
 

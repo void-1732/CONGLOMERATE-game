@@ -192,6 +192,30 @@ def main():
 }""")
         assert len(merger)==16 and all(merger.values()),merger
         print("PASS SPEC-139 partial brand carryover: 4/4 within merger fixture")
+        pmi=page.evaluate("""()=>{
+ const {restored,source,successor}=window.mergerArchiveFixture;
+ const s=structuredClone(restored),p=s.groupMergerPlans.find(x=>x.fromId===source&&x.toId===successor),f=company(successor,s);
+ const review=p.postMerger;
+ if(!review)throw Error('No PMI snapshot');
+ const cash=acc(f,'cash'),ppe=acc(f,'ppe'),headcount=worldLaborHeadcount(f),events=[];
+ phase8ReviewPostMerger(s,events);
+ const waiting=review.lastReview===null;
+ let month=p.finishedMonth+3;while(![1,4,7,10].includes(month%12+1))month++;
+ s.year=Math.floor(month/12);s.month=month%12+1;
+ phase8ReviewPostMerger(s,events);
+ const processed=review.lastReview===month&&review.decision!=='pending',count=events.length;
+ phase8ReviewPostMerger(s,events);
+ return {waiting,processed,once:count===events.length,
+  assets:acc(f,'ppe')===ppe,staff:worldLaborHeadcount(f)===headcount,cash:acc(f,'cash')===cash,
+  retain:phase8BrandDecision(80,20000,1000,true)==='retain',
+  integrate:phase8BrandDecision(50,1000,1000,true)==='integrate',
+  retire:phase8BrandDecision(10,1000,1000,true)==='retire',
+  reserve:phase8BrandDecision(80,20000,1000,false)==='integrate',
+  snapshot:review.recognition===75&&review.plantIds.length>0,
+  panel:phase8PostMergerPanel(s).includes('AI合併後再編')};
+}""")
+        assert all(pmi.values()),pmi
+        print("PASS post-merger review:",len(pmi),flush=True)
         mirror_audit=page.evaluate("""()=>{
  const {restored,source,successor}=window.mergerArchiveFixture;
  const p=restored.groupMergerPlans.find(x=>x.fromId===source&&x.toId===successor&&x.status==='completed'),a=p.succession;
