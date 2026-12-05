@@ -1,0 +1,438 @@
+"""Phase 9 structural traceability and offline 12-month replay.
+
+This test is not the 174-item final acceptance. It verifies all IDs are
+tracked, evidence paths exist and a saved world can be replayed offline.
+"""
+import argparse
+import json
+import os
+import shutil
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def audit_matrix(require_accepted=False):
+    data = json.loads((ROOT / "docs/WORLD_ECONOMY_ACCEPTANCE.json").read_text(encoding="utf-8"))
+    rows = data["items"]
+    assert [r["id"] for r in rows] == list(range(1,175))
+    counts = {}
+    for row in rows:
+        status = row["status"]
+        assert status in {"OPEN_SCOPE","CANDIDATE_EVIDENCE","UNMAPPED","ACCEPTED"}, row
+        counts[status] = counts.get(status,0) + 1
+        assert len(row["evidence"]) == len(set(row["evidence"])), row
+        for evidence in row["evidence"]:
+            assert evidence.startswith("tests/") and (ROOT / evidence).is_file(), row
+        if status == "ACCEPTED":
+            assert row["evidence"] and row.get("reviewed_sha") and row.get("run_url") and row.get("review_note"), row
+    print("TRACEABILITY (not acceptance)", json.dumps(counts), flush=True)
+    if require_accepted:
+        assert counts.get("ACCEPTED",0) == 174, counts
+
+
+def test_replay():
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE") or shutil.which("chromium") or None,args=["--no-sandbox"])
+        context = browser.new_context(offline=True)
+        page = context.new_page()
+        errors, external = [], []
+        page.on("pageerror",lambda e:errors.append(str(e)))
+        page.on("request",lambda r:external.append(r.url) if r.url.startswith(("http://","https://","ws://","wss://")) else None)
+        page.set_content((ROOT / "index.html").read_text(encoding="utf-8"))
+        page.wait_for_function("STORAGE_READY")
+        opening = page.evaluate("""()=>{
+const s=newWorldGame({country:'JP',name:'Opening firms'}),r=parsePayload(savePayload(s));
+const counts=Object.fromEntries(Object.keys(s.world).map(c=>[c,s.firms.filter(f=>!f.player&&f.country===c).length]));
+const extra=s.firms.filter(f=>f.name.includes(' 初期'));
+return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
+  allocation:counts.CN>=2&&counts.RU>=2,paid:extra.length===28&&extra.every(f=>f.journals.some(j=>j.text==='事業設備・施設の取得'&&j.amount>0)&&f.plants.every(p=>p.capacity>0)),
+  unique:new Set(s.firms.map(f=>f.id)).size===s.firms.length,
+  restore:r.firms.length===s.firms.length&&!check(r).length&&!consolidate(r).errors.length};
+}""")
+        assert all(opening.values()), opening
+        print("PASS initial world firm and facility allocation:", len(opening), flush=True)
+        diffusion = page.evaluate("""()=>{
+const s=newWorldGame({country:'JP',name:'Knowledge diffusion'}),f=company(s.playerId,s);
+const n=TECH_NODES.find(x=>x.year<=1900&&!x.prereq.length);
+if(!n)throw Error('Missing early technology');
+const local={id:'diffusion-local',country:f.country,research:{tree:{done:[n.id]},completed:[{techId:n.id,month:ym(s.year,s.month)-12}]}};
+const foreign=structuredClone(local);foreign.id='diffusion-foreign';foreign.country='US';
+const empty=new Map(),base=worldTechResearchMultiplier(s,f,n,empty);
+const peerState={...s,firms:[f,local]},foreignState={...s,firms:[f,foreign]};
+const localRate=worldTechResearchMultiplier(peerState,f,n);
+const recent=worldTechResearchMultiplier(foreignState,f,n);
+foreign.research.completed[0].month-=24;
+const foreignRate=worldTechResearchMultiplier(foreignState,f,n);
+const older={...s,year:s.year+30},advanced={...older,world:{...s.world,JP:{...s.world.JP,industrial:2}}};
+const future={...n,year:s.year+20},before=JSON.stringify(s);
+const futureRate=worldTechResearchMultiplier(peerState,f,future);
+const restored=parsePayload(savePayload(s));
+return {local:localRate<base,foreignDelay:recent===base,foreign:foreignRate<base&&foreignRate>localRate,
+  age:worldTechResearchMultiplier(older,f,n,empty)<base,
+  industry:worldTechResearchMultiplier(advanced,f,n,empty)<worldTechResearchMultiplier({...older,world:{...s.world,JP:{...s.world.JP,industrial:.2}}},f,n,empty),
+  future:futureRate===techPenalty(s,future),legacy:worldTechResearchMultiplier({...s,worldExpansion:null},f,n)===techPenalty(s,n),
+  noUnlock:JSON.stringify(s)===before,restore:worldTechResearchMultiplier(restored,company(restored.playerId,restored),n)===worldTechResearchMultiplier(s,f,n),
+  bounded:localRate>=.6};
+}""")
+        assert all(diffusion.values()), diffusion
+        research_index = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Research aggregation'}),f=company(s.playerId,s),n=TECH_NODES.find(x=>x.year<=1900&&!x.prereq.length),month=ym(s.year,s.month);
+ const local={id:'fixture-local',country:f.country,research:{tree:{done:[n.id]},completed:[{techId:n.id,month:month-12},{techId:n.id,month:month-36}]}};
+ const foreign={id:'fixture-foreign',country:'US',research:{tree:{done:[n.id]},completed:[{techId:n.id,month:month-36}]}};
+ const x={...s,firms:[f,local,foreign]},normalize=m=>JSON.stringify([...m].sort((a,b)=>a[0].localeCompare(b[0])));
+ const reference=x.firms.map(q=>normalize(worldTechDiffusionEvidence(x,q))),before=JSON.stringify(x);
+ const idx=worldBuildTechDiffusionIndex(x);
+ const exact=x.firms.every((q,i)=>normalize(idx.evidence(q))===reference[i]);
+ const scope=worldWithTechDiffusionIndex(x,()=>x.firms.every((q,i)=>normalize(worldTechDiffusionEvidence(x,q))===reference[i]));
+ const unchanged=before===JSON.stringify(x)&&!worldTechDiffusionIndexes.has(x);
+ local.research.completed=[];idx.refresh(local);
+ const evicted=idx.evidence(f).get(n.id)===.08&&normalize(idx.evidence(f))===normalize(worldTechDiffusionEvidence(x,f));
+ foreign.research.completed[0].month=month-35;idx.refresh(foreign);
+ const delay=!idx.evidence(f).has(n.id);
+ let failed=false;try{worldWithTechDiffusionIndex(x,()=>{throw Error('fixture')})}catch{failed=!worldTechDiffusionIndexes.has(x);}
+ return {exact,scope,unchanged,evicted,delay,failed};
+}""")
+        assert all(research_index.values()),research_index
+        print("PASS scoped research aggregation, self exclusion, expiry and cleanup:",len(research_index),flush=True)
+        print("PASS knowledge diffusion:", len(diffusion), flush=True)
+        crisis = page.evaluate("""()=>{
+const s=newWorldGame({country:'JP',name:'Crisis production planning'});
+const f=s.firms.find(x=>!x.player&&!controller(s,x.id)&&x.models.some(m=>m.status==='active')&&x.plant.capacity>0);
+if(!f)throw Error('Missing independent producer');
+f.auto=true;
+const w=s.world[f.country],healthy={...w,cycle:0,rate:.02,unemployment:.03,war:false};
+s.world[f.country]=healthy;planAILegacy(f,s);
+const units=()=>f.models.filter(m=>m.status==='active').reduce((sum,m)=>sum+(f.plans[m.id]??0),0);
+const normal=units(),budget=f.rnd.budgetBase;
+s.world[f.country]={...healthy,cycle:-.2,unemployment:.2,rate:.15,war:true};planAILegacy(f,s);
+const reduced=units(),reducedBudget=f.rnd.budgetBase;
+s.world[f.country]=healthy;planAILegacy(f,s);
+return {production:normal>0&&reduced<normal,budget:reducedBudget<budget,recovery:units()===normal&&f.rnd.budgetBase===budget};
+}""")
+        assert all(crisis.values()), crisis
+        print("PASS crisis production and research plans:", len(crisis), flush=True)
+        adaptive = page.evaluate("""()=>{
+const s=newWorldGame({country:'JP',name:'Independent AI restructuring'}),f=s.firms.find(x=>!x.player&&!controller(s,x.id)&&x.models.some(m=>m.status==='active')&&x.plant.capacity>0);
+if(!f)throw Error('No independent manufacturer');
+const w=s.world[f.country],healthy={...w,cycle:0,unemployment:.03,rate:.02,war:false};
+s.world[f.country]=healthy;f.monthly.profit=100;
+const m=f.models.find(x=>x.status==='active'),original=f.goods[m.id].q;
+const normal=worldIndependentOperatingFactor(s,f);
+f.goods[m.id].q=f.plant.capacity*3;
+const stock=worldIndependentOperatingFactor(s,f);
+f.monthly.profit=-100;
+const loss=worldIndependentOperatingFactor(s,f);
+f.goods[m.id].q=original;
+const stressed={...healthy,cycle:-.2,unemployment:.2,war:true};
+s.world[f.country]=stressed;
+const crisis=worldIndependentOperatingFactor(s,f),entryBlocked=!worldIndependentEntryAllowed(s,f.country);
+f.auto=true;s.month=1;
+f.step4OrgV1=undefined;f.factoryOps.staffAssignments={};
+for(const p of f.plants){p.construction=null;p.renovation=null;p.worldPlan=null;p.wirePlan=0;p.componentLines=[];p.kind='integrated';}
+f.staff.production=Math.ceil(f.plant.capacity*40/54)+20;
+const events=[],count=f.staff.production,beforeCash=acc(f,'cash'),before=worldLaborAvailable(s,f.country);
+const reduced=worldIndependentWorkforceReview(s,f,events);
+const release=worldLaborAvailable(s,f.country)-before;
+f.factoryOps.staffAssignments[f.plants[0].id]=1;
+const protectedStaff=worldIndependentWorkforceReview(s,f,events)===0;
+s.world[f.country]=healthy;
+return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
+  employment:reduced>0&&f.staff.production===count-reduced&&release===reduced,
+  preserved:acc(f,'cash')===beforeCash&&protectedStaff,
+  log:events.length===1&&f.competitive.history[0].kind==='workforce',
+  recovery:worldIndependentEntryAllowed(s,f.country)&&worldIndependentWorkforceReview(s,f,events)===0,
+  manual:worldIndependentOperatingFactor(s,company(s.playerId,s))===1};
+}""")
+        assert all(adaptive.values()), adaptive
+        print("PASS independent adaptive production, workforce and entry:",len(adaptive),flush=True)
+        learned = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Independent history learning'}),f=s.firms.find(x=>!x.player&&!controller(s,x.id)&&x.models.some(m=>m.status==='active')&&x.plant.capacity>0);
+ if(!f)throw Error('No independent producer');
+ f.auto=true;f.monthly.profit=100;
+ const w=s.world[f.country];Object.assign(w,{cycle:0,rate:.02,unemployment:.03,war:false});
+ const make=(sales,profits)=>sales.map((v,i)=>({date:'1899/'+(i+1),sales:v,profit:profits[i],cash:100,equity:100,produced:1}));
+ const units=()=>f.models.filter(m=>m.status==='active').reduce((n,m)=>n+(f.plans[m.id]??0),0);
+ f.history=[];planAILegacy(f,s);const baseline=units(),normal=worldIndependentOperatingFactor(s,f);
+ f.history=make([100,100,100,40,40,40],[-10,-10,-10,-10,-10,-10]);
+ const snapshot=JSON.stringify(f.history),decline=worldIndependentOperatingFactor(s,f);planAILegacy(f,s);const reduced=units();
+ const readOnly=snapshot===JSON.stringify(f.history);
+ f.history=make([40,40,40,100,100,100],[10,10,10,10,10,10]);
+ const growth=worldIndependentOperatingFactor(s,f);planAILegacy(f,s);const recovered=units();
+ f.history=make([1,1,1,10,10,10,10,10,10],[-10,-10,-10,10,10,10,10,10,10]);
+ const forgotten=worldIndependentHistoryFactor(f)===1;
+ f.history=make([10,10],[1,-1]);const cold=worldIndependentHistoryFactor(f)===1;
+ const player=company(s.playerId,s),old=player.history;player.history=make([100,100,100,40,40,40],[-10,-10,-10,-10,-10,-10]);
+ const manual=worldIndependentOperatingFactor(s,player)===1;player.history=old;
+ return {decline:decline<normal&&reduced<=baseline,growth:growth>normal&&recovered>=baseline,forgotten,cold,readOnly,manual};
+}""")
+        assert all(learned.values()), learned
+        print("PASS independent historical production learning:",len(learned),flush=True)
+        price_learning=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Independent quarterly price learning'});
+ const f=s.firms.find(q=>q.auto&&!q.player&&!controller(s,q.id)&&q.models.some(m=>m.status==='active'));
+ if(!f)throw Error('No independent price fixture');
+ const id=f.id,model=f.models.find(m=>m.status==='active').id,month=ym(s.year,s.month);
+ const base=structuredClone(s),weak=structuredClone(s),strong=structuredClone(s),manual=structuredClone(s);
+ for(const [state,sales,profit,auto] of [[base,[],10,true],[weak,[100,100,100,20,20,20],-10,true],[strong,[20,20,20,100,100,100],10,true],[manual,[100,100,100,20,20,20],-10,false]]){
+  const q=company(id,state),c=ensureCompetitionPolicy(q,state);
+  q.auto=auto;q.history=sales.map((n,i)=>({date:'1899/'+(i+1),sales:n,profit}));
+  c.lastPriceMonth=month-3;c.lastNewModelMonth=month;
+  const m=q.models.find(x=>x.id===model),cost=productCostQuote(q,m.design||DESIGN_DEFAULT,state).unitCost;
+  m.priceBase=Math.min(400000,Math.max(10000,Math.ceil(cost*2)));
+ }
+ const price=state=>company(id,state).models.find(m=>m.id===model).priceBase;
+ const before=price(manual);
+ for(const state of [base,weak,strong,manual])rivalMonthlyStrategy(state,company(id,state),[]);
+ const once=price(weak);rivalMonthlyStrategy(weak,company(id,weak),[]);
+ return {weak:price(weak)<price(base),strong:price(strong)>price(base),manual:price(manual)===before,once:price(weak)===once};
+}""")
+        assert all(price_learning.values()),price_learning
+        print("PASS independent quarterly realized-history price learning:",len(price_learning),flush=True)
+        sectors=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Sector entry'}),code='JP';
+ s.world[code].cycle=0;s.world[code].unemployment=.03;s.world[code].rate=.02;s.world[code].war=false;
+ const before=worldIndependentSectorScores(s,code),chosen=worldIndependentEntryIndustry(s,code);
+ const f=initFirm(s,{name:'New competing sector',country:code,industry:chosen,seedBase:2000000});
+ const after=worldIndependentSectorScores(s,code);
+ const territory=WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY[code]);
+ const open=worldIndependentEntryAllowed(s,code);s.worldExpansion.openMarkets[territory.marketId]=null;
+ return {finite:Object.values(before).every(Number.isFinite),choice:V09_INDUSTRIES.includes(chosen),
+  supply:after[chosen]<before[chosen],other:V09_INDUSTRIES.filter(x=>x!==chosen).every(x=>after[x]===before[x]),
+  opening:open&&!worldIndependentEntryAllowed(s,code)};
+}""")
+        assert all(sectors.values()),sectors
+        sector_feedback = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Sector income and industry feedback'}),code='JP',base=worldIndependentSectorScores(s,code);
+ const income=structuredClone(s),capital=structuredClone(s),price=structuredClone(s);
+ income.world.JP.wealth*=2;capital.world.JP.industrial=4;price.world.JP.consumerPriceIndex=4;
+ const a=worldIndependentSectorScores(income,code),b=worldIndependentSectorScores(capital,code),c=worldIndependentSectorScores(price,code);
+ return {finite:[base,a,b,c].every(q=>Object.values(q).every(Number.isFinite)),income:a.trade>base.trade&&a.service>base.service&&a.resource<base.resource,
+  capital:b.manufacturing>base.manufacturing&&b.resource>base.resource,price:c.trade<base.trade&&c.auto<base.auto};
+}""")
+        assert all(sector_feedback.values()),sector_feedback
+        print("PASS sector income, price and capital feedback:",len(sector_feedback),flush=True)
+        print("PASS provisional sector entry:",len(sectors),flush=True)
+        sector_knowledge=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Sector acquired knowledge',era:2020}),code='JP';
+ const f=s.firms.find(q=>q.country===code&&isActiveCorporateFirm(q)&&q.research?.tree);
+ if(!f)throw Error('No active technology fixture');
+ f.research.tree.done=[];
+ const before=worldIndustryAggregate(s),score=worldIndependentSectorScores(s,code,before);
+ const ids=Object.keys(TECH_BY_ID).filter(id=>TECH_BY_ID[id].year<=s.year).slice(0,20);
+ f.research.tree.done=ids;
+ const after=worldIndustryAggregate(s),next=worldIndependentSectorScores(s,code,after);
+ const sum=g=>g.small.knowledge+g.large.knowledge;
+ return {known:ids.length>0&&sum(after[code].groups[f.industry])-sum(before[code].groups[f.industry])===ids.length,
+  actual:next[f.industry]>score[f.industry],
+  other:V09_INDUSTRIES.filter(k=>k!==f.industry).every(k=>next[k]===score[k]),
+  supply:after[code].active===before[code].active};
+}""")
+        assert all(sector_knowledge.values()),sector_knowledge
+        print("PASS sector entry responds to actual acquired technology:",len(sector_knowledge),flush=True)
+        aggregate = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Aggregate employment'});
+ const before=JSON.stringify(s),rows=worldIndustryAggregate(s);
+ const exact=Object.keys(s.world).every(code=>{
+  const local=s.firms.filter(f=>f.country===code&&isActiveCorporateFirm(f));
+  return rows[code].active===local.length&&rows[code].employment===local.reduce((n,f)=>n+worldLaborHeadcount(f),0)
+   &&V09_INDUSTRIES.every(k=>Math.abs((rows[code].sectors[k]??0)-local.filter(f=>f.industry===k).reduce((n,f)=>n+Math.max(1,(f.plant?.capacity??0)/45),0))<1e-9);
+ });
+ const hierarchy=Object.values(rows).every(row=>Object.values(row.groups).reduce((n,g)=>n+g.small.count+g.large.count,0)===row.active&&Object.values(row.groups).reduce((n,g)=>n+g.small.employment+g.large.employment,0)===row.employment);
+ const flows=Object.keys(s.world).every(code=>rows[code].sales===s.firms.filter(f=>f.country===code).reduce((n,f)=>n+(f.monthly?.units||0),0)&&rows[code].prod===s.firms.filter(f=>f.country===code).reduce((n,f)=>n+(f._produced||0),0));
+ const unchanged=before===JSON.stringify(s),inputs=worldMacroInputs(s,rows),employment=inputs.JP.employment===rows.JP.employment&&JSON.stringify(inputs)===JSON.stringify(worldMacroInputs(s));
+ const base=structuredClone(s);worldMacroApply(base,inputs);
+ const stable=structuredClone(base),loss=structuredClone(base),hire=structuredClone(base);
+ const lower=structuredClone(inputs),higher=structuredClone(inputs);
+ lower.JP.employment=Math.floor(inputs.JP.employment*.8);higher.JP.employment=Math.ceil(inputs.JP.employment*1.2);
+ worldMacroApply(stable,inputs);worldMacroApply(loss,lower);worldMacroApply(hire,higher);
+ return {exact,hierarchy,flows,unchanged,employment,stable:stable.world.JP.unemployment===base.world.JP.unemployment,
+  loss:loss.world.JP.unemployment>stable.world.JP.unemployment,hire:hire.world.JP.unemployment<stable.world.JP.unemployment};
+}""")
+        assert all(aggregate.values()),aggregate
+        print("PASS aggregated sector and employment feedback:",len(aggregate),flush=True)
+        ai_investment=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'AI investment preflight'}),f=s.firms.find(q=>!q.player&&q.country==='JP'&&['auto','manufacturing'].includes(q.industry)&&q.plants.some(p=>!p.construction));
+ for(const q of s.firms)if(q!==f)q.lifecycle.growthStreak=0;
+ s.competition.lastEntry=ym(s.year,s.month);f.auto=true;f.lifecycle.growthStreak=6;f.lifecycle.investmentMonth=-100;f.monthly.profit=10000;
+ ensureCompetitionPolicy(f,s);f.competitive.annualCapexBudgetBase=100000000;f.competitive.reserveBase=0;
+ post(f,{cash:1000000000},{capital:1000000000},'検証資本','financing',s);
+ for(const p of f.plants)p.paused=true;syncPlant(f);
+ const cash=acc(f,'cash'),ppe=acc(f,'ppe'),capacity=f.plants.reduce((n,p)=>n+p.capacity,0);
+ competitorEvolution(s,[]);
+ const paused=acc(f,'cash')===cash&&acc(f,'ppe')===ppe&&f.plants.reduce((n,p)=>n+p.capacity,0)===capacity;
+ f.plants[0].paused=false;syncPlant(f);f.auto=false;competitorEvolution(s,[]);
+ const manual=acc(f,'cash')===cash&&acc(f,'ppe')===ppe;
+ f.auto=true;competitorEvolution(s,[]);
+ return {paused,manual,active:acc(f,'cash')<cash&&acc(f,'ppe')>ppe&&f.plants.reduce((n,p)=>n+p.capacity,0)===capacity+8};
+}""")
+        assert all(ai_investment.values()),ai_investment
+        print("PASS AI investment preflight:",len(ai_investment),flush=True)
+        macro_inputs = page.evaluate("""()=>{
+const s=newWorldGame({country:'JP',name:'Macro integration'}),f=company(s.playerId,s);
+const before=worldMacroInputs(s),initial=structuredClone(s),q=worldPhase3ConsumerQuote(s,'MKT-14','PRD-C01');
+post(f,{rndExpense:1000},{cash:1000},'検証用研究費','operating',s);
+post(f,{ppe:2000},{cash:2000},'検証用設備投資','investing',s);
+post(f,{taxExpense:300},{taxDue:300},'検証用税費用','operating',s);
+const inputs=worldMacroInputs(s),baseInputs=worldMacroInputs(initial);
+const a=structuredClone(initial),b=structuredClone(initial);
+worldMacroApply(a,baseInputs);worldMacroApply(b,inputs);
+const noShock=structuredClone(initial),surplus=structuredClone(initial),deficit=structuredClone(initial),inflow=structuredClone(initial),highRate=structuredClone(initial),highInflation=structuredClone(initial);
+const positive=structuredClone(baseInputs),negative=structuredClone(baseInputs),capital=structuredClone(baseInputs);
+positive.US.trade+=10000000;negative.US.trade-=10000000;capital.US.capital+=10000000;
+highRate.world.US.rate+=.05;highInflation.world.US.inflation+=.05;
+worldMacroApply(noShock,baseInputs);worldMacroApply(surplus,positive);worldMacroApply(deficit,negative);worldMacroApply(inflow,capital);worldMacroApply(highRate,baseInputs);worldMacroApply(highInflation,baseInputs);
+worldMatchLedgerCurrencyRates(b);
+const c=structuredClone(initial);c.world.JP.consumerPriceIndex=2;
+const expensive=worldPhase3ConsumerQuote(c,'MKT-14','PRD-C01');
+const g=structuredClone(initial);g.world.JP.industrial=1.5;
+const bad=structuredClone(b);bad.world.JP.consumerPriceIndex=0;
+let rejected=false;try{parsePayload(savePayload(bad))}catch(e){rejected=e.message.includes('消費物価指数')}
+const restored=parsePayload(savePayload(b));
+const neutral=structuredClone(initial),rich=structuredClone(initial),poor=structuredClone(initial);
+for(const state of [neutral,rich,poor])state.world.JP.demand=100000;
+const strong=structuredClone(baseInputs),weak=structuredClone(baseInputs);
+strong.JP.investment+=1e12;strong.JP.research+=1e12;
+weak.JP.trade-=1e12;weak.JP.tax+=1e12;
+worldMacroApply(neutral,baseInputs);worldMacroApply(rich,strong);worldMacroApply(poor,weak);
+const income=rich.world.JP.wealth>neutral.world.JP.wealth&&poor.world.JP.wealth<neutral.world.JP.wealth
+ &&rich.world.JP.demand>neutral.world.JP.demand&&poor.world.JP.demand<neutral.world.JP.demand;
+return {income,research:inputs.JP.research-before.JP.research===1000,investment:inputs.JP.investment-before.JP.investment===2000,tax:inputs.JP.tax-before.JP.tax===300,
+industry:b.world.JP.industrial>a.world.JP.industrial,priceIndex:b.world.JP.consumerPriceIndex>1,priceDemand:expensive.nationalQuantity<q.nationalQuantity&&expensive.referencePrice>q.referencePrice,
+industryDemand:worldPhase3ConsumerQuote(g,'MKT-14','PRD-C01').nationalQuantity>q.nationalQuantity,surplus:surplus.world.US.fx>noShock.world.US.fx,deficit:deficit.world.US.fx<noShock.world.US.fx,capital:inflow.world.US.fx>noShock.world.US.fx,rate:highRate.world.US.fx>noShock.world.US.fx,inflation:highInflation.world.US.fx<noShock.world.US.fx,
+currency:WORLD_EURO_MEMBERS.every(code=>!b.world[code]||b.world[code].fx===b.world.FR.fx)&&(!b.world.SA||b.world.SA.fx===b.world.US.fx/3.75),restore:restored.world.JP.consumerPriceIndex===b.world.JP.consumerPriceIndex&&restored.world.JP.industrial===b.world.JP.industrial,rejected,legacy:!check(initial).length};
+}""")
+        assert all(macro_inputs.values()), macro_inputs
+        print("PASS macro flow and price response:", len(macro_inputs), flush=True)
+        result = page.evaluate("""async()=>{
+          S=newWorldGame({era:1900,country:'JP',difficulty:'normal',history:'historical',name:'Phase9 replay'});
+          VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';
+          render=()=>{};saveAuto=async()=>true;
+          const initial=savePayload(S),start=S.monthCommitted;
+          const capture=()=>JSON.stringify({
+            month:S.monthCommitted,rng:S.rng,firms:S.firms,world:S.world,
+            expansion:S.worldExpansion,consolidated:S.consoHistory,equity:S.equityLinks
+          });
+          async function advance(){
+            for(let i=0;i<12;i++){
+              const before=S.monthCommitted;
+              await runMonth();
+              if(S.monthCommitted!==before+1||LAST_MONTH_DIAGNOSTIC||MONTH_DIAGNOSTIC_OPEN)
+                throw Error('Month failed: '+JSON.stringify(LAST_MONTH_DIAGNOSTIC));
+            }
+            const c=consolidate(S);
+            if(check(S).length||c.errors.length||!c.cf.reconciled||c.spot.checkDifference!==0)
+              throw Error('Accounting invariant failed');
+            if(S.monthCommitted!==start+12)throw Error('Wrong month count');
+            return capture();
+          }
+          const a=await advance();
+          S=parsePayload(initial);
+          const b=await advance();
+          const saved=parsePayload(savePayload(S));
+          const frames=saved.worldExpansion.macroHistory.frames;
+          const series=worldMacroSeries(saved,'JP',12);
+          const invalid=structuredClone(saved);invalid.worldExpansion.macroHistory.frames[0].rows[0][5]=2;
+          let tamper=false;try{parsePayload(savePayload(invalid));}catch(e){tamper=e.message.includes('マクロ統計');}
+          const macro=frames.length===12&&frames.every((f,i)=>f.month===start+i+1)
+            &&series.length===12&&series.at(-1).month===saved.monthCommitted
+            &&series.at(-1).row[4]===Math.round(saved.world.JP.inflation*1000000)/1000000;
+          return {replay:a===b,clean:check(saved).length===0,macro,tamper,
+            marketCount:WORLD_MARKETS.length,productCount:WORLD_PRODUCTS.length,
+            distinctProducts:new Set(WORLD_PRODUCTS.map(p=>p.id)).size,
+            technologyCount:TECH_NODES.length,
+            months:S.monthCommitted-start};
+        }""")
+        assert result == {"replay":True,"clean":True,"marketCount":40,"productCount":150,
+                          "distinctProducts":150,"technologyCount":800,"months":12,"macro":True,"tamper":True},result
+        fault_matrix = page.evaluate("""async()=>{
+          S=newWorldGame({country:'JP',name:'Month atomicity matrix'});
+          VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';render=()=>{};
+          const initial=S,baseline=JSON.stringify(initial),month=initial.monthCommitted;
+          const stages=[
+            ['CHECK_BEFORE','check'],
+            ['WORLD','refreshPartContracts'],
+            ['SUPPLY_RISK','advanceSupplierRisks'],
+            ['FACTORY_JOBS','advanceComponentLines'],
+            ['AI_PREPARE','autoOperations'],
+            ['PEOPLE','processHumanResources'],
+            ['WORLD_INFRA_DEPRECIATION','worldDepreciateInfrastructure'],
+            ['RESOURCE_PRODUCTION','worldFulfillLocalSupplyPlans'],
+            ['DOMESTIC_WORLD_DELIVERIES','worldFinishPassengerTrips'],
+            ['BANKING_SERVICE','worldReturnClosedBankDeposits'],
+            ['NPC_PRODUCTION','produceNpcV033'],
+            ['PROCUREMENT','procureNetwork'],
+            ['NPC_SETTLEMENT','settleNpcMarketV033'],
+            ['LEGACY_RECEIPTS','deliverInterplant'],
+            ['MODULE_RECEIPTS','deliverModulesV21'],
+            ['BOM_RECEIPTS','acceptPartOrders'],
+            ['WORLD_GRID_DISPATCH','worldDispatchGrid'],
+            ['BOM_PARTS','produceBomParts'],
+            ['LEGACY_PARTS','produceSupportParts'],
+            ['MODULE_PRODUCTION','produceModulesV21'],
+            ['AUTO_LOGISTICS','autoShipModulesV21'],
+            ['BOM_DISPATCH','autoDispatchBomParts'],
+            ['VEHICLE_PRODUCTION','produceWorldSupplemental'],
+            ['WORLD_CONSTRUCTION','worldAdvanceConstructionContracts'],
+            ['DOMESTIC_WORLD_ORDERS','worldPlanDomesticPurchases'],
+            ['INTERNATIONAL_PAYMENTS','worldInternationalSettleCredit'],
+            ['EXPORTS','deliverExports'],
+            ['WARRANTIES','processWarrantyMonth'],
+            ['SALES','settleRegionalSalesAgentsV035'],
+            ['PROPERTY_SERVICES','worldSettlePropertyServices'],
+            ['GROUP_ADMIN','chargeGroupAdministration'],
+            ['MA','processMAMonth'],
+            ['EQUITY','aiCapitalIssuance'],
+            ['FINANCE','settlePartClaims'],
+            ['GROUP_MERGER','processGroupMergers'],
+            ['AI_EVOLUTION','proposeAIComponentLines'],
+            ['MARKET_STATS','worldRecordMacroHistory'],
+            ['CLOSE','nextMonthDate'],
+            ['CHECK_AFTER','check'],
+            ['CONSOLIDATION','consolidate'],
+          ];
+          let saves=0;
+          saveAuto=async()=>{saves++;return false};
+          const failures=[];
+          for(const [stage,fn] of stages){
+            const operation=window[fn];
+            if(typeof operation!=='function')throw Error('Missing month operation '+fn);
+            let fired=false;
+            window[fn]=function(...args){
+              const result=operation.apply(this,args),trial=args[0];
+              // A few helpers also run in other stages or in the diagnostic.
+              const atCommitMonth=stage==='CHECK_AFTER'||stage==='CONSOLIDATION';
+              if(!fired&&trial!==initial&&(!atCommitMonth||trial?.monthCommitted===month+1)){
+                fired=true;
+                throw Error('Injected month failure: '+stage);
+              }
+              return result;
+            };
+            try{await runMonth()}finally{window[fn]=operation}
+            if(!fired||S!==initial||JSON.stringify(S)!==baseline||saves!==0||MONTH_RUNNING
+              ||LAST_MONTH_DIAGNOSTIC?.stage!==stage||LAST_MONTH_DIAGNOSTIC.committed
+              ||!LAST_MONTH_DIAGNOSTIC.message.includes('Injected month failure'))
+              failures.push({stage,fired,actual:LAST_MONTH_DIAGNOSTIC?.stage,detail:LAST_MONTH_DIAGNOSTIC?.message});
+          }
+          await runMonth();
+          const saved=parsePayload(savePayload(S));
+          const storageFailure=LAST_MONTH_DIAGNOSTIC?.stage==='AUTOSAVE'&&LAST_MONTH_DIAGNOSTIC.committed
+            &&saves===1&&S.monthCommitted===month+1&&saved.history.length===initial.history.length+1
+            &&saved.worldExpansion.macroHistory.frames.length===1&&!check(saved).length
+            &&!consolidate(saved).errors.length&&consolidate(saved).cf.reconciled;
+          return {count:stages.length,failures,storageFailure};
+        }""")
+        assert fault_matrix == {"count": 40, "failures": [], "storageFailure": True}, fault_matrix
+        print("PASS monthly rollback: 40 precommit faults and one committed month after autosave failure")
+        assert not errors and not external,(errors,external)
+        browser.close()
+    print("PASS Phase 9 offline world replay, catalog and accounting")
+
+
+if __name__ == "__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--require-accepted",action="store_true")
+    args=parser.parse_args()
+    audit_matrix(args.require_accepted)
+    test_replay()
