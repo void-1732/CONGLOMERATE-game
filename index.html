@@ -5698,6 +5698,7 @@ async function runMonth(){
   step('WORLD_CONSTRUCTION',()=>worldAdvanceConstructionContracts(trial,events));
   step('DOMESTIC_WORLD_ORDERS',()=>{
    worldResolvePhysicalOrders(trial,events);
+   worldPlanNpcCargoInsurance(trial,events);
    worldPlanDomesticPurchases(trial,events);
   });
   step('INTERNATIONAL_PAYMENTS',()=>{worldSettleDomesticCredit(trial,events);worldInternationalSettleCredit(trial,events)});
@@ -27765,14 +27766,16 @@ function worldCargoInsurerEligible(s,provider){
  return isActiveCorporateFirm(provider)&&provider.industry==='service'
   &&(controller(s,provider.id)||(provider.auto&&provider.distress.stage<2));
 }
-function worldBuyCargoInsurance(s,clientId,providerId,shipmentId,coverage,premium){
+function worldBuyCargoInsurance(s,clientId,providerId,shipmentId,coverage,premium,autonomous=false){
  const w=s.worldExpansion,client=company(clientId,s),provider=company(providerId,s),month=ym(s.year,s.month);
  const cargo=(w?.domesticShipments??[]).find(t=>t.id===shipmentId),
   route=w?.domesticRoutes?.[cargo?.routeId];
  if(!cargo||phase8CargoSellerAt(s,cargo)!==clientId||cargo.status!=='IN_TRANSIT'||cargo.dispatchedAt!==month
   ||!route?.profileId||!isActiveCorporateFirm(client)||!isActiveCorporateFirm(provider)
   ||clientId===providerId||client.country!==provider.country||provider.industry!=='service'
-  ||!controller(s,clientId)||!worldCargoInsurerEligible(s,provider)
+  ||(autonomous?(!worldIndependentLoanParty(s,client)||!worldIndependentLoanParty(s,provider)||provider.staff.sales<1
+   ||worldNpcSpendableCash(s,client)<premium||worldNpcSpendableCash(s,provider,3)<coverage):!controller(s,clientId))
+  ||!worldCargoInsurerEligible(s,provider)
   ||(w.cargoInsurance??[]).some(t=>t.shipmentId===shipmentId))
   throw Error('出荷当月の確認済み貨物・引受法人・操作権限を確認してください');
  if(!Number.isSafeInteger(coverage)||coverage<1||coverage>cargo.bookCost
@@ -27794,6 +27797,41 @@ function worldBuyCargoInsurance(s,clientId,providerId,shipmentId,coverage,premiu
  if(acceptance)provider.journals.at(-2).cargoInsuranceAcceptance={...acceptance};
  (w.cargoInsurance??=[]).push(policy);
  return policy;
+}
+// Independent firms insure only actual cargo on a route with observed losses.
+// Capital at risk is constrained by unrestricted liquidity, never synthetic reserves.
+function worldPlanNpcCargoInsurance(s,events=[]){
+ const w=s.worldExpansion;if(!w)return;
+ const month=ym(s.year,s.month),insured=new Set((w.cargoInsurance??[]).map(t=>t.shipmentId));
+ const providers=s.firms.filter(f=>worldIndependentLoanParty(s,f)&&f.industry==='service'&&f.staff.sales>0&&worldCargoInsurerEligible(s,f));
+ if(!providers.length)return;
+ for(const cargo of w.domesticShipments??[]){
+  if(cargo.status!=='IN_TRANSIT'||cargo.dispatchedAt!==month||insured.has(cargo.id)||!w.domesticRoutes?.[cargo.routeId]?.profileId
+   ||!Number.isSafeInteger(cargo.bookCost)||cargo.bookCost<1)continue;
+  const client=company(phase8CargoSellerAt(s,cargo),s);
+  if(!worldIndependentLoanParty(s,client))continue;
+  const risk=worldCargoInsuranceRisk(w,cargo.routeId,month,cargo.bookCost);
+  // A route with no observed history or no losses cannot create insurance demand.
+  if(!risk.shipments||risk.lossBps<=0||risk.minimumPremium>cargo.bookCost)continue;
+  const budget=worldNpcSpendableCash(s,client);
+  // Model risk appetite: pay at most 10% of available operating surplus and
+  // protect at most the observed physical asset value. No legal pricing claim.
+  const maxPremium=Math.floor(budget/10);
+  if(maxPremium<1)continue;
+  const candidates=providers.filter(p=>p!==client&&p.country===client.country)
+   .map(provider=>{
+    const available=worldNpcSpendableCash(s,provider,3);
+    const affordable=Number(BigInt(maxPremium)*10000n/BigInt(risk.rateBps));
+    const coverage=Math.floor(Math.min(cargo.bookCost,available,affordable));
+    return {provider,coverage,premium:coverage>0?worldCargoInsuranceRisk(w,cargo.routeId,month,coverage).minimumPremium:0};
+   }).filter(q=>q.coverage>0&&q.premium>0&&q.premium<=maxPremium&&q.premium<=q.coverage
+    &&[[client,'worldInsurancePrepaid',q.premium],[q.provider,'cash',q.premium],[q.provider,'worldInsuranceUnearned',-q.premium],
+       [q.provider,'worldInsuranceReserve',q.coverage]].every(([f,k,v])=>Number.isSafeInteger(acc(f,k)+v)))
+   .sort((a,b)=>b.coverage-a.coverage||a.premium-b.premium||a.provider.id.localeCompare(b.provider.id));
+  const q=candidates[0];if(!q)continue;
+  const policy=worldBuyCargoInsurance(s,client.id,q.provider.id,cargo.id,q.coverage,q.premium,true);
+  insured.add(cargo.id);events.push('AI貨物保険：'+client.name+' '+policy.id+' 補償'+q.coverage);
+ }
 }
 // Coverage is a ceiling, not a payment for already accepted goods.
 function worldCargoInsurancePayout(policy,cargo){
@@ -29843,19 +29881,42 @@ function worldSiteGrossMarginPanel(s,f){
  const w=s.worldExpansion;if(!w)return '';
  const month=ym(s.year,s.month),rows=new Map(),details=[];
  const add=(t,channel)=>{
-  if(t.month<month-11||t.month>month||!Number.isSafeInteger(t.amount)||!Number.isSafeInteger(t.bookCost))return;
-  const key=t.siteId+'|'+t.productId+'|'+channel,r=rows.get(key)??{site:t.siteId,product:t.productId,channel,sales:0,cost:0,count:0};
-  r.sales+=t.amount;r.cost+=t.bookCost;r.count++;rows.set(key,r);
+  const fuel=t.directFreightCost??0;
+  if(!Number.isSafeInteger(t.month)||t.month<month-11||t.month>month||!findSite(t.siteId)||!Number.isSafeInteger(t.amount)||!Number.isSafeInteger(t.bookCost)
+   ||!Number.isSafeInteger(fuel)||fuel<0)return;
+  const key=t.siteId+'|'+t.productId+'|'+channel,r=rows.get(key)??{site:t.siteId,product:t.productId,channel,sales:0,cost:0,fuel:0,count:0};
+  if(![r.sales+t.amount,r.cost+t.bookCost,r.fuel+fuel].every(Number.isSafeInteger))return;
+  r.sales+=t.amount;r.cost+=t.bookCost;r.fuel+=fuel;r.count++;rows.set(key,r);
   details.push({t,channel});
  };
  for(const t of w.physicalDeliveries??[])if(t.sellerId===f.id&&t.costReceipt)add(t,'法人間現物検収');
  for(const t of w.catalogRetailReceipts??[])if(t.firmId===f.id)add(t,'消費財小売');
+ // Receipt helpers resolve the seller at the original accounting sequence,
+ // including partial receipt and ownership succession. Use seller currency.
+ for(const cargo of w.domesticShipments??[]){
+  if(cargo.status!=='DELIVERED'&&!cargo.acceptances?.length)continue;
+  for(const lot of worldDomesticReceiptLots(s,cargo)){
+   if(lot.sellerId!==f.id||!lot.costReceipt)continue;
+   add({id:lot.id??cargo.id,month:lot.receivedAt,siteId:cargo.fromSiteId,productId:cargo.productId,
+    amount:worldDomesticSale(lot),bookCost:lot.bookCost,directFreightCost:lot.fuelBookCost??0,journal:lot.costReceipt.sellerJournal},'国内貨物検収');
+  }
+ }
+ for(const cargo of w.internationalShipments??[]){
+  if(cargo.status!=='DELIVERED'&&!cargo.acceptances?.length)continue;
+  const profile=WORLD_INTERNATIONAL_CORRIDORS[w.internationalRoutes?.[cargo.routeId]?.profileId];
+  if(!profile)continue;
+  for(const lot of worldInternationalReceiptLots(s,cargo)){
+   if(lot.sellerId!==f.id||!Number.isSafeInteger(lot.journals?.terminal))continue;
+   add({id:lot.id,month:lot.receivedAt,siteId:profile.from,productId:cargo.productId,
+    amount:worldInternationalSale(lot),bookCost:lot.bookCost,directFreightCost:lot.freightSeller===undefined?0:lot.fuelCost,journal:lot.journals.terminal},'国際貨物検収');
+  }
+ }
  const name=id=>esc(WORLD_PRODUCT_BY_ID.get(id)?.name??id),site=id=>esc(findSite(id)?.name??id);
  const summary=[...rows.values()].sort((a,b)=>a.site.localeCompare(b.site)||a.product.localeCompare(b.product)||a.channel.localeCompare(b.channel))
-  .map(r=>'<tr><td>'+site(r.site)+'</td><td>'+name(r.product)+'</td><td>'+r.channel+'</td><td>'+nfmt(r.count)+'</td><td>'+nfmt(r.sales)+'</td><td>'+nfmt(r.cost)+'</td><td>'+nfmt(r.sales-r.cost)+'</td></tr>').join('');
+  .map(r=>'<tr><td>'+site(r.site)+'</td><td>'+name(r.product)+'</td><td>'+r.channel+'</td><td>'+nfmt(r.count)+'</td><td>'+nfmt(r.sales)+'</td><td>'+nfmt(r.cost)+'</td><td>'+nfmt(r.sales-r.cost)+'</td><td>'+nfmt(r.fuel)+'</td><td>'+nfmt(r.sales-r.cost-r.fuel)+'</td></tr>').join('');
  const evidence=details.sort((a,b)=>b.t.month-a.t.month||Number(b.t.id.split('-')[1])-Number(a.t.id.split('-')[1])).slice(0,100)
-  .map(({t,channel})=>'<tr><td>'+esc(partContractDate(t.month))+'</td><td>'+esc(t.id)+'</td><td>'+site(t.siteId)+'</td><td>'+name(t.productId)+'</td><td>'+channel+'</td><td>'+nfmt(t.amount)+'</td><td>'+nfmt(t.bookCost)+'</td><td>'+nfmt(t.amount-t.bookCost)+'</td><td>#'+esc(String(t.costReceipt?.sellerJournal??t.journal))+'</td></tr>').join('');
- return '<details><summary>拠点別売上・売上原価・粗利益（直近12月・記録済み2経路）</summary><p class="hint">法人単体の現物検収・小売のみ。物流・その他サービス・固定費・連結消去は含まれません。利益は取引仕訳から算出し、推定で配賦しません。</p>'+(summary?'<div class="scroll"><table><thead><tr><th>拠点</th><th>商品</th><th>経路</th><th>件数</th><th>売上</th><th>売上原価</th><th>粗利益</th></tr></thead><tbody>'+summary+'</tbody></table></div><details><summary>取引証憑（最新100件）</summary><div class="scroll"><table><thead><tr><th>月</th><th>証憑</th><th>拠点</th><th>商品</th><th>経路</th><th>売上</th><th>原価</th><th>粗利益</th><th>仕訳</th></tr></thead><tbody>'+evidence+'</tbody></table></div></details>':'<p>対象取引なし。</p>')+'</details>';
+  .map(({t,channel})=>'<tr><td>'+esc(partContractDate(t.month))+'</td><td>'+esc(t.id)+'</td><td>'+site(t.siteId)+'</td><td>'+name(t.productId)+'</td><td>'+channel+'</td><td>'+nfmt(t.amount)+'</td><td>'+nfmt(t.bookCost)+'</td><td>'+nfmt(t.amount-t.bookCost)+'</td><td>'+nfmt(t.directFreightCost??0)+'</td><td>'+nfmt(t.amount-t.bookCost-(t.directFreightCost??0))+'</td><td>#'+esc(String(t.costReceipt?.sellerJournal??t.journal))+'</td></tr>').join('');
+ return '<details><summary>拠点別売上・売上原価・粗利益（直近12月・記録済み4経路）</summary><p class="hint">法人単体の現物検収・小売・国内／国際貨物検収。粗利益と、検収分に対応する輸送燃料原価控除後の取引利益を分けます。輸送燃料は実際には出荷時費用であり、期間損益とは一致しません。未検収・その他サービス・固定費・連結消去は含みません。</p>'+(summary?'<div class="scroll"><table><thead><tr><th>拠点</th><th>商品</th><th>経路</th><th>件数</th><th>売上</th><th>売上原価</th><th>粗利益</th><th>輸送燃料原価</th><th>取引利益</th></tr></thead><tbody>'+summary+'</tbody></table></div><details><summary>取引証憑（最新100件）</summary><div class="scroll"><table><thead><tr><th>月</th><th>証憑</th><th>拠点</th><th>商品</th><th>経路</th><th>売上</th><th>原価</th><th>粗利益</th><th>輸送燃料原価</th><th>取引利益</th><th>仕訳</th></tr></thead><tbody>'+evidence+'</tbody></table></div></details>':'<p>対象取引なし。</p>')+'</details>';
 }
 function worldSiteCostPanel(f){
  const rows=[];
