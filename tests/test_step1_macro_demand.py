@@ -17,7 +17,7 @@ def main():
  const ids=WORLD_PRODUCTS.filter(p=>p.category==='consumer').map(p=>p.id);
  const quotes=s=>ids.map(id=>worldPhase3ConsumerQuoteForEngine(s,market,id,'JP'));
  const base=quotes(S),copy=fn=>{const x=structuredClone(S);fn(x.world.JP,x);return x;};
- const wealth=quotes(copy(w=>w.wealth*=1.5)),industry=quotes(copy(w=>w.industrial*=2)),price=quotes(copy(w=>w.consumerPriceIndex*=2));
+ const wealth=quotes(copy(w=>w.wealth*=1.5)),industry=quotes(copy(w=>w.industrial=(w.industrial??1)*2)),price=quotes(copy(w=>w.consumerPriceIndex=(w.consumerPriceIndex??1)*2));
  const comparison=(rows,dir)=>base.every((q,i)=>!q.available||dir*(rows[i].nationalQuantity-q.nationalQuantity)>=0)&&base.some((q,i)=>q.available&&dir*(rows[i].nationalQuantity-q.nationalQuantity)>0);
  out.allProducts=ids.length===30&&base.every(q=>q.cities.reduce((n,c)=>n+c.quantity,0)===q.nationalQuantity&&(!q.available?q.baseNationalQuantity===0:q.baseNationalQuantity>=0));
  out.income= comparison(wealth,1);out.output= comparison(industry,1);out.cpi=comparison(price,-1)&&base.every((q,i)=>!q.available||price[i].referencePrice>=q.referencePrice);
