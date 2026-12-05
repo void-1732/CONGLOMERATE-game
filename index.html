@@ -1840,12 +1840,20 @@ function worldIndependentEntryAllowed(s,code){
 }
 // SPEC-055/124: provisional sector entry demand, based on available catalog and local active capacity.
 function worldIndustryAggregate(s){
- const rows=Object.fromEntries(Object.keys(s.world).map(code=>[code,{active:0,sectors:{},employment:0}]));
+ const rows=Object.fromEntries(Object.keys(s.world).map(code=>[code,{active:0,sectors:{},employment:0,groups:{},sales:0,prod:0,employed:0}]));
  for(const f of s.firms){
-  const row=rows[f.country];if(!row||!isActiveCorporateFirm(f))continue;
-  row.active++;
-  row.employment+=worldLaborHeadcount(f);
-  row.sectors[f.industry]=(row.sectors[f.industry]??0)+Math.max(1,(f.plant?.capacity??0)/45);
+  const row=rows[f.country];if(!row)continue;
+  const staff=worldLaborHeadcount(f);
+  // Keep booked monthly flows, including firms that ceased operations after booking them.
+  row.sales+=f.monthly?.units||0;row.prod+=f._produced||0;row.employed+=staff;
+  if(!isActiveCorporateFirm(f))continue;
+  const capacity=f.plant?.capacity??0,weight=Math.max(1,capacity/45);
+  row.active++;row.employment+=staff;
+  row.sectors[f.industry]=(row.sectors[f.industry]??0)+weight;
+  // A read-only hierarchy, never a replacement for firm-owned balances or transactions.
+  const group=row.groups[f.industry]??={small:{count:0,capacity:0,employment:0,weight:0},large:{count:0,capacity:0,employment:0,weight:0}};
+  const bucket=group[capacity<=45&&staff<=50?'small':'large'];
+  bucket.count++;bucket.capacity+=capacity;bucket.employment+=staff;bucket.weight+=weight;
  }
  return rows;
 }
@@ -1862,7 +1870,7 @@ function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s)
  weights.auto=Math.max(1,Math.sqrt(Math.max(1,w.demand)));
  const scores={};
  for(const industry of V09_INDUSTRIES){
-  const supply=local.sectors[industry]??0;
+  const group=local.groups[industry],supply=group?group.small.weight+group.large.weight:0;
   scores[industry]=weights[industry]/(1+supply);
  }
  return scores;
@@ -2742,9 +2750,9 @@ function competitorEvolution(s,events){
   h.growthStreak=f.monthly.profit>0?h.growthStreak+1:Math.max(0,h.growthStreak-1);
   if((s.month===1||s.month===7)&&h.growthStreak>=5&&h.investmentMonth<month-10&&['auto','manufacturing'].includes(f.industry)){
    const indexedCapex=Math.round(120000*eraCostFactor(s.year)),capex=localFromBase(indexedCapex,f.country,s);
-   if(capitalBudgetAvailable(s,f,indexedCapex)&&acc(f,'cash')>capex+localFromBase(Math.round(140000*eraCostFactor(s.year)),f.country,s)&&f.plants?.length){
+   const plant=f.plants?.find(p=>!p.construction&&['integrated','assembly'].includes(p.kind)&&(!s.worldExpansion||(!p.paused&&!p.renovation)));
+   if(plant&&(!s.worldExpansion||f.auto&&phase7AvailableCash(s,f)>=capex)&&capitalBudgetAvailable(s,f,indexedCapex)&&acc(f,'cash')>capex+localFromBase(Math.round(140000*eraCostFactor(s.year)),f.country,s)){
     post(f,{ppe:capex},{cash:capex},'競合企業の設備投資・能力拡大','investing',s);
-    const plant=f.plants.find(p=>!p.construction&&['integrated','assembly'].includes(p.kind));
     if(plant){plant.capacity+=8;f.staff.production+=Math.min(5,worldLaborAvailable(s,f.country));syncPlant(f);h.investmentMonth=month;h.lastAction='設備能力を増強';f.competitive.spentThisYearBase+=indexedCapex;recordRivalAction(s,f,'capex','設備投資で月産能力を8増強');
       events.push(`${f.name}：利益を再投資し月産能力を8増強`);s.competition.history.push({month,company:f.id,type:'growth',text:f.name+'が工場増強'});}
    }
@@ -3999,9 +4007,8 @@ function nextMonthDate(s){s.month++;if(s.month>12){s.year++;s.month=1}}
 function currentMonthPrice(s,code,mat){return Math.round(s.world[code][mat==='steel'?'steelPrice':'rubberPrice'])}
 function updateWorld(s,totals){for(const [code,w] of Object.entries(s.world)){const d=totals[code]||{sales:0,prod:0,employed:0};const z=rnd(-.018,.018,s);const prevCycle=w.cycle;w.cycle=clamp(.76*w.cycle+z+clamp((d.sales/w.demand-.55)*.004,-.007,.007),-.18,.18);w.inflation=clamp(.82*w.inflation+.18*(.014+w.cycle*.09),-.02,.18);w.rate=clamp(.85*w.rate+.15*(.035+Math.max(0,w.inflation-.02)*.55),0,.23);const fast=clamp((w.steelPrice-COUNTRIES[code].steel)/COUNTRIES[code].steel,-.2,.2);w.steelPrice=Math.round(clamp(w.steelPrice*(1+w.inflation/12+.35*z+.003*d.prod/Math.max(1,w.demand)-.04*fast),COUNTRIES[code].steel*.25,COUNTRIES[code].steel*12));w.rubberPrice=Math.round(clamp(w.rubberPrice*(1+w.inflation/12+.46*z+.002),COUNTRIES[code].rubber*.25,COUNTRIES[code].rubber*12));w.unemployment=clamp(w.unemployment-(s.worldExpansion?0:.001*d.employed/180)+(-w.cycle)*.002,.01,.3);w.pop=clamp(w.pop*(1+.00065),Math.min(1,COUNTRIES[code].pop),3000);w.wealth=clamp(w.wealth*(1+.0008+w.cycle*.001),.2,20);w.demand=Math.max(10,Math.round(COUNTRIES[code].demand*Math.pow(w.pop/COUNTRIES[code].pop,1.1)*Math.pow(w.wealth/COUNTRIES[code].wealth,.66)*(1+w.cycle)*((s.year<1930)?1:s.year<1960?1.1:s.year<1990?1.3:1.5)));w.fx=code==='JP'?1:clamp(w.fx*(1+rnd(-.005,.005,s)+w.cycle*.002),worldReferenceFx(code,s)*.25,worldReferenceFx(code,s)*5);}}
 // SPEC-027/159/161: bounded model responses to actual settled and booked flows.
-function worldMacroInputs(s){
+function worldMacroInputs(s,aggregate=worldIndustryAggregate(s)){
  const month=ym(s.year,s.month),codes=Object.keys(s.world);
- const aggregate=worldIndustryAggregate(s);
  const rows=Object.fromEntries(codes.map(code=>[code,{sales:0,investment:0,research:0,tax:0,grant:0,trade:0,capital:0,employment:aggregate[code].employment}]));
  const firms=new Map(s.firms.map(f=>[f.id,f])),currentJournals=new Map();
  for(const f of s.firms){
@@ -5027,9 +5034,10 @@ async function runMonth(){
   step('AI_EVOLUTION',()=>{competitorEvolution(trial,events);proposeAIComponentLines(trial,events)});
   step('MARKET_STATS',()=>{
    for(const f of trial.firms)recordDelegationPerformance(trial,f);
-   const totals={};for(const f of trial.firms){const t=totals[f.country]??={sales:0,prod:0,employed:0};t.sales+=f.monthly.units||0;t.prod+=f._produced||0;t.employed+=f.staff.production+f.staff.research+f.staff.sales+engineers(f);}
+   const aggregate=trial.worldExpansion?worldIndustryAggregate(trial):null;
+   const totals=aggregate??{};if(!aggregate)for(const f of trial.firms){const t=totals[f.country]??={sales:0,prod:0,employed:0};t.sales+=f.monthly.units||0;t.prod+=f._produced||0;t.employed+=f.staff.production+f.staff.research+f.staff.sales+engineers(f);}
    updateWorld(trial,totals);
-   if(trial.worldExpansion){worldMacroApply(trial,worldMacroInputs(trial));worldMatchLedgerCurrencyRates(trial);worldRecordMacroHistory(trial);}
+   if(trial.worldExpansion){worldMacroApply(trial,worldMacroInputs(trial,aggregate));worldMatchLedgerCurrencyRates(trial);worldRecordMacroHistory(trial);}
    evolveMaterialMarkets(trial);
    for(const f of trial.firms){f.marketHistory??=[];f.marketHistory.push({month:ym(trial.year,trial.month),markets:structuredClone(f.marketThisMonth),demand:Object.fromEntries(Object.entries(trial.world).map(([code,w])=>[code,trial.marketAllocationV031?.[code]?.demand??w.demand]))});if(f.marketHistory.length>60)f.marketHistory.shift();}
   });

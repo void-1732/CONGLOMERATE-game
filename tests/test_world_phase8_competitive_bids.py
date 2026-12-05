@@ -270,6 +270,44 @@ def main():
 }""")
         assert all(sale.values()),sale
         print("PASS partial SPEC-123 used plant cash sale:",len(sale),flush=True)
+        integrated_pmi=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'PMI integrated trial'}),b=initFirm(s,{name:'PMI parent',country:'JP',industry:'manufacturing',seedBase:2000000}),t=initFirm(s,{name:'PMI target',country:'JP',industry:'manufacturing',seedBase:2000000}),c=initFirm(s,{name:'PMI buyer',country:'JP',industry:'manufacturing',seedBase:2000000});
+ syncWorldIdentities(s);ensureMAState(s);
+ for(const f of [b,c]){ensureV09Firm(f,s);ensureCompetitionPolicy(f,s);post(f,{cash:1000000000},{capital:1000000000},'検証資本','financing',s);}
+ b.monthly.profit=20000;t.monthly.profit=100;
+ executeMADeal(s,b.id,t.id,100,2.5,'ai');
+ const ma=s.maPlans.find(x=>x.buyer===b.id&&x.target===t.id);ma.done=true;ma.mode='completed';ma.months=ma.duration;ma.progress=100;
+ const plans=phase8PlanWhollyOwnedMergers(s,[]),id=plans[0].id;
+ const date=m=>{s.year=Math.floor(m/12);s.month=m%12+1;s.monthCommitted=m-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ for(let n=0;n<plans[0].duration;n++){date(ym(s.year,s.month)+1);processGroupMergers(s,[]);}
+ const plan=groupMergerPlans(s).find(p=>p.id===id),f=company(b.id,s),buyer=company(c.id,s),review=plan.postMerger;
+ const plant=f.plants.find(p=>review.plantIds.includes(p.id)),pid=plant.id,initialStaff=f.staff.production;
+ const completed=plan.status==='completed'&&company(t.id,s).reorgStatus==='integrated'&&!check(s).length;
+ f.monthly.profit=-1000;f.plans=Object.fromEntries(Object.keys(f.plans).map(id=>[id,0]));
+ buyer.monthly.profit=1000;buyer.staff.production=200;buyer.plans=Object.fromEntries(Object.keys(buyer.plans).map(id=>[id,buyer.plant.capacity]));
+ buyer.competitive.annualCapexBudgetBase=100000000;buyer.competitive.reserveBase=0;
+ for(const q of s.firms)if(q!==f&&q!==buyer)q.auto=false;
+ let m=plan.finishedMonth+3;while(![1,4,7,10].includes(m%12+1))m++;
+ date(m);phase8ReviewPostMerger(s,[]);
+ const paused=plant.paused&&review.pausedPlants.includes(pid)&&review.soldPlants.length===0;
+ const first=review.releasedProduction,firstReceipt=first>0&&review.workforceReceipts.length===1&&!check(s).length;
+ const sellerCash=acc(f,'cash'),buyerCash=acc(buyer,'cash'),firstCost=review.workforceCost;
+ date(m+3);phase8ReviewPostMerger(s,[]);
+ const sale=review.soldPlants[0],sold=!!sale&&sale.buyerId===buyer.id&&!f.plants.some(p=>p.id===pid)&&buyer.plants.some(p=>p.id===pid);
+ const workforce=review.releasedProduction>first&&review.releasedProduction<=review.inheritedProduction&&f.staff.production===initialStaff-review.releasedProduction;
+ const cash=sold&&acc(f,'cash')-sellerCash===sale.price-(review.workforceCost-firstCost)&&buyerCash-acc(buyer,'cash')===sale.price;
+ const ownership=s.worldExpansion.facilities['FAC-'+pid]?.ownerCompanyId===buyer.id;
+ const snapshot=JSON.stringify(review);phase8ReviewPostMerger(s,[]);const once=JSON.stringify(review)===snapshot;
+ const saved=parsePayload(savePayload(s)),savedPlan=groupMergerPlans(saved).find(p=>p.id===id);
+ const restore=JSON.stringify(savedPlan.postMerger)===snapshot&&!check(saved).length&&!consolidate(saved).errors.length;
+ const forged=structuredClone(saved);groupMergerPlans(forged).find(p=>p.id===id).postMerger.workforceReceipts[0].cost++;
+ let reject=false;try{parsePayload(savePayload(forged))}catch(e){reject=e.message.includes('人員再編仕訳')}
+ const forgedSale=structuredClone(saved);groupMergerPlans(forgedSale).find(p=>p.id===id).postMerger.soldPlants[0].price++;
+ let rejectSale=false;try{parsePayload(savePayload(forgedSale))}catch(e){rejectSale=e.message.includes('工場売却仕訳')}
+ return {completed,paused,firstReceipt,sold,workforce,cash,ownership,once,restore,reject,rejectSale};
+}""")
+        assert all(integrated_pmi.values()),integrated_pmi
+        print("PASS integrated AI acquisition, legal merger, pause, paid plant sale and workforce receipts:",len(integrated_pmi),flush=True)
         mirror_audit=page.evaluate("""()=>{
  const {restored,source,successor}=window.mergerArchiveFixture;
  const p=restored.groupMergerPlans.find(x=>x.fromId===source&&x.toId===successor&&x.status==='completed'),a=p.succession;

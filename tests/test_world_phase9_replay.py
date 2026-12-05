@@ -150,17 +150,36 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
   return rows[code].active===local.length&&rows[code].employment===local.reduce((n,f)=>n+worldLaborHeadcount(f),0)
    &&V09_INDUSTRIES.every(k=>Math.abs((rows[code].sectors[k]??0)-local.filter(f=>f.industry===k).reduce((n,f)=>n+Math.max(1,(f.plant?.capacity??0)/45),0))<1e-9);
  });
- const unchanged=before===JSON.stringify(s),inputs=worldMacroInputs(s),employment=inputs.JP.employment===rows.JP.employment;
+ const hierarchy=Object.values(rows).every(row=>Object.values(row.groups).reduce((n,g)=>n+g.small.count+g.large.count,0)===row.active&&Object.values(row.groups).reduce((n,g)=>n+g.small.employment+g.large.employment,0)===row.employment);
+ const flows=Object.keys(s.world).every(code=>rows[code].sales===s.firms.filter(f=>f.country===code).reduce((n,f)=>n+(f.monthly?.units||0),0)&&rows[code].prod===s.firms.filter(f=>f.country===code).reduce((n,f)=>n+(f._produced||0),0));
+ const unchanged=before===JSON.stringify(s),inputs=worldMacroInputs(s,rows),employment=inputs.JP.employment===rows.JP.employment&&JSON.stringify(inputs)===JSON.stringify(worldMacroInputs(s));
  const base=structuredClone(s);worldMacroApply(base,inputs);
  const stable=structuredClone(base),loss=structuredClone(base),hire=structuredClone(base);
  const lower=structuredClone(inputs),higher=structuredClone(inputs);
  lower.JP.employment=Math.floor(inputs.JP.employment*.8);higher.JP.employment=Math.ceil(inputs.JP.employment*1.2);
  worldMacroApply(stable,inputs);worldMacroApply(loss,lower);worldMacroApply(hire,higher);
- return {exact,unchanged,employment,stable:stable.world.JP.unemployment===base.world.JP.unemployment,
+ return {exact,hierarchy,flows,unchanged,employment,stable:stable.world.JP.unemployment===base.world.JP.unemployment,
   loss:loss.world.JP.unemployment>stable.world.JP.unemployment,hire:hire.world.JP.unemployment<stable.world.JP.unemployment};
 }""")
         assert all(aggregate.values()),aggregate
         print("PASS aggregated sector and employment feedback:",len(aggregate),flush=True)
+        ai_investment=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'AI investment preflight'}),f=s.firms.find(q=>!q.player&&q.country==='JP'&&['auto','manufacturing'].includes(q.industry)&&q.plants.some(p=>!p.construction));
+ for(const q of s.firms)if(q!==f)q.lifecycle.growthStreak=0;
+ s.competition.lastEntry=ym(s.year,s.month);f.auto=true;f.lifecycle.growthStreak=6;f.lifecycle.investmentMonth=-100;f.monthly.profit=10000;
+ ensureCompetitionPolicy(f,s);f.competitive.annualCapexBudgetBase=100000000;f.competitive.reserveBase=0;
+ post(f,{cash:1000000000},{capital:1000000000},'検証資本','financing',s);
+ for(const p of f.plants)p.paused=true;syncPlant(f);
+ const cash=acc(f,'cash'),ppe=acc(f,'ppe'),capacity=f.plants.reduce((n,p)=>n+p.capacity,0);
+ competitorEvolution(s,[]);
+ const paused=acc(f,'cash')===cash&&acc(f,'ppe')===ppe&&f.plants.reduce((n,p)=>n+p.capacity,0)===capacity;
+ f.plants[0].paused=false;syncPlant(f);f.auto=false;competitorEvolution(s,[]);
+ const manual=acc(f,'cash')===cash&&acc(f,'ppe')===ppe;
+ f.auto=true;competitorEvolution(s,[]);
+ return {paused,manual,active:acc(f,'cash')<cash&&acc(f,'ppe')>ppe&&f.plants.reduce((n,p)=>n+p.capacity,0)===capacity+8};
+}""")
+        assert all(ai_investment.values()),ai_investment
+        print("PASS AI investment preflight:",len(ai_investment),flush=True)
         macro_inputs = page.evaluate("""()=>{
 const s=newWorldGame({country:'JP',name:'Macro integration'}),f=company(s.playerId,s);
 const before=worldMacroInputs(s),initial=structuredClone(s),q=worldPhase3ConsumerQuote(s,'MKT-14','PRD-C01');

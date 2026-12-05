@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: world-economy-${{ github.head_ref || github.ref }}
-  # Do not terminate a running validation when a newer commit is queued.
+  group: world-economy-${{ github.event.pull_request.head.sha || github.sha }}
+  # A newer HEAD must not replace a different commit's queued validation.
   cancel-in-progress: false
 
 permissions:
