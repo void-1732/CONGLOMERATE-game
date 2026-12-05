@@ -323,7 +323,26 @@ def main():
  const ma=s.maPlans.find(x=>x.buyer===b.id&&x.target===t.id);ma.done=true;ma.mode='completed';ma.months=ma.duration;ma.progress=100;
  const plans=phase8PlanWhollyOwnedMergers(s,[]),id=plans[0].id;
  const date=m=>{s.year=Math.floor(m/12);s.month=m%12+1;s.monthCommitted=m-1;applyWorldHistory(s);syncWorldIdentities(s);};
- for(let n=0;n<plans[0].duration;n++){date(ym(s.year,s.month)+1);processGroupMergers(s,[]);}
+ for(let n=0;n<plans[0].duration;n++){
+  date(ym(s.year,s.month)+1);
+  if(n===plans[0].duration-1){
+   const failed=structuredClone(s),expected=structuredClone(s),original=check;
+   const pending=groupMergerPlans(expected).find(p=>p.id===id);
+   pending.lastProcessedMonth=ym(s.year,s.month);pending.progress=Math.min(pending.duration,pending.progress+1);
+   let injected=false;
+   check=(state,...args)=>{
+    if(state!==failed&&company(t.id,state)?.reorgStatus==='integrated'){injected=true;return ['検証用合併事後監査失敗'];}
+    return original(state,...args);
+   };
+   try{processGroupMergers(failed,[]);}finally{check=original;}
+   pending.status='blocked';pending.issue='検証用合併事後監査失敗';
+   const stopped=groupMergerPlans(failed).find(p=>p.id===id);
+   if(!injected||stopped.status!=='blocked'||!stopped.issue.includes(pending.issue))throw Error('late merger audit not exercised');
+   pending.issue=stopped.issue;
+   if(JSON.stringify(failed)!==JSON.stringify(expected)||company(t.id,failed).reorgStatus==='integrated'||check(failed).length)throw Error('late merger audit did not roll back');
+  }
+  processGroupMergers(s,[]);
+ }
  const plan=groupMergerPlans(s).find(p=>p.id===id),f=company(b.id,s),buyer=company(c.id,s),review=plan.postMerger;
  const plant=f.plants.find(p=>review.plantIds.includes(p.id)),pid=plant.id,initialStaff=f.staff.production;
  const completed=plan.status==='completed'&&company(t.id,s).reorgStatus==='integrated'&&!check(s).length;

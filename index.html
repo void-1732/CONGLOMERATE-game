@@ -10233,13 +10233,13 @@ function phase8StrategicProfile(s,f){
  }
  return {valuation:maValuation(s,f),workers:worldLaborHeadcount(f),tech:new Set(f.research?.tree?.done??[]),inputs,outputs};
 }
-function phase8StrategicInputs(s,buyer,target,buyerVal,peers,profiles=null){
+function phase8StrategicInputs(s,buyer,target,buyerVal,peers,profiles=null,quarterShares=null){
  const bp=profiles?.get(buyer.id),tp=profiles?.get(target.id);
  const valuation=tp?.valuation??maValuation(s,target);
  const ownTech=bp?.tech??new Set(buyer.research?.tree?.done??[]);
  const novelTech=[...(tp?.tech??new Set(target.research?.tree?.done??[]))].filter(id=>TECH_BY_ID[id]&&!ownTech.has(id)).length;
- // Use reported same-country, same-industry company revenues as a proxy,
- // not total national market share; no observations means zero.
+ // Prefer observed completed-quarter product/channel shares; use the
+ // same-country industry revenue proxy only for unobserved firms.
  const targetRevenue=Math.max(0,target.monthly?.sales??0);
  const total=peers.get(target.country+'|'+target.industry)??0;
  const vertical=new Set();
@@ -10249,7 +10249,7 @@ function phase8StrategicInputs(s,buyer,target,buyerVal,peers,profiles=null){
  return {sameCountry:buyer.country===target.country,sameIndustry:buyer.industry===target.industry,
   buyerValue:buyerVal.reference,targetValue:valuation.reference,buyerWorkers:bp?.workers??worldLaborHeadcount(buyer),
   targetWorkers:tp?.workers??worldLaborHeadcount(target),profit:valuation.profit,sales:valuation.sales,
-  novelTech,marketShare:total>0?targetRevenue/total:0,verticalMatches:vertical.size};
+  novelTech,marketShare:quarterShares?.get(target.id)?.share??(total>0?targetRevenue/total:0),verticalMatches:vertical.size};
 }
 // SPEC-121/126: buy only the additional whole shares needed for 70% of votes.
 // Public vote transfer follows the exact same integer rounding as the registry.
@@ -11604,6 +11604,7 @@ function phase8PlanWhollyOwnedMergers(s,events=[]){
 }
 function phase8ReviewIndependentBids(s,events,pool,month,controlledCompanies){
  const proposals=[],peers=new Map(),profiles=new Map(),aggregate=worldIndustryAggregate(s);
+ const quarterShares=worldPhase3ObservedFirmQuarterShares(s);
  const profile=f=>{if(!profiles.has(f.id))profiles.set(f.id,phase8StrategicProfile(s,f));return profiles.get(f.id);};
  for(const [code,row] of Object.entries(aggregate))for(const [industry,group] of Object.entries(row.groups))
   peers.set(code+'|'+industry,group.small.revenue+group.large.revenue);
@@ -11612,7 +11613,7 @@ function phase8ReviewIndependentBids(s,events,pool,month,controlledCompanies){
   if(random(s)>.45)continue;
   const candidates=s.firms.filter(t=>t.id!==buyer.id&&!t.player&&isActiveCorporateFirm(t)
     &&!controlledCompanies.has(t.id)&&!controller(s,buyer.id,t.id)&&(t.maCooldown||-200)<month-12)
-   .map(t=>{profile(t);return {t,score:phase8StrategicScore(phase8StrategicInputs(s,buyer,t,buyerVal,peers,profiles))};})
+   .map(t=>{profile(t);return {t,score:phase8StrategicScore(phase8StrategicInputs(s,buyer,t,buyerVal,peers,profiles,quarterShares))};})
    .sort((a,b)=>b.score-a.score).slice(0,6);
   for(const {t:target,score} of candidates){
    try{
@@ -16894,9 +16895,9 @@ function worldPhase3PreviewForEngine(s,market,code,indexes=null){
  const importRows=importQuarter.flatMap(q=>q.sellers.map(x=>`<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)}</td><td>${esc(company(x.sellerId,s)?.name??x.sellerId)}</td><td class="num">${nfmt(x.quantity)} / ${nfmt(q.totalQuantity)} ${esc(worldProductUnit(q.productId))}</td><td class="num">${(x.shareBps/100).toFixed(2)}%</td></tr>`)).join('');
  const household=(indexes?.household??worldHouseholdMarketIndex(s)).get(code);
  const householdRows=[...(household??[])].map(([id,r])=>`<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(id).name)}</td><td class="num">${nfmt(r.quantity)} ${esc(worldProductUnit(id))}</td><td class="num">${nfmt(Math.round(r.amount/r.quantity))}</td></tr>`).join('');
- const end=Math.floor(ym(s.year,s.month)/3)*3,householdQuarter=(indexes?.householdQuarter??worldHouseholdMarketIndex(s,end-1,end-3)).get(code);
- const householdShareRows=[...(householdQuarter??[])].flatMap(([id,r])=>worldPhase3ShareBps([...r.sellers].map(([sellerId,quantity])=>({sellerId,quantity}))).map(x=>
-  `<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(id).name)}</td><td>${esc(company(x.sellerId,s)?.name??x.sellerId)}</td><td class="num">${nfmt(x.quantity)} / ${nfmt(r.quantity)} ${esc(worldProductUnit(id))}</td><td class="num">${(x.shareBps/100).toFixed(2)}%</td></tr>`)).join('');
+ const householdQuarter=worldPhase3HouseholdQuarterShares(s,code,indexes?.householdQuarter);
+ const householdShareRows=householdQuarter.flatMap(r=>r.sellers.map(x=>
+  `<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(r.productId).name)}</td><td>${esc(company(x.sellerId,s)?.name??x.sellerId)}</td><td class="num">${nfmt(x.quantity)} / ${nfmt(r.totalQuantity)} ${esc(worldProductUnit(r.productId))}</td><td class="num">${(x.shareBps/100).toFixed(2)}%</td></tr>`)).join('');
  const services=catalog.filter(q=>q.serviceObservedQuantity!==null);
  const serviceRows=services.map(q=>`<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)}</td><td class="num">${nfmt(q.serviceObservedQuantity)} ${esc(q.serviceUnit??'件')}</td></tr>`).join('');
  const sample=quotes.filter(q=>q.available).slice(0,4);
@@ -22405,6 +22406,38 @@ function worldHouseholdMarketIndex(s,month=ym(s.year,s.month)-1,from=month){
   products.set(r.productId,row);index.set(r.code,products);
  }
  return index;
+}
+// Completed calendar quarters; preserve each product and channel denominator.
+function worldPhase3HouseholdQuarterShares(s,code,index=null){
+ const end=Math.floor(ym(s.year,s.month)/3)*3,from=end-3;
+ const products=(index??worldHouseholdMarketIndex(s,end-1,from)).get(code);
+ return [...(products??[])].sort(([a],[b])=>a.localeCompare(b)).map(([productId,r])=>({
+  productId,fromMonth:from,toMonth:end-1,totalQuantity:r.quantity,
+  sellers:worldPhase3ShareBps([...r.sellers].map(([sellerId,quantity])=>({sellerId,quantity})))
+ }));
+}
+// Equal-weight mean of dimensionless observed seller shares; never mix
+// incompatible units or sum wholesale transactions with retail quantities.
+function worldPhase3ObservedFirmQuarterShares(s){
+ const end=Math.floor(ym(s.year,s.month)/3)*3,from=end-3,byFirm=new Map();
+ if(!s.worldExpansion)return byFirm;
+ const domestic=worldPhase3DomesticReceiptIndex(s,end-1,from),household=worldHouseholdMarketIndex(s,end-1,from);
+ const service=worldPhase3ServiceMarketIndex(s,end-1,from),foreign=worldPhase3InternationalProductIndex(s,end-1,from,true);
+ const add=(code,productId,channel,parties)=>{
+  for(const x of worldPhase3ShareBps([...parties].map(([sellerId,quantity])=>({sellerId,quantity})))){
+   const row=byFirm.get(x.sellerId)??{share:0,bps:0,markets:0,channels:[]};
+   row.bps+=x.shareBps;row.markets++;row.channels.push({code,productId,channel,shareBps:x.shareBps});byFirm.set(x.sellerId,row);
+  }
+ };
+ for(const r of domestic.rows.values())add(r.country,r.productId,'domestic',r.sellers);
+ for(const [code,products] of household)for(const [id,r] of products)add(code,id,'household',r.sellers);
+ for(const [k,r] of service.rows){const [code,id]=k.split('|');add(code,id,'service',r.providers);}
+ for(const [k,parties] of foreign.importSellers){const [code,id]=k.split('|');add(code,id,'import',parties);}
+ for(const r of byFirm.values()){
+  r.share=r.bps/(10000*r.markets);
+  r.channels.sort((a,b)=>(a.code+'|'+a.productId+'|'+a.channel).localeCompare(b.code+'|'+b.productId+'|'+b.channel));
+ }
+ return byFirm;
 }
 // A transient market index: aggregate quantities, never company inventory ownership.
 function worldPhase3MarketPressureIndex(s){

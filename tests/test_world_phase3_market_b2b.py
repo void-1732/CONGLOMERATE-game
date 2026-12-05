@@ -113,6 +113,14 @@ def main():
           const scoreWithService=worldIndependentSectorScores(quarter,'JP',structure,pressure,planned,foreign,serviceIndex);
           const scoreWithoutService=worldIndependentSectorScores(quarter,'JP',structure,pressure,planned,foreign,{rows:new Map(),key:serviceIndex.key});
           const serviceEntry=scoreWithService.service>scoreWithoutService.service&&V09_INDUSTRIES.filter(k=>k!=='service').every(k=>scoreWithService[k]===scoreWithoutService[k]);
+          const observedShares=worldPhase3ObservedFirmQuarterShares(quarter),observedFirm=observedShares.get(seller.id);
+          const observedQuarter=observedFirm?.share===1&&observedFirm.channels.some(x=>x.channel==='domestic'&&x.productId==='PRD-R23'&&x.shareBps===10000)
+            &&observedFirm.channels.some(x=>x.channel==='service'&&x.productId==='PRD-S03'&&x.shareBps===10000)
+            &&!worldPhase3ObservedFirmQuarterShares(S).has(seller.id);
+          const qBuyer=company(buyer.id,quarter),qSeller=company(seller.id,quarter),qVal=maValuation(quarter,qBuyer);
+          const proxy=phase8StrategicInputs(quarter,qBuyer,qSeller,qVal,new Map());
+          const observedInput=phase8StrategicInputs(quarter,qBuyer,qSeller,qVal,new Map(),null,observedShares);
+          const observedMA=proxy.marketShare===0&&observedInput.marketShare===1&&phase8StrategicScore(observedInput)>phase8StrategicScore(proxy);
           const quarterReadOnly=quarterSnapshot===JSON.stringify(quarter);
           const thirds=worldPhase3ShareBps(['C','B','A'].map(sellerId=>({sellerId,quantity:1})));
           const rounding=thirds.reduce((n,x)=>n+x.shareBps,0)===10000&&thirds.find(x=>x.sellerId==='A').shareBps===3334;
@@ -131,7 +139,7 @@ def main():
           const closedIndex=worldProcurementCommitments(S,[buyer.id]).get(buyer.id);
           const indexedClosed=!closedIndex.shipping.size&&!closedIndex.ordered.size&&closedIndex.commitment===0;
           const sectorCleared=worldIndependentSectorScores(S,'JP').resource===worldIndependentSectorScores(S,'JP',worldIndustryAggregate(S),{...worldPhase3MarketPressureIndex(S),orders:new Map()}).resource;
-          return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed,sectorPressure,sectorCleared,currentQuarter,quarterActual,quarterReadOnly,rounding,exactLarge,quarterRestored,catalogPlan,separatePlanOrder,actualService,serviceEntry};
+          return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed,sectorPressure,sectorCleared,currentQuarter,quarterActual,quarterReadOnly,rounding,exactLarge,quarterRestored,catalogPlan,separatePlanOrder,actualService,serviceEntry,observedQuarter,observedMA};
         }""")
         assert all(result.values()), result
         local_nonmass = page.evaluate("""()=>{
