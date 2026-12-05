@@ -1,5 +1,15 @@
 # STEP 1 release checkpoint — INCOMPLETE
 
+## 2026-12-05 JST — 英仏通関・発電燃料の由来・商社流動性・販売代行・端末需要、累計58群未試験
+
+- 最新候補 `431b1ad317d8ca32a8503deb4a5ce5ce7aff3b90` を `codex/step1-customs-number-batch` に通常プッシュ済み。起点 `8d2c21a83e9bbdfc765ecf326ac15c95387cdbaf` と対応する記録 `dbe5cc19c379ce51fa55f44b5c294439bb07903e` を確認。開発祖先 `e9682aedf1369a9d082a546ff606035036efc815` から ahead 73 / behind 0。
+- `dce12f6ae041c7b6d3333becd2a707bd13ad7903` で3群。英仏海峡トンネルの2021年・2022年の到着時通関と、滞留貨物の原仕訳を保持した到着時申告。NPC商社の既存手元資金・給与等の留保・販売実績に基づく仕入れと、通商停止中の商社・資源会社の直接販売停止。新規発電の燃料取得由来を原仕訳と照合し、公開配電・自社送電・法人間送電の払出区間から月次割当更新後も再計算。
+- `77faeac25157a44def29fe3166b1cead5423f2bc` で1群。地域販売代行の分配元売上と実支払日の為替を両社仕訳に照合し、連結キャッシュフローで内部現金移動を消去。販売分配は買収予約を除いた利用可能現金に収める。
+- `431b1ad317d8ca32a8503deb4a5ce5ce7aff3b90` で1群。国内の稼働メーカーによる対応技術保有率に応じて携帯電話の需要をスマートフォンへ移す。両品目の合計数量と都市の固定配分を維持。移行率の上限75%はゲーム内暫定値。
+- 英仏の通関審査期間はゲーム内の月次設定。英国2021年の手続きには実際の適格要件がある。原産地優遇、管理品目の例外、国・品目別の通商制度は引き続き実装対象。［[フランス税関](https://www.douane.gouv.fr/actualites/brexit-retablissement-des-formalites-douanieres-surete-securite-ics)／[HMRC](https://www.gov.uk/guidance/prepare-to-make-supplementary-declarations)／[英国法令](https://www.legislation.gov.uk/uksi/2021/1312/2021-12-31)］
+- 今回5群、累計58群。正式32/174、審査待ち93、未解決49。関連する回帰条件を追加し、試験・CIの起動や待機は行っていない。正常ジョブ中断、過去証拠の移用、強制プッシュ、開発FF、main統合、STEP2移行なし。
+- 全電力原価経路と旧保存互換、全非物理契約と国際法的承継、全通商制度、全産業のNPC投資・雇用・長期持続性、その他の要件は実装継続中。174行の詳細は [候補台帳](RELEASE_STEP1_ACCEPTANCE_431b1ad3.json)。
+
 ## 2026-12-05 JST — 継続賃貸・独立サービス・歴史送電計量・連結原価、累計53群未試験
 
 - 最新候補 `8d2c21a83e9bbdfc765ecf326ac15c95387cdbaf` を `codex/step1-customs-number-batch` に通常プッシュ済み。起点 `655a967a9b87fc0669ac5bd9225f036b37757bc4` とその記録 `63303d5f2dc6e2dd288f3a4acc3f55a1e77982e6` を確認。開発祖先 `e9682aedf1369a9d082a546ff606035036efc815` から ahead 70 / behind 0。
