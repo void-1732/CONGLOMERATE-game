@@ -1798,21 +1798,36 @@ function worldIndependentOperatingFactor(s,f){
 }
 // Cut only demonstrably idle production workers, with no reserved organizational
 // or specialist staffing or live construction commitment. Never alter player HR.
-function worldIndependentWorkforceReview(s,f,events){
+function worldIndependentWorkforceReview(s,f,events,pmi=null){
  if(!s.worldExpansion||!f.auto||f.player||controller(s,f.id)||!isActiveCorporateFirm(f)
-  ||!phase7MAReviewDue(s)||phase8CrisisFactor(s.world[f.country])>=.7
+  ||!phase7MAReviewDue(s)||(!pmi&&phase8CrisisFactor(s.world[f.country])>=.7)
   ||(f.monthly?.profit??0)>=0||!['auto','manufacturing'].includes(f.industry))return 0;
  if((f.step4OrgV1?.departments??[]).length||Object.keys(f.factoryOps?.staffAssignments??{}).length
   ||(f.plants??[]).some(p=>p.construction||p.renovation||p.worldPlan?.quantity>0||p.wirePlan>0
    ||v21ModuleType(p)||(p.componentLines??[]).length)
   ||(s.worldExpansion.constructionContracts??[]).some(c=>c.sellerId===f.id&&!['COMPLETE','CANCELLED'].includes(c.status)))return 0;
+ const month=ym(s.year,s.month);
+ if(f.lifecycle?.lastWorkforceReduction===month)return 0;
  const floor=Math.ceil(f.plant.capacity*40/54);
  const spare=Math.max(0,f.staff.production-floor);
- const reduced=Math.min(spare,Math.floor(f.staff.production*.10));
+ // PMI can reduce only the inherited production headcount, after actual capacity consolidation.
+ const limit=pmi?Math.max(0,(pmi.inheritedProduction??0)-(pmi.releasedProduction??0)):Infinity;
+ if(pmi&&(!pmi.pausedPlants.some(id=>f.plants.some(q=>q.id===id&&q.paused))||!Number.isSafeInteger(limit)))return 0;
+ const reduced=Math.min(spare,Math.floor(f.staff.production*.10),limit);
  if(reduced<1)return 0;
+ if(pmi){
+  // Provisional one-month wage allowance; country-specific employment law remains open.
+  const cost=localFromBase(Math.ceil(Math.max(0,s.world[f.country].wage)*reduced),f.country,s);
+  if(!Number.isSafeInteger(cost)||cost<=0||phase7AvailableCash(s,f)<cost)return 0;
+  post(f,{labor:cost},{cash:cost},'合併後人員再編・退職補償','operating',s);
+  pmi.releasedProduction=(pmi.releasedProduction??0)+reduced;
+  pmi.workforceCost=(pmi.workforceCost??0)+cost;
+ }
  f.staff.production-=reduced;
- recordRivalAction(s,f,'workforce','不況・赤字による余剰製造人員の縮小 '+reduced+'人');
- events.push(f.name+'：余剰製造人員を'+reduced+'人縮小');
+ f.lifecycle.lastWorkforceReduction=month;
+ const reason=pmi?'合併後の余剰製造人員':'不況・赤字による余剰製造人員';
+ recordRivalAction(s,f,'workforce',reason+'の縮小 '+reduced+'人');
+ events.push(f.name+'：'+reason+'を'+reduced+'人縮小');
  return reduced;
 }
 function worldIndependentEntryAllowed(s,code){
@@ -3563,7 +3578,7 @@ function validateGroupMergerPlans(s){
   ids.add(p.id);
   if((p.actor!==undefined&&!['ai','player'].includes(p.actor))||!['pending','blocked','completed','cancelled'].includes(p.status)||![2,5,12].includes(p.duration)||!Number.isSafeInteger(p.progress)||p.progress<0||p.progress>p.duration||!Number.isSafeInteger(p.startedMonth)||!Number.isSafeInteger(p.lastProcessedMonth)||!company(p.parentId,s)||!company(p.fromId,s)||!company(p.toId,s)||p.fromId===p.toId)issues.push(p.id+'：合併計画の値または参照が不正');
   if(p.postMerger!==undefined){const q=p.postMerger;
-   if(p.actor!=='ai'||p.status!=='completed'||!q||!Array.isArray(q.modelIds)||!Array.isArray(q.plantIds)||!Array.isArray(q.pausedPlants)||!Number.isFinite(q.recognition)||q.recognition<0||q.recognition>100||!['pending','retain','integrate','retire'].includes(q.decision)||!(q.lastReview===null||Number.isSafeInteger(q.lastReview)&&q.lastReview>=p.finishedMonth+3)||!q.pausedPlants.every(id=>q.plantIds.includes(id)))issues.push(p.id+'：合併後再編記録が不正');
+   if(p.actor!=='ai'||p.status!=='completed'||!q||(q.inheritedProduction!==undefined&&(!Number.isSafeInteger(q.inheritedProduction)||q.inheritedProduction<0||!Number.isSafeInteger(q.releasedProduction)||q.releasedProduction<0||q.releasedProduction>q.inheritedProduction||!Number.isSafeInteger(q.workforceCost)||q.workforceCost<0))||!Array.isArray(q.modelIds)||!Array.isArray(q.plantIds)||!Array.isArray(q.pausedPlants)||!Number.isFinite(q.recognition)||q.recognition<0||q.recognition>100||!['pending','retain','integrate','retire'].includes(q.decision)||!(q.lastReview===null||Number.isSafeInteger(q.lastReview)&&q.lastReview>=p.finishedMonth+3)||!q.pausedPlants.every(id=>q.plantIds.includes(id)))issues.push(p.id+'：合併後再編記録が不正');
   }
   if(p.exchange!==undefined){
    if(p.parentId!==p.toId||!phase8ExchangePlanValid(p.exchange,p.parentId))issues.push(p.id+'：少数株主株式交換計画が不正');
@@ -3646,7 +3661,8 @@ function phase8BrandDecision(strength,sales,cost,affordable){
 }
 function phase8PostMergerSnapshot(s,from){
  return {modelIds:from.models.map(m=>m.id),plantIds:from.plants.map(p=>p.id),
-  recognition:Math.max(0,...Object.values(from.brand??{})),lastReview:null,decision:'pending',pausedPlants:[]};
+  recognition:Math.max(0,...Object.values(from.brand??{})),lastReview:null,decision:'pending',pausedPlants:[],
+  inheritedProduction:from.staff.production,releasedProduction:0,workforceCost:0};
 }
 function phase8PostMergerPlantCandidate(s,f,p){
  if(!['auto','manufacturing'].includes(f.industry)||!p||p.paused||p.construction||p.renovation
@@ -3689,6 +3705,7 @@ function phase8ReviewPostMerger(s,events){
     plant.paused=true;syncPlant(f);review.pausedPlants.push(id);
     events.push(f.name+'：合併承継工場を休止（資産保有継続） '+plant.name);break;
    }
+   if(review.inheritedProduction!==undefined)worldIndependentWorkforceReview(s,f,events,review);
   }
   events.push(f.name+'：承継ブランド方針 '+({retain:'維持',integrate:'統合',retire:'廃止'}[decision]));
  }
@@ -8933,7 +8950,7 @@ function corporateArchivePanel(s){
 function phase8PostMergerPanel(s){
  const rows=(s.groupMergerPlans??[]).filter(p=>p.postMerger).slice(-20).reverse();
  if(!rows.length)return '';
- return '<section class="panel span12"><h2>AI合併後再編</h2><p class="hint">法的承継後3か月以降の四半期レビュー。ブランド維持には費用を計上し、余剰工場は資産を保全したまま休止します。</p><div class="scroll"><table><thead><tr><th>承継元</th><th>存続企業</th><th>ブランド方針</th><th>休止工場数</th></tr></thead><tbody>'+rows.map(p=>'<tr><td>'+esc(company(p.fromId,s)?.name??p.fromId)+'</td><td>'+esc(company(p.toId,s)?.name??p.toId)+'</td><td>'+esc(({pending:'承継後経過待ち',retain:'維持',integrate:'統合',retire:'廃止'})[p.postMerger.decision])+'</td><td>'+p.postMerger.pausedPlants.length+'</td></tr>').join('')+'</tbody></table></div></section>';
+ return '<section class="panel span12"><h2>AI合併後再編</h2><p class="hint">法的承継後3か月以降の四半期レビュー。ブランド維持には費用を計上し、余剰工場は資産を保全したまま休止します。</p><div class="scroll"><table><thead><tr><th>承継元</th><th>存続企業</th><th>ブランド方針</th><th>休止工場数</th><th>再編人員</th></tr></thead><tbody>'+rows.map(p=>'<tr><td>'+esc(company(p.fromId,s)?.name??p.fromId)+'</td><td>'+esc(company(p.toId,s)?.name??p.toId)+'</td><td>'+esc(({pending:'承継後経過待ち',retain:'維持',integrate:'統合',retire:'廃止'})[p.postMerger.decision])+'</td><td>' +p.postMerger.pausedPlants.length+'</td><td>'+(p.postMerger.releasedProduction??0)+'人</td></tr>').join('')+'</tbody></table></div></section>';
 }
 function corporateMergerPage(){
  const f=current(),edit=canEdit(f),plans=groupMergerPlans(S),active=plans.filter(mergerPlanActive).length;

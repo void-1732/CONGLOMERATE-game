@@ -216,6 +216,26 @@ def main():
 }""")
         assert all(pmi.values()),pmi
         print("PASS post-merger review:",len(pmi),flush=True)
+        workforce=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'PMI workforce scenario'});
+ const f=initFirm(s,{name:'AI production successor',country:'JP',industry:'manufacturing',seedBase:2000000});
+ ensureV09Firm(f,s);syncWorldIdentities(s);
+ s.month=1;f.monthly.profit=-1000;f.staff.production=100;
+ f.plants[0].paused=true;syncPlant(f);
+ const review={pausedPlants:[f.plants[0].id],inheritedProduction:12,releasedProduction:0,workforceCost:0};
+ const cash=acc(f,'cash'),available=worldLaborAvailable(s,f.country),other=f.staff.research+f.staff.sales+engineers(f);
+ const events=[];const released=worldIndependentWorkforceReview(s,f,events,review);
+ const first=review.releasedProduction===released&&released===10&&f.staff.production===90;
+ const payment=review.workforceCost>0&&cash-acc(f,'cash')===review.workforceCost;
+ const labor=worldLaborAvailable(s,f.country)===available+released;
+ const preserved=f.staff.research+f.staff.sales+engineers(f)===other;
+ const once=worldIndependentWorkforceReview(s,f,events,review)===0;
+ s.month=4;const second=worldIndependentWorkforceReview(s,f,events,review);
+ s.month=7;const cap=worldIndependentWorkforceReview(s,f,events,review)===0;
+ return {first,payment,labor,preserved,once,second:second===2,cap:cap&&review.releasedProduction===12};
+}""")
+        assert all(workforce.values()),workforce
+        print("PASS partial SPEC-138 PMI workforce review:",len(workforce),flush=True)
         mirror_audit=page.evaluate("""()=>{
  const {restored,source,successor}=window.mergerArchiveFixture;
  const p=restored.groupMergerPlans.find(x=>x.fromId===source&&x.toId===successor&&x.status==='completed'),a=p.succession;
