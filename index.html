@@ -1169,7 +1169,40 @@ function techReady(f,id){ensureResearchTree(f);const t=TECH_BY_ID[id];return !!t
 function techPenalty(s,t){const ahead=Math.max(0,t.year-s.year);return 1+Math.pow(ahead/8,2.15)*5;}
 // SPEC-022/064: knowledge diffusion reduces required research effort, not prerequisites.
 // Only dated, already public-era completions can contribute. PROVISIONAL coefficients.
+// Per-processing-stage knowledge aggregates. Never saved or used for legal ownership.
+const worldTechDiffusionIndexes=new WeakMap();
+function worldBuildTechDiffusionIndex(s){
+ const month=ym(s.year,s.month),byFirm=new Map(),local12=new Map(),local36=new Map(),global36=new Map();
+ const row=(m,c)=>{if(!m.has(c))m.set(c,new Map());return m.get(c);};
+ const adjust=(m,ids,delta)=>{for(const id of ids){const count=(m.get(id)??0)+delta;if(count)m.set(id,count);else m.delete(id);}};
+ const refresh=f=>{
+  const old=byFirm.get(f.id);
+  if(old){adjust(row(local12,old.country),old.a,-1);adjust(row(local36,old.country),old.b,-1);adjust(global36,old.b,-1);}
+  const a=new Set(),b=new Set(),done=new Set(f.research?.tree?.done??[]);
+  for(const r of f.research?.completed??[]){
+   if(!TECH_BY_ID[r.techId]||!Number.isSafeInteger(r.month)||!done.has(r.techId)||r.month>month-12)continue;
+   a.add(r.techId);if(r.month<=month-36)b.add(r.techId);
+  }
+  byFirm.set(f.id,{country:f.country,a,b});adjust(row(local12,f.country),a,1);adjust(row(local36,f.country),b,1);adjust(global36,b,1);
+ };
+ for(const f of s.firms)refresh(f);
+ return {refresh,evidence(f){
+  const result=new Map(),own=byFirm.get(f.id),near=local12.get(f.country),same=local36.get(f.country);
+  for(const [id,n] of global36)if(n-(same?.get(id)??0)>0)result.set(id,.08);
+  for(const [id,n] of near??[])if(n-(own?.country===f.country&&own.a.has(id)?1:0)>0)result.set(id,.18);
+  return result;
+ }};
+}
+function worldWithTechDiffusionIndex(s,fn){
+ if(!s.worldExpansion)return fn();
+ const prior=worldTechDiffusionIndexes.get(s);
+ worldTechDiffusionIndexes.set(s,worldBuildTechDiffusionIndex(s));
+ try{return fn();}finally{if(prior)worldTechDiffusionIndexes.set(s,prior);else worldTechDiffusionIndexes.delete(s);}
+}
+function worldRefreshTechDiffusionIndex(s,f){worldTechDiffusionIndexes.get(s)?.refresh(f);}
 function worldTechDiffusionEvidence(s,f){
+ const index=worldTechDiffusionIndexes.get(s);
+ if(index)return index.evidence(f);
  const evidence=new Map();
  if(!s.worldExpansion)return evidence;
  const month=ym(s.year,s.month);
@@ -1244,7 +1277,7 @@ function roadmapToggle(){const f=current();if(!canEdit(f))return;ensureResearchT
 function recordResearchMonth(s,f){ensureResearchTree(f);const month=ym(s.year,s.month);const finished=(f.research.completed||[]).filter(p=>p.month===month&&p.techId).map(p=>p.techId);const timeline=f.research.timeline;timeline.push({month,budgetBase:f.rnd.budgetBase,researchers:f.staff.research,finished,active:f.research.tree.active.map(p=>p.id),done:f.research.tree.done.length});if(timeline.length>36)timeline.splice(0,timeline.length-36);}
 function researchTimelineUI(f){const rows=(f.research.timeline||[]).slice(-8).reverse();return `<details class="research-history"><summary><b>研究進捗・投資履歴（直近8か月）</b></summary>${rows.length?`<div class="scroll"><table><thead><tr><th>年月</th><th class="num">研究予算/円相当</th><th class="num">研究者</th><th class="num">研究中</th><th>完成技術</th></tr></thead><tbody>${rows.map(x=>`<tr><td>${Math.floor(x.month/12)}年${x.month%12+1}月</td><td class="num">${baseMoney(cents(x.budgetBase))}</td><td class="num">${nfmt(x.researchers)}</td><td class="num">${x.active.length}</td><td>${x.finished.map(id=>esc(TECH_BY_ID[id]?.name||id)).join('、')||'なし'}</td></tr>`).join('')}</tbody></table></div>`:'<p class="hint">月末処理後に研究投資と完成実績を記録します。</p>'}</details>`;}
 
-function autoSelectTech(f,s){ensureResearchTree(f);if(!f.staff.research||!f.rnd.budgetBase)return;
+function autoSelectTech(f,s){ensureResearchTree(f);worldRefreshTechDiffusionIndex(s,f);if(!f.staff.research||!f.rnd.budgetBase)return;
  const act=f.research.tree.active,done=f.research.tree.done,limit=techSlotLimit(f,s),doneSet=new Set(done),activeSet=new Set(act.map(x=>x.id)),evidence=worldTechDiffusionEvidence(s,f);
  const domainFocus=f.strategy==='tech'?'powertrain':f.strategy==='quality'?'safety':f.strategy==='profit'?'production':null;
  const selectedEffects=TECH_FOCUS_EFFECTS[f.research.focus]||[];
@@ -1264,7 +1297,7 @@ function autoSelectTech(f,s){ensureResearchTree(f);if(!f.staff.research||!f.rnd.
   if(!best)break;act.push({id:best.id,progress:0});activeSet.add(best.id);
  }
 }
-function progressTechTree(s,f,events){ensureResearchTree(f);const list=f.research.tree.active;
+function progressTechTree(s,f,events){ensureResearchTree(f);worldRefreshTechDiffusionIndex(s,f);const list=f.research.tree.active;
  if(!list.length||!f.staff.research||!f.rnd.budgetBase)return;
  const budget=Math.max(0,f.rnd.budgetBase),researchers=Math.max(0,f.staff.research);
  const benefit=(1+enterpriseSynergy(s,f).researchBoost);
@@ -1285,6 +1318,7 @@ function progressTechTree(s,f,events){ensureResearchTree(f);const list=f.researc
   events.push(f.name+'：新技術「'+n.name+'」を実用化');
  }
  f.rnd.progress=f.research.tree.active.length?Math.round(f.research.tree.active.reduce((a,p)=>a+p.progress/TECH_BY_ID[p.id].cost,0)/f.research.tree.active.length*100):0;
+ worldRefreshTechDiffusionIndex(s,f);
 }
 function researchTreePanel(f,edit){
  ensureResearchTree(f);const t=f.research.tree;
@@ -1867,7 +1901,14 @@ function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s)
   else if(product.category==='service')weights.service++;
   else {weights.manufacturing++;if(product.category==='consumer')weights.trade++;}
  }
- weights.auto=Math.max(1,Math.sqrt(Math.max(1,w.demand)));
+ // Provisional real-income, capital intensity and price feedback for the five engine sectors.
+ // Product availability above still gates the era-specific catalog; this is not historical GDP calibration.
+ const income=Math.sqrt(clamp(w.wealth/COUNTRIES[code].wealth,.25,4)),industrial=Math.sqrt(clamp(w.industrial??1,.2,20)),prices=Math.sqrt(clamp(w.consumerPriceIndex??1,.05,1000));
+ weights.resource*=industrial/income;
+ weights.manufacturing*=industrial;
+ weights.trade*=income/prices;
+ weights.service*=income;
+ weights.auto=Math.max(1,Math.sqrt(Math.max(1,w.demand)))/prices;
  const scores={};
  for(const industry of V09_INDUSTRIES){
   const group=local.groups[industry],supply=group?group.small.weight+group.large.weight:0;
@@ -4175,7 +4216,7 @@ function consume(f,key,q,provenance=null){
  st.q-=q;st.v-=amount;
  return amount;
 }
-function laborAndPlant(s,events,industry=null){for(const f of s.firms){if(industry&&f.industry!==industry)continue;ensureFirmGameplay(f,s);ensureV09Firm(f,s);if(f.lifecycle.phase==='withdrawn'||f.reorgStatus==='integrated'){f._produced=0;f._salesNow=0;f._unitsNow=0;f._shipmentsThisMonth={};f.modelEconomics={};continue;}const w=s.world[f.country],salary=localFromBase(w.wage*eraCostFactor(s.year)*(1+(f.hr?.payPremium||0)),f.country,s);
+function laborAndPlant(s,events,industry=null){for(const f of s.firms){if(industry&&f.industry!==industry)continue;ensureFirmGameplay(f,s);worldRefreshTechDiffusionIndex(s,f);ensureV09Firm(f,s);if(f.lifecycle.phase==='withdrawn'||f.reorgStatus==='integrated'){f._produced=0;f._salesNow=0;f._unitsNow=0;f._shipmentsThisMonth={};f.modelEconomics={};continue;}const w=s.world[f.country],salary=localFromBase(w.wage*eraCostFactor(s.year)*(1+(f.hr?.payPremium||0)),f.country,s);
  const capInfo=factoryCapacity(f,s);let prodPossible=0;
  if(['auto','manufacturing','resource'].includes(f.industry)){prodPossible=f.industry==='resource'?Math.max(0,Math.floor(f.plant.capacity*f.plant.condition/100*Math.min(1,f.staff.production/40))):capInfo.possible;if(f.distress.stage>=3)prodPossible=Math.floor(prodPossible*.5);prodPossible=Math.floor(prodPossible*clamp(1+((f.hr?.skill??50)-50)*.004,.78,1.18)*(f.hr?.strikeActive?.4:1));}
  const intended=['auto','manufacturing'].includes(f.industry)?Object.values(f.plans).reduce((a,b)=>a+b,0):f.industry==='resource'?prodPossible:0;
@@ -4999,10 +5040,10 @@ async function runMonth(){
   step('WORLD',()=>{if(trial.worldExpansion&&trial.worldExpansion.appliedEvents.length<worldHistoryThrough(ym(trial.year,trial.month),trial.worldExpansion.marketRegistryVersion??0).length){applyWorldHistory(trial);syncWorldIdentities(trial);}phase7ExpireMAReservations(trial);maybeWar(trial);ensureV11(trial);ensureV20(trial);if(!trial.worldExpansion)recoverLegacyFormalMergerShares(trial);refreshPartContracts(trial)});
   step('SUPPLY_RISK',()=>advanceSupplierRisks(trial,events));
   step('FACTORY_JOBS',()=>{advanceFactoryJobsV21(trial,events);advanceComponentLines(trial,events)});
-  step('AI_PREPARE',()=>{for(const f of trial.firms){ensureFirmGameplay(f,trial);f.marketThisMonth={};f._profitStart=financials(f).profit;rivalMonthlyStrategy(trial,f,events);planAI(f,trial);autoOperations(trial,f)}phase8ReviewPostMerger(trial,events)});
+  step('AI_PREPARE',()=>{worldWithTechDiffusionIndex(trial,()=>{for(const f of trial.firms){ensureFirmGameplay(f,trial);worldRefreshTechDiffusionIndex(trial,f);f.marketThisMonth={};f._profitStart=financials(f).profit;rivalMonthlyStrategy(trial,f,events);planAI(f,trial);autoOperations(trial,f)}});phase8ReviewPostMerger(trial,events)});
   step('PEOPLE',()=>processHumanResources(trial,events));
   step('WORLD_INFRA_DEPRECIATION',()=>worldDepreciateInfrastructure(trial));
-  step('RESOURCE_PRODUCTION',()=>{laborAndPlant(trial,events,'resource');produceWorldDeposits(trial,events);worldFulfillLocalSupplyPlans(trial,events)});
+  step('RESOURCE_PRODUCTION',()=>{worldWithTechDiffusionIndex(trial,()=>laborAndPlant(trial,events,'resource'));produceWorldDeposits(trial,events);worldFulfillLocalSupplyPlans(trial,events)});
   step('DOMESTIC_WORLD_DELIVERIES',()=>{
    worldReceiveDomesticShipments(trial,events);
    worldInternationalReceiveShipments(trial,events);
@@ -5022,7 +5063,7 @@ async function runMonth(){
   step('MODULE_PRODUCTION',()=>produceModulesV21(trial,events));
   step('AUTO_LOGISTICS',()=>autoShipModulesV21(trial,events));
   step('BOM_DISPATCH',()=>autoDispatchBomParts(trial));
-  step('VEHICLE_PRODUCTION',()=>{for(const i of ['auto','manufacturing','trade','service','sales'])laborAndPlant(trial,events,i);produceWorldWire(trial,events);produceWorldSupplemental(trial,events);for(const f of trial.firms)for(const t of SUPPLY_TYPES){const fl=f.supply?.monthFlow?.[t];if(!fl)continue;fl.end=f.stock[t]?.q||0;fl.received=(f.supply.history||[]).filter(x=>x.type===t&&x.month===fl.month).reduce((n,x)=>n+x.qty,0);fl.consumed=Math.max(0,Math.round((fl.start+fl.received-fl.end)*1000)/1000);}});
+  step('VEHICLE_PRODUCTION',()=>{worldWithTechDiffusionIndex(trial,()=>{for(const i of ['auto','manufacturing','trade','service','sales'])laborAndPlant(trial,events,i)});produceWorldWire(trial,events);produceWorldSupplemental(trial,events);for(const f of trial.firms)for(const t of SUPPLY_TYPES){const fl=f.supply?.monthFlow?.[t];if(!fl)continue;fl.end=f.stock[t]?.q||0;fl.received=(f.supply.history||[]).filter(x=>x.type===t&&x.month===fl.month).reduce((n,x)=>n+x.qty,0);fl.consumed=Math.max(0,Math.round((fl.start+fl.received-fl.end)*1000)/1000);}});
   step('WORLD_CONSTRUCTION',()=>worldAdvanceConstructionContracts(trial,events));
   step('DOMESTIC_WORLD_ORDERS',()=>{
    worldResolvePhysicalOrders(trial,events);
@@ -21885,18 +21926,36 @@ function worldProcessDomesticOrders(s,events,pending,controlled){
 }
 // Phase 3: actual demand limits AI raw-material procurement; it never
 // creates household sales or transfers any inventory by itself.
-function worldPhase3ConsumerProductionLimit(s,firm,plant,recipe,plannedUnits){
+// One read-only demand/peer index per production or procurement stage.
+function worldPhase3DemandIndex(s){
+ const peers=new Map(),quotes=new Map(),key=(code,id,city)=>code+'|'+id+'|'+city;
+ for(const f of s.firms){
+  if(!f.auto||!isActiveCorporateFirm(f))continue;
+  for(const p of f.plants??[]){
+   const id=p.worldPlan?.productId;
+   if(!id||WORLD_PRODUCT_BY_ID.get(id)?.category!=='consumer'||!worldDomesticSiteActive(p,p.siteId))continue;
+   const k=key(f.country,id,WORLD_SITE_CITIES[p.siteId]??'');
+   peers.set(k,(peers.get(k)??0)+1);
+  }
+ }
+ return {quote(market,id,code){
+  const k=key(code,id,'');if(!quotes.has(k))quotes.set(k,worldPhase3ConsumerQuoteForEngine(s,market,id,code));return quotes.get(k);
+ },count(code,id,city,fallback){
+  return (peers.get(key(code,id,city))??0)+(city===fallback?(peers.get(key(code,id,''))??0):0);
+ }};
+}
+function worldPhase3ConsumerProductionLimit(s,firm,plant,recipe,plannedUnits,index=null){
  if(WORLD_PRODUCT_BY_ID.get(recipe.id)?.category!=='consumer')return plannedUnits;
  const marketId=WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY[firm.country])?.marketId;
  const market=WORLD_MARKET_BY_ID.get(marketId);
  if(!market||s.worldExpansion?.openMarkets[marketId]==null||!s.world?.[firm.country])return 0;
- const quote=worldPhase3ConsumerQuoteForEngine(s,market,recipe.id,firm.country);
+ const quote=index?index.quote(market,recipe.id,firm.country):worldPhase3ConsumerQuoteForEngine(s,market,recipe.id,firm.country);
  if(!quote.available)return 0;
  // Unlisted sites use the first city within the modeled demand area.
  const fallbackCityId=quote.cities[0].cityId;
  const cityId=WORLD_SITE_CITIES[plant.siteId]??fallbackCityId;
  const cityDemand=quote.cities.find(c=>c.cityId===cityId)?.quantity??0;
- const peers=s.firms.reduce((count,c)=>count+
+ const peers=index?index.count(firm.country,recipe.id,cityId,fallbackCityId):s.firms.reduce((count,c)=>count+
    (c.country!==firm.country||!c.auto||!isActiveCorporateFirm(c)?0:
     c.plants.filter(p=>p.worldPlan?.productId===recipe.id
       &&(WORLD_SITE_CITIES[p.siteId]??fallbackCityId)===cityId
@@ -23558,7 +23617,7 @@ function worldPlanDomesticPurchases(s,events=[]){
  if(!warehouses.length)return;
  const routes=Object.values(w.domesticRoutes??{}).filter(r=>r.profileId&&r.retiredAt==null);
  if(!routes.length)return;
- const controlled=controlSet(s),receivers=new Map();
+ const controlled=controlSet(s),receivers=new Map();let demandIndex=null;
  for(const h of warehouses){
   const buyer=company(h.ownerCompanyId,s),profile=WORLD_DOMESTIC_WAREHOUSE_PROFILES[h.profileId];
   if(controlled.has(h.ownerCompanyId)||!isActiveCorporateFirm(buyer)||!buyer.auto||buyer.distress?.stage>=3)continue;
@@ -23572,7 +23631,8 @@ function worldPlanDomesticPurchases(s,events=[]){
    if(!WORLD_PRODUCT_BY_ID.has(id)||worldProductUnitClass(id)!=='mass'
     ||(profile.products&&!profile.products.includes(id)))continue;
    const need=byProduct.get(id)??{quantity:0,warehouses:[]};
-   need.quantity+=worldPhase3ConsumerProductionLimit(s,buyer,plant,recipe,Math.min(plant.capacity,plan.quantity))*perUnit;
+   if(WORLD_PRODUCT_BY_ID.get(recipe.id)?.category==='consumer')demandIndex??=worldPhase3DemandIndex(s);
+   need.quantity+=worldPhase3ConsumerProductionLimit(s,buyer,plant,recipe,Math.min(plant.capacity,plan.quantity),demandIndex)*perUnit;
    need.warehouses.push(h);
    byProduct.set(id,need);
   }
@@ -24826,7 +24886,7 @@ function worldValidateRefineryBatches(s){
 }
 function produceWorldSupplemental(state,events){
  if(!state.worldExpansion)return;
- const month=ym(state.year,state.month);
+ const month=ym(state.year,state.month);let demandIndex=null,controlled=null;
  for(const firm of state.firms){
   if(firm.reorgStatus==='integrated'||firm.lifecycle?.phase==='withdrawn'||firm.distress?.stage>=3
    ||!firm.plants.some(p=>p.worldPlan?.quantity>0))continue;
@@ -24843,6 +24903,12 @@ function produceWorldSupplemental(state,events){
    const people=labor[plant.id]?.assigned??0;
    const conversion=Math.max(1,localFromBase(recipe.cost*eraCostFactor(state.year),firm.country,state));
    let quantity=Math.min(plan.quantity,staffedProductionCapacity(firm,capacity,people),Math.floor(phase7AvailableCash(state,firm)/conversion));
+   // Independent AI consumer production respects the same demand ceiling as procurement.
+   // Manual/player-group plans keep their explicit quantities; no household sale is fabricated.
+   if(firm.auto&&!firm.player&&WORLD_PRODUCT_BY_ID.get(recipe.id)?.category==='consumer'){
+    controlled??=controlSet(state);
+    if(!controlled.has(firm.id)){demandIndex??=worldPhase3DemandIndex(state);quantity=worldPhase3ConsumerProductionLimit(state,firm,plant,recipe,quantity,demandIndex);}
+   }
    // Explicit recipe coefficients take precedence; registered factories without
    // one reuse the provisional one-kWh manufacturing model.
    const registered=worldManufacturingPowerLimit(state,plant)!==Infinity;

@@ -111,6 +111,25 @@ def main():
  return {before,prices,unchanged,identity:s.firms.includes(peer)&&peer.stock[id].q===100};
 }""")
         assert all(pressure.values()), pressure
+        demand = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Demand production aggregate'}),f=initFirm(s,{name:'Independent producer',country:'JP',industry:'manufacturing',seedBase:5000000});
+ const p=f.plants[0],recipe=WORLD_SUPPLEMENTAL_BY_ID.get('PRD-C02'),raw='PRD-R23';
+ p.kind='assembly';p.siteId='JP-YOK';p.lastProduced=0;p.componentLines=[];p.wirePlan=0;f.staff.production=100;f.auto=true;
+ f.research.tree.done.push('production-1');syncPlant(f);syncWorldIdentities(s);
+ worldPlanSave(f,p,recipe.id,2);post(f,{materials:40},{cash:40},'検証用現物','operating',s);f.stock[raw]={q:4,v:40};
+ const before=JSON.stringify(s),index=worldPhase3DemandIndex(s),direct=worldPhase3ConsumerProductionLimit(s,f,p,recipe,2);
+ const exact=direct===2&&worldPhase3ConsumerProductionLimit(s,f,p,recipe,2,index)===direct&&JSON.stringify(s)===before;
+ const empty=structuredClone(s),manual=structuredClone(s);
+ empty.world.JP.pop=0;manual.world.JP.pop=0;company(f.id,manual).auto=false;
+ produceWorldSupplemental(empty,[]);produceWorldSupplemental(manual,[]);produceWorldSupplemental(s,[]);
+ const e=company(f.id,empty),m=company(f.id,manual);
+ return {exact,noDemand:!e.stock[recipe.id]?.q&&e.stock[raw].q===4,
+  manual:m.stock[recipe.id]?.q===2&&m.stock[raw].q===0,
+  actual:f.stock[recipe.id]?.q===2&&f.stock[raw].q===0,
+  books:!check(s).length&&!check(parsePayload(savePayload(s))).length};
+}""")
+        assert all(demand.values()), demand
+        print("PASS aggregated demand limits real independent production, manual plans and books:",len(demand))
         print("PASS transient market aggregate, inactive exclusion and incremental open-order price:",len(pressure))
         ordered = page.evaluate("""()=>{
           S=newWorldGame({country:'JP',name:'Chronological domestic purchase orders'});

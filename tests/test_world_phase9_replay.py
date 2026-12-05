@@ -77,6 +77,25 @@ return {local:localRate<base,foreignDelay:recent===base,foreign:foreignRate<base
   bounded:localRate>=.6};
 }""")
         assert all(diffusion.values()), diffusion
+        research_index = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Research aggregation'}),f=company(s.playerId,s),n=TECH_NODES.find(x=>x.year<=1900&&!x.prereq.length),month=ym(s.year,s.month);
+ const local={id:'fixture-local',country:f.country,research:{tree:{done:[n.id]},completed:[{techId:n.id,month:month-12},{techId:n.id,month:month-36}]}};
+ const foreign={id:'fixture-foreign',country:'US',research:{tree:{done:[n.id]},completed:[{techId:n.id,month:month-36}]}};
+ const x={...s,firms:[f,local,foreign]},normalize=m=>JSON.stringify([...m].sort((a,b)=>a[0].localeCompare(b[0])));
+ const reference=x.firms.map(q=>normalize(worldTechDiffusionEvidence(x,q))),before=JSON.stringify(x);
+ const idx=worldBuildTechDiffusionIndex(x);
+ const exact=x.firms.every((q,i)=>normalize(idx.evidence(q))===reference[i]);
+ const scope=worldWithTechDiffusionIndex(x,()=>x.firms.every((q,i)=>normalize(worldTechDiffusionEvidence(x,q))===reference[i]));
+ const unchanged=before===JSON.stringify(x)&&!worldTechDiffusionIndexes.has(x);
+ local.research.completed=[];idx.refresh(local);
+ const evicted=idx.evidence(f).get(n.id)===.08&&normalize(idx.evidence(f))===normalize(worldTechDiffusionEvidence(x,f));
+ foreign.research.completed[0].month=month-35;idx.refresh(foreign);
+ const delay=!idx.evidence(f).has(n.id);
+ let failed=false;try{worldWithTechDiffusionIndex(x,()=>{throw Error('fixture')})}catch{failed=!worldTechDiffusionIndexes.has(x);}
+ return {exact,scope,unchanged,evicted,delay,failed};
+}""")
+        assert all(research_index.values()),research_index
+        print("PASS scoped research aggregation, self exclusion, expiry and cleanup:",len(research_index),flush=True)
         print("PASS knowledge diffusion:", len(diffusion), flush=True)
         crisis = page.evaluate("""()=>{
 const s=newWorldGame({country:'JP',name:'Crisis production planning'});
@@ -141,6 +160,16 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
   opening:open&&!worldIndependentEntryAllowed(s,code)};
 }""")
         assert all(sectors.values()),sectors
+        sector_feedback = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Sector income and industry feedback'}),code='JP',base=worldIndependentSectorScores(s,code);
+ const income=structuredClone(s),capital=structuredClone(s),price=structuredClone(s);
+ income.world.JP.wealth*=2;capital.world.JP.industrial=4;price.world.JP.consumerPriceIndex=4;
+ const a=worldIndependentSectorScores(income,code),b=worldIndependentSectorScores(capital,code),c=worldIndependentSectorScores(price,code);
+ return {finite:[base,a,b,c].every(q=>Object.values(q).every(Number.isFinite)),income:a.trade>base.trade&&a.service>base.service&&a.resource<base.resource,
+  capital:b.manufacturing>base.manufacturing&&b.resource>base.resource,price:c.trade<base.trade&&c.auto<base.auto};
+}""")
+        assert all(sector_feedback.values()),sector_feedback
+        print("PASS sector income, price and capital feedback:",len(sector_feedback),flush=True)
         print("PASS provisional sector entry:",len(sectors),flush=True)
         aggregate = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Aggregate employment'});

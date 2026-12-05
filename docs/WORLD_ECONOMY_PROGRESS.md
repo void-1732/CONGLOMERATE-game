@@ -1341,3 +1341,8 @@ Phase 6 earlier fixed evidence: 6a278f68 development #45399058949, IndexedDB #45
 - Accepted SPEC-103/105/168 from exact prior successful Development CI #47525307230 (38/174); current regression pending.
 - Domestic AI purchasing now uses one transient country/product stock and open-order index, incremented at actual order creation. Per-company ownership, cash, shipment and FIFO remain unchanged. Macro journal accounts scanned once per side with existing per-journal FX rounding; no redundant entry aggregates outside entry eligibility.
 - Existing and added direct engine fixtures including integrated manufacturing PMI, three monthly closes, macro reference equality and JSON restoration passed using substitute DOM/storage. Browser, 1200-month and complete small-company/industry scope remain open. No new phase/workflow.
+
+### Real demand-constrained AI output and scoped research aggregation
+- Accepted SPEC-019/051/068/114/120 from successful exact prior push CI #47528304783 (43/174); latest regression pending.
+- Shared transient country/product/city demand and peer counts now constrain independent AI consumer output and domestic procurement; manual/player-group plans unchanged. Stage-local country/technology knowledge counts exclude the firm itself, refresh after research mutations and clear on failure. Five broad sector entry weights respond to real income, prices and industrial capital index; provisional, not full industrial history.
+- Direct actual JS cases and 3 monthly closes compared indexed and unindexed research path, with accounting, JSON restore and PMI checks; substituted DOM/storage, not browser/IndexedDB. Existing Phase3 and Phase9 regression extended. No new phase or workflow.
