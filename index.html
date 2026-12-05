@@ -16730,6 +16730,44 @@ function worldPhase3B2BMarketSnapshot(s,marketId,month=ym(s.year,s.month),code=W
   .sort((a,b)=>a.productId.localeCompare(b.productId));
 }
 
+// Completed calendar-quarter shares, based only on actual domestic B2B receipts.
+// Basis points use integer largest remainders, with stable legal-ID tie breaks.
+function worldPhase3ShareBps(entries){
+ const sorted=entries.map(x=>({...x})).sort((a,b)=>a.sellerId.localeCompare(b.sellerId));
+ if(sorted.some(x=>!Number.isSafeInteger(x.quantity)||x.quantity<=0)||new Set(sorted.map(x=>x.sellerId)).size!==sorted.length)throw Error('市場シェア数量・企業IDが不正');
+ const total=sorted.reduce((n,x)=>n+BigInt(x.quantity),0n);
+ if(!total)return [];
+ const rows=sorted.map(x=>{const scaled=BigInt(x.quantity)*10000n;return {...x,shareBps:Number(scaled/total),remainder:scaled%total};});
+ const missing=10000-rows.reduce((n,x)=>n+x.shareBps,0);
+ rows.sort((a,b)=>a.remainder>b.remainder?-1:a.remainder<b.remainder?1:a.sellerId.localeCompare(b.sellerId));
+ for(let i=0;i<missing;i++)rows[i].shareBps++;
+ return rows.sort((a,b)=>b.quantity-a.quantity||a.sellerId.localeCompare(b.sellerId)).map(({remainder,...x})=>x);
+}
+function worldPhase3B2BQuarterShares(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketId]){
+ const market=WORLD_MARKET_BY_ID.get(marketId);
+ if(!market||!s.worldExpansion||s.worldExpansion.openMarkets[marketId]==null||!worldMarketEngineCodes(s,market).includes(code))throw Error('B2B市場が未開放');
+ const end=Math.floor(ym(s.year,s.month)/3)*3,from=end-3;
+ const firms=new Map(s.firms.map(f=>[f.id,f])),products=new Map();
+ for(const shipment of s.worldExpansion.domesticShipments??[]){
+  const product=WORLD_PRODUCT_BY_ID.get(shipment.productId);
+  if(!product||!['resource','material'].includes(product.category)||worldProductUnitClass(product.id)!=='mass')continue;
+  for(const lot of worldDomesticReceiptLots(s,shipment)){
+   if(lot.receivedAt<from||lot.receivedAt>=end||firms.get(lot.sellerId)?.country!==code||firms.get(lot.buyerId)?.country!==code)continue;
+   if(!Number.isSafeInteger(lot.quantity)||lot.quantity<=0)throw Error('検収数量が不正');
+   if(!products.has(product.id))products.set(product.id,new Map());
+   const sellers=products.get(product.id),next=(sellers.get(lot.sellerId)??0)+lot.quantity;
+   if(!Number.isSafeInteger(next))throw Error('企業別検収数量が上限超過');
+   sellers.set(lot.sellerId,next);
+  }
+ }
+ return [...products].sort(([a],[b])=>a.localeCompare(b)).map(([productId,sellers])=>{
+  const entries=[...sellers].map(([sellerId,quantity])=>({sellerId,quantity}));
+  const total=entries.reduce((n,x)=>n+BigInt(x.quantity),0n);
+  if(total>BigInt(Number.MAX_SAFE_INTEGER))throw Error('市場検収数量が上限超過');
+  return {productId,fromMonth:from,toMonth:end-1,totalQuantity:Number(total),sellers:worldPhase3ShareBps(entries)};
+ });
+}
+
 function worldPhase3Preview(s,market,playable){
  if(!playable)return '';
  return worldMarketEngineCodes(s,market).map(code=>worldPhase3PreviewForEngine(s,market,code)).join('');
@@ -16750,6 +16788,9 @@ function worldPhase3PreviewForEngine(s,market,code){
  }).join('');
  const actualB2B=physical.length?`<div class="scroll"><table><thead><tr><th>前月の実取引品目</th><th>出荷受注</th><th>検収</th><th>検収単価</th></tr></thead><tbody>${physicalRows}</tbody></table></div>`
   :'<p class="hint">前月の国内B2B実取引記録はありません。</p>';
+ const quarterly=worldPhase3B2BQuarterShares(s,market.id,code);
+ const quarterRows=quarterly.flatMap(q=>q.sellers.map(x=>`<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)}</td><td>${esc(company(x.sellerId,s)?.name??x.sellerId)}</td><td class="num">${nfmt(x.quantity)} / ${nfmt(q.totalQuantity)} kg</td><td class="num">${(x.shareBps/100).toFixed(2)}%</td></tr>`)).join('');
+ const quarterPanel=quarterRows?`<div class="scroll"><table><thead><tr><th>商品</th><th>販売企業</th><th>検収数量 / 市場計</th><th>シェア</th></tr></thead><tbody>${quarterRows}</tbody></table></div>`:'<p class="hint">直近確定四半期の対象検収記録はありません。</p>';
  const perJurisdiction=worldMarketEngineCodes(s,market).length>1;
  const referenceArea=perJurisdiction?esc(NAMES[code])+'の':'';
  const cities=quotes[0].cities
@@ -16760,6 +16801,7 @@ function worldPhase3PreviewForEngine(s,market,code){
   <div class="scroll"><table><thead><tr><th>消費財（例）</th><th>国別月間推計</th><th>参考市場価格</th></tr></thead><tbody>${rows}</tbody></table></div>
   <p class="hint">推計対象 ${quotes.length}品目／登場済み ${quotes.filter(q=>q.available).length}品目。保存状態から決定的に再計算します。</p>
   <h4>${referenceArea}前月の国内B2B実取引</h4>${actualB2B}
+  <h4>${referenceArea}直近確定四半期・国内B2B検収数量シェア</h4><p class="hint">対象の国内資源・素材実取引のみ。未検収・家計販売・国際取引は含みません。</p>${quarterPanel}
  </section>`;
 }
 

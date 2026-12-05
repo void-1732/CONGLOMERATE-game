@@ -90,7 +90,20 @@ def main():
             &&!acc(buyer,'worldSupplierAdvances')
             &&actual?.deliveredQty===4&&actual.deliveredAmount===4*costPrice
             &&actual.realizedUnitPrice===costPrice;
+          const currentQuarter=worldPhase3B2BQuarterShares(S,'MKT-14').length===0;
+          const quarter=structuredClone(S);quarter.month=4;quarter.monthCommitted=ym(1970,4)-1;
+          const quarterSnapshot=JSON.stringify(quarter),shares=worldPhase3B2BQuarterShares(quarter,'MKT-14');
+          const share=shares.find(x=>x.productId==='PRD-R23');
+          const quarterActual=share?.totalQuantity===4&&share.fromMonth===ym(1970,1)&&share.toMonth===ym(1970,3)
+            &&share.sellers.length===1&&share.sellers[0].sellerId===seller.id&&share.sellers[0].shareBps===10000;
+          const quarterReadOnly=quarterSnapshot===JSON.stringify(quarter);
+          const thirds=worldPhase3ShareBps(['C','B','A'].map(sellerId=>({sellerId,quantity:1})));
+          const rounding=thirds.reduce((n,x)=>n+x.shareBps,0)===10000&&thirds.find(x=>x.sellerId==='A').shareBps===3334;
+          const large=worldPhase3ShareBps([{sellerId:'A',quantity:Number.MAX_SAFE_INTEGER},{sellerId:'B',quantity:Number.MAX_SAFE_INTEGER}]);
+          const exactLarge=large.every(x=>x.shareBps===5000);
           const saved=parsePayload(savePayload(S));
+          const restoredQuarter=structuredClone(saved);restoredQuarter.month=4;
+          const quarterRestored=JSON.stringify(worldPhase3B2BQuarterShares(restoredQuarter,'MKT-14'))===JSON.stringify(shares);
           const restored=JSON.stringify(worldPhase3B2BMarketSnapshot(saved,'MKT-14',ym(1970,3)))
             ===JSON.stringify(worldPhase3B2BMarketSnapshot(S,'MKT-14',ym(1970,3)))
             &&!check(saved).length;
@@ -100,7 +113,7 @@ def main():
           const closedIndex=worldDomesticProcurementCommitments(S,[buyer.id]).get(buyer.id);
           const indexedClosed=!closedIndex.shipping.size&&!closedIndex.ordered.size&&closedIndex.commitment===0;
           const sectorCleared=worldIndependentSectorScores(S,'JP').resource===worldIndependentSectorScores(S,'JP',worldIndustryAggregate(S),{...worldPhase3MarketPressureIndex(S),orders:new Map()}).resource;
-          return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed,sectorPressure,sectorCleared};
+          return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed,sectorPressure,sectorCleared,currentQuarter,quarterActual,quarterReadOnly,rounding,exactLarge,quarterRestored};
         }""")
         assert all(result.values()), result
         pressure = page.evaluate("""()=>{
