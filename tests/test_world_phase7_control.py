@@ -1634,6 +1634,37 @@ try{
 }""")
         assert len(loan_integrity)==6 and all(loan_integrity.values()),loan_integrity
         print("PASS Phase 7 duplicate loan and contract ID integrity: 6 checks")
+        # Deferred SPEC-051: actual incorporation UI rejects one below the
+        # configured floor, and the exact floor funds the real opening assets.
+        foundation=page.evaluate("""()=>{
+ S=newWorldGame({country:'JP',name:'Foundation boundary'});VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';PAGE='corporateSubsidiaries';
+ const root=company(S.playerId,S);post(root,{cash:500000000},{capital:500000000},'検証資本','financing',S);render();
+ const floor=Math.round(450000*eraCostFactor(S.year));
+ const out=[];
+ for(const industry of ['manufacturing','resource','trade','service']){
+  const q=worldFoundationMinimum(S,'JP',industry,.7),before=JSON.stringify(S);
+  let denied=false;try{worldRequireFoundationCapital(S,'JP',industry,.7,q.local-1)}catch(e){denied=true}
+  out.push(denied&&before===JSON.stringify(S)&&worldRequireFoundationCapital(S,'JP',industry,.7,q.local).local===q.local);
+ }
+ return {floor,root:root.id,out};
+}""")
+        assert all(foundation["out"]),foundation
+        page.locator("#subName").fill("Boundary subsidiary")
+        page.locator("#subCountry").select_option("JP")
+        page.locator("#subIndustry").select_option("manufacturing")
+        page.locator("#subCapital").fill(str(foundation["floor"]-1))
+        before=page.evaluate("JSON.stringify(S)")
+        page.locator('[data-action="createSub"]').click()
+        assert page.evaluate("JSON.stringify(S)")==before
+        page.locator("#subCapital").fill(str(foundation["floor"]))
+        page.locator('[data-action="createSub"]').click()
+        actual=page.evaluate("""({floor,root})=>{
+ const f=S.firms.find(f=>f.name==='Boundary subsidiary'),parent=company(root,S),loaded=parsePayload(savePayload(S));
+ return !!f&&-acc(f,'capital')===localFromBase(floor,'JP',S)&&acc(f,'cash')>=0
+  &&f.owners.some(o=>o.id===parent.id&&o.econ===1)&&!check(loaded).length&&!consolidate(loaded).errors.length;
+}""",foundation)
+        assert actual
+        print("PASS SPEC-051 common opening capital boundary, actual incorporation and restore")
         assert not errors,errors
         print("PASS Phase 7 SPEC-126: six paid purchase boundaries, cash, ownership, 5 staged and 7 inherited-scope accounting checks")
         print("PASS Phase 7 SPEC-134: 8 live and restored shareholder registry checks")
