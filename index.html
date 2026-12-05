@@ -4376,21 +4376,21 @@ function worldNpcOperatingReserve(s,f,months=1){
   +Math.max(0,months)*Math.max(0,Math.round(loan.outstanding*loan.rate/12)),0);
  return months*worldNpcPayroll(s,f)+arrears+instalments;
 }
-function worldNpcSpendableCash(s,f,months=1,excludeMedicalRequest=null){
+function worldNpcSpendableCash(s,f,months=1,settlingId=null){
  const cash=phase7AvailableCash(s,f);
  if(!s.worldExpansion||!f.auto||f.player||controller(s,f.id))return cash;
  const w=s.worldExpansion;
- const committed=(s.partEconomy?.orders??[]).reduce((n,o)=>n+(partOrderOpen(o)&&!o.advance&&phase8PartOrderBuyerAt(s,o)===f.id?partOrderValue(o):0),0)
-  +(w.medicalRequests??[]).reduce((n,r)=>n+(r.id!==excludeMedicalRequest&&['OPEN','PARTIAL'].includes(r.status)&&phase8MedicalClientAt(s,r)===f.id?Math.max(0,r.quantity-r.performedQuantity)*r.unitFee:0),0)
+ const committed=(s.partEconomy?.orders??[]).reduce((n,o)=>n+(o.orderId!==settlingId&&partOrderOpen(o)&&!o.advance&&phase8PartOrderBuyerAt(s,o)===f.id?partOrderValue(o):0),0)
+  +(w.medicalRequests??[]).reduce((n,r)=>n+(r.id!==settlingId&&['OPEN','PARTIAL'].includes(r.status)&&phase8MedicalClientAt(s,r)===f.id?Math.max(0,r.quantity-r.performedQuantity)*r.unitFee:0),0)
   +(w.internationalOrders??[]).reduce((n,o)=>n+(o.status==='OPEN'&&phase8LogisticsOrderPartyAt(s,o,'buyer')===f.id?o.maxPaymentBuyer:0),0)
   +(w.domesticOrders??[]).reduce((n,o)=>n+(o.status==='OPEN'&&phase8LogisticsOrderPartyAt(s,o,'buyer')===f.id?o.requestedQty*o.unitPrice+o.maxFreight:0),0)
   +(w.constructionContracts??[]).reduce((amount,c)=>amount+
-  (c.status==='ACTIVE'&&phase8ConstructionBuyerAt(s,c)===f.id?(c.funding?.approval?.own??c.fee):0),0)
-  +(s.worldExpansion.storageServices??[]).reduce((n,t)=>n+(t.closedAt===null&&phase8StorageClientAt(s,t)===f.id?t.quantity*t.months*t.unitFee:0),0)
+  (c.id!==settlingId&&c.status==='ACTIVE'&&phase8ConstructionBuyerAt(s,c)===f.id?(c.funding?.approval?.own??c.fee):0),0)
+  +(s.worldExpansion.storageServices??[]).reduce((n,t)=>n+(t.id!==settlingId&&t.closedAt===null&&phase8StorageClientAt(s,t)===f.id?t.quantity*t.months*t.unitFee:0),0)
   +(s.worldExpansion.propertyContracts??[]).reduce((n,t)=>{
    if(t.status!=='ACCEPTED'||phase8PropertyPartyAt(s,t,'client')!==f.id)return n;
    const start=Math.max(ym(s.year,s.month),t.month),end=t.month+(t.leaseMonths??1),settled=new Set(worldPropertySettlementRows(t).map(p=>p.month));
-   let outstanding=0;for(let m=start;m<end;m++)if(!settled.has(m))outstanding+=t.quantity*t.unitFee;
+   let outstanding=0;for(let m=start;m<end;m++)if(!settled.has(m)&&!(t.id===settlingId&&m===ym(s.year,s.month)))outstanding+=t.quantity*t.unitFee;
    return n+outstanding;
   },0);
  return Math.max(0,cash-worldNpcOperatingReserve(s,f,months)-committed);
@@ -20295,15 +20295,7 @@ function worldActOnPropertyService(s,actorId,id,action){
  worldRecordPropertyAcceptance(s,contract,provider.id);
 }
 function worldPropertySpaceAvailable(s,contract,provider,month){
- const plant=provider?.plants.find(p=>p.id===contract.plantId);
- if(!plant||plant.siteId!==contract.siteId)return false;
- const held=(s.worldExpansion.propertyContracts??[]).filter(t=>t.status==='ACCEPTED'&&worldPropertyCoversMonth(t,month)
-  &&phase8PropertyPartyAt(s,t,'provider')===provider?.id);
- const plantUsed=held.filter(t=>t.plantId===contract.plantId).reduce((sum,t)=>sum+worldPropertyUsage(t,month),0);
- const staffUsed=held.reduce((sum,t)=>sum+worldPropertyUsage(t,month),0);
- const requested=worldPropertyUsage(contract,month);
- return plantUsed+requested<=worldPropertyCapacity(s,provider,plant)
-  &&staffUsed+requested<=provider.staff.sales*worldPropertyDays(month);
+ return worldPropertyUsage(contract,month)<=worldPropertyFreeCapacity(s,contract,provider,month);
 }
 function worldRecordPropertyAcceptance(s,contract,providerId,mode=null){
  contract.accepted=s.seq++;
@@ -20314,49 +20306,69 @@ function worldRecordPropertyAcceptance(s,contract,providerId,mode=null){
 function worldPlanNpcPropertyServices(s,events){
  const w=s.worldExpansion;if(!w)return;
  const month=ym(s.year,s.month),rows=w.propertyContracts??[],observed=new Map();
+ // Retain each actual paid price band and aggregate all prior uses, rather than
+ // dropping all but the first contract for a city and service.
  for(const t of rows){
   if(!worldPropertySettlementRows(t).some(p=>p.month===month-1))continue;
-  const clientId=phase8PropertyPartyAt(s,t,'client'),providerId=phase8PropertyPartyAt(s,t,'provider');
-  const key=clientId+'|'+t.siteId+'|'+t.productId;
-  if(!observed.has(key))observed.set(key,{t,clientId,providerId});
+  const clientId=phase8PropertyPartyAt(s,t,'client'),key=JSON.stringify([clientId,t.siteId,t.productId,t.unitFee]);
+  const a=observed.get(key)??{t,clientId,quantity:0};
+  a.quantity+=t.quantity;observed.set(key,a);
  }
- for(const {t,clientId,providerId} of observed.values()){
+ const planned=new Map();
+ for(const t of rows){
+  if(!worldPropertyCoversMonth(t,month)||!['OFFERED','ACCEPTED','FULFILLED'].includes(t.status))continue;
+  const key=JSON.stringify([phase8PropertyPartyAt(s,t,'client'),t.siteId,t.productId,t.unitFee]);
+  planned.set(key,(planned.get(key)??0)+t.quantity);
+ }
+ for(const [key,{t,clientId,quantity}] of [...observed.entries()].sort((a,b)=>a[0].localeCompare(b[0]))){
   const client=company(clientId,s);
   if(!client?.plants.some(p=>p.siteId===t.siteId&&worldIndependentOperatingPlant(s,client,p))||client.distress?.stage>0)continue;
-  if((w.propertyContracts??[]).some(r=>r.productId===t.productId&&r.siteId===t.siteId&&phase8PropertyPartyAt(s,r,'client')===clientId&&worldPropertyCoversMonth(r,month)&&['OFFERED','ACCEPTED','FULFILLED'].includes(r.status)))continue;
-  const amount=t.quantity*t.unitFee;
-  if(worldNpcSpendableCash(s,client)<amount)continue;
-  const alternatives=[];
+  let remaining=Math.min(Math.max(0,quantity-(planned.get(key)??0)),Math.floor(worldNpcSpendableCash(s,client)/t.unitFee));
+  if(!Number.isSafeInteger(remaining)||remaining<1)continue;
+  const perUnit=t.productId==='PRD-S12'?worldPropertyDays(month):1,alternatives=[];
   for(const provider of s.firms){
    if(provider===client||provider.country!==client.country)continue;
+   const dailyLabor=worldNpcPayroll(s,provider)/Math.max(1,worldLaborHeadcount(provider)*worldPropertyDays(month));
+   const floor=Math.ceil(perUnit*dailyLabor*1.1);
+   if(t.unitFee<floor)continue;
    for(const plant of provider.plants??[]){
     if(plant.siteId!==t.siteId||!worldIndependentOperatingPlant(s,provider,plant))continue;
-    const trial={...t,providerId:provider.id,plantId:plant.id,month,leaseMonths:1};
-    const dailyLabor=worldNpcPayroll(s,provider)/Math.max(1,worldLaborHeadcount(provider)*worldPropertyDays(month));
-    const floor=Math.ceil(worldPropertyUsage(trial,month)*dailyLabor*1.1);
-    if(amount<floor||!worldPropertySpaceAvailable(s,trial,provider,month))continue;
-    alternatives.push({provider,plant,floor});
+    const trial={providerId:provider.id,plantId:plant.id,siteId:t.siteId,productId:t.productId,month,quantity:1};
+    if(worldPropertyFreeCapacity(s,trial,provider,month)>=perUnit)alternatives.push({provider,plant,floor,trial});
    }
   }
   alternatives.sort((a,b)=>a.floor-b.floor||a.provider.id.localeCompare(b.provider.id)||a.plant.id.localeCompare(b.plant.id));
-  const selected=alternatives[0];if(!selected)continue;
-  const {provider,plant}=selected;
-  const contract=worldOfferPropertyService(s,clientId,provider.id,plant.id,t.productId,t.quantity,t.unitFee,1,true);
-  worldRecordPropertyAcceptance(s,contract,provider.id,'AI');
-  events.push('AI継続賃貸・宿泊契約：'+client.name+' '+contract.id);
+  for(const {provider,plant,trial} of alternatives){
+   if(remaining<1)break;
+   const q=Math.min(remaining,Math.floor(worldPropertyFreeCapacity(s,trial,provider,month)/perUnit),
+    Math.floor(worldNpcSpendableCash(s,client)/t.unitFee));
+   if(!Number.isSafeInteger(q)||q<1||!Number.isSafeInteger(q*t.unitFee))continue;
+   const contract=worldOfferPropertyService(s,clientId,provider.id,plant.id,t.productId,q,t.unitFee,1,true);
+   worldRecordPropertyAcceptance(s,contract,provider.id,'AI');
+   remaining-=q;planned.set(key,(planned.get(key)??0)+q);
+   events.push('AI継続賃貸・宿泊契約：'+client.name+' '+contract.id+' / '+q);
+  }
  }
 }
 function worldSettlePropertyServices(s,events){
  worldPlanNpcPropertyServices(s,events);
  const month=ym(s.year,s.month),contracts=s.worldExpansion?.propertyContracts??[];
  const usage=new Map(),staffUsage=new Map();
+ // Already booked receipts are immutable; count their capacity before
+ // settling any still-open contract in this month.
+ for(const t of contracts){
+  if(!worldPropertySettlementRows(t).some(p=>p.month===month))continue;
+  const providerId=phase8PropertyPartyAt(s,t,'provider'),used=worldPropertyUsage(t,month);
+  usage.set(t.plantId,(usage.get(t.plantId)??0)+used);
+  staffUsage.set(providerId,(staffUsage.get(providerId)??0)+used);
+ }
  for(const t of contracts.filter(t=>t.status==='OFFERED'&&t.month===month)){
   const provider=company(phase8PropertyPartyAt(s,t,'provider'),s),client=company(phase8PropertyPartyAt(s,t,'client'),s);
   if(t.successionVersion>=2&&provider?.auto&&!controller(s,provider.id)&&isActiveCorporateFirm(provider)
    &&isActiveCorporateFirm(client)&&provider!==client&&provider.distress.stage<3){
    const dailyLabor=worldNpcPayroll(s,provider)/Math.max(1,worldLaborHeadcount(provider)*worldPropertyDays(month));
    const fee=worldPropertyUsage(t,month)*dailyLabor;
-   if(t.quantity*t.unitFee>=Math.ceil(fee)&&phase7AvailableCash(s,client)>=t.quantity*t.unitFee
+   if(t.quantity*t.unitFee>=Math.ceil(fee)&&worldNpcSpendableCash(s,client)>=t.quantity*t.unitFee*((client.auto&&!client.player&&!controller(s,client.id))?(t.leaseMonths??1):1)
     &&worldPropertySpaceAvailable(s,t,provider,month)){
     worldRecordPropertyAcceptance(s,t,provider.id,'AI');
     continue;
@@ -20370,13 +20382,10 @@ function worldSettlePropertyServices(s,events){
   const needed=worldPropertyUsage(t,month),amount=t.quantity*t.unitFee;
   const next=(usage.get(t.plantId)??0)+needed,staffNext=(staffUsage.get(provider?.id)??0)+needed;
   const prior=t.periods?.at(-1);
-  if(prior?.month===month){
-   if(prior.journal!==null){usage.set(t.plantId,next);staffUsage.set(provider.id,staffNext);}
-   continue;
-  }
+  if(prior?.month===month)continue;
   if(!isActiveCorporateFirm(client)||plant?.siteId!==t.siteId||next>worldPropertyCapacity(s,provider,plant)
    ||staffNext>provider.staff.sales*worldPropertyDays(month)
-   ||phase7AvailableCash(s,client)<amount||!Number.isSafeInteger(acc(provider,'cash')+amount)
+   ||worldNpcSpendableCash(s,client,1,t.id)<amount||!Number.isSafeInteger(acc(provider,'cash')+amount)
    ||!Number.isSafeInteger(acc(provider,'serviceRevenue')-amount)||!Number.isSafeInteger(acc(client,'otherExpense')+amount)){
    if(t.successionVersion===3)worldFinishLeaseMonth(s,t,month,null,0);
    else{t.status='UNFULFILLED';if(t.successionVersion!==undefined)t.terminalSequence=s.seq++;}
@@ -25002,29 +25011,38 @@ function worldPerformMedicalService(s,providerId,requestId,quantity,autonomous=f
 function worldPlanNpcMedicalRequests(s,events=[]){
  const w=s.worldExpansion;if(!w)return;
  const month=ym(s.year,s.month),fee=worldMedicalFee(s),observed=new Map();
+ const requests=w.medicalRequests??[],byId=new Map(requests.map(r=>[r.id,r]));
+ // Observe by surviving client and real client site, not by former clinic.
  for(const t of w.medicalTreatments??[]){
   if(t.month!==month-1)continue;
-  const key=t.clientId+'|'+t.clinicId;
-  const r=(w.medicalRequests??[]).find(r=>r.id===t.requestId);
-  if(!r)continue;
-  const a=observed.get(key)??{clientId:t.clientId,clinicId:t.clinicId,plantId:r.plantId,quantity:0};
+  const r=byId.get(t.requestId);if(!r)continue;
+  const clientId=phase8MedicalClientAt(s,r),key=JSON.stringify([clientId,r.plantId]);
+  const a=observed.get(key)??{clientId,plantId:r.plantId,quantity:0};
   a.quantity+=t.quantity;observed.set(key,a);
  }
- for(const a of [...observed.values()].sort((x,y)=>x.clientId.localeCompare(y.clientId)||x.clinicId.localeCompare(y.clinicId))){
-  const client=company(a.clientId,s),clinic=w.medicalClinics?.[a.clinicId],provider=company(clinic?.ownerCompanyId,s);
-  if(!worldIndependentOperatingPlant(s,client,client?.plants.find(p=>p.id===a.plantId))||client.distress?.stage>0)continue;
-  if((w.medicalRequests??[]).some(r=>phase8MedicalClientAt(s,r)===client.id&&(r.month===month||['OPEN','PARTIAL'].includes(r.status))))continue;
-  // Compare independently operated clinics for the actual returning customer; do not transfer existing requests.
+ for(const a of [...observed.values()].sort((x,y)=>x.clientId.localeCompare(y.clientId)||x.plantId.localeCompare(y.plantId))){
+  const client=company(a.clientId,s),plant=client?.plants.find(p=>p.id===a.plantId);
+  if(!worldIndependentOperatingPlant(s,client,plant)||client.country!=='JP'||plant.siteId!==WORLD_MEDICAL_PROFILE.siteId||client.distress?.stage>0)continue;
+  const existing=(w.medicalRequests??[]).filter(r=>phase8MedicalClientAt(s,r)===client.id&&r.status!=='CANCELLED');
+  const occupied=r=>r.month===month?r.quantity:['OPEN','PARTIAL'].includes(r.status)?r.quantity-r.performedQuantity:0;
+  const siteUsed=existing.filter(r=>r.plantId===a.plantId).reduce((n,r)=>n+occupied(r),0);
+  const staffUsed=existing.reduce((n,r)=>n+occupied(r),0);
+  let remaining=Math.min(Math.max(0,a.quantity-siteUsed),Math.max(0,client.staff.sales-staffUsed),
+   Math.floor(worldNpcSpendableCash(s,client)/fee));
+  if(!Number.isSafeInteger(remaining)||remaining<1)continue;
   const alternatives=Object.values(w.medicalClinics??{}).filter(t=>{
-   const f=company(t.ownerCompanyId,s);
-   return t.retiredAt==null&&f!==client&&worldIndependentOperatingPlant(s,f,f?.plants.find(p=>p.id===t.plantId))&&worldMedicalOpenSlots(s,t,true,false)>0;
+   const f=company(t.ownerCompanyId,s),p=f?.plants.find(p=>p.id===t.plantId);
+   return t.retiredAt==null&&f!==client&&worldIndependentOperatingPlant(s,f,p)
+    &&p.siteId===WORLD_MEDICAL_PROFILE.siteId&&worldMedicalOpenSlots(s,t,true,false)>0;
   }).sort((x,y)=>worldMedicalOpenSlots(s,y,true,false)-worldMedicalOpenSlots(s,x,true,false)||x.id.localeCompare(y.id));
-  const chosen=alternatives[0];
-  if(!chosen)continue;
-  const q=Math.min(a.quantity,client.staff.sales,worldMedicalOpenSlots(s,chosen,true,false),Math.floor(worldNpcSpendableCash(s,client)/fee));
-  if(!Number.isSafeInteger(q)||q<1)continue;
-  worldRequestMedicalService(s,client.id,chosen.id,a.plantId,q,true);
-  events.push('AI継続医療依頼：'+client.name+' '+q+'件');
+  for(const chosen of alternatives){
+   if(remaining<1)break;
+   const q=Math.min(remaining,worldMedicalOpenSlots(s,chosen,true,false),Math.floor(worldNpcSpendableCash(s,client)/fee));
+   if(!Number.isSafeInteger(q)||q<1)continue;
+   worldRequestMedicalService(s,client.id,chosen.id,a.plantId,q,true);
+   remaining-=q;
+   events.push('AI継続医療依頼：'+client.name+' '+q+'件');
+  }
  }
 }
 function worldPerformAiMedicalServices(s,events){
@@ -25233,28 +25251,41 @@ function worldCancelPassengerTrip(s,firmId,tripId){
 // freight relationship between the two sites. No automatic tourist demand.
 function worldPlanNpcPassengerTrips(s,events=[]){
  const w=s.worldExpansion;if(!w)return;
- const month=ym(s.year,s.month),seen=new Set();
+ const month=ym(s.year,s.month),observed=new Map(),planned=new Map();
+ const keyFor=t=>JSON.stringify([phase8PassengerFirmAt(s,t),t.routeId,t.fromPlantId,t.toPlantId]);
  for(const t of w.passengerTrips??[]){
-  if(t.month!==month-1||t.status!=='ARRIVED')continue;
-  const id=phase8PassengerFirmAt(s,t,t.finishJournal),firm=company(id,s),route=WORLD_PASSENGER_ROUTES[t.routeId];
-  const key=id+'|'+t.routeId+'|'+t.fromPlantId+'|'+t.toPlantId;
-  if(!route||seen.has(key)||!worldIndependentOperatingPlant(s,firm,firm?.plants.find(p=>p.id===t.fromPlantId))||!worldIndependentOperatingPlant(s,firm,firm?.plants.find(p=>p.id===t.toPlantId))||firm.distress?.stage>0)continue;
-  if((w.passengerTrips??[]).some(p=>p.month===month&&p.routeId===t.routeId&&p.fromPlantId===t.fromPlantId&&p.toPlantId===t.toPlantId&&phase8PassengerFirmAt(s,p,p.finishJournal??Infinity)===id))continue;
+  const key=keyFor(t);
+  if(t.month===month-1&&t.status==='ARRIVED'){
+   const row=observed.get(key)??{t,quantity:0};row.quantity+=t.passengers;observed.set(key,row);
+  }
+  if(t.month===month&&t.status!=='REFUNDED')planned.set(key,(planned.get(key)??0)+t.passengers);
+ }
+ for(const [key,{t,quantity}] of [...observed.entries()].sort((a,b)=>a[0].localeCompare(b[0]))){
+  const id=phase8PassengerFirmAt(s,t),firm=company(id,s),route=WORLD_PASSENGER_ROUTES[t.routeId];
+  if(!route||month<route.opensAt||!worldIndependentOperatingPlant(s,firm,firm?.plants.find(p=>p.id===t.fromPlantId))||!worldIndependentOperatingPlant(s,firm,firm?.plants.find(p=>p.id===t.toPlantId))||firm.distress?.stage>0)continue;
   const related=(w.domesticShipments??[]).some(c=>{
    const r=w.domesticRoutes?.[c.routeId];
    return r&&c.dispatchedAt>=month-2&&c.dispatchedAt<=month&&['IN_TRANSIT','DELIVERED'].includes(c.status)
     &&((r.fromSiteId===route.from&&r.toSiteId===route.to)||(r.fromSiteId===route.to&&r.toSiteId===route.from))
     &&[phase8CargoSellerAt(s,c),phase8CargoBuyerAt(s,c)].includes(id);
   });
+  if(!related)continue;
   const fare=worldPassengerFare(route,s.year,firm.country,s);
-  if(!related||worldNpcSpendableCash(s,firm)<fare||worldPassengerAvailability(w,firm,t.routeId,month,s)<1)continue;
-  worldBookPassengerTrip(s,id,t.routeId,t.fromPlantId,t.toPlantId,1,true);seen.add(key);
-  events.push('AI継続業務出張：'+firm.name);
+  const q=Math.min(Math.max(0,quantity-(planned.get(key)??0)),worldPassengerAvailability(w,firm,t.routeId,month,s),Math.floor(worldNpcSpendableCash(s,firm)/fare));
+  if(!Number.isSafeInteger(q)||q<1||!Number.isSafeInteger(q*fare))continue;
+  worldBookPassengerTrip(s,id,t.routeId,t.fromPlantId,t.toPlantId,q,true);
+  planned.set(key,(planned.get(key)??0)+q);
+  events.push('AI継続業務出張：'+firm.name+' '+q+'人');
  }
 }
 function worldFinishPassengerTrips(s,events=[]){
  worldPlanNpcPassengerTrips(s,events);
  const month=ym(s.year,s.month),availableStaff=new Map();
+ for(const trip of s.worldExpansion?.passengerTrips??[]){
+  if(trip.month!==month||trip.status!=='ARRIVED')continue;
+  const firm=company(phase8PassengerFirmAt(s,trip),s);
+  if(firm)availableStaff.set(firm.id,(availableStaff.get(firm.id)??firm.staff.sales)-trip.passengers);
+ }
  for(const trip of s.worldExpansion?.passengerTrips??[]){
   if(trip.status!=='BOOKED'||trip.month!==month)continue;
   const firm=company(phase8PassengerFirmAt(s,trip),s),route=WORLD_PASSENGER_ROUTES[trip.routeId];
@@ -25276,7 +25307,7 @@ function worldFinishStorageServices(s,events=[]){
   const buyerPlant=client.plants.find(p=>p.id===t.plantId),warehousePlant=provider.plants.find(p=>p.id===warehouse.plantId);
   const fee=t.quantity*t.months*t.unitFee,currentStock=client.stock[t.productId];
   if(!worldDomesticSiteActive(buyerPlant,site)||!worldDomesticSiteActive(warehousePlant,site)
-   ||!Number.isSafeInteger(fee)||fee<1||phase7AvailableCash(s,client)<fee
+   ||!Number.isSafeInteger(fee)||fee<1||worldNpcSpendableCash(s,client,1,t.id)<fee
    ||acc(client,'worldStoredStock')<t.cost
    ||!Number.isSafeInteger((currentStock?.q??0)+t.quantity)||!Number.isSafeInteger((currentStock?.v??0)+t.cost)
    ||![[client,'materials',t.cost],[client,'otherExpense',fee],[provider,'cash',fee],[provider,'serviceRevenue',-fee]]
