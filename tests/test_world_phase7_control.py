@@ -1655,7 +1655,11 @@ try{
         page.locator("#subCapital").fill(str(foundation["floor"]-1))
         before=page.evaluate("JSON.stringify(S)")
         page.locator('[data-action="createSub"]').click()
-        assert page.evaluate("JSON.stringify(S)")==before
+        after=page.evaluate("JSON.stringify(S)")
+        if after!=before:
+            import json
+            a,b=json.loads(before),json.loads(after)
+            raise AssertionError(("rejected founding mutated state", [k for k in set(a)|set(b) if a.get(k)!=b.get(k)]))
         page.locator("#subCapital").fill(str(foundation["floor"]))
         page.locator('[data-action="createSub"]').click()
         actual=page.evaluate("""({floor,root})=>{
