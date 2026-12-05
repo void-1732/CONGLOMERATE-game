@@ -98,10 +98,33 @@ def main():
             &&closed.cf.internalCashLegs>=10&&spot.periodPL.internalSalesEliminated>=feeTotal;
           const live=S.worldExpansion.telephoneExchanges[f.exchangeId];
           const depreciation=live.accumulatedDepreciation>0;
+          const merged=structuredClone(S),root=company(S.playerId,merged),capital=60000000,parentJournal=merged.seq;
+          post(root,{investment:capital},{cash:capital},'検証用の設立','investing',merged);
+          const survivor=initFirm(merged,{name:'承継先の電話事業者',country:'JP',industry:'service',seedBase:600000,publicOwnership:false});
+          survivor.owners=[{id:root.id,econ:1,vote:1}];
+          registerEquityLink(merged,{parentId:root.id,childId:survivor.id,ratio:1,kind:'foundation',
+            considerationLocal:capital,buyerJournal:parentJournal,childJournal:survivor.journals.find(j=>j.text==='創業資本').id,
+            bookEquityBase:baseFromLocal(capital,'JP'),cashAcquiredBase:baseFromLocal(acc(survivor,'cash'),'JP')});
+          syncWorldIdentities(merged);
+          const plan=startGroupMerger(merged,root.id,f.providerId,survivor.id);
+          for(let n=0;n<plan.duration;n++){
+            const month=ym(merged.year,merged.month)+1;
+            merged.year=Math.floor(month/12);merged.month=month%12+1;merged.monthCommitted=month-1;
+            applyWorldHistory(merged);processGroupMergers(merged,[]);
+          }
+          const done=groupMergerPlans(merged).find(p=>p.id===plan.id);
+          if(done.status!=='completed')throw Error(done.issue);
+          const heir=company(survivor.id,merged),stock=heir.stock['PRD-R04']??={q:0,v:0};
+          post(heir,{materials:180},{cash:180},'承継後の燃料','operating',merged);stock.q+=2;stock.v+=180;
+          worldGeneratePower(merged,heir.id,f.plantId,2);
+          const next=worldPlaceTelephoneCall(merged,root.id,f.exchangeId,root.plants[0].id,'P-TEL-YOK');
+          const successor=next.providerId===heir.id&&merged.worldExpansion.telephoneCalls[0].providerId===f.providerId
+            &&done.succession.infrastructureMoves.some(x=>x.id===f.exchangeId&&x.serviceAsset==='telephone')
+            &&!!parsePayload(savePayload(merged));
           worldRetireDomesticAsset(S,f.providerId,'telephone',f.exchangeId);
           const retirement=live.retiredAt===ym(S.year,S.month)&&!check(parsePayload(savePayload(S))).length;
           return {historical:f.historical,realEquipment:f.realEquipment,needsPower:f.needsPower,fee,uiDelivered,
-            capacity,earned,linked,rejectsReplay,monthly,depreciation,retirement};
+            capacity,earned,linked,rejectsReplay,monthly,depreciation,successor,retirement};
         }""")
         assert all(results.values()), results
         reserved_service=page.evaluate("""() => {

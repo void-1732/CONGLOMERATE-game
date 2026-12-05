@@ -188,6 +188,18 @@ def main():
   &&refuse(()=>worldServiceManufacturingTool(S,f.id,tool.id,provider.id,'missing',300));
  const q=stock.q,v=stock.v,partCost=Math.round(v/q),before=tool.condition,
   cash=acc(f,'cash'),providerCash=acc(provider,'cash'),ppe=acc(f,'ppe'),dep=acc(f,'accdep'),maintenance=acc(f,'maintenance');
+ const independent=structuredClone(S),shop=initFirm(independent,{name:'独立保守会社',country:'JP',industry:'service',seedBase:750000});
+ shop.auto=true;shop.staff.production=Math.max(1,shop.staff.production);shop.plants[0].siteId=p.siteId;
+ syncWorldIdentities(independent);
+ post(shop,{materials:300},{cash:300},'検証用の保守部材','operating',independent);
+ shop.stock[input]={q:1,v:300};
+ const offer=fee=>worldServiceManufacturingTool(independent,f.id,tool.id,shop.id,shop.plants[0].id,fee);
+ const untouched=JSON.stringify(independent);
+ let underpriced=false;try{offer(300);}catch{underpriced=JSON.stringify(independent)===untouched;}
+ const minimum=Math.ceil((300+worldToolServiceLaborReserve(independent,'JP',before))*1.1);
+ const agreement=offer(minimum);
+ const independentService=agreement.acceptance?.mode==='AI'&&agreement.fee===minimum
+  &&shop.stock[input].q===0&&!!parsePayload(savePayload(independent));
  const panel=document.createElement('div');panel.innerHTML=worldDomesticLogisticsPanel(f,true);document.body.append(panel);
  const form=panel.querySelector('form[data-world-domestic="tool-service"]');
  form.querySelector('input[name="fee"]').value='300';form.requestSubmit();panel.remove();
@@ -200,7 +212,7 @@ def main():
  const corrupted=structuredClone(S);corrupted.worldExpansion.toolServiceReceipts[0].conditionBefore--;
  const orphan=structuredClone(S);delete orphan.worldExpansion.toolServiceReceipts;
  const rejected=state=>{try{parsePayload(savePayload(state));return false;}catch{return true;}};
- return {missing,staff,invalid,built,duplicate,audit,tamper:rejected(corrupted)&&rejected(orphan)};
+ return {missing,staff,invalid,built,duplicate,audit,underpriced,independentService,tamper:rejected(corrupted)&&rejected(orphan)};
 }""")
         assert all(servicing.values()), servicing
         own_repair=page.evaluate("""()=>{
