@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """STEP1 operational guard; requires authenticated Git CLI for shared lock."""
-import argparse, hashlib, json, os, pathlib, subprocess, sys, uuid
+import argparse, hashlib, json, os, pathlib, platform, subprocess, sys, uuid
 from datetime import datetime, timezone
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 LEDGER=ROOT/'docs/STEP1_MASTER.json'
@@ -60,7 +60,8 @@ def finish():
 def fingerprint(test_id,command):
     # Exact tracked game/test inputs, not documentation or ledger edits.
     tree=git('ls-tree','-r','HEAD','index.html','tests','.github/workflows','scripts')
-    return hashlib.sha256(json.dumps([test_id,command,tree],ensure_ascii=False).encode()).hexdigest()
+    environment={'platform':platform.platform(),'python':sys.version,'dependencies':subprocess.check_output([sys.executable,'-m','pip','freeze'],text=True),'seed':os.environ.get('STEP1_SEED','script-default'),'workflow':os.environ.get('GITHUB_WORKFLOW','local')}
+    return hashlib.sha256(json.dumps([test_id,command,tree,environment],ensure_ascii=False,sort_keys=True).encode()).hexdigest()
 def test(test_id,command):
     owned();d=load()
     if git('status','--porcelain'): fail('Test requires clean committed inputs')

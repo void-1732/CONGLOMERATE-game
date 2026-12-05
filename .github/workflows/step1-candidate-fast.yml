@@ -1,0 +1,26 @@
+name: STEP1 candidate fast checks
+on:
+  push:
+    branches: [codex/step1-customs-number-batch]
+    paths:
+      - index.html
+      - tests/test_step1_npc_funding.mjs
+      - .github/workflows/step1-candidate-fast.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: step1-fast-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  syntax-and-npc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node tests/test_step1_npc_funding.mjs

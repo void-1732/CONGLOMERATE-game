@@ -22144,6 +22144,16 @@ function worldNpcRetailDemand(s,f,p,id,cache,planned){
  const quantity=Math.min(planned.get(key),Math.max(0,Math.floor(f.staff.sales*3)-worldNpcRetailSiteQuantity(s,f,id,loc)));
  return quantity>0?{key,quantity,quote}:null;
 }
+// Allocate a buyer's available cash only once across its pending demand rows.
+function worldNpcFundedDemand(s,rows,price){
+ const remaining=new Map();let funded=0;
+ for(const row of rows){
+  const left=remaining.get(row.buyer.id)??worldNpcSpendableCash(s,row.buyer);
+  const units=Math.min(row.q,Math.floor(left/price));
+  funded+=units;remaining.set(row.buyer.id,left-units*price);
+ }
+ return funded;
+}
 function worldPlanNpcCatalog(s,events,allowProcurement=false){
  if(!s.worldExpansion)return;
  const demand=worldNpcCatalogDemand(s),retailQuotes=new Map(),retailPlanned=new Map(),b2bPlanned=new Map();
@@ -22184,9 +22194,7 @@ function worldPlanNpcCatalog(s,events,allowProcurement=false){
     const cost=Math.ceil(quote.cost/quote.q),price=Math.max(1,Math.ceil(cost*1.12));
     const canRetail=retail&&price<=retail.quote.referencePrice;
     // Evaluate affordable downstream demand, not merely the presence of one solvent buyer.
-    const affordable=new Map();let funded=0;
-    for(const row of need){const left=affordable.get(row.buyer.id)??worldNpcSpendableCash(s,row.buyer);const units=Math.min(row.q,Math.floor(left/price));funded+=units;affordable.set(row.buyer.id,left-units*price);}
-    const fundedB2b=Math.min(b2b,funded);
+    const fundedB2b=Math.min(b2b,worldNpcFundedDemand(s,need,price));
     if(cost>9500000||price>10000000||quote.q>fundedB2b+(canRetail?retail.quantity:0))continue;
     options.push({r,q:quote.q,unit,score:quote.q*(price-cost),need,quote,retail:canRetail?retail:null,b2b:fundedB2b,b2bKey});
    }
