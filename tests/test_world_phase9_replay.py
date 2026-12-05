@@ -214,6 +214,36 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
         assert all(sector_feedback.values()),sector_feedback
         print("PASS sector income, price and capital feedback:",len(sector_feedback),flush=True)
         print("PASS provisional sector entry:",len(sectors),flush=True)
+        vacancies=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Entry and retained legal records'});
+ const active=()=>s.firms.filter(isActiveCorporateFirm).length;
+ while(active()<s.competition.maxFirms)initFirm(s,{name:'Active firm',country:'JP',seedBase:500000});
+ const openCount=s.firms.length;
+ s.year++;applyWorldHistory(s);syncWorldIdentities(s);
+ const initial=ym(s.year,s.month);s.competition.lastEntry=initial-12;
+ competitorEvolution(s,[]);
+ const activeCeiling=s.firms.length===openCount;
+ const retired=s.firms.find(f=>!f.player&&f.auto&&!controller(s,f.id)&&f.lifecycle?.phase==='active');
+ const pay=acc(retired,'cash');post(retired,{otherExpense:pay},{cash:pay},'検証用の営業損失','operating',s);
+ retired.distress.stage=3;retired.distress.months=4;
+ competitorEvolution(s,[]);
+ const entrant=s.firms.at(-1),archived=retired.lifecycle.phase==='withdrawn'&&s.firms.includes(retired);
+ const replaced=archived&&s.firms.length===openCount+1&&active()===s.competition.maxFirms
+  &&entrant.lifecycle.founded===initial&&s.competition.lastEntry===initial&&worldIndependentEntryAllowed(s,entrant.country);
+ competitorEvolution(s,[]);
+ const once=s.firms.length===openCount+1;
+ const saved=parsePayload(savePayload(s));
+ const preserved=company(retired.id,saved).lifecycle.phase==='withdrawn'&&isActiveCorporateFirm(company(entrant.id,saved))&&!check(saved).length;
+ while(s.firms.length<WORLD_MAX_COMPETITION_RECORDS){
+  const f=initFirm(s,{name:'Archived firm',country:'JP',seedBase:500000});
+  ensureV09Firm(f,s);f.lifecycle.phase='withdrawn';f.auto=false;
+ }
+ entrant.lifecycle.phase='withdrawn';entrant.auto=false;s.year++;
+ applyWorldHistory(s);syncWorldIdentities(s);competitorEvolution(s,[]);
+ return {activeCeiling,replaced,once,preserved,recordCeiling:s.firms.length===WORLD_MAX_COMPETITION_RECORDS&&active()<s.competition.maxFirms};
+}""")
+        assert all(vacancies.values()),vacancies
+        print("PASS annual entry fills a vacancy and preserves legal records within both ceilings:",len(vacancies),flush=True)
         sector_knowledge=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Sector acquired knowledge',era:2020}),code='JP';
  const f=s.firms.find(q=>q.country===code&&isActiveCorporateFirm(q)&&q.research?.tree);

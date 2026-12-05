@@ -46,6 +46,7 @@ def main():
   return {order:o,stock:exporter.stock['PRD-R19'].q,shipments:state.worldExpansion.internationalShipments};
  };
  const reserved=kind==='delivery'?reserveTrial(10):null,spare=kind==='delivery'?reserveTrial(9):null;
+ const openCommitment=worldProcurementCommitments(S,[buyer.id]).get(buyer.id);
  worldInternationalActOrder(S,seller.id,order.id,'approve');
  advance();worldInternationalResolveOrders(S);
  let t=S.worldExpansion.internationalShipments[0];if(!t||t.quantity<4)throw Error('cargo fixture '+order.result);
@@ -70,6 +71,9 @@ def main():
  const productIndex=()=>worldPhase3InternationalProductIndex(S,ym(S.year,S.month),ym(1900,1));
  const productRows=(idx,code)=>idx.rows.get(idx.key(code,'PRD-R19'));
  out.noTradeBeforeReceipt=trade().length===0&&productIndex().rows.size===0;
+ const dispatchedCommitment=worldProcurementCommitments(S,[buyer.id]).get(buyer.id);
+ out.importCommitments=openCommitment.ordered.get(order.productId)===order.quantity&&openCommitment.commitment===order.maxPaymentBuyer
+  &&!dispatchedCommitment.ordered.size&&dispatchedCommitment.shipping.get(order.productId)===t.quantity;
  out.early=refused(()=>accept(1));
  while(ym(S.year,S.month)<t.dueAt)advance();
  if(t.credit){
@@ -84,6 +88,8 @@ def main():
  out.ui=worldInternationalTradePanel(buyer,true).includes('国際貨物を数量指定で検収');
  S.world.FR.fx*=1.2;worldMatchLedgerCurrencyRates(S);
  accept(qty);
+ const partialCommitment=worldProcurementCommitments(S,[buyer.id]).get(buyer.id);
+ out.importResidual=(partialCommitment.shipping.get(order.productId)??0)===t.quantity-qty;
  out.partialTrade=tradeMatches(trade(),converted(qty));
  const snap=JSON.stringify(S),idx=productIndex(),ex=productRows(idx,'FR'),im=productRows(idx,'UK');
  const frMarket=WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY.FR).marketId;
@@ -91,6 +97,16 @@ def main():
  const groups=worldIndustryAggregate(S),pressure=worldPhase3MarketPressureIndex(S),planned=worldPhase3PlannedInputIndex(S);
  const withExports=worldIndependentSectorScores(S,'FR',groups,pressure,planned,idx);
  const withoutExports=worldIndependentSectorScores(S,'FR',groups,pressure,planned,{rows:new Map(),key:idx.key});
+ const ukMarket=WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY.UK).marketId;
+ const quarterState=structuredClone(S),quarterStart=(Math.floor(ym(S.year,S.month)/3)+1)*3;
+ quarterState.year=Math.floor(quarterStart/12);quarterState.month=quarterStart%12+1;
+ quarterState.monthCommitted=quarterStart-1;applyWorldHistory(quarterState);syncWorldIdentities(quarterState);
+ const imports=worldPhase3ImportQuarterShares(quarterState,ukMarket,'UK'),share=imports.find(r=>r.productId===t.productId);
+ const marketPanel=new DOMParser().parseFromString(worldPhase3PreviewForEngine(quarterState,WORLD_MARKET_BY_ID.get(ukMarket),'UK'),'text/html');
+ out.importQuarter=worldPhase3ImportQuarterShares(S,ukMarket,'UK').length===0
+  &&share?.totalQuantity===qty&&share.fromMonth===quarterStart-3&&share.toMonth===quarterStart-1
+  &&share.sellers.length===1&&share.sellers[0].sellerId===seller.id&&share.sellers[0].shareBps===10000
+  &&marketPanel.querySelector('[data-import-quarter-shares]')?.textContent.includes(seller.name);
  out.productMarket=ex?.exportQty===qty&&ex.exportBase===converted(qty)&&ex.importQty===0&&im?.importQty===qty&&im.importBase===converted(qty)&&im.exportQty===0&&catalog?.internationalExportQty===qty&&catalog.internationalExportBase===converted(qty)&&snap===JSON.stringify(S);
  out.actualExportEntrySignal=withExports.resource>withoutExports.resource&&V09_INDUSTRIES.filter(k=>k!=='resource').every(k=>withExports[k]===withoutExports[k]);
  if(kind==='delivery'){
@@ -135,6 +151,8 @@ def main():
  const expectedTrade=converted(qty)+(kind.endsWith('refund')||qty===original.quantity?0:converted(original.quantity-qty));
  out.finalTrade=tradeMatches(trade(),expectedTrade);
  const finalIndex=productIndex(),expectedQty=kind.endsWith('refund')?qty:original.quantity;
+ const finalCommitment=worldProcurementCommitments(S,[buyer.id]).get(buyer.id);
+ out.importTerminal=!finalCommitment.shipping.size&&!finalCommitment.ordered.size;
  out.finalProductMarket=productRows(finalIndex,'FR')?.exportQty===expectedQty&&productRows(finalIndex,'UK')?.importQty===expectedQty&&productRows(finalIndex,'FR')?.exportBase===expectedTrade;
  out.closed=acc(f(seller.id),'worldShipmentStock')===0&&acc(f(buyer.id),'worldSupplierAdvances')===0
   &&acc(f(seller.id),'worldCustomerAdvances')===0&&acc(f(buyer.id),'worldImportDutyPrepaid')===0

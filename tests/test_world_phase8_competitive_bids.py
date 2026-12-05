@@ -327,6 +327,22 @@ def main():
  phase8ReviewPostMerger(s,[]);
  const paused=plant.paused&&review.pausedPlants.includes(pid)&&review.soldPlants.length===0;
  const first=review.releasedProduction,firstReceipt=first>0&&review.workforceReceipts.length===1&&!check(s).length;
+ const recovery=structuredClone(s),rf=company(f.id,recovery),rp=rf.plants.find(q=>q.id===pid);
+ const recoveryMonth=m+3;
+ recovery.year=Math.floor(recoveryMonth/12);recovery.month=recoveryMonth%12+1;recovery.monthCommitted=recoveryMonth-1;
+ applyWorldHistory(recovery);syncWorldIdentities(recovery);
+ const activeCapacity=rf.plant.capacity;
+ rf.staff.production=Math.ceil((activeCapacity+rp.capacity)*40/54)+5;
+ rf.plans[Object.keys(rf.plans)[0]]=activeCapacity+1;
+ const recoveryReview=groupMergerPlans(recovery).find(x=>x.id===id).postMerger;
+ const recoveryPpe=acc(rf,'ppe'),recoveryWorkers=rf.staff.production;
+ phase8ReviewPostMerger(recovery,[]);
+ const reopened=!rp.paused&&rf.plant.capacity===activeCapacity+rp.capacity&&recoveryReview.reopenedPlants.length===1
+  &&recoveryReview.reopenedPlants[0].id===pid&&!recoveryReview.soldPlants.length&&acc(rf,'ppe')===recoveryPpe
+  &&rf.staff.production===recoveryWorkers&&!check(parsePayload(savePayload(recovery))).length;
+ const forgedReopen=structuredClone(recovery);
+ groupMergerPlans(forgedReopen).find(x=>x.id===id).postMerger.reopenedPlants[0].month++;
+ let rejectReopen=false;try{parsePayload(savePayload(forgedReopen))}catch(e){rejectReopen=e.message.includes('工場再開記録')}
  const sellerCash=acc(f,'cash'),buyerCash=acc(buyer,'cash'),firstCost=review.workforceCost;
  date(m+3);phase8ReviewPostMerger(s,[]);
  const sale=review.soldPlants[0],sold=!!sale&&sale.buyerId===buyer.id&&!f.plants.some(p=>p.id===pid)&&buyer.plants.some(p=>p.id===pid);
@@ -340,7 +356,7 @@ def main():
  let reject=false;try{parsePayload(savePayload(forged))}catch(e){reject=e.message.includes('人員再編仕訳')}
  const forgedSale=structuredClone(saved);groupMergerPlans(forgedSale).find(p=>p.id===id).postMerger.soldPlants[0].price++;
  let rejectSale=false;try{parsePayload(savePayload(forgedSale))}catch(e){rejectSale=e.message.includes('工場売却仕訳')}
- return {completed,protectedReplacement,protectedLocalCapacity,adequateLocalCapacity,paused,firstReceipt,sold,workforce,cash,ownership,once,restore,reject,rejectSale};
+ return {completed,protectedReplacement,protectedLocalCapacity,adequateLocalCapacity,paused,firstReceipt,reopened,rejectReopen,sold,workforce,cash,ownership,once,restore,reject,rejectSale};
 }""")
         assert all(integrated_pmi.values()),integrated_pmi
         brand_receipts=page.evaluate("""()=>{

@@ -67,7 +67,7 @@ def main():
           const sectorOrdered=worldIndependentSectorScores(S,'JP');
           const sectorPressure=sectorOrdered.resource>sectorBefore.resource&&['auto','manufacturing','trade','service'].every(k=>sectorOrdered[k]===sectorBefore[k]);
           const order=S.worldExpansion.domesticOrders[0];
-          const openIndex=worldDomesticProcurementCommitments(S,[buyer.id]).get(buyer.id);
+          const openIndex=worldProcurementCommitments(S,[buyer.id]).get(buyer.id);
           const indexedOpen=openIndex.ordered.get('PRD-R23')===order.requestedQty&&openIndex.commitment===order.requestedQty*order.unitPrice+order.maxFreight;
           const requested=production===2&&highPrice>costPrice
             &&order?.requestedQty===4&&order.unitPrice===costPrice
@@ -82,7 +82,7 @@ def main():
           S.month++;
           worldResolveDomesticOrders(S);
           const cargo=S.worldExpansion.domesticShipments[0];
-          const transitIndex=worldDomesticProcurementCommitments(S,[buyer.id]).get(buyer.id);
+          const transitIndex=worldProcurementCommitments(S,[buyer.id]).get(buyer.id);
           const indexedTransit=transitIndex.commitment===0&&!transitIndex.ordered.size&&transitIndex.shipping.get('PRD-R23')===cargo.quantity;
           const dispatched=cargo?.status==='IN_TRANSIT'&&order.status==='FILLED'
             &&order.acceptedQty===4&&cargo.unitPrice===costPrice
@@ -123,7 +123,7 @@ def main():
           const corrupted=structuredClone(saved);
           corrupted.worldExpansion.domesticShipments[0].unitPrice++;
           const tamper=(()=>{try{parsePayload(savePayload(corrupted));return false}catch{return true}})();
-          const closedIndex=worldDomesticProcurementCommitments(S,[buyer.id]).get(buyer.id);
+          const closedIndex=worldProcurementCommitments(S,[buyer.id]).get(buyer.id);
           const indexedClosed=!closedIndex.shipping.size&&!closedIndex.ordered.size&&closedIndex.commitment===0;
           const sectorCleared=worldIndependentSectorScores(S,'JP').resource===worldIndependentSectorScores(S,'JP',worldIndustryAggregate(S),{...worldPhase3MarketPressureIndex(S),orders:new Map()}).resource;
           return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed,sectorPressure,sectorCleared,currentQuarter,quarterActual,quarterReadOnly,rounding,exactLarge,quarterRestored,catalogPlan,separatePlanOrder,actualService};
