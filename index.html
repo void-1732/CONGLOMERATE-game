@@ -2372,6 +2372,7 @@ function ensureRawV032(f){
  for(const t of RAW_TYPES_V032)f.goods[rawKeyV032(t)]??={q:0,v:0};
  f.rawOpsV032??={weights:Object.fromEntries(RAW_TYPES_V032.map(t=>[t,1])),lastProduction:{}};
 }
+function rawCommitmentKeyV032(id,type){return id+'|'+type;}
 function rawCommittedV032(s,id,type){
  let used=0;
  for(const f of s.firms)for(const shipment of f.supply?.inbound||[]){
@@ -2574,6 +2575,8 @@ function procureNetwork(s,events){
  for(const f of s.firms){ensureNetwork(f,s);deliverMaterials(s,f,events);}
  ensureSupplyNetwork(s);
  const nodes=new Map(s.supplyNetwork.nodes.map(x=>[x.id,x]));
+ // All remaining reservations after delivery are immutable during initial capacity allocation.
+ const commitments=worldLegacyRawCommitments(s);
  const remaining=new Map();
  for(const n of nodes.values()){
   if(n.npc)continue;
@@ -2581,7 +2584,7 @@ function procureNetwork(s,events){
   const seller=company(n.firmId,s);
   const physical=seller?(n.type==='components'?Math.min(seller.stock?.components?.q||0,interplantUnassigned(seller)):rawBinV032(seller,n.type).q):0;
   const riskFactor=risk[n.id]?.capacityFactor??1;
-  const max=Math.floor(Math.max(0,physical-rawCommittedV032(s,n.id,n.type))*riskFactor*(s.world[n.country].war?.73:1));
+  const max=Math.floor(Math.max(0,physical-(commitments.get(rawCommitmentKeyV032(n.id,n.type))??0))*riskFactor*(s.world[n.country].war?.73:1));
   remaining.set(n.id,Math.max(0,max));
  }
  const eligible=f=>['auto','manufacturing'].includes(f.industry)&&f.lifecycle?.phase!=='withdrawn'&&f.reorgStatus!=='integrated';
@@ -4572,7 +4575,7 @@ function settleRegionalSalesAgentsV035(s,events){
 function worldLegacyRawCommitments(s){
  const holds=new Map();
  for(const f of s.firms)for(const t of f.supply?.inbound??[]){
-  const k=t.supplierId+'|'+t.type;
+  const k=rawCommitmentKeyV032(t.supplierId,t.type);
   holds.set(k,(holds.get(k)??0)+t.qty);
  }
  return holds;
@@ -4589,7 +4592,7 @@ function worldClearLegacyGoodsMarket(s,code,events=[],holds=worldLegacyRawCommit
   if(!isActiveCorporateFirm(f)||!f.marketPresence.includes(code)||!['trade','resource'].includes(f.industry))continue;
   const keys=f.industry==='trade'?Object.keys(f.goods).filter(k=>k==='TRADE'||k.startsWith('IT')):RAW_TYPES_V032.map(rawKeyV032);
   for(const key of keys){
-   const stock=f.goods[key],reserved=f.industry==='resource'?(holds.get('CORP:'+f.id+'|'+key.slice(4))??0):0;
+   const stock=f.goods[key],reserved=f.industry==='resource'?(holds.get(rawCommitmentKeyV032('CORP:'+f.id+':'+key.slice(4),key.slice(4)))??0):0;
    const target=Math.max(0,(stock?.q??0)-reserved);
    if(!target)continue;
    if(!Number.isSafeInteger(target))throw Error('既存商品販売可能数量が不正');

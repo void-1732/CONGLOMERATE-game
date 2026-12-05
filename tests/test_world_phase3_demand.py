@@ -327,6 +327,39 @@ def main():
 }""")
         assert all(legacy_clearing.values()),legacy_clearing
         print("PASS legacy competing merchants share national demand, actual journals and repeat protection:",len(legacy_clearing),flush=True)
+        raw_reservations=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Raw reservation market protection',era:2020});
+ const seller=initFirm(s,{name:'Reserved raw supplier',country:'JP',industry:'resource',seedBase:2000000});
+ const buyer=company(s.playerId,s),other=initFirm(s,{name:'Second raw buyer',country:'JP',industry:'manufacturing',seedBase:2000000});
+ for(const f of s.firms){f.marketThisMonth={};if(f!==seller)f.marketPresence=f.marketPresence.filter(c=>c!=='JP');}
+ seller.marketPresence=['JP'];seller._salesNow=0;seller._unitsNow=0;
+ ensureRawV032(seller);syncPlant(seller);syncWorldIdentities(s);
+ const type='steel',key=rawKeyV032(type),id='CORP:'+seller.id+':'+type,bin=seller.goods[key];
+ const qty=10,value=10000;
+ post(seller,{goods:value},{cash:value},'Test funded raw inventory','operating',s);bin.q+=qty;bin.v+=value;
+ ensureSupplyNetwork(s);
+ const initial=bin.q,month=ym(s.year,s.month),shipments=[];
+ // Distinct legal buyer records with the production supplier ID format.
+ for(const [f,q] of [[buyer,3],[other,4]]){
+  ensureNetwork(f,s);
+  const shipment={id:'SHIP'+s.seq++,type,origin:'JP',supplierId:id,qty:q,totalBase:q*1000,due:month+1,npcReserved:false};
+  f.supply.inbound.push(shipment);shipments.push([f,shipment.id]);
+ }
+ const holds=worldLegacyRawCommitments(s);
+ const aggregate=holds.get(rawCommitmentKeyV032(id,type))===7&&rawCommittedV032(s,id,type)===7
+  &&!holds.has(rawCommitmentKeyV032(id,'rubber'));
+ s.world.JP.demand=40;
+ const rows=worldClearLegacyGoodsMarket(s,'JP',[],holds).filter(r=>r.productId===key);
+ const protectedStock=rows.length===1&&rows[0].quantity===initial-7&&bin.q===7;
+ const before=JSON.stringify(s),repeat=worldClearLegacyGoodsMarket(s,'JP',[],holds).length===0&&JSON.stringify(s)===before;
+ // Remove only the two fixture commitments to simulate their cancellation.
+ for(const [f,shipId] of shipments)f.supply.inbound=f.supply.inbound.filter(t=>t.id!==shipId);
+ const released=worldClearLegacyGoodsMarket(s,'JP',[]).filter(r=>r.productId===key);
+ return {aggregate,protectedStock,repeat,released:released.length===1&&released[0].quantity===7&&bin.q===0&&bin.v===0,
+  accounted:seller.marketThisMonth.JP.models[key].units===initial&&!check(s).length};
+}""")
+        assert all(raw_reservations.values()),raw_reservations
+        print("PASS shared raw commitment index, reserved inventory, cancellation and actual sale:",len(raw_reservations),flush=True)
         legacy_quarter=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Legacy quarterly share audit',era:2020});
  const firms=s.firms.filter(f=>f.models?.length>=1).slice(0,2),[a,b]=firms;
