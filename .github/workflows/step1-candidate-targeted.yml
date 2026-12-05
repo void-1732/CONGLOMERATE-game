@@ -13,6 +13,7 @@ on:
       - tests/test_step1_macro_fx.py
       - tests/test_step1_macro_tax.py
       - tests/test_step1_macro_employment.py
+      - tests/test_step1_macro_technology.py
       - tests/test_world_phase7_control.py
       - tests/test_world_international_partial_receipts.py
       - tests/test_step1_guard.py
@@ -22,7 +23,7 @@ on:
     inputs:
       suite:
         type: choice
-        options: [browser, guard, both, phase7, international, macro, macrotrade, macrocustoms, macropolicy, macrolabor, macrodemand, macrofx, macrotax, macroemployment]
+        options: [browser, guard, both, phase7, international, macro, macrotrade, macrocustoms, macropolicy, macrolabor, macrodemand, macrofx, macrotax, macroemployment, macrotechnology]
         default: both
         required: true
 permissions:
@@ -47,6 +48,7 @@ jobs:
       macrofx: ${{ steps.select.outputs.macrofx }}
       macrotax: ${{ steps.select.outputs.macrotax }}
       macroemployment: ${{ steps.select.outputs.macroemployment }}
+      macrotechnology: ${{ steps.select.outputs.macrotechnology }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,6 +74,7 @@ jobs:
             if [ "$SUITE" = macrofx ]; then echo 'macrofx=true' >> "$GITHUB_OUTPUT"; fi
             if [ "$SUITE" = macrotax ]; then echo 'macrotax=true' >> "$GITHUB_OUTPUT"; fi
             if [ "$SUITE" = macroemployment ]; then echo 'macroemployment=true' >> "$GITHUB_OUTPUT"; fi
+            if [ "$SUITE" = macrotechnology ]; then echo 'macrotechnology=true' >> "$GITHUB_OUTPUT"; fi
             exit 0
           fi
           if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- scripts/step1_guard.py tests/test_step1_guard.py; then echo 'guard=true' >> "$GITHUB_OUTPUT"; fi
@@ -87,6 +90,7 @@ jobs:
           if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- tests/test_step1_macro_fx.py; then echo 'macrofx=true' >> "$GITHUB_OUTPUT"; fi
           if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- tests/test_step1_macro_tax.py; then echo 'macrotax=true' >> "$GITHUB_OUTPUT"; fi
           if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- tests/test_step1_macro_employment.py; then echo 'macroemployment=true' >> "$GITHUB_OUTPUT"; fi
+          if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- tests/test_step1_macro_technology.py; then echo 'macrotechnology=true' >> "$GITHUB_OUTPUT"; fi
   guard:
     needs: changes
     if: needs.changes.outputs.guard == 'true'
@@ -304,3 +308,20 @@ jobs:
           python -m pip install playwright
           python -m playwright install --with-deps chromium
       - run: python -u -B tests/test_step1_macro_employment.py
+
+  macrotechnology:
+    needs: changes
+    if: needs.changes.outputs.macrotechnology == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - run: python -u -B tests/test_step1_macro_technology.py

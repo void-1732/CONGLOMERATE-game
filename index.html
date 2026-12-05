@@ -22675,6 +22675,15 @@ function worldCatalogRetailMemo(t){
 function worldSettleNpcRetailSales(s,events=[]){
  const w=s.worldExpansion;if(!w)return;
  const month=ym(s.year,s.month),cache=new Map(),markets=new Map(),labor=new Map();
+ // After the first realized sale, the same city/product/month must retain its
+ // recorded demand and reference-price ceiling. A later re-quote cannot
+ // reallocate the unspent budget or invalidate prior receipts.
+ const existing=new Map();
+ for(const t of w.catalogRetailReceipts??[])if(t.month===month){
+  const key=t.country+'|'+t.cityId+'|'+t.productId;
+  const totals=existing.get(key)??{quantity:0,amount:0,demand:t.marketDemand,price:t.referencePrice};
+  totals.quantity+=t.quantity;totals.amount+=t.amount;existing.set(key,totals);
+ }
  for(const f of s.firms){
   const locations=worldNpcRetailSites(s,f,true);if(!locations.length)continue;
   const controlled=worldRetailControlled(s,f);
@@ -22685,8 +22694,11 @@ function worldSettleNpcRetailSales(s,events=[]){
    if(WORLD_PRODUCT_BY_ID.get(productId)?.category!=='consumer'||!Number.isSafeInteger(stock.q)||stock.q<1||!Number.isSafeInteger(stock.v)||stock.v<1)continue;
    const quantity=worldNpcRetailSiteQuantity(s,f,productId,loc);
    if(quantity<1)continue;
-   const quote=worldNpcRetailQuote(s,f,loc,productId,cache);
-   if(!quote?.quantity||!quote.referencePrice)continue;
+   const liveQuote=worldNpcRetailQuote(s,f,loc,productId,cache);
+   if(!liveQuote)continue;
+   const key=f.country+'|'+loc.cityId+'|'+productId,prior=existing.get(key);
+   const quote=prior?{...liveQuote,quantity:prior.demand,referencePrice:prior.price}:liveQuote;
+   if(!quote.quantity||!quote.referencePrice)continue;
    const policy=controlled?f.worldRetailOffers?.[worldRetailPolicyKey(loc.siteId,productId)]:null;
    if(controlled&&!policy)continue;
    const price=policy?.price??worldSiteQuoteUnit(stock,loc.siteId,1.12);
@@ -22694,7 +22706,6 @@ function worldSettleNpcRetailSales(s,events=[]){
    const already=policy?(w.catalogRetailReceipts??[]).filter(t=>t.month===month&&t.firmId===f.id&&t.siteId===loc.siteId&&t.productId===productId).reduce((n,t)=>n+t.quantity,0):0;
    const maxQuantity=policy?Math.max(0,policy.quantity-already):Number.MAX_SAFE_INTEGER;
    if(!maxQuantity)continue;
-   const key=f.country+'|'+loc.cityId+'|'+productId;
    const market=markets.get(key)??{quote,offers:[]};
    // Provisional consumer preference: at most 10% brand premium and up to 6% distress penalty.
    // This changes ranking only; the transaction still uses the actual quoted price.
@@ -22703,12 +22714,6 @@ function worldSettleNpcRetailSales(s,events=[]){
    market.offers.push({f,loc,productId,price,maxQuantity,controlled,rankPrice});
    markets.set(key,market);
   }
- }
- const existing=new Map();
- for(const t of w.catalogRetailReceipts??[])if(t.month===month){
-  const key=t.country+'|'+t.cityId+'|'+t.productId;
-  const totals=existing.get(key)??{quantity:0,amount:0};
-  totals.quantity+=t.quantity;totals.amount+=t.amount;existing.set(key,totals);
  }
  for(const [key,market] of [...markets].sort((a,b)=>a[0].localeCompare(b[0]))){
   const {quote,offers}=market,prior=existing.get(key);
