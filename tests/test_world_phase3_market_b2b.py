@@ -57,6 +57,8 @@ def main():
           const initialCash=acc(buyer,'cash');
           worldPlanDomesticPurchases(S);
           const order=S.worldExpansion.domesticOrders[0];
+          const openIndex=worldDomesticProcurementCommitments(S,[buyer.id]).get(buyer.id);
+          const indexedOpen=openIndex.ordered.get('PRD-R23')===order.requestedQty&&openIndex.commitment===order.requestedQty*order.unitPrice+order.maxFreight;
           const requested=production===2&&highPrice>costPrice
             &&order?.requestedQty===4&&order.unitPrice===costPrice
             &&order.status==='OPEN'&&order.buyerDecision==='AI'
@@ -70,6 +72,8 @@ def main():
           S.month++;
           worldResolveDomesticOrders(S);
           const cargo=S.worldExpansion.domesticShipments[0];
+          const transitIndex=worldDomesticProcurementCommitments(S,[buyer.id]).get(buyer.id);
+          const indexedTransit=transitIndex.commitment===0&&!transitIndex.ordered.size&&transitIndex.shipping.get('PRD-R23')===cargo.quantity;
           const dispatched=cargo?.status==='IN_TRANSIT'&&order.status==='FILLED'
             &&order.acceptedQty===4&&cargo.unitPrice===costPrice
             &&acc(buyer,'worldSupplierAdvances')===cargo.prepaid
@@ -90,7 +94,9 @@ def main():
           const corrupted=structuredClone(saved);
           corrupted.worldExpansion.domesticShipments[0].unitPrice++;
           const tamper=(()=>{try{parsePayload(savePayload(corrupted));return false}catch{return true}})();
-          return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper};
+          const closedIndex=worldDomesticProcurementCommitments(S,[buyer.id]).get(buyer.id);
+          const indexedClosed=!closedIndex.shipping.size&&!closedIndex.ordered.size&&closedIndex.commitment===0;
+          return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed};
         }""")
         assert all(result.values()), result
         pressure = page.evaluate("""()=>{
@@ -137,11 +143,19 @@ def main():
  worldPlanSave(f,p,recipe.id,2);post(f,{materials:40},{cash:40},'検証用現物','operating',s);f.stock[raw]={q:4,v:40};
  const before=JSON.stringify(s),index=worldPhase3DemandIndex(s),direct=worldPhase3ConsumerProductionLimit(s,f,p,recipe,2);
  const exact=direct===2&&worldPhase3ConsumerProductionLimit(s,f,p,recipe,2,index)===direct&&JSON.stringify(s)===before;
- const empty=structuredClone(s),manual=structuredClone(s);
+ const empty=structuredClone(s),manual=structuredClone(s),learned=structuredClone(s);
  empty.world.JP.pop=0;manual.world.JP.pop=0;company(f.id,manual).auto=false;
+ const lf=company(f.id,learned),lp=lf.plants.find(q=>q.id===p.id);
+ lf.history=[100,100,100,40,40,40].map((sales,i)=>({date:'1899/'+(i+1),sales,profit:-10,cash:100,equity:100,produced:1}));
+ worldPlanSave(lf,lp,recipe.id,4);
+ post(lf,{materials:40},{cash:40},'検証用追加現物','operating',learned);lf.stock[raw].q+=4;lf.stock[raw].v+=40;
+ const learnedTarget=worldIndependentRecipeTarget(lf,4);
+ const learnedExpected=worldPhase3ConsumerProductionLimit(learned,lf,lp,recipe,learnedTarget);
+ produceWorldSupplemental(learned,[]);
+ const learnedActual=learnedTarget===3&&learnedExpected>0&&lf.stock[recipe.id]?.q===learnedExpected&&lf.stock[raw].q===8-learnedExpected*2&&lp.worldPlan.quantity===4;
  produceWorldSupplemental(empty,[]);produceWorldSupplemental(manual,[]);produceWorldSupplemental(s,[]);
  const e=company(f.id,empty),m=company(f.id,manual);
- return {exact,noDemand:!e.stock[recipe.id]?.q&&e.stock[raw].q===4,
+ return {exact,learnedActual,noDemand:!e.stock[recipe.id]?.q&&e.stock[raw].q===4,
   manual:m.stock[recipe.id]?.q===2&&m.stock[raw].q===0,
   actual:f.stock[recipe.id]?.q===2&&f.stock[raw].q===0,
   books:!check(s).length&&!check(parsePayload(savePayload(s))).length};

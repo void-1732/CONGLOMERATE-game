@@ -1831,6 +1831,10 @@ function worldIndependentHistoryFactor(f){
  const trend=clamp((recent-prior)/Math.max(1,prior,recent),-1,1);
  return clamp(1-.15*losses+.10*trend,.75,1.10);
 }
+// Shared planned-volume ceiling for independent world-recipe output and procurement.
+function worldIndependentRecipeTarget(f,plannedUnits){
+ return Math.min(plannedUnits,Math.max(0,Math.round(plannedUnits*worldIndependentHistoryFactor(f))));
+}
 function worldIndependentOperatingFactor(s,f){
  if(!s.worldExpansion||f.player||controller(s,f.id))return 1;
  const active=f.models.filter(m=>m.status==='active');
@@ -23652,6 +23656,24 @@ document.addEventListener('submit',event=>{
  }catch(error){toast(error.message);}
 });
 
+// Resolve outstanding obligations once per procurement stage; legal owner and
+// product remain separate. No transactions or balances are pooled.
+function worldDomesticProcurementCommitments(s,buyerIds){
+ const rows=new Map([...buyerIds].map(id=>[id,{commitment:0,ordered:new Map(),shipping:new Map()}]));
+ const add=(map,id,q)=>map.set(id,(map.get(id)??0)+q);
+ for(const o of s.worldExpansion.domesticOrders??[]){
+  if(o.status!=='OPEN')continue;
+  const row=rows.get(phase8LogisticsOrderPartyAt(s,o,'buyer'));if(!row)continue;
+  row.commitment+=o.requestedQty*o.unitPrice+o.maxFreight;
+  add(row.ordered,o.productId,o.requestedQty);
+ }
+ for(const t of s.worldExpansion.domesticShipments??[]){
+  if(t.status!=='IN_TRANSIT')continue;
+  const row=rows.get(phase8CargoBuyerAt(s,t));if(!row)continue;
+  add(row.shipping,t.productId,t.quantity-worldDomesticAcceptedQty(t));
+ }
+ return rows;
+}
 function worldPlanDomesticPurchases(s,events=[]){
  const w=s.worldExpansion,warehouses=Object.values(w?.domesticWarehouses??{}).filter(h=>h.retiredAt==null);
  if(!warehouses.length)return;
@@ -23667,12 +23689,13 @@ function worldPlanDomesticPurchases(s,events=[]){
   if(!plan?.quantity||!recipe||!worldRecipeUnlocked(buyer,recipe,s.year)
    ||(recipe.plantKind&&recipe.plantKind!==plant.kind))continue;
   const byProduct=receivers.get(buyer.id)??new Map();
+  if(WORLD_PRODUCT_BY_ID.get(recipe.id)?.category==='consumer')demandIndex??=worldPhase3DemandIndex(s);
+  const target=worldPhase3ConsumerProductionLimit(s,buyer,plant,recipe,worldIndependentRecipeTarget(buyer,Math.min(plant.capacity,plan.quantity)),demandIndex);
   for(const [id,perUnit] of recipe.inputs){
    if(!WORLD_PRODUCT_BY_ID.has(id)||worldProductUnitClass(id)!=='mass'
     ||(profile.products&&!profile.products.includes(id)))continue;
    const need=byProduct.get(id)??{quantity:0,warehouses:[]};
-   if(WORLD_PRODUCT_BY_ID.get(recipe.id)?.category==='consumer')demandIndex??=worldPhase3DemandIndex(s);
-   need.quantity+=worldPhase3ConsumerProductionLimit(s,buyer,plant,recipe,Math.min(plant.capacity,plan.quantity),demandIndex)*perUnit;
+   need.quantity+=target*perUnit;
    need.warehouses.push(h);
    byProduct.set(id,need);
   }
@@ -23680,17 +23703,14 @@ function worldPlanDomesticPurchases(s,events=[]){
  }
  if(!receivers.size)return;
  // Queueing an order does not transfer stock or cash. Update only the order aggregate.
- const pressure=worldPhase3MarketPressureIndex(s);
+ const pressure=worldPhase3MarketPressureIndex(s),commitments=worldDomesticProcurementCommitments(s,receivers.keys());
  for(const [buyerId,byProduct] of receivers){
-  const buyer=company(buyerId,s);
-  const open=(w.domesticOrders??[]).filter(o=>phase8LogisticsOrderPartyAt(s,o,'buyer')===buyerId&&o.status==='OPEN');
-  const inbound=(w.domesticShipments??[]).filter(t=>phase8CargoBuyerAt(s,t)===buyerId&&t.status==='IN_TRANSIT');
-  const commitment=open.reduce((sum,o)=>sum+o.requestedQty*o.unitPrice+o.maxFreight,0);
+  const buyer=company(buyerId,s),{commitment,ordered:orderedByProduct,shipping:shippingByProduct}=commitments.get(buyerId);
   // A provisional 10% budget forecasts the next turn. Actual cash is checked again at dispatch.
   let budget=Math.floor(Math.max(0,acc(buyer,'cash'))/10)-commitment;
   for(const [productId,need] of byProduct){
-   const ordered=open.reduce((sum,o)=>sum+(o.productId===productId?o.requestedQty:0),0);
-   const shipping=inbound.reduce((sum,t)=>sum+(t.productId===productId?t.quantity-worldDomesticAcceptedQty(t):0),0);
+   const ordered=orderedByProduct.get(productId)??0;
+   const shipping=shippingByProduct.get(productId)??0;
    let missing=need.quantity-(buyer.stock[productId]?.q??0)-ordered-shipping;
    if(missing<1||budget<1)continue;
    const sources=[];
@@ -24943,11 +24963,16 @@ function produceWorldSupplemental(state,events){
    const people=labor[plant.id]?.assigned??0;
    const conversion=Math.max(1,localFromBase(recipe.cost*eraCostFactor(state.year),firm.country,state));
    let quantity=Math.min(plan.quantity,staffedProductionCapacity(firm,capacity,people),Math.floor(phase7AvailableCash(state,firm)/conversion));
-   // Independent AI consumer production respects the same demand ceiling as procurement.
-   // Manual/player-group plans keep their explicit quantities; no household sale is fabricated.
-   if(firm.auto&&!firm.player&&WORLD_PRODUCT_BY_ID.get(recipe.id)?.category==='consumer'){
+   // Independent AI uses the same learned target as procurement for every recipe.
+   // Manual/player-group plans remain explicit; no household sale is fabricated.
+   if(firm.auto&&!firm.player){
     controlled??=controlSet(state);
-    if(!controlled.has(firm.id)){demandIndex??=worldPhase3DemandIndex(state);quantity=worldPhase3ConsumerProductionLimit(state,firm,plant,recipe,quantity,demandIndex);}
+    if(!controlled.has(firm.id)){
+     quantity=Math.min(quantity,worldIndependentRecipeTarget(firm,Math.min(plant.capacity,plan.quantity)));
+     if(WORLD_PRODUCT_BY_ID.get(recipe.id)?.category==='consumer'){
+      demandIndex??=worldPhase3DemandIndex(state);quantity=worldPhase3ConsumerProductionLimit(state,firm,plant,recipe,quantity,demandIndex);
+     }
+    }
    }
    // Explicit recipe coefficients take precedence; registered factories without
    // one reuse the provisional one-kWh manufacturing model.
