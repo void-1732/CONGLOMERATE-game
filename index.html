@@ -19019,6 +19019,26 @@ function validateWorldProduction(s){
  }
 }
 
+// Shared catalog production room: attempted BOM work consumes machine capacity
+// even if every part was rejected; finished vehicle counts alone are insufficient.
+function worldCatalogFactoryCapacity(f,p,tool=null){
+ const capacity=Math.floor(p.capacity*Math.min(p.condition,tool?.condition??100)/100);
+ return Math.max(0,capacity-bomPlantLoad(f,p));
+}
+function worldCatalogPowerPerUnit(s,p,recipe){
+ return recipe.powerKwh||(worldManufacturingPowerLimit(s,p,!!recipe.powerKwh)!==Infinity?1:0);
+}
+function worldRecordCatalogUtilization(s,f,p,quantity){
+ const used=bomPlantLoad(f,p)+quantity;
+ const dedicated=worldDedicatedEquipmentPlant(s,p);
+ const previous=dedicated?0:Math.max(0,p.lastUtilization??0);
+ const next=used/Math.max(1,p.capacity);
+ p.lastProduced=quantity;
+ p.lastUtilization=next;
+ // Ordinary factories already received their idle/base wear in assembly close.
+ const additional=Math.max(0,next-previous);
+ p.condition=clamp(p.condition-(dedicated?.1:0)-1.2*Math.min(1,additional),20,100);
+}
 function produceWorldWire(s,events){
  const month=ym(s.year,s.month),recipe=WIRE_RECIPE;
  if(!s.worldExpansion||month<recipe.availableFrom)return;
@@ -19031,7 +19051,7 @@ function produceWorldWire(s,events){
    // Pilot takes an idle factory only. Component lines and vehicle manufacture
    // already draw from the same installed capacity and assigned labor.
    if(!plant.wirePlan||plant.wireProductionMonth===month||plant.worldProductionMonth===month||plant.lastProduced>0||plant.componentLines?.length)continue;
-   const capacity=Math.floor(plant.capacity*plant.condition/100);
+   const capacity=worldCatalogFactoryCapacity(firm,plant);
    const people=labor[plant.id]?.assigned??0;
    const inputKey=plant.wireInputStockKey??recipe.inputStockKey;
    if(![recipe.inputStockKey,recipe.inputProductId].includes(inputKey))throw Error('銅線の原料台帳が不正です');
@@ -19052,7 +19072,7 @@ function produceWorldWire(s,events){
    worldMergeCostLayers(output,provenance.domesticCostLayers);
    worldMergeInternationalLayers(output,provenance.internationalCostLayers);
    plant.wireProductionMonth=month;
-   if(worldDedicatedEquipmentPlant(s,plant)){plant.lastProduced=quantity;plant.lastUtilization=quantity/Math.max(1,plant.capacity);plant.condition=clamp(plant.condition-.1-1.2*Math.min(1,plant.lastUtilization),20,100);}
+   worldRecordCatalogUtilization(s,firm,plant,quantity);
    events.push(plant.name+'：銅線を'+quantity+' kg生産');
   }
  }
@@ -21333,14 +21353,18 @@ function worldAiPowerEligible(s,f,p){
 function worldAiManufacturingPowerDemand(s,f,p){
  if(!['auto','manufacturing'].includes(f.industry)||!(['integrated','assembly'].includes(p.kind)||v21ModuleType(p)))return 0;
  const plan=p.worldPlan,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
- const catalog=recipe&&worldRecipeUnlocked(f,recipe,s.year)&&(!recipe.plantKind||recipe.plantKind===p.kind)
-  ?Math.min(p.capacity,plan.quantity)*(recipe.powerKwh||1):0;
+ const tool=recipe?.equipment?worldManufacturingTool(s,f.id,p.id,recipe.equipment):null;
+ const catalog=recipe&&worldRecipeUnlocked(f,recipe,s.year)&&(!recipe.plantKind||recipe.plantKind===p.kind)&&(!recipe.equipment||tool)&&!p.componentLines?.length
+  ?Math.min(worldCatalogFactoryCapacity(f,p,tool),plan.quantity)*worldCatalogPowerPerUnit(s,p,recipe):0;
  const vehicle=['integrated','assembly'].includes(p.kind)&&!worldDedicatedEquipmentPlant(s,p)?Object.values(f.plans??{}).reduce((n,q)=>n+Math.max(0,Number(q)||0),0):0;
  const parts=Math.max(0,f.interplant?.partPlans?.[p.id]??0);
  const modules=Math.max(0,f.factoryOps?.plans?.[p.id]?.quantity??0,typeof f.factoryOps?.plans?.[p.id]==='number'?f.factoryOps.plans[p.id]:0);
  const bom=(f.partOperations?.productionPlans??[]).filter(x=>x.plantId===p.id).reduce((n,x)=>n+Math.max(0,x.quantity??0)*(x.reworkPolicy==='once'||x.reworkPolicy==='repair'?2:1),0);
  const capacity=Math.floor(p.capacity*p.condition/100);
- return Math.max(0,Math.floor(Math.min(capacity,vehicle+parts+modules+bom+(p.wirePlan??0))+Math.min(capacity*Math.max(1,recipe?.powerKwh??1),catalog)));
+ // Vehicle production and catalog production cannot each occupy the entire
+ // factory simultaneously; size fuel for the larger feasible path plus BOM.
+ const ordinary=Math.min(capacity,vehicle+parts+modules+(p.wirePlan??0));
+ return Math.max(0,Math.floor(Math.min(capacity,bom)+Math.max(ordinary,catalog)));
 }
 // Actual local unserved installations create the equipment demand. A single
 // already-powered manufacturing site may be assigned to the supply chain.
@@ -27953,7 +27977,7 @@ function produceWorldSupplemental(state,events){
     ||plant.lastProduced>0||plant.componentLines?.length)continue;
    const tool=recipe.equipment?worldManufacturingTool(state,firm.id,plant.id,recipe.equipment):null;
    if(recipe.equipment&&!tool)continue;
-   const capacity=Math.floor(plant.capacity*Math.min(plant.condition,tool?.condition??100)/100);
+   const capacity=worldCatalogFactoryCapacity(firm,plant,tool);
    const people=labor[plant.id]?.assigned??0;
    const conversion=Math.max(1,localFromBase(recipe.cost*eraCostFactor(state.year),firm.country,state));
    let quantity=Math.min(plan.quantity,staffedProductionCapacity(firm,capacity,people),Math.floor(phase7AvailableCash(state,firm)/conversion));
@@ -27961,7 +27985,7 @@ function produceWorldSupplemental(state,events){
    // one reuse the provisional one-kWh manufacturing model.
    const explicitPower=!!recipe.powerKwh;
    const powerLimit=worldManufacturingPowerLimit(state,plant,explicitPower);
-   const powerPerUnit=recipe.powerKwh||(powerLimit!==Infinity?1:0);
+   const powerPerUnit=worldCatalogPowerPerUnit(state,plant,recipe);
    if(powerPerUnit)quantity=Math.min(quantity,Math.floor(powerLimit/powerPerUnit));
    for(const [input,amount] of recipe.inputs){
     quantity=Math.min(quantity,Math.floor((firm.stock[input]?.q??0)/amount));
@@ -28001,7 +28025,7 @@ function produceWorldSupplemental(state,events){
    worldMergeCostLayers(output,provenance.domesticCostLayers);
    worldMergeInternationalLayers(output,provenance.internationalCostLayers);
    plant.worldProductionMonth=month;
-   if(worldDedicatedEquipmentPlant(state,plant)){plant.lastProduced=quantity;plant.lastUtilization=quantity/Math.max(1,plant.capacity);plant.condition=clamp(plant.condition-.1-1.2*Math.min(1,plant.lastUtilization),20,100);}
+   worldRecordCatalogUtilization(state,firm,plant,quantity);
    events.push(plant.name+'：'+WORLD_PRODUCT_BY_ID.get(recipe.id).name+'を'+quantity+recipe.unit+'生産');
   }
  }
