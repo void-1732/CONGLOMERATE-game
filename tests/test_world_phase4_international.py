@@ -367,7 +367,10 @@ def main(observe_receipts=None):
           applyWorldHistory(S);syncWorldIdentities(S);
           const trader=initFirm(S,{name:'Independent Japan merchant',country:'JP',industry:'trade',seedBase:850000});
           trader.auto=true;trader.staff.sales=100;trader.marketPresence=['JP'];
-          trader.marketHistory=[{month:ym(1941,12),markets:{JP:{models:{TRADE:{units:100}}}}}];
+          const priorSales=trader.goods.TRADE.q-20;
+          const issue=takeFinishedGoods(trader,'TRADE',priorSales);
+          postFinishedCost(S,trader,issue.cost,'goods','検証用の在庫調整',issue.batches);
+          trader.marketHistory=[{month:ym(1941,12),markets:{JP:{models:{TRADE:{units:priorSales}}}}}];
           const stock=trader.goods.TRADE,originalQuantity=stock.q,payable=acc(trader,'payable');
           const reserve=worldNpcOperatingReserve(S,trader),budget=localFromBase(1800,'JP',S);
           const change=reserve+budget-acc(trader,'cash');
