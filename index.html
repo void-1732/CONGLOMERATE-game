@@ -18568,7 +18568,23 @@ function worldConsumerRecipeAvailable(s,recipe){
 // SPEC-161: expose the actual existing demand inputs, not a second forecast.
 function worldConsumerHistoryEvidence(s,code){
  const latestYear=s.year-1,previousYear=s.year-2;
- if(s.config?.history!=='historical')return {status:'alternate',latestYear,previousYear,latest:null,previous:null,factor:1};
+ if(s.config?.history!=='historical'){
+  // Use only committed model GDP observations strictly before the demand month.
+  // Require a full 12-month comparison; missing years/markets remain neutral.
+  const month=ym(s.year,s.month),frames=s.worldExpansion?.macroHistory?.frames??[];
+  let last=null,prior=null;
+  for(let i=frames.length-1;i>=0;i--){
+   const f=frames[i];if(f.month>=month)continue;
+   if(!last){last=f;continue;}
+   if(f.month===last.month-12){prior=f;break;}
+   if(f.month<last.month-12)break;
+  }
+  const latest=last?.gdp?.find(row=>row[0]===code)?.[1]??null;
+  const previous=prior?.gdp?.find(row=>row[0]===code)?.[1]??null;
+  if(Number.isFinite(latest)&&latest>0&&Number.isFinite(previous)&&previous>0)
+   return {status:'simulated',latestYear:Math.floor(last.month/12),previousYear:Math.floor(prior.month/12),latestMonth:last.month,previousMonth:prior.month,latest,previous,factor:1+.5*clamp(latest/previous-1,-.2,.2)};
+  return {status:'alternate',latestYear,previousYear,latest:null,previous:null,factor:1};
+ }
  const latest=worldReferenceGdp(code,latestYear),previous=worldReferenceGdp(code,previousYear);
  const observed=latest>0&&previous>0;
  return {status:observed?'observed':'missing',latestYear,previousYear,latest,previous,
@@ -18734,7 +18750,7 @@ function worldPhase3PreviewForEngine(s,market,code){
   return `<tr data-consumer-product="${esc(q.productId)}"><td>${esc(p.name)}${adoption}${q.available?'':'<div class="hint">年代未解禁</div>'}</td><td class="num">${nfmt(q.baseNationalQuantity)} ${esc(q.unit)}</td><td class="num">${nfmt(q.nationalQuantity)} ${esc(q.unit)}</td><td class="num">${nfmt(q.referencePrice)}</td></tr>`;
  };
  const rows=sample.map(renderQuote).join(''),allRows=quotes.map(renderQuote).join('');
- const hist=history.status==='observed'?history.previousYear+'年 '+nfmt(history.previous)+' → '+history.latestYear+'年 '+nfmt(history.latest)+'（百万国際ドル）':history.status==='alternate'?'仮想歴史：史料補正なし':'参照年の史料不足：補正なし';
+ const hist=history.status==='observed'?history.previousYear+'年 '+nfmt(history.previous)+' → '+history.latestYear+'年 '+nfmt(history.latest)+'（百万国際ドル）':history.status==='simulated'?Math.floor(history.previousMonth/12)+'年'+(history.previousMonth%12+1)+'月 → '+Math.floor(history.latestMonth/12)+'年'+(history.latestMonth%12+1)+'月（確定済みモデルGDP・前年比）':history.status==='alternate'?'仮想歴史：比較可能なモデルGDPなし、補正なし':'参照年の史料不足：補正なし';
  const factors=`<p class="hint" data-consumer-demand-basis>需要算定入力（モデル）：相対所得 ${nfmt(basis.income)} ／ 産業規模 ${nfmt(basis.industry)} ／ CPI ${nfmt(basis.cpi*100)} ／ 就業補正 ${nfmt(basis.employment*100)}% ／ 景気補正 ${nfmt(basis.cycle*100)}% ／ 過年度GDP補正 ${(history.factor*100).toFixed(2)}%（${esc(hist)}）。実際の給与総額・実測GDPそのものではありません。</p>`;
  const trades=worldPhase3B2BMarketSnapshot(s,market.id,ym(s.year,s.month)-1,code);
  const physical=trades.filter(x=>x.acceptedQty||x.deliveredQty).slice(0,5);

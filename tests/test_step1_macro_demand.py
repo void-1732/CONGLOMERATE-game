@@ -45,6 +45,26 @@ def main():
  const legacy=copy((w,s)=>delete s.worldExpansion);
  out.vehicleLegacy=vehicle(legacy).demand===Math.max(0,Math.round(w.demand*(1+w.cycle)*(w.war?.6:1)));
  out.vehicleRestore=JSON.stringify(vehicle(saved))===JSON.stringify(v);
+ // Controlled prior GDP frames: exact year-on-year comparison, no lookahead,
+ // market isolation, missing-frame fallback, and real quote/allocation inputs.
+ const gdpFixture=(current,previous,offset=12)=>copy((w,s)=>{
+  s.config.history='alternate';const m=ym(s.year,s.month);
+  s.worldExpansion.macroHistory={version:1,frames:[
+   {month:m-1-offset,gdp:[['JP',previous],['US',100]]},
+   {month:m-1,gdp:[['JP',current],['US',100]]},
+   {month:m,gdp:[['JP',1]]}]};
+ });
+ const grow=gdpFixture(120,100),shrink=gdpFixture(80,100),gap=gdpFixture(120,100,11);
+ const g=worldConsumerHistoryEvidence(grow,'JP'),d=worldConsumerHistoryEvidence(shrink,'JP');
+ out.simulatedGDP=g.status==='simulated'&&g.latest===120&&g.previous===100&&g.latestMonth===ym(grow.year,grow.month)-1&&Math.abs(g.factor-1.1)<1e-12&&Math.abs(d.factor-.9)<1e-12;
+ out.simulatedGDPDemand=vehicle(grow).demand>vehicle(alt).demand&&vehicle(shrink).demand<vehicle(alt).demand
+   &&quotes(grow).some((q,i)=>q.available&&q.nationalQuantity>altQuotes[i].nationalQuantity)
+   &&quotes(shrink).some((q,i)=>q.available&&q.nationalQuantity<altQuotes[i].nationalQuantity);
+ out.simulatedGDPFallback=worldConsumerHistoryFactor(gap,'JP')===1&&worldConsumerHistoryFactor(grow,'US')===1&&worldConsumerHistoryFactor(grow,'DE')===1;
+ const histMode=structuredClone(grow);histMode.config.history='historical';
+ out.historicalUnchanged=JSON.stringify(worldConsumerHistoryEvidence(histMode,'JP'))===JSON.stringify(evidence);
+ const copyOriginal=S;S=grow;out.simulatedGDPPanel=worldPhase3PreviewForEngine(S,market,'JP').includes('確定済みモデルGDP・前年比');S=copyOriginal;
+
  // No-seller fixture runs the actual allocation entry point, not a second forecast.
  const allocation=structuredClone(S);allocation.firms=[];allocation.marketDeliveryV031=null;
  sellMonthly(allocation,[]);
