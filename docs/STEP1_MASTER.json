@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source_checkpoint": "7374c3af4bb96265f82b060eee8dcdcc6a85694e",
-  "game_candidate": "c6469127b6b35d396d02306c6767923a63c0186b",
+  "game_candidate": "8839e2511edb2d14892408f48fcd86b55b573263",
   "last_formally_certified": {
     "sha": "a6a28f02cb130639ff5ce486ae389a753b1174ab",
     "accepted": 32,
@@ -6174,12 +6174,12 @@
       ],
       "untested_candidate_change": "Historical demand includes a bounded prior-year real GDP growth component alongside income, industry scale, prices and labor market factors.",
       "implementation_readiness": "PARTIAL_IMPLEMENTATION_UNTESTED",
-      "latest_implementation_note": "Use actual active corporate labor headcount, excluding withdrawn/integrated entities, in the pre-existing modeled unemployment response; unchanged coefficients and bounds, legacy non-world behavior retained. Save prior rate, actual headcount, base cycle and result; validate against monthly labor/policy/observation records. candidate-fast PASS 47510084793; scoped Chromium PASS 47510084790 (10 checks). This is not observed national labor force/unemployment; historical coefficients and full household income/GDP remain unresolved. No formal promotion.",
-      "latest_implementation_sha": "9af51fe6658a839bd8babdd2adcbaee322d28cdf",
+      "latest_implementation_note": "Vehicle sales/import arrivals and three market display helpers now share the existing provisional consumer employment, industrial output, CPI, inflation and historical GDP factors; existing vehicle population/wealth baseline and non-world formula retained. Added seven scoped assertions including a no-seller allocation fixture and save replay. No new historical coefficient; application to vehicle demand is provisional. CI pending. No formal promotion.",
+      "latest_implementation_sha": "8839e2511edb2d14892408f48fcd86b55b573263",
       "development_status": "INCOMPLETE",
       "formal_status": "OPEN_SCOPE",
       "work_group": "macro",
-      "individual_test_status": "PARTIAL_FEATURE_BROWSER_PASS_NOT_FULL_CRITERION",
+      "individual_test_status": "PENDING_TARGETED_CI",
       "related_files": [
         "tests/test_world_phase3_demand.py",
         "tests/test_world_phase9_replay.py",
@@ -6189,7 +6189,8 @@
         "tests/test_step1_macro_employment.py"
       ],
       "implementation_functions": [
-        "marketDemandSnapshotV031"
+        "marketDemandSnapshotV031",
+        "worldVehicleDemandV031"
       ],
       "unresolved_cause": "各指標の変化が品目別需要に反映",
       "source_symbols_observed": [
@@ -6206,7 +6207,9 @@
         "macro-demand-fast",
         "macro-demand-chromium",
         "macro-employment-fast",
-        "macro-employment-chromium"
+        "macro-employment-chromium",
+        "macro-vehicle-demand-fast",
+        "macro-vehicle-demand-chromium"
       ],
       "previous_candidate_change": "Existing consumer demand formula factored without changing operation order or coefficients. Expose actual income/industry/CPI/employment/cycle and lagged GDP evidence (observed/missing/alternate), pre-technology and final demand for all 30 consumer products. Operational retail uses same quote; old coefficients remain provisional. Legacy vehicle and other product/industry paths, actual household income linkage and complete country-era-product historical source remain unresolved. candidate-fast PASS 47508501771; initial browser FAIL 47508501752 due to fixture multiplying initially undefined CPI; fixture defaults corrected at 24b6d527778fd598aff523d2b47f072fb1157018; scoped Chromium PASS 47508627402, 11 checks. No formal promotion.",
       "latest_feature_evidence": {
@@ -7390,6 +7393,22 @@
         ".github/workflows/step1-candidate-targeted.yml"
       ],
       "execution": "Expected-head non-force fast-forward; shared lock absent at update; CLI guard not invoked."
+    },
+    {
+      "id": "MACRO-VEHICLE-DEMAND-INPUTS",
+      "status": "PARTIAL_IMPLEMENTATION_UNTESTED",
+      "spec_ids": [
+        161
+      ],
+      "base": "c6469127b6b35d396d02306c6767923a63c0186b",
+      "candidate_sha": "8839e2511edb2d14892408f48fcd86b55b573263",
+      "changes": "Vehicle sales/import arrivals and three market display helpers now share the existing provisional consumer employment, industrial output, CPI, inflation and historical GDP factors; existing vehicle population/wealth baseline and non-world formula retained. Added seven scoped assertions including a no-seller allocation fixture and save replay. No new historical coefficient; application to vehicle demand is provisional.",
+      "tested": "CI triggered; no result certified at recording.",
+      "paths": [
+        "index.html",
+        "tests/test_step1_macro_demand.py"
+      ],
+      "execution": "Expected-head non-force fast-forward; no visible lock branch at update; CLI guard not invoked."
     }
   ],
   "test_records": [
@@ -8178,6 +8197,22 @@
       ],
       "scope": "Scoped owned technology and stockout/requote fixture; no full integration.",
       "evidence_url": "https://github.com/void-1732/CONGLOMERATE-game/actions/runs/47518354623/job/145668911415"
+    },
+    {
+      "id": "macro-vehicle-demand-chromium",
+      "target_sha": "8839e2511edb2d14892408f48fcd86b55b573263",
+      "run_id": 47519074961,
+      "status": "IN_PROGRESS",
+      "scope": "Modified macro demand browser fixture, including existing consumer checks and new vehicle checks",
+      "evidence_url": "https://github.com/void-1732/CONGLOMERATE-game/actions/runs/47519074961"
+    },
+    {
+      "id": "macro-vehicle-demand-fast",
+      "target_sha": "8839e2511edb2d14892408f48fcd86b55b573263",
+      "run_id": 47519074999,
+      "status": "SUCCESS",
+      "scope": "Candidate fast checks",
+      "evidence_url": "https://github.com/void-1732/CONGLOMERATE-game/actions/runs/47519074999"
     }
   ],
   "required_final_gates": [
@@ -8200,10 +8235,18 @@
   "step": 1,
   "official_development_head": "e9682aedf1369a9d082a546ff606035036efc815",
   "fixed_integration_candidate": null,
-  "active_tests": [],
-  "last_updated": "2026-12-05T12:07:00Z",
+  "active_tests": [
+    {
+      "id": "macro-vehicle-demand-chromium",
+      "target_sha": "8839e2511edb2d14892408f48fcd86b55b573263",
+      "run_id": 47519074961,
+      "status": "IN_PROGRESS"
+    }
+  ],
+  "last_updated": "2026-12-05T12:16:00Z",
   "next_work": {
     "ids": [
+      161,
       85,
       87,
       4,
@@ -8236,31 +8279,29 @@
       140,
       160
     ],
-    "task": "Continue macro vehicle demand, GDP, household and historical policy approval scope, then dependent trade/industry/merger; retain SPEC-085/087 provisional coefficients and wider-path review."
+    "task": "Read current candidate-fast and macro demand targeted CI for 8839e251 before new work; fix actual failures only, never rerun unchanged PASS. Vehicle factor application is provisional; full household income/GDP, income update chronology, actual sale/import and wider integration remain open. Continue macro and dependent trade/industry/merger after scoped results. Preserve all prior successful evidence and no formal promotion before fixed candidate/eight gates."
   },
   "last_work": {
-    "id": "MACRO-PRODUCT-RETAIL-REQUOTE",
-    "status": "PARTIAL_IMPLEMENTATION",
+    "id": "MACRO-VEHICLE-DEMAND-INPUTS",
+    "status": "PARTIAL_IMPLEMENTATION_UNTESTED",
     "spec_ids": [
-      85,
-      87
+      161
     ],
-    "base": "160be03f8649c260ae51275c1f502e062cf87eef",
-    "candidate_sha": "c6469127b6b35d396d02306c6767923a63c0186b",
-    "changes": "Freeze the realized city/product/month demand and reference price at the first receipt during later retail settlement; preserve independent product budgets, technology curves and existing coefficients. Scoped browser fixture exercises owned research, paused plants, era, physical-stock shortage comparison, actual settlement, journal reconciliation and same-month re-quote/replay. Fixture seeds stock and balanced postings, not a natural full monthly simulation.",
-    "tested": "Inline script syntax PASS; candidate-fast PASS 47518354666; scoped Chromium PASS 47518354623. No formal promotion.",
+    "base": "c6469127b6b35d396d02306c6767923a63c0186b",
+    "candidate_sha": "8839e2511edb2d14892408f48fcd86b55b573263",
+    "changes": "Vehicle sales/import arrivals and three market display helpers now share the existing provisional consumer employment, industrial output, CPI, inflation and historical GDP factors; existing vehicle population/wealth baseline and non-world formula retained. Added seven scoped assertions including a no-seller allocation fixture and save replay. No new historical coefficient; application to vehicle demand is provisional.",
+    "tested": "CI triggered; no result certified at recording.",
     "paths": [
       "index.html",
-      "tests/test_step1_macro_technology.py",
-      ".github/workflows/step1-candidate-targeted.yml"
+      "tests/test_step1_macro_demand.py"
     ],
-    "execution": "Expected-head non-force fast-forward; shared lock absent at update; CLI guard not invoked."
+    "execution": "Expected-head non-force fast-forward; no visible lock branch at update; CLI guard not invoked."
   },
   "stop_reason": {
     "kind": "RESPONSE_END",
     "completed": false,
-    "details": "Candidate-fast passed; new focused browser test PASS. No fixed integration candidate or formal promotion. Do not interrupt active CI. CLI guard not invoked; connector expected-head fast-forward used.",
-    "resume_game_sha": "c6469127b6b35d396d02306c6767923a63c0186b"
+    "details": "Vehicle demand code pushed; CI state recorded, no formal promotion. CLI guard not invoked; expected-head connector used.",
+    "resume_game_sha": "8839e2511edb2d14892408f48fcd86b55b573263"
   },
   "historical_integration": {
     "official_head": "e9682aedf1369a9d082a546ff606035036efc815",
