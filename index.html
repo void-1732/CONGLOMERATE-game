@@ -3503,8 +3503,8 @@ function phase8DecideMergedBrand(s,planId,decision,ai=false){
  p.brandDecision=record;return record;
 }
 function phase8ModelBrand(s,f,m,code){
- if(!s.worldExpansion)return f.brand[code]||0;
- const p=(s.groupMergerPlans??[]).findLast(p=>p.status==='completed'&&p.brandDecision?.decision==='RETAIN'
+ if(!s.worldExpansion||!m.mergerBrandSource)return f.brand[code]||0;
+ const p=(s.groupMergerPlans??[]).find(p=>p.fromId===m.mergerBrandSource&&p.status==='completed'&&p.brandDecision?.decision==='RETAIN'
   &&p.succession?.brandMove?.models.includes(m.id));
  return p?Math.max(0,p.succession.brandMove.recognition[code]??0):f.brand[code]||0;
 }
@@ -3523,6 +3523,9 @@ function phase8RunBrandReview(s,events){
   }
   if(p.brandDecision?.decision!=='RETAIN'||p.brandDecision.month>=month||p.brandLastCharged===month)continue;
   const fee=localFromBase(Math.round(260*Math.max(1,p.succession.brandMove.models.length)*eraCostFactor(s.year)),f.country,s);
+  // No discretionary cash spending when the independent owner cannot fund it.
+  // A maintenance lapse is not an invented payment.
+  if(f.auto&&!f.player&&!controller(s,f.id)&&worldNpcSpendableCash(s,f)<fee)continue;
   const journal=s.seq;spendExpense(f,'advert',fee,'承継ブランド維持費 '+p.id,'operating',s);
   if(fee){(p.brandFees??=[]).push({month,firmId:f.id,journal,fee});p.brandLastCharged=month;}
  }
@@ -3550,6 +3553,7 @@ function phase8ValidateBrandReview(s,p,fj,tj){
   last=r.month;
  }
  if(p.brandLastCharged!==undefined&&p.brandLastCharged!==last)throw Error('ブランド維持費の最終月が不正');
+ for(const f of s.firms)for(const m of f.models)if(b.models.includes(m.id)&&m.mergerBrandSource!==p.fromId)throw Error('承継ブランドの車種参照が不正');
 }
 function phase8CarryMergedBrand(from,to){
  const merge=(a,b)=>{const out={...a};for(const [k,v] of Object.entries(b??{}))out[k]=Math.max(out[k]||0,v);return out;};
@@ -3562,7 +3566,8 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  const transferredEquity=siblingMergerEligibility(s,parent,from,to,actor);
  const sharesToTransfer=mergerHeldShares(s,from,to); // Capture original cost before journal transfer.
  const staffMove=s.worldExpansion?phase8MergerStaffReceipt(from,to):null;
- const brandMove=s.worldExpansion?{name:from.name,models:from.models.map(m=>m.id),recognition:{...from.brand},targetRecognition:{...to.brand}}:null;
+ const alreadyBranded=new Set((s.groupMergerPlans??[]).filter(p=>p.status==='completed').flatMap(p=>p.succession?.brandMove?.models??[]));
+ const brandMove=s.worldExpansion?{name:from.name,models:from.models.filter(m=>!alreadyBranded.has(m.id)).map(m=>m.id),recognition:{...from.brand},targetRecognition:{...to.brand}}:null;
  const restricted=s.worldExpansion?phase7RestrictedCash(s,from):0,loanMoves=s.worldExpansion?from.loans.filter(l=>l.bankLoanId).map(l=>({id:l.id,principal:l.outstanding,interest:l.interestOutstanding??0})):[];
  ensureV09Firm(from,s);ensureV09Firm(to,s);ensureV11Firm(from);ensureV11Firm(to);ensureFactoryV21(from);ensureFactoryV21(to);
  const lenderMoves=s.worldExpansion?phase8BankLenderMoves(s,from,to):[];
@@ -3664,6 +3669,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
    to.journals.at(-1).mergerLenderInterest=lenderMoves.filter(m=>m.interest).map(m=>({id:m.id,amount:m.interest}));}
  }
  to.plants.push(...from.plants);from.plants=[];
+ if(brandMove)for(const m of from.models)if(brandMove.models.includes(m.id))m.mergerBrandSource=from.id;
  to.models.push(...from.models);from.models=[];
  for(const [key,g] of Object.entries(from.goods)){
   if(!from.models.some(m=>m.id===key)&&to.goods[key]){
