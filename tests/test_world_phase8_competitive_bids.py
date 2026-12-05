@@ -307,6 +307,44 @@ def main():
  return {completed,paused,firstReceipt,sold,workforce,cash,ownership,once,restore,reject,rejectSale};
 }""")
         assert all(integrated_pmi.values()),integrated_pmi
+        brand_receipts=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'PMI integrated trial'}),b=initFirm(s,{name:'PMI parent',country:'JP',industry:'manufacturing',seedBase:2000000}),t=initFirm(s,{name:'PMI target',country:'JP',industry:'manufacturing',seedBase:2000000}),c=initFirm(s,{name:'PMI buyer',country:'JP',industry:'manufacturing',seedBase:2000000});
+ syncWorldIdentities(s);ensureMAState(s);
+ for(const f of [b,c]){ensureV09Firm(f,s);ensureCompetitionPolicy(f,s);post(f,{cash:1000000000},{capital:1000000000},'検証資本','financing',s);}
+ b.monthly.profit=20000;t.monthly.profit=100;
+ executeMADeal(s,b.id,t.id,100,2.5,'ai');
+ const ma=s.maPlans.find(x=>x.buyer===b.id&&x.target===t.id);ma.done=true;ma.mode='completed';ma.months=ma.duration;ma.progress=100;
+ const plans=phase8PlanWhollyOwnedMergers(s,[]),id=plans[0].id;
+ const date=m=>{s.year=Math.floor(m/12);s.month=m%12+1;s.monthCommitted=m-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ for(let n=0;n<plans[0].duration;n++){date(ym(s.year,s.month)+1);processGroupMergers(s,[]);}
+ const plan=groupMergerPlans(s).find(p=>p.id===id),f=company(b.id,s),buyer=company(c.id,s),review=plan.postMerger;
+ 
+ const m=f.models.find(q=>review.modelIds.includes(q.id));
+ if(!m)throw Error('missing inherited model');
+ // A real booked sale of inherited finished goods; use existing accounting and sale path.
+ const qty=10,cost=10000;
+ post(f,{goods:cost},{cash:cost},'検証用完成品在庫','operating',s);
+ f.goods[m.id]={q:qty,v:cost};
+ f._salesNow=0;f._unitsNow=0;f.marketThisMonth={};
+ review.recognition=80;
+ let at=plan.finishedMonth+3;while(![1,4,7,10].includes(at%12+1))at++;
+ date(at);sellGoods(s,f,m.id,qty,100000,f.country,[]);
+ f.monthly.profit=10000;ensureCompetitionPolicy(f,s);f.competitive.annualCapexBudgetBase=100000000;f.competitive.reserveBase=0;
+ const cash=acc(f,'cash');phase8ReviewPostMerger(s,[]);
+ const first=review.brandReviews[0],paid=first?.decision==='retain'&&first.sales>0&&cash-acc(f,'cash')===first.cost&&first.journal!==null&&m.mergerBrandRecognition===80;
+ const snapshot=JSON.stringify(review);phase8ReviewPostMerger(s,[]);const once=JSON.stringify(review)===snapshot;
+ date(at+3);f.modelEconomics={};phase8ReviewPostMerger(s,[]);
+ const second=review.brandReviews[1],integrated=second?.decision==='integrate'&&second.journal===null&&m.mergerBrandRecognition===null;
+ const saved=parsePayload(savePayload(s)),sp=groupMergerPlans(saved).find(p=>p.id===id);
+ const restore=JSON.stringify(sp.postMerger.brandReviews)===JSON.stringify(review.brandReviews)&&!check(saved).length;
+ const forged=structuredClone(saved);groupMergerPlans(forged).find(p=>p.id===id).postMerger.brandReviews[0].cost++;
+ let reject=false;try{parsePayload(savePayload(forged))}catch(e){reject=e.message.includes('ブランド再編仕訳')}
+ const archived=structuredClone(saved),af=company(f.id,archived),j=af.journals.find(q=>q.id===first.journal);
+ phase7ArchiveFunding(archived,af,[j]);const archive=phase8PMIJournalMatches(af.phase7FundingArchive.pmiJournals[first.journal],first.month,'承継ブランド維持費：'+id,'operating',{advert:first.cost},{cash:first.cost});
+ return {paid,once,integrated,restore,reject,archive,panel:phase8PostMergerPanel(s).includes('維持費累計')};
+}""")
+        assert all(brand_receipts.values()),brand_receipts
+        print("PASS actual inherited brand sales, paid review, integration and receipt audit:",len(brand_receipts),flush=True)
         print("PASS integrated AI acquisition, legal merger, pause, paid plant sale and workforce receipts:",len(integrated_pmi),flush=True)
         mirror_audit=page.evaluate("""()=>{
  const {restored,source,successor}=window.mergerArchiveFixture;

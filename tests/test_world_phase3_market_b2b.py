@@ -111,6 +111,24 @@ def main():
  return {before,prices,unchanged,identity:s.firms.includes(peer)&&peer.stock[id].q===100};
 }""")
         assert all(pressure.values()), pressure
+        hierarchy = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Hierarchical real market audit'}),f=company(s.playerId,s);
+ const a=initFirm(s,{name:'Small stock firm',country:'JP',industry:'manufacturing',size:.5,seedBase:2000000});
+ const b=initFirm(s,{name:'Large stock firm',country:'JP',industry:'manufacturing',size:2,seedBase:5000000});
+ const id='PRD-R23';
+ for(const [q,n] of [[a,4],[b,8]]){post(q,{materials:n*10},{cash:n*10},'検証用在庫','operating',s);q.stock[id]={q:n,v:n*10};}
+ a.monthly.sales=120;b.monthly.sales=450;
+ const snap=JSON.stringify(s),agg=worldIndustryAggregate(s),index=worldPhase3MarketPressureIndex(s);
+ const g=agg.JP.groups.manufacturing,small=index.groups.get('JP|manufacturing|small'),large=index.groups.get('JP|manufacturing|large');
+ const totals=index.supply.get(index.key('JP',id))===12&&small.supply.get(id)===4&&large.supply.get(id)===8;
+ const order={status:'OPEN',buyerId:a.id,productId:id,requestedQty:7};index.addOrder(order);
+ const delta=small.orders.get(id)===7&&index.orders.get(index.key('JP',id))===7;
+ const revenue=g.small.revenue+g.large.revenue===s.firms.filter(q=>q.country==='JP'&&q.industry==='manufacturing'&&isActiveCorporateFirm(q)).reduce((n,q)=>n+Math.max(0,q.monthly.sales),0);
+ const price=worldPhase3RegionalB2BUnitPrice(s,a,id,'JP-YOK',index)>=worldPhase3RegionalB2BUnitPrice(s,a,id,'JP-YOK');
+ return {totals,delta,revenue,price,readOnly:JSON.stringify(s)===snap,independent:a.stock[id].q===4&&b.stock[id].q===8};
+}""")
+        assert all(hierarchy.values()),hierarchy
+        print("PASS country/industry/size physical market hierarchy:",len(hierarchy),flush=True)
         demand = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Demand production aggregate'}),f=initFirm(s,{name:'Independent producer',country:'JP',industry:'manufacturing',seedBase:5000000});
  const p=f.plants[0],recipe=WORLD_SUPPLEMENTAL_BY_ID.get('PRD-C02'),raw='PRD-R23';
