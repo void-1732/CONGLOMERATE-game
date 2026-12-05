@@ -60,7 +60,7 @@ def main():
           const initialRice=beforeCatalog.find(q=>q.productId==='PRD-R23');
           const planIndex=worldPhase3PlannedInputIndex(S),groupKey=buyer.country+'|'+buyer.industry+'|'+worldFirmSizeBucket(buyer);
           const catalogPlan=initialRice.grossInputPlan===4&&initialRice.stockQty===8&&initialRice.openOrders===0
-            &&planIndex.groups.get(groupKey)?.get('PRD-R23')===4&&beforeCatalogState===JSON.stringify(S);
+            &&planIndex.groups.get(groupKey)?.get('PRD-R23')===4&&planIndex.byPlant.get(bp.id)===2&&planIndex.byFirm.get(buyer.id)?.get('PRD-R23')?.quantity===4&&beforeCatalogState===JSON.stringify(S);
           worldPlanDomesticPurchases(S);
           const afterRice=worldPhase3CatalogMarket(S,'MKT-14').find(q=>q.productId==='PRD-R23');
           const separatePlanOrder=afterRice.grossInputPlan===4&&afterRice.openOrders===4&&afterRice.stockQty===8;
@@ -103,6 +103,11 @@ def main():
           const share=shares.find(x=>x.productId==='PRD-R23');
           const quarterActual=share?.totalQuantity===4&&share.fromMonth===ym(1970,1)&&share.toMonth===ym(1970,3)
             &&share.sellers.length===1&&share.sellers[0].sellerId===seller.id&&share.sellers[0].shareBps===10000;
+          const serviceMarket=worldPhase3CatalogMarket(quarter,'MKT-14').find(x=>x.productId==='PRD-S03');
+          const serviceShare=worldPhase3ServiceQuarterShares(quarter,'MKT-14').find(x=>x.productId==='PRD-S03');
+          const actualService=serviceMarket?.serviceObservedQuantity===4&&serviceShare?.totalQuantity===4
+            &&serviceShare.sellers.length===1&&serviceShare.sellers[0].sellerId===seller.id&&serviceShare.sellers[0].shareBps===10000
+            &&worldPhase3ServiceQuarterShares(S,'MKT-14').length===0;
           const quarterReadOnly=quarterSnapshot===JSON.stringify(quarter);
           const thirds=worldPhase3ShareBps(['C','B','A'].map(sellerId=>({sellerId,quantity:1})));
           const rounding=thirds.reduce((n,x)=>n+x.shareBps,0)===10000&&thirds.find(x=>x.sellerId==='A').shareBps===3334;
@@ -110,7 +115,8 @@ def main():
           const exactLarge=large.every(x=>x.shareBps===5000);
           const saved=parsePayload(savePayload(S));
           const restoredQuarter=structuredClone(saved);restoredQuarter.month=4;
-          const quarterRestored=JSON.stringify(worldPhase3B2BQuarterShares(restoredQuarter,'MKT-14'))===JSON.stringify(shares);
+          const quarterRestored=JSON.stringify(worldPhase3B2BQuarterShares(restoredQuarter,'MKT-14'))===JSON.stringify(shares)
+            &&JSON.stringify(worldPhase3ServiceQuarterShares(restoredQuarter,'MKT-14'))===JSON.stringify(worldPhase3ServiceQuarterShares(quarter,'MKT-14'));
           const restored=JSON.stringify(worldPhase3B2BMarketSnapshot(saved,'MKT-14',ym(1970,3)))
             ===JSON.stringify(worldPhase3B2BMarketSnapshot(S,'MKT-14',ym(1970,3)))
             &&!check(saved).length;
@@ -120,7 +126,7 @@ def main():
           const closedIndex=worldDomesticProcurementCommitments(S,[buyer.id]).get(buyer.id);
           const indexedClosed=!closedIndex.shipping.size&&!closedIndex.ordered.size&&closedIndex.commitment===0;
           const sectorCleared=worldIndependentSectorScores(S,'JP').resource===worldIndependentSectorScores(S,'JP',worldIndustryAggregate(S),{...worldPhase3MarketPressureIndex(S),orders:new Map()}).resource;
-          return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed,sectorPressure,sectorCleared,currentQuarter,quarterActual,quarterReadOnly,rounding,exactLarge,quarterRestored,catalogPlan,separatePlanOrder};
+          return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed,sectorPressure,sectorCleared,currentQuarter,quarterActual,quarterReadOnly,rounding,exactLarge,quarterRestored,catalogPlan,separatePlanOrder,actualService};
         }""")
         assert all(result.values()), result
         local_nonmass = page.evaluate("""()=>{
@@ -585,6 +591,14 @@ def main():
           const limited=structuredClone(S),limitedSeller=company(sellerB.id,limited);
           const stockCost=consume(limitedSeller,product,8);
           post(limitedSeller,{otherExpense:stockCost},{materials:stockCost},'検証用原料の払出','operating',limited);
+          // The cheaper automatic rail supplier needs all ten units for its own production.
+          const reserved=structuredClone(S),reservedSeller=company(sellerB.id,reserved),reservedPlant=reservedSeller.plants[0];
+          reservedSeller.auto=true;reservedPlant.kind='assembly';reservedPlant.componentLines=[];syncPlant(reservedSeller);
+          worldPlanSave(reservedSeller,reservedPlant,'PRD-C02',5);
+          const ownNeeds=worldDomesticPlannedInput(reserved,reservedSeller,product);
+          worldPlanDomesticPurchases(reserved);
+          const protectedOrders=reserved.worldExpansion.domesticOrders;
+          const ownReserve=ownNeeds===10&&protectedOrders.length===1&&protectedOrders[0].routeId===road.id&&protectedOrders[0].requestedQty===4&&reservedSeller.stock[product].q===10;
           const stock=JSON.stringify(buyer.stock),cash=acc(buyer,'cash');
           worldPlanDomesticPurchases(S);worldPlanDomesticPurchases(S);
           worldPlanDomesticPurchases(fallback);worldPlanDomesticPurchases(limited);
@@ -601,9 +615,9 @@ def main():
           const restore=JSON.stringify(saved.worldExpansion.domesticOrders)===JSON.stringify(orders)
             &&JSON.stringify(savedFallback.worldExpansion.domesticOrders)===JSON.stringify(backup)
             &&!check(saved).length&&!check(savedFallback).length;
-          return {costComparison,cheapest,available,residual,unchanged,restore,roadPrice,railPrice};
+          return {costComparison,cheapest,available,residual,ownReserve,unchanged,restore,roadPrice,railPrice};
         }""")
-        assert all(landed_cost[name] for name in ("costComparison", "cheapest", "available", "residual", "unchanged", "restore")), landed_cost
+        assert all(landed_cost[name] for name in ("costComparison", "cheapest", "available", "residual", "ownReserve", "unchanged", "restore")), landed_cost
         print("PASS AI B2B compares landed prices and falls back when the cheapest route lacks fuel")
         browser.close()
     print("PASS Phase 3: demand-aware AI purchase, regional price, real stock, "

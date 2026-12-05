@@ -361,7 +361,8 @@ def main():
   &&acc(wf,'cash')===wc&&!check(parsePayload(savePayload(weak))).length;
  sellGoods(s,f,m.id,qty,100000,f.country,[]);
  f.monthly.profit=10000;ensureCompetitionPolicy(f,s);f.competitive.annualCapexBudgetBase=100000000;f.competitive.reserveBase=0;
- const cash=acc(f,'cash');phase8ReviewPostMerger(s,[]);
+ const cash=acc(f,'cash'),spent=f.competitive.spentThisYearBase;phase8ReviewPostMerger(s,[]);
+ const budgetCharged=f.competitive.spentThisYearBase-spent===Math.round(1200*eraCostFactor(s.year));
  const first=review.brandReviews[0],paid=first?.decision==='retain'&&first.sales>0&&cash-acc(f,'cash')===first.cost&&first.journal!==null&&m.mergerBrandRecognition===80;
  const snapshot=JSON.stringify(review);phase8ReviewPostMerger(s,[]);const once=JSON.stringify(review)===snapshot;
  date(at+3);f.modelEconomics={};phase8ReviewPostMerger(s,[]);
@@ -372,7 +373,7 @@ def main():
  let reject=false;try{parsePayload(savePayload(forged))}catch(e){reject=e.message.includes('ブランド再編仕訳')}
  const archived=structuredClone(saved),af=company(f.id,archived),j=af.journals.find(q=>q.id===first.journal);
  phase7ArchiveFunding(archived,af,[j]);const archive=phase8PMIJournalMatches(af.phase7FundingArchive.pmiJournals[first.journal],first.month,'承継ブランド維持費：'+id,'operating',{advert:first.cost},{cash:first.cost});
- return {paid,once,integrated,retired,restore,reject,archive,panel:phase8PostMergerPanel(s).includes('維持費累計')};
+ return {paid,budgetCharged,once,integrated,retired,restore,reject,archive,panel:phase8PostMergerPanel(s).includes('維持費累計')};
 }""")
         assert all(brand_receipts.values()),brand_receipts
         print("PASS actual inherited brand sales, paid review, integration and receipt audit:",len(brand_receipts),flush=True)
