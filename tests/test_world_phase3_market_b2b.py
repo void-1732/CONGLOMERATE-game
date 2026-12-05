@@ -153,6 +153,28 @@ def main():
 }""")
         assert all(succession_pressure.values()),succession_pressure
         print("PASS market pressure follows successor legal buyer:",len(succession_pressure),flush=True)
+        allocation = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Exact independent demand allocation'});
+ const recipe=WORLD_SUPPLEMENTAL_BY_ID.get('PRD-C02'),make=(name,quantity)=>{
+  const f=initFirm(s,{name,country:'JP',industry:'manufacturing',seedBase:5000000});
+  const p=f.plants[0];p.kind='assembly';p.siteId='JP-YOK';p.capacity=Math.max(p.capacity,quantity);p.componentLines=[];p.wirePlan=0;p.lastProduced=0;f.auto=true;
+  if(!f.research.tree.done.includes(recipe.tech))f.research.tree.done.push(recipe.tech);
+  worldPlanSave(f,p,recipe.id,quantity);syncPlant(f);return {f,p};
+ };
+ const a=make('Small producer',3),b=make('Large producer',7),inactive=make('Zero plan',0),manual=make('Manual producer',20);
+ manual.f.auto=false;syncWorldIdentities(s);
+ const snap=JSON.stringify(s),idx=worldPhase3DemandIndex(s),market=WORLD_MARKET_BY_ID.get('MKT-14'),q=idx.quote(market,recipe.id,'JP'),fallback=q.cities[0].cityId,city=WORLD_SITE_CITIES[a.p.siteId]??fallback;
+ const small=idx.allocation('JP',recipe.id,city,fallback,5),zero=idx.allocation('JP',recipe.id,city,fallback,0),large=idx.allocation('JP',recipe.id,city,fallback,100);
+ const exact=small.get(a.p.id)===2&&small.get(b.p.id)===3&&[...small.values()].reduce((n,v)=>n+v,0)===5;
+ const excluded=!small.has(inactive.p.id)&&!small.has(manual.p.id);
+ const bounds=zero.get(a.p.id)===0&&zero.get(b.p.id)===0&&large.get(a.p.id)===3&&large.get(b.p.id)===7;
+ const direct=worldPhase3ConsumerProductionLimit(s,a.f,a.p,recipe,3)===worldPhase3ConsumerProductionLimit(s,a.f,a.p,recipe,3,idx)
+  &&worldPhase3ConsumerProductionLimit(s,b.f,b.p,recipe,7)===worldPhase3ConsumerProductionLimit(s,b.f,b.p,recipe,7,idx);
+ const safe=worldAllocatePlannedDemand([{id:'a',target:Number.MAX_SAFE_INTEGER},{id:'b',target:1}],Number.MAX_SAFE_INTEGER);
+ return {exact,excluded,bounds,direct,safe:[...safe.values()].reduce((n,v)=>n+BigInt(v),0n)===BigInt(Number.MAX_SAFE_INTEGER),readOnly:snap===JSON.stringify(s)};
+}""")
+        assert all(allocation.values()), allocation
+        print("PASS exact city demand allocation, inactive/manual exclusions and safe integers:",len(allocation),flush=True)
         demand = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Demand production aggregate'}),f=initFirm(s,{name:'Independent producer',country:'JP',industry:'manufacturing',seedBase:5000000});
  const p=f.plants[0],recipe=WORLD_SUPPLEMENTAL_BY_ID.get('PRD-C02'),raw='PRD-R23';

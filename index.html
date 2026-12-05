@@ -21998,21 +21998,40 @@ function worldProcessDomesticOrders(s,events,pending,controlled){
 // Phase 3: actual demand limits AI raw-material procurement; it never
 // creates household sales or transfers any inventory by itself.
 // One read-only demand/peer index per production or procurement stage.
+// Allocate the exact city quantity, up to genuine planned output. Use integer
+// remainders rather than rounding every company's share upwards.
+function worldAllocatePlannedDemand(rows,demand){
+ const total=rows.reduce((n,r)=>n+BigInt(r.target),0n),available=BigInt(demand);
+ if(total<=available)return new Map(rows.map(r=>[r.id,r.target]));
+ const parts=rows.map((r,i)=>{const product=available*BigInt(r.target);return {id:r.id,q:Number(product/total),fraction:product%total,i};});
+ const remaining=demand-parts.reduce((n,r)=>n+r.q,0);
+ const ranked=[...parts].sort((a,b)=>a.fraction===b.fraction?a.i-b.i:a.fraction>b.fraction?-1:1);
+ for(let i=0;i<remaining;i++)ranked[i].q++;
+ return new Map(parts.map(r=>[r.id,r.q]));
+}
 function worldPhase3DemandIndex(s){
- const peers=new Map(),quotes=new Map(),key=(code,id,city)=>code+'|'+id+'|'+city;
+ const peers=new Map(),quotes=new Map(),allocations=new Map(),key=(code,id,city)=>code+'|'+id+'|'+city;
+ const controlled=controlSet(s);
  for(const f of s.firms){
-  if(!f.auto||!isActiveCorporateFirm(f))continue;
+  if(!f.auto||f.player||controlled.has(f.id)||!isActiveCorporateFirm(f)||f.distress?.stage>=3)continue;
   for(const p of f.plants??[]){
-   const id=p.worldPlan?.productId;
-   if(!id||WORLD_PRODUCT_BY_ID.get(id)?.category!=='consumer'||!worldDomesticSiteActive(p,p.siteId))continue;
-   const k=key(f.country,id,WORLD_SITE_CITIES[p.siteId]??'');
-   peers.set(k,(peers.get(k)??0)+1);
+   const plan=p.worldPlan,id=plan?.productId,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(id);
+   if(!plan?.quantity||!recipe||WORLD_PRODUCT_BY_ID.get(id)?.category!=='consumer'||!worldDomesticSiteActive(p,p.siteId)
+    ||!worldRecipeUnlocked(f,recipe,s.year)||(recipe.plantKind&&recipe.plantKind!==p.kind))continue;
+   const target=worldIndependentRecipeTarget(f,Math.min(p.capacity,plan.quantity));
+   if(target<=0)continue;
+   const k=key(f.country,id,WORLD_SITE_CITIES[p.siteId]??''),group=peers.get(k)??[];
+   group.push({id:p.id,target});peers.set(k,group);
   }
  }
+ const rows=(code,id,city,fallback)=>[...(peers.get(key(code,id,city))??[]),...(city===fallback?(peers.get(key(code,id,''))??[]):[])];
  return {quote(market,id,code){
   const k=key(code,id,'');if(!quotes.has(k))quotes.set(k,worldPhase3ConsumerQuoteForEngine(s,market,id,code));return quotes.get(k);
- },count(code,id,city,fallback){
-  return (peers.get(key(code,id,city))??0)+(city===fallback?(peers.get(key(code,id,''))??0):0);
+ },count(code,id,city,fallback){return rows(code,id,city,fallback).length;},
+ allocation(code,id,city,fallback,demand){
+  const k=key(code,id,city)+'|'+demand;
+  if(!allocations.has(k))allocations.set(k,worldAllocatePlannedDemand(rows(code,id,city,fallback),demand));
+  return allocations.get(k);
  }};
 }
 function worldPhase3ConsumerProductionLimit(s,firm,plant,recipe,plannedUnits,index=null){
@@ -22020,18 +22039,15 @@ function worldPhase3ConsumerProductionLimit(s,firm,plant,recipe,plannedUnits,ind
  const marketId=WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY[firm.country])?.marketId;
  const market=WORLD_MARKET_BY_ID.get(marketId);
  if(!market||s.worldExpansion?.openMarkets[marketId]==null||!s.world?.[firm.country])return 0;
- const quote=index?index.quote(market,recipe.id,firm.country):worldPhase3ConsumerQuoteForEngine(s,market,recipe.id,firm.country);
+ index??=worldPhase3DemandIndex(s);
+ const quote=index.quote(market,recipe.id,firm.country);
  if(!quote.available)return 0;
  // Unlisted sites use the first city within the modeled demand area.
  const fallbackCityId=quote.cities[0].cityId;
  const cityId=WORLD_SITE_CITIES[plant.siteId]??fallbackCityId;
  const cityDemand=quote.cities.find(c=>c.cityId===cityId)?.quantity??0;
- const peers=index?index.count(firm.country,recipe.id,cityId,fallbackCityId):s.firms.reduce((count,c)=>count+
-   (c.country!==firm.country||!c.auto||!isActiveCorporateFirm(c)?0:
-    c.plants.filter(p=>p.worldPlan?.productId===recipe.id
-      &&(WORLD_SITE_CITIES[p.siteId]??fallbackCityId)===cityId
-      &&worldDomesticSiteActive(p,p.siteId)).length),0);
- return Math.max(0,Math.min(plannedUnits,Math.ceil(cityDemand/Math.max(1,peers))));
+ const allocation=index.allocation(firm.country,recipe.id,cityId,fallbackCityId,cityDemand);
+ return Math.max(0,Math.min(plannedUnits,allocation.get(plant.id)??cityDemand));
 }
 // A transient market index: aggregate quantities, never company inventory ownership.
 function worldPhase3MarketPressureIndex(s){
@@ -23730,8 +23746,9 @@ function worldPlanDomesticPurchases(s,events=[]){
   for(const [id,perUnit] of recipe.inputs){
    if(!WORLD_PRODUCT_BY_ID.has(id)||worldProductUnitClass(id)!=='mass'
     ||(profile.products&&!profile.products.includes(id)))continue;
-   const need=byProduct.get(id)??{quantity:0,warehouses:[]};
-   need.quantity+=target*perUnit;
+   const need=byProduct.get(id)??{quantity:0,warehouses:[],plants:new Set()};
+   // Multiple eligible warehouses are alternative sourcing paths, not extra production plans.
+   if(!need.plants.has(plant.id)){need.quantity+=target*perUnit;need.plants.add(plant.id);}
    need.warehouses.push(h);
    byProduct.set(id,need);
   }
