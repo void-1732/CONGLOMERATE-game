@@ -1890,7 +1890,7 @@ function worldIndependentEntryAllowed(s,code){
 function worldFirmSizeBucket(f,staff=worldLaborHeadcount(f)){
  return (f.plant?.capacity??0)<=45&&staff<=50?'small':'large';
 }
-function worldIndustryAggregate(s){
+function worldIndustryAggregate(s,withMembers=false){
  const rows=Object.fromEntries(Object.keys(s.world).map(code=>[code,{active:0,sectors:{},employment:0,groups:{},sales:0,prod:0,employed:0}]));
  for(const f of s.firms){
   const row=rows[f.country];if(!row)continue;
@@ -1900,6 +1900,7 @@ function worldIndustryAggregate(s){
   if(!isActiveCorporateFirm(f))continue;
   const capacity=f.plant?.capacity??0,weight=Math.max(1,capacity/45);
   row.active++;row.employment+=staff;
+  if(withMembers)(row.members??=[]).push(f);
   row.sectors[f.industry]=(row.sectors[f.industry]??0)+weight;
   // A read-only hierarchy, never a replacement for firm-owned balances or transactions.
   const group=row.groups[f.industry]??={small:{count:0,capacity:0,employment:0,weight:0,revenue:0,knowledge:0},large:{count:0,capacity:0,employment:0,weight:0,revenue:0,knowledge:0}};
@@ -1915,7 +1916,7 @@ function worldSectorKnowledgeFactor(group){
  const knowledge=(group.small.knowledge??0)+(group.large.knowledge??0);
  return 1+.10*knowledge/Math.max(1,knowledge+20*count);
 }
-function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s),pressure=worldPhase3MarketPressureIndex(s),planned=worldPhase3PlannedInputIndex(s),foreign=worldPhase3InternationalProductIndex(s,ym(s.year,s.month)-1,ym(s.year,s.month)-12),service=null){
+function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s,true),pressure=worldPhase3MarketPressureIndex(s),planned=worldPhase3PlannedInputIndex(s),foreign=worldPhase3InternationalProductIndex(s,ym(s.year,s.month)-1,ym(s.year,s.month)-12),service=null){
  const w=s.world[code],local=aggregate[code];
  const weights={auto:0,manufacturing:0,trade:0,resource:0,service:0};
  const unmet={auto:0,manufacturing:0,trade:0,resource:0,service:0},plannedUnmet={...unmet},exportDemand={...unmet},retailDemand={...unmet};
@@ -1923,7 +1924,8 @@ function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s)
  service??=worldPhase3ServiceMarketIndex(s,to,to-11);
  let serviceDemand=0;
  const diffusion=new Map(),techFirms=new Map();
- for(const f of s.firms){
+ // The entry review can reuse its transient active-country membership rather than rescan every firm.
+ for(const f of local.members??s.firms){
   if(f.country!==code||!isActiveCorporateFirm(f))continue;
   techFirms.set(f.industry,(techFirms.get(f.industry)??0)+1);
   for(const id of new Set(f.research?.tree?.done??[]))if(TECH_BY_ID[id]?.year<=s.year){
@@ -1980,7 +1982,7 @@ function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s)
  }
  return scores;
 }
-function worldIndependentEntryIndustry(s,code,aggregate=worldIndustryAggregate(s)){
+function worldIndependentEntryIndustry(s,code,aggregate=worldIndustryAggregate(s,true)){
  const scores=worldIndependentSectorScores(s,code,aggregate);
  return V09_INDUSTRIES.slice().sort((a,b)=>scores[b]-scores[a]||a.localeCompare(b))[0];
 }
@@ -2868,7 +2870,7 @@ function competitorEvolution(s,events){
  // Keep the supported record ceiling while allowing a new operator to fill a vacancy.
  const recordLimit=s.worldExpansion?WORLD_MAX_COMPETITION_RECORDS:s.competition.maxFirms;
  if(s.month!==1||month<=s.competition.lastEntry+6||s.firms.length>=recordLimit)return;
- const aggregate=s.worldExpansion?worldIndustryAggregate(s):null;
+ const aggregate=s.worldExpansion?worldIndustryAggregate(s,true):null;
  const eligible=aggregate?Object.values(aggregate).reduce((n,r)=>n+r.active,0):s.firms.filter(isActiveCorporateFirm).length;
  if(eligible>=s.competition.maxFirms)return;
  // Annual entry rate only; no undefined debt, cash or market demand from extinct firms.
@@ -9960,6 +9962,8 @@ function phase7AtomicMASettlement(s,target,settle){
   const entry=settle();
   phase7ValidateShareRegistry(target);phase7ValidateShareLots(s,target);
   phase7ValidateMAReservations(s);
+  // The same transaction boundary also protects the full business post-audit.
+  const errors=check(s);if(errors.length)throw Error(errors.slice(0,3).join(' / '));
   return entry;
  }catch(error){
   // Preserve the identity of existing firm records for callers holding a reference.
@@ -16898,6 +16902,8 @@ function worldPhase3PreviewForEngine(s,market,code,indexes=null){
  const householdQuarter=worldPhase3HouseholdQuarterShares(s,code,indexes?.householdQuarter);
  const householdShareRows=householdQuarter.flatMap(r=>r.sellers.map(x=>
   `<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(r.productId).name)}</td><td>${esc(company(x.sellerId,s)?.name??x.sellerId)}</td><td class="num">${nfmt(x.quantity)} / ${nfmt(r.totalQuantity)} ${esc(worldProductUnit(r.productId))}</td><td class="num">${(x.shareBps/100).toFixed(2)}%</td></tr>`)).join('');
+ const legacyShares=worldPhase3LegacyQuarterShares(s,code,indexes?.legacyQuarter);
+ const legacyShareRows=legacyShares.flatMap(r=>r.sellers.map(x=>`<tr><td>${esc(r.productId==='LEGACY-VEHICLE'?'完成車':r.productId.slice(7))}</td><td>${esc(company(x.sellerId,s)?.name??x.sellerId)}</td><td class="num">${nfmt(x.quantity)} / ${nfmt(r.totalQuantity)}</td><td class="num">${(x.shareBps/100).toFixed(2)}%</td></tr>`)).join('');
  const services=catalog.filter(q=>q.serviceObservedQuantity!==null);
  const serviceRows=services.map(q=>`<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)}</td><td class="num">${nfmt(q.serviceObservedQuantity)} ${esc(q.serviceUnit??'件')}</td></tr>`).join('');
  const sample=quotes.filter(q=>q.available).slice(0,4);
@@ -16928,6 +16934,7 @@ function worldPhase3PreviewForEngine(s,market,code,indexes=null){
   <div class="scroll"><table><thead><tr><th>消費財（例）</th><th>国別月間推計</th><th>参考市場価格</th></tr></thead><tbody>${rows}</tbody></table></div>
   <p class="hint">推計対象 ${quotes.length}品目／登場済み ${quotes.filter(q=>q.available).length}品目。保存状態から決定的に再計算します。</p>
   ${householdRows?`<h4>${referenceArea}前月の家計向け実売</h4><div class="scroll"><table data-household-sales><thead><tr><th>商品</th><th>販売数量</th><th>実売単価（現地通貨の最小単位）</th></tr></thead><tbody>${householdRows}</tbody></table></div>`:''}
+  ${legacyShareRows?`<h4>${referenceArea}直近確定四半期・既存完成車／商品販売シェア</h4><div class="scroll"><table data-legacy-quarter><thead><tr><th>市場商品</th><th>販売企業</th><th>販売数量 / 実績計</th><th>シェア</th></tr></thead><tbody>${legacyShareRows}</tbody></table></div>`:''}
   ${householdShareRows?`<h4>${referenceArea}直近確定四半期・家計向け販売数量シェア</h4><div class="scroll"><table data-household-quarter><thead><tr><th>商品</th><th>販売企業</th><th>販売数量 / 家計向け計</th><th>シェア</th></tr></thead><tbody>${householdShareRows}</tbody></table></div>`:''}
   <h4>${referenceArea}商品市場・全${catalog.length}品目の集計</h4>
   <p class="hint">実在庫・投入計画・未処理受注のある${activeRows.length}品目（先頭12件）。投入計画と受注は重複し得るため合算しません。未実装サービスの取引量は未算定。</p>
@@ -17599,6 +17606,7 @@ function worldMarketPanel(s){
   domestic:worldPhase3DomesticReceiptIndex(s),domesticQuarter:worldPhase3DomesticReceiptIndex(s,end-1,end-3),
   services:worldPhase3ServiceMarketIndex(s),serviceQuarter:worldPhase3ServiceMarketIndex(s,end-1,end-3),
   household:worldHouseholdMarketIndex(s),householdQuarter:worldHouseholdMarketIndex(s,end-1,end-3),
+  legacyQuarter:worldPhase3LegacyMarketIndex(s,end-1,end-3),
   international:worldPhase3InternationalProductIndex(s),importQuarter:worldPhase3InternationalProductIndex(s,end-1,end-3,true)};
  const rows=WORLD_MARKETS.map(m=>{
   const active=s.worldExpansion.openMarkets[m.id]!==null;
@@ -22416,6 +22424,37 @@ function worldPhase3HouseholdQuarterShares(s,code,index=null){
   sellers:worldPhase3ShareBps([...r.sellers].map(([sellerId,quantity])=>({sellerId,quantity})))
  }));
 }
+// Actual legacy sale records from completed monthly closes. Model IDs are firm-specific;
+// combine known vehicle models into one market, but retain distinct raw/merchandise keys.
+// Agency volume is already represented by provider receipts; do not count it again.
+function worldPhase3LegacyMarketIndex(s,to,from){
+ const rows=new Map(),knownModels=new Set(s.firms.flatMap(f=>(f.models??[]).map(m=>m.id)));
+ for(const f of s.firms)for(const h of f.marketHistory??[]){
+  if(!Number.isSafeInteger(h.month)||h.month<from||h.month>to)continue;
+  for(const [code,market] of Object.entries(h.markets??{})){
+   if(!Object.hasOwn(s.world,code))continue;
+   for(const [key,record] of Object.entries(market.models??{})){
+    const quantity=record.units;
+    if(!Number.isSafeInteger(quantity)||quantity<1)continue;
+    const productId=key==='AGENCY'||key==='SERVICE'?null:knownModels.has(key)?'LEGACY-VEHICLE':
+     key==='TRADE'||key.startsWith('IT')||key.startsWith('RAW:')?'LEGACY-'+key:null;
+    if(!productId)continue;
+    const k=code+'|'+productId,row=rows.get(k)??{code,productId,quantity:0,sellers:new Map()};
+    row.quantity+=quantity;
+    if(!Number.isSafeInteger(row.quantity))throw Error('旧市場実績数量が上限超過');
+    row.sellers.set(f.id,(row.sellers.get(f.id)??0)+quantity);rows.set(k,row);
+   }
+  }
+ }
+ return rows;
+}
+function worldPhase3LegacyQuarterShares(s,code,index=null){
+ const end=Math.floor(ym(s.year,s.month)/3)*3,from=end-3;
+ return [...(index??worldPhase3LegacyMarketIndex(s,end-1,from)).values()]
+  .filter(r=>r.code===code).sort((a,b)=>a.productId.localeCompare(b.productId))
+  .map(r=>({productId:r.productId,fromMonth:from,toMonth:end-1,totalQuantity:r.quantity,
+   sellers:worldPhase3ShareBps([...r.sellers].map(([sellerId,quantity])=>({sellerId,quantity})))}));
+}
 // Equal-weight mean of dimensionless observed seller shares; never mix
 // incompatible units or sum wholesale transactions with retail quantities.
 function worldPhase3ObservedFirmQuarterShares(s){
@@ -22433,6 +22472,7 @@ function worldPhase3ObservedFirmQuarterShares(s){
  for(const [code,products] of household)for(const [id,r] of products)add(code,id,'household',r.sellers);
  for(const [k,r] of service.rows){const [code,id]=k.split('|');add(code,id,'service',r.providers);}
  for(const [k,parties] of foreign.importSellers){const [code,id]=k.split('|');add(code,id,'import',parties);}
+ for(const r of worldPhase3LegacyMarketIndex(s,end-1,from).values())add(r.code,r.productId,'legacy',r.sellers);
  for(const r of byFirm.values()){
   r.share=r.bps/(10000*r.markets);
   r.channels.sort((a,b)=>(a.code+'|'+a.productId+'|'+a.channel).localeCompare(b.code+'|'+b.productId+'|'+b.channel));

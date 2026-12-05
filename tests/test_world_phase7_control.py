@@ -128,10 +128,16 @@ try{
           const unchanged=JSON.stringify(s)===JSON.stringify(expected);
           const references=company(buyer.id,s)===buyer&&company(target.id,s)===target;
           const restored=!check(parsePayload(savePayload(s))).length;
+          const second=phase7ProposeMA(s,buyer.id,target.id,30,2.5),postExpected=structuredClone(s);postExpected.worldExpansion.maReservations=[];
+          const audit=check;let auditInjected=false,auditFailed=false;
+          check=(state,...args)=>{if(state===s&&company(target.id,state).owners.some(o=>o.id===buyer.id)){auditInjected=true;return ['injected final M&A audit failure'];}return audit(state,...args);};
+          try{phase7SettleMA(s,buyer.id,second.id)}catch(e){auditFailed=e.message.includes('injected final M&A audit failure')}
+          finally{check=audit}
+          const auditRollback=auditInjected&&auditFailed&&JSON.stringify(s)===JSON.stringify(postExpected)&&company(buyer.id,s)===buyer&&company(target.id,s)===target;
           const settled=executeMADeal(s,buyer.id,target.id,30,2.5).actor==='player';
-          return {injected,failed,unchanged,references,restored,settled,clean:!check(s).length};
+          return {injected,failed,unchanged,references,restored,auditRollback,settled,clean:!check(s).length};
         }""")
-        assert len(rollback)==7 and all(rollback.values()),rollback
+        assert len(rollback)==8 and all(rollback.values()),rollback
         print("PASS Phase 7 SPEC-140: late acquisition failure rolls back cash, stock registry and history; reservation released")
         result=page.evaluate("""async()=>{
  S=newWorldGame({country:'JP',name:'Phase7 thresholds'});

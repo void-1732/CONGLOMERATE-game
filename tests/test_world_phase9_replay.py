@@ -253,11 +253,14 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
  const ids=Object.keys(TECH_BY_ID).filter(id=>TECH_BY_ID[id].year<=s.year).slice(0,20);
  f.research.tree.done=ids;
  const after=worldIndustryAggregate(s),next=worldIndependentSectorScores(s,code,after);
+ const snapshot=JSON.stringify(s),members=worldIndustryAggregate(s,true);
+ const reused=JSON.stringify(worldIndependentSectorScores(s,code,members))===JSON.stringify(next)&&JSON.stringify(s)===snapshot
+  &&members[code].members.length===after[code].active;
  const sum=g=>g.small.knowledge+g.large.knowledge;
  return {known:ids.length>0&&sum(after[code].groups[f.industry])-sum(before[code].groups[f.industry])===ids.length,
   actual:next[f.industry]>score[f.industry],
   other:V09_INDUSTRIES.filter(k=>k!==f.industry).every(k=>next[k]===score[k]),
-  supply:after[code].active===before[code].active};
+  supply:after[code].active===before[code].active,reused};
 }""")
         assert all(sector_knowledge.values()),sector_knowledge
         print("PASS sector entry responds to actual acquired technology:",len(sector_knowledge),flush=True)

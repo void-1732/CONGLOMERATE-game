@@ -308,6 +308,33 @@ def main():
 }""")
         assert all(auto_wholesale.values()),auto_wholesale
         print("PASS independent merchant funded same-site wholesale and retail, protection and save:",len(auto_wholesale),flush=True)
+        legacy_quarter=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Legacy quarterly share audit',era:2020});
+ const firms=s.firms.filter(f=>f.models?.length>=1).slice(0,2),[a,b]=firms;
+ if(!a||!b)throw Error('missing vehicle firms');
+ const start=ym(s.year,1);
+ s.month=4;s.monthCommitted=start+2;
+ for(const f of [a,b]){f.marketHistory=[];f.marketThisMonth={};}
+ // Use the production sale recorder, with explicit closed-month snapshots.
+ registerMarketSale(a,'JP',a.models[0].id,2,200,s);
+ registerMarketSale(b,'JP',b.models[0].id,6,600,s);
+ registerMarketSale(a,'JP','AGENCY',20,100,s);
+ registerMarketSale(a,'JP','RAW:iron',3,30,s);
+ for(const f of [a,b]){f.marketHistory.push({month:start,markets:structuredClone(f.marketThisMonth)});f.marketThisMonth={};}
+ registerMarketSale(a,'JP',a.models[0].id,99,9900,s);
+ a.marketHistory.push({month:start+3,markets:structuredClone(a.marketThisMonth)});
+ const before=JSON.stringify(s),rows=worldPhase3LegacyQuarterShares(s,'JP'),v=rows.find(r=>r.productId==='LEGACY-VEHICLE');
+ const actual=v?.totalQuantity===8&&v.sellers.find(x=>x.sellerId===a.id)?.shareBps===2500&&v.sellers.find(x=>x.sellerId===b.id)?.shareBps===7500;
+ const separate=rows.find(r=>r.productId==='LEGACY-RAW:iron')?.totalQuantity===3&&!rows.some(r=>r.productId.includes('AGENCY'));
+ const observed=worldPhase3ObservedFirmQuarterShares(s).get(a.id)?.channels.some(x=>x.productId==='LEGACY-VEHICLE'&&x.shareBps===2500&&x.channel==='legacy');
+ const clone=structuredClone(s);clone.month=3;
+ const boundary=worldPhase3LegacyQuarterShares(clone,'JP').length===0;
+ const readOnly=JSON.stringify(s)===before;
+ const panel=worldMarketPanel(s).includes('data-legacy-quarter');
+ return {actual,separate,observed,boundary,readOnly,panel};
+}""")
+        assert all(legacy_quarter.values()),legacy_quarter
+        print("PASS completed legacy vehicle and merchandise shares, observed acquisition input and UI:",len(legacy_quarter),flush=True)
         integer_boundaries=page.evaluate("""()=>{const s=newWorldGame({country:'JP',name:'SPEC102 audit'});let count=0,fail=[],extremeCount=0,extremeFail=[];const exact=(qty,area)=>{const shares=worldPhase3CityShares(area),n=BigInt(qty),a=shares.map((x,i)=>({i,q:n*BigInt(x.shareBps)/10000n,r:n*BigInt(x.shareBps)%10000n}));const remaining=Number(n-a.reduce((v,x)=>v+x.q,0n));for(const x of [...a].sort((x,y)=>x.r===y.r?x.i-y.i:x.r>y.r?-1:1).slice(0,remaining))x.q++;return a.map(x=>Number(x.q))};
 for(const year of [1900,1925,1970,2020]){s.year=year;s.month=1;applyWorldHistory(s);syncWorldIdentities(s);for(const market of WORLD_MARKETS){if(s.worldExpansion.openMarkets[market.id]==null)continue;for(const country of worldMarketEngineCodes(s,market)){const area=worldEngineMarketArea(s,market,country);for(const qty of [0,1,2,7,9999,10000,10001,123456789,Number.MAX_SAFE_INTEGER-1,Number.MAX_SAFE_INTEGER]){const isExtreme=qty>1000000000000;let ok,error=null;try{const a=worldPhase3AllocateQuantity(qty,area),e=exact(qty,area);ok=JSON.stringify(a.map(x=>x.quantity))===JSON.stringify(e)&&a.reduce((n,x)=>n+x.quantity,0)===qty&&a.every(x=>Number.isSafeInteger(x.quantity)&&x.quantity>=0)}catch(e){ok=false;error=e.message}if(isExtreme){extremeCount++;if(!ok)extremeFail.push({year,country,qty,error})}else{count++;if(!ok)fail.push({year,country,qty,error})}}}}}return {count,fail,extremeCount,extremeFails:extremeFail.length,example:extremeFail.slice(0,8)};}""")
         assert integer_boundaries["count"]>=1000 and integer_boundaries["extremeCount"]>=300,integer_boundaries
