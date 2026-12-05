@@ -8629,6 +8629,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.channelCustomsFromSeq??=s.seq;
   s.worldExpansion.euGbCustomsFromSeq??=s.seq;
   s.worldExpansion.europeTradeRestrictionsFromSeq??=s.seq;
+  s.worldExpansion.ukRussiaRestrictionsFromSeq??=s.seq;
   s.worldExpansion.agencyAccountingFromSeq??=s.seq;
   s.worldExpansion.medicalSuccessionFromSeq??=s.seq;
   s.worldExpansion.corporateTaxFromSeq??=s.seq;
@@ -18059,6 +18060,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.channelCustomsFromSeq=1;
  state.worldExpansion.euGbCustomsFromSeq=1;
  state.worldExpansion.europeTradeRestrictionsFromSeq=1;
+ state.worldExpansion.ukRussiaRestrictionsFromSeq=1;
  state.worldExpansion.agencyAccountingFromSeq=1;
  state.worldExpansion.medicalSuccessionFromSeq=1;
  // Existing saves keep their booked exchange-rate histories. New games share the EUR rate.
@@ -18215,7 +18217,7 @@ function validateWorldExpansion(s){
   ||world.powerAllocationArchiveFromSeq<1||world.powerAllocationArchiveFromSeq>s.seq))throw Error('電力割当繰越台帳の適用開始が不正');
  if(Object.hasOwn(world,'channelCustomsFromSeq')&&(!Number.isSafeInteger(world.channelCustomsFromSeq)
   ||world.channelCustomsFromSeq<1||world.channelCustomsFromSeq>s.seq))throw Error('英仏通関制度の適用開始が不正');
- for(const field of ['euGbCustomsFromSeq','europeTradeRestrictionsFromSeq']){
+ for(const field of ['euGbCustomsFromSeq','europeTradeRestrictionsFromSeq','ukRussiaRestrictionsFromSeq']){
   if(Object.hasOwn(world,field)&&(!Number.isSafeInteger(world[field])||world[field]<1||world[field]>s.seq))
    throw Error('欧州通商制度の適用開始が不正：'+field);
  }
@@ -25895,6 +25897,24 @@ function worldInternationalOpeningMonth(profile,evidence){
 // the engine does not yet model special licenses. August 1941–August 1945
 // is a conservative scenario window, not a claim of exact legal repeal date.
 const WORLD_HISTORICAL_TRADE_POLICIES=Object.freeze([
+ // UK sanctions: narrowly mapped direct Russian consignments, no assertion
+ // about third-country origin, licenses or transitional contracts. Use the
+ // first full model month after the applicable date / transition window.
+ Object.freeze({id:'RU-UK-2022-COAL',from:'RU',to:'UK',productIds:Object.freeze(['PRD-R04']),
+  fromMonth:ym(2022,9),untilMonth:Infinity,mode:'LICENSE_REQUIRED',holdInTransit:true,cutover:'ukRussiaRestrictionsFromSeq',
+  source:'https://www.legislation.gov.uk/uksi/2022/850/made',
+  effectSource:'https://www.gov.uk/government/publications/notice-to-exporters-202222-introduction-of-additional-sanctions-against-russia/nte-202222-introduction-of-additional-sanctions-against-russia',
+  name:'英国のロシア産・ロシア発送石炭輸入規制（通常取引）'}),
+ Object.freeze({id:'RU-UK-2022-OIL',from:'RU',to:'UK',productIds:Object.freeze(['PRD-R05']),
+  fromMonth:ym(2023,1),untilMonth:Infinity,mode:'LICENSE_REQUIRED',holdInTransit:true,cutover:'ukRussiaRestrictionsFromSeq',
+  source:'https://www.gov.uk/government/publications/notice-to-importers-2953-russia-import-sanctions/nti-2953-russia-import-sanctions',
+  effectSource:'https://www.gov.uk/government/publications/notice-to-importers-2953-russia-import-sanctions',
+  name:'英国のロシア産・ロシア発送原油輸入規制（通常取引）'}),
+ Object.freeze({id:'RU-UK-2023-TIMBER',from:'RU',to:'UK',productIds:Object.freeze(['PRD-R19','PRD-M12']),
+  fromMonth:ym(2023,6),untilMonth:Infinity,mode:'LICENSE_REQUIRED',holdInTransit:true,cutover:'ukRussiaRestrictionsFromSeq',
+  source:'https://www.legislation.gov.uk/uksi/2023/440/regulation/14/made',
+  effectSource:'https://www.gov.uk/government/publications/notice-to-importers-2953-russia-import-sanctions/nti-2953-russia-import-sanctions',
+  name:'英国のロシア発送木材・製材輸入規制（通常取引・暫定品目対応）'}),
  Object.freeze({id:'US-JP-1941-FREEZE',from:'US',to:'JP',bilateral:true,fromMonth:ym(1941,8),untilMonth:ym(1945,9),
   mode:'LICENSE_REQUIRED',holdInTransit:true,capital:true,source:'https://history.state.gov/historicaldocuments/frus1931-41v02/d184',
   effectSource:'https://history.state.gov/historicaldocuments/frus1931-41v02/d237',name:'日米資産凍結・通常通商制限'}),
