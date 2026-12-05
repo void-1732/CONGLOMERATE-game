@@ -2560,7 +2560,9 @@ function deliverExports(s,events){
   const pending=[];
   for(const shipment of f.distribution.outbound){
    if(shipment.due>month){pending.push(shipment);continue;}
-   if(shipment.tradePolicyVersion===1&&worldHistoricalTradePolicy(s,f.country,shipment.country,month)?.holdInTransit){
+   const restriction=worldHistoricalTradePolicy(s,f.country,shipment.country,month);
+   if(shipment.tradePolicyVersion===1&&restriction?.holdInTransit
+    &&worldHistoricalPolicyApplies(s,restriction,Number(shipment.id.slice(3)))){
     pending.push(shipment);continue;
    }
    const code=shipment.country,usage=s.marketDeliveryV031.markets[code]??={units:0,segments:{}};
@@ -8081,6 +8083,8 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.powerDispatchRangesFromSeq??=s.seq;
   s.worldExpansion.powerFuelOriginsFromSeq??=s.seq;
   s.worldExpansion.channelCustomsFromSeq??=s.seq;
+  s.worldExpansion.euGbCustomsFromSeq??=s.seq;
+  s.worldExpansion.europeTradeRestrictionsFromSeq??=s.seq;
   s.worldExpansion.agencyAccountingFromSeq??=s.seq;
   s.worldExpansion.medicalSuccessionFromSeq??=s.seq;
   s.worldExpansion.corporateTaxFromSeq??=s.seq;
@@ -8299,6 +8303,8 @@ function spendAd(){try{const f=current();if(!canEdit(f))throw Error('権限が�
 // SPEC-034/040/051: convert the actual parent debit using the transaction's
 // spot rates; initFirm expects base units at the target's ledger reference rate.
 function worldFoundationCapital(s,parent,code,amount){
+ const restriction=worldHistoricalCapitalPolicy(s,parent.country,code);
+ if(restriction)throw Error(restriction.name+'（新規の資本払込には許可が必要）');
  const from=balanceFxRate(s,parent),to=balanceFxRate(s,{country:code});
  if(!Number.isSafeInteger(amount)||amount<1||!Number.isFinite(from)||from<=0||!Number.isFinite(to)||to<=0)throw Error('設立資本・為替レートが不正です');
  const local=Math.round(amount*from/to),seedBase=local*worldReferenceFx(code,s)/100;
@@ -8345,6 +8351,8 @@ function groupLoan(){
  try{
   const parent=current(),id=inputValue('loanSubs'),child=company(id),base=intValue('loanAmount',10000,10000000);
   if(!canEdit(parent)||!child||!controller(S,child.id,parent.id)||parent.id===child.id)throw Error('支配下の別法人を指定してください');
+  const restriction=worldHistoricalCapitalPolicy(S,parent.country,child.country);
+  if(restriction)throw Error(restriction.name+'（新規の融資には許可が必要）');
   const amount=verifyMoney(parent,base),recv=Math.round(amount*balanceFxRate(S,parent)/balanceFxRate(S,child));
   const month=ym(S.year,S.month),restricted=phase7LendingRestrictedPrincipal(S,parent,amount);
   if(S.worldExpansion&&(!Number.isSafeInteger(recv)||recv<1))throw Error('借入額が取引通貨の最小単位を下回ります');
@@ -9725,6 +9733,10 @@ function phase8GroupSales(s,country,industry){
  return {sales,total,find,squares:[...sales.values()].reduce((a,b)=>a+b*b,0n)};
 }
 function phase8MARegulatoryReview(s,buyer,target,fromId,qty){
+ const seller=company(fromId,s);
+ const restriction=worldHistoricalCapitalPolicy(s,buyer.country,target.country)
+  ??(seller&&worldHistoricalCapitalPolicy(s,buyer.country,seller.country));
+ if(restriction)return {status:'held',reason:restriction.name+'（新規の株式取得には許可が必要）',source:restriction.source,from:restriction.fromMonth};
  const rule=s.worldExpansion&&phase8MAConcentrationProfile(target.country,ym(s.year,s.month));
  if(!rule)return {status:'unreviewed',reason:'国家・年代別審査モデル未接続'};
  const next=phase7ReadShareRegistry(target);phase7RegistryTransfer(next,fromId,buyer.id,qty);
@@ -17148,6 +17160,8 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.powerDispatchRangesFromSeq=1;
  state.worldExpansion.powerFuelOriginsFromSeq=1;
  state.worldExpansion.channelCustomsFromSeq=1;
+ state.worldExpansion.euGbCustomsFromSeq=1;
+ state.worldExpansion.europeTradeRestrictionsFromSeq=1;
  state.worldExpansion.agencyAccountingFromSeq=1;
  state.worldExpansion.medicalSuccessionFromSeq=1;
  // Existing saves keep their booked exchange-rate histories. New games share the EUR rate.
@@ -17294,6 +17308,10 @@ function validateWorldExpansion(s){
   ||world.powerFuelOriginsFromSeq<1||world.powerFuelOriginsFromSeq>s.seq))throw Error('発電燃料由来層の適用開始が不正');
  if(Object.hasOwn(world,'channelCustomsFromSeq')&&(!Number.isSafeInteger(world.channelCustomsFromSeq)
   ||world.channelCustomsFromSeq<1||world.channelCustomsFromSeq>s.seq))throw Error('英仏通関制度の適用開始が不正');
+ for(const field of ['euGbCustomsFromSeq','europeTradeRestrictionsFromSeq']){
+  if(Object.hasOwn(world,field)&&(!Number.isSafeInteger(world[field])||world[field]<1||world[field]>s.seq))
+   throw Error('欧州通商制度の適用開始が不正：'+field);
+ }
  if(Object.hasOwn(world,'agencyAccountingFromSeq')&&(!Number.isSafeInteger(world.agencyAccountingFromSeq)
   ||world.agencyAccountingFromSeq<1||world.agencyAccountingFromSeq>s.seq))throw Error('地域販売代行の会計適用開始が不正');
  if(Object.hasOwn(world,'customsDeclarationFromSeq')&&(!Number.isSafeInteger(world.customsDeclarationFromSeq)||world.customsDeclarationFromSeq<1||world.customsDeclarationFromSeq>s.seq))throw Error('個別通関申告番号の適用開始が不正');
@@ -17596,7 +17614,8 @@ function worldValidateMerchandiseExportReceipts(s,rows,commercial){
    throw Error(label+'記録が不正です：'+t?.journal);
   if(commercial&&(!['trade','resource'].includes(firm.industry)||typeof t.product!=='string'
     ||(firm.industry==='trade'?t.product!=='TRADE'&&!t.product.startsWith('IT'):!RAW_TYPES_V032.some(type=>rawKeyV032(type)===t.product))
-    ||worldHistoricalTradePolicy(s,firm.country,t.country,t.month)))throw Error('商業輸出の商品または通商規制が不正：'+t.journal);
+    ||worldHistoricalPolicyApplies(s,worldHistoricalTradePolicy(s,firm.country,t.country,t.month),t.journal)))
+   throw Error('商業輸出の商品または通商規制が不正：'+t.journal);
   previous=t.journal;
   const j=phase8PowerJournalAt(firm,t.journal);
   if(!j&&firm.journals.length===10000&&t.journal<firm.journals[0].id)continue;
@@ -23782,8 +23801,14 @@ function worldInternationalOpeningMonth(profile,evidence){
 // is a conservative scenario window, not a claim of exact legal repeal date.
 const WORLD_HISTORICAL_TRADE_POLICIES=Object.freeze([
  Object.freeze({id:'US-JP-1941-FREEZE',from:'US',to:'JP',bilateral:true,fromMonth:ym(1941,8),untilMonth:ym(1945,9),
-  mode:'LICENSE_REQUIRED',holdInTransit:true,source:'https://history.state.gov/historicaldocuments/frus1931-41v02/d184',
+  mode:'LICENSE_REQUIRED',holdInTransit:true,capital:true,source:'https://history.state.gov/historicaldocuments/frus1931-41v02/d184',
   effectSource:'https://history.state.gov/historicaldocuments/frus1931-41v02/d237',name:'日米資産凍結・通常通商制限'}),
+ // Full game months during European hostilities; surrender is a scenario endpoint.
+ Object.freeze({id:'UK-DE-1939-ENEMY-TRADE',from:'UK',to:'DE',bilateral:true,fromMonth:ym(1939,10),untilMonth:ym(1945,6),
+  mode:'LICENSE_REQUIRED',holdInTransit:true,capital:true,cutover:'europeTradeRestrictionsFromSeq',
+  source:'https://www.legislation.gov.uk/ukpga/Geo6/2-3/89/section/1/enacted?view=extent',
+  effectSource:'https://www.nationalarchives.gov.uk/explore-the-collection/explore-by-time-period/second-world-war/ve-day-8-may-1945/',
+  name:'英独戦時通商・資本取引制限'}),
  // The catalog's aviation fuel is the simulation proxy for aviation gasoline.
  // The later bilateral rule supersedes this directional commodity window.
  Object.freeze({id:'US-JP-1940-AVIATION',from:'US',to:'JP',productIds:Object.freeze(['PRD-M18']),
@@ -23795,17 +23820,38 @@ const WORLD_HISTORICAL_TRADE_POLICIES=Object.freeze([
   source:'https://history.state.gov/historicaldocuments/frus1931-41v02/d155',
   effectSource:'https://history.state.gov/historicaldocuments/frus1931-41v02/d154',name:'米国から日本への鉄鉱石・銑鉄輸出許可制'})
 ]);
+const WORLD_HISTORICAL_CAPITAL_POLICIES=Object.freeze([
+ ...WORLD_HISTORICAL_TRADE_POLICIES.filter(p=>p.capital),
+ Object.freeze({id:'US-EUROPE-1941-FREEZE',from:'US',to:'DE',bilateral:true,otherCountries:Object.freeze(['IT']),
+  fromMonth:ym(1941,7),untilMonth:ym(1945,6),cutover:'europeTradeRestrictionsFromSeq',
+  source:'https://history.state.gov/historicaldocuments/frus1941v01/d720',name:'米国の対独・対伊資産凍結'})
+]);
+function worldHistoricalPolicyMatches(p,from,to,month){
+ const target=country=>p.to===country||p.otherCountries?.includes(country);
+ return month>=p.fromMonth&&month<p.untilMonth
+  &&((p.from===from&&target(to))||(p.bilateral&&p.from===to&&target(from)));
+}
+function worldHistoricalPolicyApplies(s,policy,sequence){
+ return !!policy&&sequence>=(s.worldExpansion[policy.cutover??'historicalTradeRulesFromSeq']??Infinity);
+}
 function worldHistoricalTradePolicy(s,from,to,month=ym(s.year,s.month),productId=null){
  if(!s.worldExpansion||s.config?.history!=='historical'||from===to)return null;
  return WORLD_HISTORICAL_TRADE_POLICIES.find(p=>
-  ((p.from===from&&p.to===to)||(p.bilateral&&p.from===to&&p.to===from))
-  &&(!p.productIds||p.productIds.includes(productId))&&month>=p.fromMonth&&month<p.untilMonth)??null;
+  (!p.productIds||p.productIds.includes(productId))&&worldHistoricalPolicyMatches(p,from,to,month))??null;
+}
+function worldHistoricalCapitalPolicy(s,from,to,month=ym(s.year,s.month)){
+ if(!s.worldExpansion||s.config?.history!=='historical'||from===to)return null;
+ return WORLD_HISTORICAL_CAPITAL_POLICIES.find(p=>worldHistoricalPolicyMatches(p,from,to,month))??null;
 }
 function worldHistoricalCargoHold(s,t,month=ym(s.year,s.month)){
- if(!(t.journals?.dispatch>=(s.worldExpansion?.historicalTradeRulesFromSeq??Infinity)))return null;
  const seller=company(t.sellerId,s),buyer=company(t.buyerId,s);
  const p=worldHistoricalTradePolicy(s,seller?.country,buyer?.country,month,t.productId);
- return p?.holdInTransit?p:null;
+ return p?.holdInTransit&&worldHistoricalPolicyApplies(s,p,t.journals?.dispatch)?p:null;
+}
+function worldHistoricalTradePaymentHeld(s,t,month=ym(s.year,s.month)){
+ const seller=company(t.sellerId,s),buyer=company(t.buyerId,s);
+ const policy=worldHistoricalCapitalPolicy(s,seller?.country,buyer?.country,month);
+ return worldHistoricalPolicyApplies(s,policy,t.journals?.dispatch);
 }
 function worldInternationalRouteAvailable(s,id){
  const p=worldDomesticProfile(WORLD_INTERNATIONAL_CORRIDORS,id);
@@ -24124,11 +24170,30 @@ const WORLD_CHANNEL_CUSTOMS=Object.freeze({
   laterImportDuty:Object.freeze({id:'CUSTOMS-GB-CHANNEL-2022',fromImportMonth:ym(2022,1),untilImportMonth:null,reviewMonths:1,
    authoritySource:'https://www.legislation.gov.uk/uksi/2021/1312/2021-12-31'})})
 });
+const WORLD_BREXIT_EU_MEMBERS=new Set(['AT','BE','DE','DK','ES','FR','GR','IE','IT','LU','NL','PL','PT','SE']);
+const WORLD_BREXIT_EU_SOURCE='https://taxation-customs.ec.europa.eu/customs/international-affairs/united-kingdom_en';
+function worldEuGbCustomsRegime(s,profile){
+ const departure=findSite(profile.from)?.country,arrival=findSite(profile.to)?.country;
+ if(arrival==='UK'&&departure!=='IE'&&WORLD_BREXIT_EU_MEMBERS.has(departure)){
+  const channel=WORLD_CHANNEL_CUSTOMS['FR-UK-CHANNEL-1994'];
+  return {...channel,id:'CUSTOMS-GB-EU-2021',laterImportDuty:{...channel.laterImportDuty,id:'CUSTOMS-GB-EU-2022'}};
+ }
+ if(departure==='UK'&&WORLD_BREXIT_EU_MEMBERS.has(arrival)){
+  const territory=WORLD_ENGINE_TERRITORY[arrival],jurisdictionId=s.worldExpansion.territoryJurisdictions[territory];
+  if(!jurisdictionId)return null;
+  return {id:'CUSTOMS-'+arrival+'-GB-2021',fromImportMonth:ym(2021,1),jurisdictionId,
+   currencyId:worldLedgerCurrencyId(s,arrival),authority:NAMES[arrival]+'税関',reviewMonths:1,authoritySource:WORLD_BREXIT_EU_SOURCE};
+ }
+ return null;
+}
 function worldChannelCustomsRule(s,profileId,productId,month,sequence){
- if(s.config?.history!=='historical'||!(sequence>=(s.worldExpansion.channelCustomsFromSeq??Infinity)))return null;
- const regime=WORLD_CHANNEL_CUSTOMS[profileId];
- if(!regime||!Number.isSafeInteger(month)||month<regime.fromImportMonth||!worldInternationalCargoAllowed(productId,profileId))return null;
- const siteId=WORLD_INTERNATIONAL_CORRIDORS[profileId].to,country=findSite(siteId).country;
+ if(s.config?.history!=='historical'||!Number.isSafeInteger(month)||month<ym(2021,1)||!worldInternationalCargoAllowed(productId,profileId))return null;
+ const channel=worldDomesticProfile(WORLD_CHANNEL_CUSTOMS,profileId),profile=worldDomesticProfile(WORLD_INTERNATIONAL_CORRIDORS,profileId);
+ const cutover=channel?s.worldExpansion.channelCustomsFromSeq:s.worldExpansion.euGbCustomsFromSeq;
+ if(!profile||!(sequence>=(cutover??Infinity)))return null;
+ const regime=channel??worldEuGbCustomsRegime(s,profile);
+ if(!regime)return null;
+ const siteId=profile.to,country=findSite(siteId).country;
  const shared={siteId,productId,currencyId:worldUsesModernCurrency(s)?worldLedgerCurrencyId(s,country):regime.currencyId,
   tariffBps:WORLD_PHASE4_TARIFF_BPS[country],uniformCountryDuty:true,historicalBoundary:true,channelCustoms:true};
  const {laterImportDuty,...original}=regime;
@@ -24623,6 +24688,7 @@ function worldInternationalSettleCredit(s,events=[]){
  const month=ym(s.year,s.month);
  for(const t of s.worldExpansion?.internationalShipments??[]){
   if(t.status==='REFUND_PENDING'){
+   if(worldHistoricalTradePaymentHeld(s,t,month))continue;
    const lot=worldInternationalRemainingCargo(t);
    const buyer=company(phase8InternationalCargoPartyAt(s,t,'buyer'),s),seller=company(phase8InternationalCargoPartyAt(s,t,'seller'),s);
    if(phase7AvailableCash(s,seller)<lot.prepaidSeller)continue;
@@ -24635,7 +24701,7 @@ function worldInternationalSettleCredit(s,events=[]){
   }
   const credit=t.credit;
   if(!credit||credit.paidAt!==null||credit.dueMonth>month||(t.status==='REFUNDED'&&!t.acceptances))continue;
-  if(t.status==='IN_TRANSIT'&&worldHistoricalCargoHold(s,t,month))continue;
+  if(worldHistoricalTradePaymentHeld(s,t,month)||t.status==='IN_TRANSIT'&&worldHistoricalCargoHold(s,t,month))continue;
   const buyer=company(phase8InternationalCargoPartyAt(s,t,'buyer'),s),seller=company(phase8InternationalCargoPartyAt(s,t,'seller'),s);
   const remittance=credit.remittance,advance=t.status==='IN_TRANSIT';
   const portions=t.acceptances?worldInternationalCreditPortions(t):null;
@@ -24681,7 +24747,7 @@ function worldInternationalRefundShipment(s,shipmentId){
  worldValidateInternationalLogistics(s);
  const seller=company(phase8InternationalCargoPartyAt(s,t,'seller'),s),buyer=company(phase8InternationalCargoPartyAt(s,t,'buyer'),s);
  const paid=worldInternationalAdvanceFunded(t),month=ym(s.year,s.month),lot=worldInternationalRemainingCargo(t);
- const refundPending=paid&&phase7AvailableCash(s,seller)<lot.prepaidSeller;
+ const refundPending=paid&&(worldHistoricalTradePaymentHeld(s,t,month)||phase7AvailableCash(s,seller)<lot.prepaidSeller);
  const remittance=t.credit?.remittance;
  if(!paid&&remittance?.sentAt!=null&&!t.acceptances?.length){
   remittance.returnedAt=month;remittance.returnJournal=s.seq;
@@ -24925,7 +24991,7 @@ function worldValidateInternationalLogistics(s){
    ||!Number.isSafeInteger(o.unitPriceSeller)||o.unitPriceSeller<1||o.unitPriceSeller>10000000
    ||!Number.isSafeInteger(o.maxPaymentBuyer)||o.maxPaymentBuyer<1||o.maxPaymentBuyer>1000000000
    ||!worldInternationalCargoAllowed(o.productId,route.profileId)
-   ||(seq>=(w.historicalTradeRulesFromSeq??Infinity)&&worldHistoricalTradePolicy(s,seller.country,buyer.country,o.placedAt,o.productId))
+   ||worldHistoricalPolicyApplies(s,worldHistoricalTradePolicy(s,seller.country,buyer.country,o.placedAt,o.productId),seq)
    ||!WORLD_INTERNATIONAL_PAYMENT_DAYS.has(o.paymentDays??0)||!worldInternationalValidVolume(o.cargoLitres??0)
    ||!worldInternationalBankChoiceValid(route.profileId,o.paymentDays,o.bankId)
    ||!Number.isSafeInteger(o.placedAt)||o.placedAt<orderMonth||o.placedAt<Math.max(route.installedAt,h.installedAt)||o.placedAt>month
@@ -24990,8 +25056,7 @@ function worldValidateInternationalLogistics(s){
    ||(t.totalBuyer??t.prepaidBuyer)>order.maxPaymentBuyer
    ||t.dispatchedAt!==order.closedAt||(!profile.transfer&&t.dueAt!==t.dispatchedAt+profile.transitMonths)
    ||t.journals?.dispatch!==seq-((order.paymentDays??0)?2:4)||Boolean(t.credit)!==Boolean(order.paymentDays)
-   ||(t.journals.dispatch>=(w.historicalTradeRulesFromSeq??Infinity)
-    &&worldHistoricalTradePolicy(s,seller.country,buyer.country,t.dispatchedAt,t.productId))
+   ||worldHistoricalPolicyApplies(s,worldHistoricalTradePolicy(s,seller.country,buyer.country,t.dispatchedAt,t.productId),t.journals.dispatch)
    ||(t.status==='IN_TRANSIT'&&(t.journals.terminal!==null||t.receivedAt!==null||t.refundedAt!==null))
    ||(t.status!=='IN_TRANSIT'&&(!Number.isSafeInteger(t.journals.terminal)||t.journals.terminal<=seq))
    ||(t.status==='DELIVERED'&&(!Number.isSafeInteger(t.receivedAt)||t.receivedAt<t.dueAt
@@ -25003,7 +25068,7 @@ function worldValidateInternationalLogistics(s){
    throw Error('国際貨物・検収/返金・通貨換算記録が不正：'+t.id);
   for(const acceptedAt of (t.acceptances??[]).map(row=>row.month).concat(t.receivedAt??[])){
    if(worldHistoricalCargoHold(s,t,acceptedAt))throw Error('輸入規制で保留中の貨物が検収されています：'+t.id);
-   if(worldInternationalPendingChannelCustoms(s,t,acceptedAt))throw Error('英仏通関の申告前に貨物が検収されています：'+t.id);
+   if(worldInternationalPendingChannelCustoms(s,t,acceptedAt))throw Error('英欧通関の申告前に貨物が検収されています：'+t.id);
   }
   for(const asset of [r,h]){
    if(asset.retiredAt==null)continue;
@@ -25070,7 +25135,7 @@ function worldValidateInternationalLogistics(s){
    if(!remittance||remittance.bankId!==bank.id||remittance.currencyId!==bank.currencyId
     ||remittance.principal!==t.prepaidBuyer
     ||(worldUsesModernCurrency(s)?remittance.currencyId!==worldLedgerCurrencyId(s,buyer.country):t.prepaidBuyer!==t.prepaidSeller||t.buyerRate!==t.sellerRate)
-    ||(sent?(!Number.isSafeInteger(remittance.sentAt)||remittance.sentAt<credit.dueMonth
+    ||(sent?(!Number.isSafeInteger(remittance.sentAt)||remittance.sentAt<credit.dueMonth||worldHistoricalTradePaymentHeld(s,t,remittance.sentAt)
        ||remittance.sentAt>month||!Number.isSafeInteger(remittance.sentJournal)||remittance.sentJournal<=seq)
       :remittance.sentJournal!==null)
     ||(paid&&(!sent||returned||credit.paidAt<remittance.sentAt+bank.delayMonths||credit.journal<=remittance.sentJournal))
@@ -25091,6 +25156,7 @@ function worldValidateInternationalLogistics(s){
     ||(rule?.centsPerHundredweight==null&&t.tariffBps===undefined)
     ||t.totalBuyer===undefined||t.dutyBuyer===undefined
     ||(paid&&(!Number.isSafeInteger(credit.paidAt)||credit.paidAt<credit.dueMonth||credit.paidAt>month
+      ||worldHistoricalTradePaymentHeld(s,t,credit.paidAt)
       ||!Number.isSafeInteger(credit.journal)||credit.journal<=seq
       ||!Number.isSafeInteger(credit.buyerFx)||credit.buyerFx<1
       ||!Number.isSafeInteger(credit.sellerFx)||credit.sellerFx<1
@@ -25144,7 +25210,8 @@ function worldValidateInternationalLogistics(s){
    }
   }else if(failed){
    const lot=worldInternationalRemainingCargo(t);
-   if(refund&&(!fundedAtTerminal||!Number.isSafeInteger(failureMonth)||failureMonth<=t.dueAt||failureMonth>month
+   if((t.status==='REFUNDED'&&fundedAtTerminal&&worldHistoricalTradePaymentHeld(s,t,t.refundedAt))
+    ||refund&&(!fundedAtTerminal||!Number.isSafeInteger(failureMonth)||failureMonth<=t.dueAt||failureMonth>month
     ||(t.status==='REFUND_PENDING'?refund.journal!==null
      :!Number.isSafeInteger(refund.journal)||refund.journal<=c+2||t.refundedAt<failureMonth)))
     throw Error('国際貨物の返金債権・債務の確定時点が不正：'+t.id);
@@ -25180,7 +25247,7 @@ function worldValidateInternationalLogistics(s){
 function worldInternationalShipmentStage(t,s=S){
  const hold=worldHistoricalCargoHold(s,t);
  if(hold)return hold.name+'・貨物保留';
- if(worldInternationalPendingChannelCustoms(s,t))return '英仏通関の到着時申告待ち';
+ if(worldInternationalPendingChannelCustoms(s,t))return '英欧通関の到着時申告待ち';
  if(t.customsReleases&&t.customs?.releasedAt==null)return '数量別通関許可 '+worldInternationalClearedQuantity(t)+'/'+t.quantity+' kg';
  if(t.customs?.releasedAt!=null)return '輸入許可・検収待ち';
  if(t.customs?.arrivalAt!=null)return '保税・通関審査中';
@@ -25299,7 +25366,7 @@ function worldInternationalTradePanel(firm,editable){
     +esc(rule.authority)+'</a> · <a href="'+esc(rule.tariffSource)+'" target="_blank" rel="noopener noreferrer">歴史上の品目関税（参考）</a>'
     +(rule.laterImportDuty?' · <a href="'+esc(rule.laterImportDuty.tariffSource)
       +'" target="_blank" rel="noopener noreferrer">改定後の関税史料</a>':'')
-    :channelSource?' · <a href="'+esc(channelSource)+'" target="_blank" rel="noopener noreferrer">英仏通関制度の史料</a>':'';
+    :channelSource?' · <a href="'+esc(channelSource)+'" target="_blank" rel="noopener noreferrer">英欧通関制度の史料</a>':'';
    const bank=WORLD_INTERNATIONAL_REMITTANCE[id];
    const remittance=bank?' · <a href="'+esc(bank.source)+'" target="_blank" rel="noopener noreferrer">銀行送金の史料</a>':'';
    const handoff=p.transfer?esc(findSite(WORLD_DOMESTIC_CORRIDORS[p.transfer.railId].to).name)+' → ':'';

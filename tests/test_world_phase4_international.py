@@ -101,6 +101,12 @@ def main(observe_receipts=None):
             &&rule(fr,2021,1)?.reviewMonths===1&&deferred?.reviewMonths===0
             &&worldInternationalCustomsAtArrival(deferred,ym(2022,1))?.id==='CUSTOMS-GB-CHANNEL-2022'
             &&rule(gb,2022,1)?.reviewMonths===1;
+          const sea='FR-UK-SEA-1900',air='UK-FR-AIR-1950';
+          const widerBorders=!rule(sea,2020,12)&&rule(sea,2021,1)?.id==='CUSTOMS-GB-EU-2021'
+            &&rule(sea,2022,1)?.id==='CUSTOMS-GB-EU-2022'&&rule(air,2021,1)?.id==='CUSTOMS-FR-GB-2021';
+          const legacySea=structuredClone(boundary);
+          delete legacySea.worldExpansion.euGbCustomsFromSeq;
+          const oldBroaderRoute=!worldInternationalCustomsRule(legacySea,sea,'PRD-R19',ym(2022,1),late.journals.dispatch);
           const advanceBoundary=(state,year,month)=>{
             state.year=year;state.month=month;state.monthCommitted=ym(year,month)-1;
             applyWorldHistory(state);syncWorldIdentities(state);
@@ -173,7 +179,7 @@ def main(observe_receipts=None):
             &&JSON.stringify(outsideGroup)===outsideBefore;
           VIEW_FIRM=buyer.id;PAGE='logisticsHubs';render();
           return {assets,earlyDenied,queued,savedOrder,dispatched,refundDenied,
-            channelBoundaries,legacyChannel,lateIntake,invalidIntake,lateRelease,
+            channelBoundaries,widerBorders,oldBroaderRoute,legacyChannel,lateIntake,invalidIntake,lateRelease,
             inTransitValid,refunded,delivered,restored,tamper,ui,wrongOwnerDenied,unauthorizedDenied,
             retirementBlockedByOrder,retirementBlockedInTransit};
         }""")
@@ -369,6 +375,15 @@ def main(observe_receipts=None):
           const revenue=acc(trader,'sales');
           sellMonthly(S,[]);
           const blocksSales=stock.q===originalQuantity+2&&acc(trader,'sales')===revenue;
+          const war=(from,to,year,month)=>worldHistoricalTradePolicy(S,from,to,ym(year,month));
+          const europeanTrade=!war('UK','DE',1939,9)&&war('DE','UK',1939,10)?.holdInTransit
+            &&war('UK','DE',1945,5)?.id==='UK-DE-1939-ENEMY-TRADE'&&!war('UK','DE',1945,6);
+          const europeanCapital=!worldHistoricalCapitalPolicy(S,'US','IT',ym(1941,6))
+            &&worldHistoricalCapitalPolicy(S,'IT','US',ym(1941,7))?.id==='US-EUROPE-1941-FREEZE'
+            &&!worldHistoricalTradePolicy(S,'US','IT',ym(1941,7));
+          const existingDispatch=structuredClone(S);
+          delete existingDispatch.worldExpansion.europeTradeRestrictionsFromSeq;
+          const oldEvidence=!worldHistoricalPolicyApplies(existingDispatch,war('UK','DE',1942,1),1);
           S.year=2000;S.month=1;S.monthCommitted=ym(2000,1);
           applyWorldHistory(S);syncWorldIdentities(S);
           sellGoods(S,trader,'TRADE',1,1550,'US',[]);
@@ -381,7 +396,7 @@ def main(observe_receipts=None):
           const changed=structuredClone(S);
           changed.worldExpansion.macroHistory.frames.at(-1).external.find(row=>row[0]==='JP')[1]++;
           let wrongFlow=false;try{worldValidateMacroHistory(changed);}catch{wrongFlow=true;}
-          return {cashOnly,reserveProtected,blocksPurchases,blocksSales,merchantTrade,wrongFlow};
+          return {cashOnly,reserveProtected,blocksPurchases,blocksSales,europeanTrade,europeanCapital,oldEvidence,merchantTrade,wrongFlow};
         }""")
         assert all(trade_policy.values()),trade_policy
         agency=page.evaluate("""() => {
