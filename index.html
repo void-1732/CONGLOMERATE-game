@@ -4174,24 +4174,44 @@ function worldMacroInputs(s){
  }
  // Cross-border cash equity payments, not offers or noncash exchanges.
  const seen=new Set();
+ // Region codes are not necessarily independent sovereign jurisdictions.
+ const jurisdiction=code=>s.worldExpansion.territoryJurisdictions[WORLD_ENGINE_TERRITORY[code]];
+ const external=(a,b)=>!!a&&!!b&&a!==b&&!!jurisdiction(a)&&!!jurisdiction(b)&&jurisdiction(a)!==jurisdiction(b);
  for(const e of s.equityLinks??[]){
   if(e.month!==month||!['foundation','acquisition','secondaryTransfer'].includes(e.kind)||seen.has(e.buyerJournal))continue;
   const payment=currentJournals.get(e.buyerJournal),buyer=firms.get(e.parentId),recipient=firms.get(e.sellerId??e.childId);
-  if(!payment||payment.firm!==buyer||!recipient||!rows[buyer.country]||!rows[recipient.country]||buyer.country===recipient.country)continue;
+  if(!payment||payment.firm!==buyer||!recipient||!rows[buyer.country]||!rows[recipient.country]||!external(buyer.country,recipient.country))continue;
   seen.add(e.buyerJournal);rows[buyer.country].equityOut+=payment.amount;rows[recipient.country].equityIn+=payment.amount;
  }
  function crossBorderCash(payerId,recipientId,journalId,recipientJournalId,outgoing,incoming){
   const payer=firms.get(payerId),recipient=firms.get(recipientId);
-  if(!payer||!recipient||payer.country===recipient.country||!rows[payer.country]||!rows[recipient.country])return;
+  if(!payer||!recipient||!external(payer.country,recipient.country)||!rows[payer.country]||!rows[recipient.country])return;
   const j=phase8PowerJournalAt(payer,journalId),receipt=phase8PowerJournalAt(recipient,recipientJournalId);
   if(!j||!receipt||j.when!==month||receipt.when!==month||cashOfJournal(receipt)<=0)return;
   const amount=Math.round(-cashOfJournal(j)*(j.fxAtPost??worldReferenceFx(payer.country,s)));
   if(amount<=0)return;
+  if(seen.has(journalId))throw Error('マクロ国際資金移動の仕訳重複：'+journalId);
+  if(!Number.isSafeInteger(amount)||!Number.isSafeInteger(rows[payer.country][outgoing]+amount)||!Number.isSafeInteger(rows[recipient.country][incoming]+amount))throw Error('マクロ国際資金移動の上限超過');
+  seen.add(journalId);
   rows[payer.country][outgoing]+=amount;rows[recipient.country][incoming]+=amount;
  }
- for(const t of s.worldExpansion.agencyServiceReceipts??[]){
-  if(t.month===month)crossBorderCash(t.customerId,t.providerId,t.payerJournal,t.providerJournal,'serviceImports','serviceExports');
+ // Only settled bilateral service receipts enter external cash flows.
+ // Merchandise, power, deposit principal and dividends are not service fees.
+ const service=(payer,provider,payJournal,receiveJournal)=>crossBorderCash(payer,provider,payJournal,receiveJournal,'serviceImports','serviceExports');
+ const w=s.worldExpansion;
+ for(const t of w.agencyServiceReceipts??[])if(t.month===month)service(t.customerId,t.providerId,t.payerJournal,t.providerJournal);
+ for(const t of w.trainingServiceReceipts??[])if(t.month===month&&t.providerId)service(t.firmId,t.providerId,t.journal,t.providerJournal);
+ for(const t of [...(w.toolServiceReceipts??[]),...(w.telephoneCalls??[]),...(w.medicalTreatments??[])])if(t.month===month)service(t.clientId,t.providerId,t.journal,t.journal+1);
+ for(const t of w.constructionReceipts??[])if(t.month===month)service(t.buyerId,t.sellerId,t.costReceipt.buyerJournal,t.costReceipt.sellerJournal);
+ for(const t of w.storageServices??[])if(t.closedAt===month)service(phase8StorageClientAt(s,t,t.closeJournal),phase8StorageProviderAt(s,t,t.closeJournal),t.closeJournal+1,t.closeJournal+2);
+ for(const t of w.propertyContracts??[])for(const p of worldPropertySettlementRows(t))if(p.month===month)service(phase8PropertyPartyAt(s,t,'client',p.journal),phase8PropertyPartyAt(s,t,'provider',p.journal+1),p.journal,p.journal+1);
+ // Intellectual-property royalties are services, unlike component orders.
+ for(const e of s.partEconomy?.tradeEvents??[])if(e.kind==='royalty'&&e.settlement?.month===month&&!e.prepaid){
+  const p=e.settlement;
+  service(phase8PartDebtPartyAt(s,e,'event','buyer',p.fromJournal),phase8PartDebtPartyAt(s,e,'event','seller',p.toJournal),p.fromJournal,p.toJournal);
  }
+ // Joint research cost sharing is counted on the actual payer/owner cash legs.
+ for(const a of s.partEconomy?.developmentAgreements??[])for(const settlement of a.settlements??[])if(settlement.month===month)for(const p of settlement.payments)service(p.firmId,phase8DevelopmentOwnerAt(s,a,p.ownerJournal),p.payerJournal,p.ownerJournal);
  for(const t of s.intercompanyTx??[]){
   if(t.yearMonth!==month)continue;
   if(t.kind==='loan')crossBorderCash(t.seller,t.buyer,t.fromJournal,t.toJournal,'loanOut','loanIn');
@@ -15429,7 +15449,7 @@ function worldPolicyPage(){
   <div data-world-model-gdp>${rowstat('確定月のモデルGDP（年率換算の規模推計）',latest?.gdp===undefined?'基準未確定':nfmt(latest.gdp)+' 百万国際ドル')}${anchor?rowstat('固定史料基準年',anchor.year+'年'):''}</div>
   <div data-world-macro-prices>${rowstat('消費者物価指数（モデル値・基準100）',nfmt(100*(w.consumerPriceIndex??1)))}</div>
   <div data-world-macro-trade>${rowstat(jurisdiction?Math.floor(month/12)+'年'+(month%12+1)+'月の商品貿易収支':'確定月の商品貿易収支',
-   jurisdiction?baseMoney(trade?trade.exports-trade.imports:0):'未確定')}</div>
+   jurisdiction?baseMoney(trade?trade.exports-trade.imports:0):'未確定')}${rowstat('地域別商品貿易収支（保存済み月次）',latest?.external?baseMoney(latest.external[1]-latest.external[2]):'未記録')}${rowstat('地域別サービス純収支（保存済み月次）',latest?.external?baseMoney(latest.external[3]-latest.external[4]):'未記録')}</div>
   <p class="hint">史料GDPは2011年価格の購買力平価換算値です。モデルGDPは固定史料基準から人口・相対所得・産業指数の変化を反映するゲーム内規模推計であり、実測GDPではありません。<a href="${WORLD_REFERENCE_GDP_SOURCE}" target="_blank" rel="noopener noreferrer">Maddison Project Database 2023</a></p>`:'';
  return titlePage('政策・歴史','国別の景気・金融政策に関係する既存指標と現在のシナリオ年代を確認します。',tag('政策変更操作は未実装','warn'))+worldRegionSelector()+`<div class="grid">${card('現在の年月',S.year+'年'+S.month+'月','ゲーム内シナリオ','span3')}${card('政策金利',nfmt(w.rate*100)+'%',NAMES[code],'span3')}${card('インフレ率',nfmt(w.inflation*100)+'%',NAMES[code]+'・内部計算','span3')}${card('景気循環指数',nfmt(100+w.cycle*100),'100を中立水準とした参考値','span3')}
  <section class="panel span6"><h2>${esc(NAMES[code])}の政策・景気指標</h2>${worldStats}${rowstat('通貨',currency)}${rowstat('政策金利',nfmt(w.rate*100)+'%')}${rowstat('物価上昇率',nfmt(w.inflation*100)+'%')}${rowstat('失業率',nfmt(w.unemployment*100)+'%')}${rowstat('相対所得',nfmt(w.wealth))}${rowstat('戦争ショック',w.war?tag('影響あり','warn'):tag('なし','good'))}<p class="hint">政策金利や物価はゲーム内の景気計算値であり、実際の歴史上の同年の統計値を再現したものではありません。</p></section>
@@ -20848,11 +20868,11 @@ function worldEnrollManufacturingPower(s,firmId,plantId){
  if(p.worldPowerRequired===true)return false;
  p.worldPowerRequired=true;return true;
 }
-function worldManufacturingPowerLimit(s,p){
+function worldManufacturingPowerLimit(s,p,explicitRequirement=false){
  const w=s.worldExpansion;
  // Every manufacturing period from the 1900 start uses metered electricity.
  const mandatory=['integrated','assembly'].includes(p.kind)||!!v21ModuleType(p);
- if(!w||(!mandatory&&!p.worldPowerRequired&&!w.powerGenerators?.[p.id]&&!w.powerLines?.[p.id]))return Infinity;
+ if(!w||(!explicitRequirement&&!mandatory&&!p.worldPowerRequired&&!w.powerGenerators?.[p.id]&&!w.powerLines?.[p.id]))return Infinity;
  const b=w.powerAllocations?.[p.id];
  return b&&b.source!=='TEST_FIXTURE'?worldPowerAvailable(s,p.id):0;
 }
@@ -20862,10 +20882,11 @@ const WORLD_POWER_MANUFACTURING_DRAWS=Object.freeze({
  LEGACY_COMPONENT:'製造用実電力の原価振替',SPECIALIZED_MODULE:'製造用実電力の原価振替',
  WIRE:'実使用電力の製品原価振替',CATALOG:'実使用電力の製品原価振替'
 });
-function worldManufacturingPowerDraw(s,p,quantity,kind,provenance=null){
- if(!quantity||worldManufacturingPowerLimit(s,p)===Infinity)return 0;
+function worldManufacturingPowerDraw(s,p,quantity,kind,provenance=null,explicitRequirement=false){
+ const limit=worldManufacturingPowerLimit(s,p,explicitRequirement);
+ if(!quantity||limit===Infinity)return 0;
  const b=s.worldExpansion.powerAllocations?.[p.id];
- if(!b||worldManufacturingPowerLimit(s,p)<quantity)throw Error('製造用実電力不足');
+ if(!b||limit<quantity)throw Error('製造用実電力不足');
  const start=b.usedKwh;
  // Unlayered self-generation and internal grid transfers can enter the
  // legacy/BOM stock without losing intercompany profit provenance.
@@ -27896,9 +27917,10 @@ function produceWorldSupplemental(state,events){
    let quantity=Math.min(plan.quantity,staffedProductionCapacity(firm,capacity,people),Math.floor(phase7AvailableCash(state,firm)/conversion));
    // Explicit recipe coefficients take precedence; registered factories without
    // one reuse the provisional one-kWh manufacturing model.
-   const registered=worldManufacturingPowerLimit(state,plant)!==Infinity;
-   const powerPerUnit=recipe.powerKwh||(registered?1:0);
-   if(powerPerUnit)quantity=Math.min(quantity,Math.floor((registered?worldManufacturingPowerLimit(state,plant):worldPowerAvailable(state,plant.id))/powerPerUnit));
+   const explicitPower=!!recipe.powerKwh;
+   const powerLimit=worldManufacturingPowerLimit(state,plant,explicitPower);
+   const powerPerUnit=recipe.powerKwh||(powerLimit!==Infinity?1:0);
+   if(powerPerUnit)quantity=Math.min(quantity,Math.floor(powerLimit/powerPerUnit));
    for(const [input,amount] of recipe.inputs){
     quantity=Math.min(quantity,Math.floor((firm.stock[input]?.q??0)/amount));
    }
@@ -27909,7 +27931,7 @@ function produceWorldSupplemental(state,events){
    const processingCost=quantity*conversion;
    if(!plan.collectByproduct&&!plan.jointRefining)post(firm,{materials:processingCost},{cash:processingCost},
     '世界商品加工費・'+WORLD_PRODUCT_BY_ID.get(recipe.id).name,'operating',state);
-   const energyCost=powerPerUnit?worldManufacturingPowerDraw(state,plant,quantity*powerPerUnit,'CATALOG',provenance):0;
+   const energyCost=powerPerUnit?worldManufacturingPowerDraw(state,plant,quantity*powerPerUnit,'CATALOG',provenance,explicitPower):0;
    const jointCost=inputCost+processingCost+energyCost;
    const batch=plan.collectByproduct||plan.jointRefining?{firmId:firm.id,plantId:plant.id,month,quantity,inputCost,energyCost,
     processingCost,byproductCost:Math.floor(jointCost/(plan.jointRefining?3:2)),journal:state.seq}:null;
