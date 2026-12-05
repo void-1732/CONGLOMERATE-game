@@ -5211,7 +5211,7 @@ async function runMonth(){
   step('AI_PREPARE',()=>{for(const f of trial.firms){ensureFirmGameplay(f,trial);f.marketThisMonth={};f._profitStart=financials(f).profit;rivalMonthlyStrategy(trial,f,events);planAI(f,trial);autoOperations(trial,f)}worldPlanAiEquipmentSupply(trial,events)});
   step('PEOPLE',()=>processHumanResources(trial,events));
   step('WORLD_INFRA_DEPRECIATION',()=>worldDepreciateInfrastructure(trial));
-  step('RESOURCE_PRODUCTION',()=>{laborAndPlant(trial,events,'resource');produceWorldDeposits(trial,events);worldFulfillLocalSupplyPlans(trial,events)});
+  step('RESOURCE_PRODUCTION',()=>{worldPlanNpcMining(trial,events);laborAndPlant(trial,events,'resource');produceWorldDeposits(trial,events);worldFulfillLocalSupplyPlans(trial,events)});
   step('DOMESTIC_WORLD_DELIVERIES',()=>{
    worldReceiveDomesticShipments(trial,events);
    worldInternationalReceiveShipments(trial,events);
@@ -18904,15 +18904,21 @@ function worldMiningLandOpen(s,siteId){
 function worldMiningLandPrice(site,year,s){
  return localFromBase(80000*site.land*eraCostFactor(year),site.country,s);
 }
-function worldPurchaseMiningLand(s,firmId,siteId){
+function worldIndependentMiningFirm(s,f){
+ return !!f&&f.industry==='resource'&&f.auto&&!f.player&&!controller(s,f.id)&&isActiveCorporateFirm(f)&&f.distress.stage===0;
+}
+function worldMiningActorAllowed(s,f,autonomous){
+ return !!f&&(controller(s,f.id)||autonomous===true&&worldIndependentMiningFirm(s,f));
+}
+function worldPurchaseMiningLand(s,firmId,siteId,autonomous=false){
  const w=s.worldExpansion,f=company(firmId,s),site=findSite(siteId);
- if(!w||!site||!isActiveCorporateFirm(f)||!controller(s,firmId)||f.industry!=='resource'
+ if(!w||!site||!isActiveCorporateFirm(f)||!worldMiningActorAllowed(s,f,autonomous)||f.industry!=='resource'
   ||site.country!==f.country||!worldMiningLandOpen(s,siteId))throw Error('自国の開放済み採掘地域を選択してください');
  worldValidateMiningLand(s);
  if(w.miningLandTitles?.[siteId])throw Error('この採掘用地は取得済みです');
  if(Object.values(w.resourceDeposits??{}).some(d=>d.locationId==='LOC-'+siteId&&['MODEL_DISCOVERED','MODEL_KNOWN'].includes(d.status)&&d.ownerCompanyId!==firmId))throw Error('他法人の鉱床権利が存在します');
  const amount=worldMiningLandPrice(site,s.year,s);
- if(!Number.isSafeInteger(amount)||amount<1||amount>phase7AvailableCash(s,f))throw Error('土地を取得できる現金が不足しています');
+ if(!Number.isSafeInteger(amount)||amount<1||amount>(autonomous?worldNpcSpendableCash(s,f,3):phase7AvailableCash(s,f)))throw Error('土地を取得できる現金が不足しています');
  const journal=s.seq;
  post(f,{worldMiningLand:amount},{cash:amount},'採掘用地の所有権取得・'+siteId,'investing',s);
  const title={id:'MLT-'+s.seq++,siteId,firmId,month:ym(s.year,s.month),amount,journal};
@@ -19072,10 +19078,10 @@ function worldKnownDepositsAt(s,siteId){
  return worldExplorationFieldsAt(siteId).map(worldKnownDeposit)
   .filter(x=>worldExplorationFieldOpen(s,x.field));
 }
-function worldClaimKnownDeposit(s,firmId,plantId,fieldId){
+function worldClaimKnownDeposit(s,firmId,plantId,fieldId,autonomous=false){
  const w=s.worldExpansion,f=company(firmId,s),p=f?.plants.find(x=>x.id===plantId),k=worldKnownDeposit(fieldId);
  const title=w?.miningLandTitles?.[k?.field.siteId];
- if(!w||!k||!isActiveCorporateFirm(f)||!controller(s,firmId)||f.industry!=='resource'
+ if(!w||!k||!isActiveCorporateFirm(f)||!worldMiningActorAllowed(s,f,autonomous)||f.industry!=='resource'
   ||f.country!==k.field.country||title?.firmId!==firmId||!worldDomesticSiteActive(p,k.field.siteId)||!worldExplorationFieldOpen(s,k.field))
   throw Error('既知鉱床の所在地・稼働施設・所有権を確認してください');
  if(w.resourceDeposits?.[k.id])throw Error('既知鉱床は取得済みです');
@@ -19119,13 +19125,13 @@ function worldExplorationEstimate(reserve,precisionBps,roll){
  const error=Math.floor(reserve*(10000-precisionBps)/10000);
  return Math.max(1,reserve+(roll%2?error:-error));
 }
-function worldExploreDeposit(s,firmId,plantId,budgetBase,fieldId=null){
+function worldExploreDeposit(s,firmId,plantId,budgetBase,fieldId=null,autonomous=false){
  const w=s.worldExpansion,firm=company(firmId,s),plant=firm?.plants.find(p=>p.id===plantId);
  fieldId=fieldId??(plant&&worldExplorationFieldsAt(plant.siteId)[0]);
  const field=worldExplorationField(fieldId),month=ym(s.year,s.month);
  const title=w?.miningLandTitles?.[field?.siteId];
  const terms=worldExplorationTerms(budgetBase);
- if(!w||!field||!isActiveCorporateFirm(firm)||!controller(s,firmId)||firm.industry!=='resource'
+ if(!w||!field||!isActiveCorporateFirm(firm)||!worldMiningActorAllowed(s,firm,autonomous)||firm.industry!=='resource'
   ||firm.country!==field.country||!worldDomesticSiteActive(plant,field.siteId)
   ||title?.firmId!==firmId||!worldExplorationFieldOpen(s,field))
   throw Error('探鉱地域の土地所有権と稼働中の採掘施設が必要です');
@@ -19139,7 +19145,7 @@ function worldExploreDeposit(s,firmId,plantId,budgetBase,fieldId=null){
  const index=rows.filter(t=>(t.fieldId??t.siteId)===fieldId&&t.depositId!==null).length;
  if(index>=field.reserves.length)throw Error('この地域の有限探鉱区画はすべて発見済みです');
  const referenceFx=worldReferenceFx(firm.country,s),amount=localFromBase(budgetBase,firm.country,s);
- if(!Number.isSafeInteger(amount)||amount<1||phase7AvailableCash(s,firm)<amount)
+ if(!Number.isSafeInteger(amount)||amount<1||(autonomous?worldNpcSpendableCash(s,firm,3):phase7AvailableCash(s,firm))<amount)
   throw Error('探鉱費用を支払える現預金が不足しています');
  const journal=s.seq;
  post(firm,{rndExpense:amount},{cash:amount},'鉱床探鉱・'+plant.siteId,'operating',s);
@@ -19768,6 +19774,94 @@ function validateWorldMiningPlans(s){
 // player-authored extraction plan. The external cost coefficient (20% of one
 // worker's monthly wage) is a provisional game assumption; wages remain booked
 // separately. No synthetic reserve, buyer, inventory, or revenue is created.
+// Independent investment is confined to existing operating mining facilities.
+// Demand must be backed by a real local NPC's unlocked recipe, or installed
+// generator, and a paid stock basis or published in-game regional quote.
+// No buyer plan is fabricated and player/group plans are never rewritten.
+function worldNpcMineDemand(s,seller,plant,productId,unitCost,remaining){
+ const w=s.worldExpansion,offers=Object.values(WORLD_REGIONAL_SUPPLY).filter(o=>o.siteId===plant.siteId&&o.productId===productId
+  &&o.opensAt<=ym(s.year,s.month)&&(o.closesAt==null||ym(s.year,s.month)<o.closesAt));
+ const regional=offers.length?Math.min(...offers.map(o=>worldRegionalSupplyPrice(o,s.year,seller.country,s))):Infinity;
+ const wage=worldNpcWage(s,seller),workforce=factoryLaborPlanV026(seller).byId[plant.id]?.assigned??0;
+ const other=(w.localSupplyPlans??{});
+ const choices=[];
+ for(const buyer of s.firms){
+  if(buyer.id===seller.id||buyer.country!==seller.country||!buyer.auto||buyer.player||controller(s,buyer.id)
+   ||!isActiveCorporateFirm(buyer)||buyer.distress.stage>=2)continue;
+  const stock=buyer.stock[productId]??{q:0,v:0};
+  const price=Math.min(regional,stock.q>0&&stock.v>0?Math.ceil(stock.v/stock.q):Infinity,10000000);
+  if(!Number.isSafeInteger(price)||price<=unitCost+wage)continue;
+  const inbound=Object.values(other).filter(x=>x.buyerId===buyer.id&&x.productId===productId).reduce((n,x)=>n+x.quantity,0);
+  for(const p of buyer.plants){
+   if(!worldDomesticSiteActive(p,plant.siteId))continue;
+   const plan=p.worldPlan,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
+   const per=recipe&&worldRecipeUnlocked(buyer,recipe,s.year)&&(!recipe.plantKind||recipe.plantKind===p.kind)
+    ?recipe.inputs.find(([id])=>id===productId)?.[1]??0:0;
+   const generator=w.generators?.[p.id];
+   const fuel=generator?.fuelProductId===productId?Math.min(generator.monthlyFuelQty??0,worldGeneratorFuelCapacity(p,generator)):0;
+   const demand=Math.max(0,Math.min(p.capacity,plan?.quantity??0)*per+fuel-stock.q-inbound);
+   const room=Math.max(0,Math.floor(p.capacity*10)-stock.q-inbound);
+   const quantity=Math.min(100000,remaining,demand,room,workforce,Math.floor(plant.capacity*plant.condition/100),
+    Math.floor(worldNpcSpendableCash(s,buyer)/price),Math.floor(worldNpcSpendableCash(s,seller)/unitCost));
+   if(quantity>0)choices.push({buyer,plant:p,quantity,price,margin:quantity*(price-unitCost-wage)});
+  }
+ }
+ return choices.sort((a,b)=>b.margin-a.margin||a.buyer.id.localeCompare(b.buyer.id)||a.plant.id.localeCompare(b.plant.id))[0]??null;
+}
+function worldPlanNpcMining(s,events=[]){
+ const w=s.worldExpansion;if(!w)return;
+ const month=ym(s.year,s.month);
+ for(const f of s.firms){
+  if(!worldIndependentMiningFirm(s,f)||phase8CrisisFactor(s.world[f.country])<.85)continue;
+  const unitCost=Math.max(1,Math.min(1000000,Math.ceil(worldNpcWage(s,f)/5)));
+  for(const p of f.plants){
+   if(!worldDomesticSiteActive(p,p.siteId)||p.worldMiningPlan?.quantity>0)continue;
+   const owned=Object.values(w.resourceDeposits??{}).filter(d=>d.ownerCompanyId===f.id&&d.plantId===p.id&&d.remaining>0&&d.status!=='PROVISIONAL');
+   if(owned.length){
+    for(const d of owned){
+     if(w.localSupplyPlans?.[d.id]||s.year<d.availableFromYear||d.requiredTech&&!f.research.tree.done.includes(d.requiredTech))continue;
+     const q=worldNpcMineDemand(s,f,p,d.productId,worldDepositUnitCost(d,unitCost),d.remaining);
+     if(q){worldSetLocalSupplyPlan(s,d.id,q.buyer.id,q.plant.id,q.quantity,q.price);events.push(f.name+'：有限鉱床の地域供給契約 '+d.id);}
+    }
+    continue;
+   }
+   // Do not silently convert a legacy generic resource facility.
+   if(!p.worldExplorationFacility)continue;
+   const title=w.miningLandTitles?.[p.siteId];
+   if(title&&title.firmId!==f.id)continue;
+   const candidates=[];
+   for(const k of worldKnownDepositsAt(s,p.siteId)){
+    const field=k.field,known=!w.resourceDeposits?.[k.id];
+    const attempts=(w.explorationAttempts??[]).filter(t=>(t.fieldId??t.siteId)===k.fieldId);
+    const discovered=attempts.filter(t=>t.depositId!==null).length;
+    if(!known&&(discovered>=field.reserves.length||attempts.some(t=>t.firmId===f.id&&t.plantId===p.id&&t.month>month-12)))continue;
+    const reserve=known?k.initialReserve:field.reserves[discovered];
+    const q=worldNpcMineDemand(s,f,p,field.productId,unitCost,reserve);
+    if(!q)continue;
+    const land=title?0:worldMiningLandPrice(findSite(p.siteId),s.year,s);
+    const exploration=known?0:localFromBase(2000,f.country,s);
+    // Conservative provisional 48-month payback; unsuccessful exploration
+    // consumes actual cash. Expected discovery probability discounts value.
+    const benefit=Math.min(48,Math.floor(reserve/q.quantity))*q.margin*(known?1:worldExplorationTerms(2000).chanceBps/10000);
+    if(land+exploration>benefit||land+exploration+q.quantity*unitCost>worldNpcSpendableCash(s,f,3))continue;
+    if(!title&&Object.values(w.resourceDeposits??{}).some(d=>d.locationId==='LOC-'+p.siteId&&d.status!=='PROVISIONAL'&&d.ownerCompanyId!==f.id))continue;
+    candidates.push({k,known,q,benefit:benefit-land-exploration});
+   }
+   const choice=candidates.sort((a,b)=>b.benefit-a.benefit||a.k.fieldId.localeCompare(b.k.fieldId))[0];
+   if(!choice)continue;
+   if(!title)worldPurchaseMiningLand(s,f.id,p.siteId,true);
+   let deposit;
+   if(choice.known)deposit=worldClaimKnownDeposit(s,f.id,p.id,choice.k.fieldId,true);
+   else{
+    const attempt=worldExploreDeposit(s,f.id,p.id,2000,choice.k.fieldId,true);
+    deposit=attempt.depositId?w.resourceDeposits[attempt.depositId]:null;
+    events.push(f.name+'：有償探鉱 '+(deposit?'鉱床発見':'未発見'));
+   }
+   if(deposit){const q=choice.q;worldSetLocalSupplyPlan(s,deposit.id,q.buyer.id,q.plant.id,q.quantity,q.price);
+    events.push(f.name+'：有限鉱床取得と地域供給契約 '+deposit.id);}
+  }
+ }
+}
 function worldNpcMineOfftakePlan(s,f,p){
  const w=s.worldExpansion,month=ym(s.year,s.month);
  if(!w||!f.auto||f.player||controller(s,f.id)||f.industry!=='resource'||!isActiveCorporateFirm(f)
