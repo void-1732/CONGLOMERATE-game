@@ -19789,7 +19789,9 @@ function worldNpcMineDemand(s,seller,plant,productId,unitCost,remaining){
   if(buyer.id===seller.id||buyer.country!==seller.country||!buyer.auto||buyer.player||controller(s,buyer.id)
    ||!isActiveCorporateFirm(buyer)||buyer.distress.stage>=2)continue;
   const stock=buyer.stock[productId]??{q:0,v:0};
-  const price=Math.min(regional,stock.q>0&&stock.v>0?Math.ceil(stock.v/stock.q):Infinity,10000000);
+  const reference=Math.min(regional,stock.q>0&&stock.v>0?Math.ceil(stock.v/stock.q):Infinity);
+  if(!Number.isFinite(reference))continue;
+  const price=Math.min(reference,10000000);
   if(!Number.isSafeInteger(price)||price<=unitCost+wage)continue;
   const inbound=Object.values(other).filter(x=>x.buyerId===buyer.id&&x.productId===productId).reduce((n,x)=>n+x.quantity,0);
   for(const p of buyer.plants){
@@ -19797,12 +19799,12 @@ function worldNpcMineDemand(s,seller,plant,productId,unitCost,remaining){
    const plan=p.worldPlan,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
    const per=recipe&&worldRecipeUnlocked(buyer,recipe,s.year)&&(!recipe.plantKind||recipe.plantKind===p.kind)
     ?recipe.inputs.find(([id])=>id===productId)?.[1]??0:0;
-   const generator=w.generators?.[p.id];
+   const generator=w.powerGenerators?.[p.id];
    const fuel=generator?.fuelProductId===productId?Math.min(generator.monthlyFuelQty??0,worldGeneratorFuelCapacity(p,generator)):0;
    const demand=Math.max(0,Math.min(p.capacity,plan?.quantity??0)*per+fuel-stock.q-inbound);
    const room=Math.max(0,Math.floor(p.capacity*10)-stock.q-inbound);
-   const quantity=Math.min(100000,remaining,demand,room,workforce,Math.floor(plant.capacity*plant.condition/100),
-    Math.floor(worldNpcSpendableCash(s,buyer)/price),Math.floor(worldNpcSpendableCash(s,seller)/unitCost));
+   const quantity=Math.floor(Math.min(100000,remaining,demand,room,workforce,Math.floor(plant.capacity*plant.condition/100),
+    Math.floor(worldNpcSpendableCash(s,buyer)/price),Math.floor(worldNpcSpendableCash(s,seller)/unitCost)));
    if(quantity>0)choices.push({buyer,plant:p,quantity,price,margin:quantity*(price-unitCost-wage)});
   }
  }
@@ -19826,7 +19828,7 @@ function worldPlanNpcMining(s,events=[]){
     continue;
    }
    // Do not silently convert a legacy generic resource facility.
-   if(!p.worldExplorationFacility)continue;
+   if(!p.worldExplorationFacility||!Number.isSafeInteger(p.capacity)||p.capacity<1)continue;
    const title=w.miningLandTitles?.[p.siteId];
    if(title&&title.firmId!==f.id)continue;
    const candidates=[];
