@@ -84,6 +84,23 @@ def main():
           try{worldStartStorageService(S,parent.id,coLocated.id,depot.id,'PRD-R19',5,2,12);}
           catch(e){blocksDamagedStorage=e.message.includes('余力');}
           depot.condition=100;
+          // A separate decision fixture must not alter the real group contract.
+          const independentTrial=structuredClone(S),independentWarehouse=company(warehouseFirm.id,independentTrial);
+          independentWarehouse.owners=[{id:'PUBLIC',econ:1,vote:1}];
+          independentWarehouse.auto=true;
+          independentWarehouse.distress.stage=2;
+          const beforeRefusal=JSON.stringify(independentTrial);
+          let refusal=false;try{worldStartStorageService(independentTrial,parent.id,coLocated.id,depot.id,'PRD-R19',5,2,10000000);}catch(e){refusal=true;}
+          if(!refusal||JSON.stringify(independentTrial)!==beforeRefusal)throw Error('independent warehouse distress refusal must be atomic');
+          independentWarehouse.distress.stage=0;
+          independentWarehouse.staff.production=1;
+          const acceptedStorage=worldStartStorageService(independentTrial,parent.id,coLocated.id,depot.id,'PRD-R19',5,2,10000000);
+          if(acceptedStorage.acceptance?.mode!=='AI'||acceptedStorage.acceptance.minimumFee>acceptedStorage.unitFee)
+            throw Error('independent warehouse acceptance evidence missing');
+          worldValidateStorageServices(independentTrial,new Map());
+          const badAcceptance=structuredClone(independentTrial);badAcceptance.worldExpansion.storageServices.at(-1).acceptance.minimumFee++;
+          let rejectedAcceptance=false;try{worldValidateStorageServices(badAcceptance,new Map());}catch(e){rejectedAcceptance=true;}
+          if(!rejectedAcceptance)throw Error('independent warehouse acceptance tampering');
           const storage=worldStartStorageService(S,parent.id,coLocated.id,depot.id,'PRD-R19',5,2,12);
 
             date(3);

@@ -23194,20 +23194,27 @@ function worldStartStorageService(s,clientId,plantId,warehouseId,productId,quant
  if(!profile.eligible(productId))
   throw Error('受入倉庫に対応する荷種が必要です');
  if(!Number.isSafeInteger(quantity)||quantity<1||!Number.isSafeInteger(months)||months<1||months>12
-  ||!Number.isSafeInteger(unitFee)||unitFee<1||unitFee>10000000)
+  ||!Number.isSafeInteger(unitFee)||unitFee<1||unitFee>10000000
+  ||!Number.isSafeInteger(quantity*months*unitFee))
   throw Error('数量、保管期間または単価が不正です');
- if(!controller(s,provider.id)&&unitFee<Math.ceil(localFromBase(profile.capacity*11,provider.country,s)/profile.capacity))
-  throw Error('倉庫会社の保管料金を満たしていません');
+ const independent=!controller(s,provider.id),month=ym(s.year,s.month);
+ const minimumFee=Math.ceil(localFromBase(profile.capacity*11,provider.country,s)/profile.capacity);
+ if(independent&&(provider.distress.stage>=2||unitFee<minimumFee||provider.staff.production<1))
+  throw Error('倉庫会社の人員・資金状態または保管料金を満たしていません');
  if(quantity+profile.reserved()>worldWarehouseEffectiveCapacity(warehouse,profile.capacity))
   throw Error('倉庫の保管余力が不足しています');
  // Match consume(): a full lot carries its exact remaining book value.
  const stock=client.stock[productId],cost=stock?.q>=quantity?worldStockBookPortion(stock,quantity):0;
- if(!Number.isSafeInteger(cost)||cost<1)throw Error('保管する現物在庫が不足しています');
- const provenance={},journal=s.seq,month=ym(s.year,s.month);
+ if(!Number.isSafeInteger(cost)||cost<1||acc(client,'materials')<cost
+  ||!Number.isSafeInteger(acc(client,'worldStoredStock')+cost))throw Error('保管する現物在庫または帳簿容量が不足しています');
+ const acceptance=independent?{mode:'AI',minimumFee}:null;
+ const provenance={},journal=s.seq;
  consume(client,productId,quantity,provenance);
  post(client,{worldStoredStock:cost},{materials:cost},'世界倉庫に現物を預託','operating',s);
  const record={id:'WST-'+s.seq++,clientId,providerId:provider.id,plantId,warehouseId,productId,
-  quantity,months,unitFee,cost,receivedAt:month,dueAt:month+months,closedAt:null,journal,closeJournal:null,...provenance};
+  quantity,months,unitFee,cost,receivedAt:month,dueAt:month+months,closedAt:null,journal,closeJournal:null,...provenance,
+  ...(acceptance?{acceptance}:{})};
+ if(acceptance)client.journals.at(-1).storageAcceptance={...acceptance};
  (w.storageServices??=[]).push(record);
  return record;
 }
@@ -23235,7 +23242,8 @@ function worldBookPassengerTrip(s,firmId,routeId,fromPlantId,toPlantId,passenger
  if(!Number.isSafeInteger(passengers)||passengers<1||passengers>worldPassengerAvailability(w,firm,routeId,month,s))
   throw Error('営業・管理部門の出張可能人数または予約枠を超えています');
  const fare=passengers*worldPassengerFare(route,s.year,firm.country,s),journal=s.seq;
- if(!Number.isSafeInteger(fare)||acc(firm,'cash')<fare)throw Error('運賃を支払う現金が不足しています');
+ if(!Number.isSafeInteger(fare)||phase7AvailableCash(s,firm)<fare
+  ||!Number.isSafeInteger(acc(firm,'worldTravelAdvance')+fare))throw Error('運賃を支払う利用可能現金または前払残高枠が不足しています');
  post(firm,{worldTravelAdvance:fare},{cash:fare},'営業・管理部門の鉄道出張前払','operating',s);
  const trip={id:'WTR-'+s.seq++,firmId,routeId,fromPlantId,toPlantId,passengers,fare,month,
   status:'BOOKED',journal,finishJournal:null};
@@ -23277,9 +23285,13 @@ function worldFinishStorageServices(s,events=[]){
   const client=company(phase8StorageClientAt(s,t),s),provider=company(phase8StorageProviderAt(s,t),s),warehouse=worldStorageWarehouse(w,t.warehouseId),
    site=worldStorageTerms(w,warehouse).site;
   const buyerPlant=client.plants.find(p=>p.id===t.plantId),warehousePlant=provider.plants.find(p=>p.id===warehouse.plantId);
-  const fee=t.quantity*t.months*t.unitFee;
+  const fee=t.quantity*t.months*t.unitFee,currentStock=client.stock[t.productId];
   if(!worldDomesticSiteActive(buyerPlant,site)||!worldDomesticSiteActive(warehousePlant,site)
-   ||phase7AvailableCash(s,client)<fee)continue;
+   ||!Number.isSafeInteger(fee)||fee<1||phase7AvailableCash(s,client)<fee
+   ||acc(client,'worldStoredStock')<t.cost
+   ||!Number.isSafeInteger((currentStock?.q??0)+t.quantity)||!Number.isSafeInteger((currentStock?.v??0)+t.cost)
+   ||![[client,'materials',t.cost],[client,'otherExpense',fee],[provider,'cash',fee],[provider,'serviceRevenue',-fee]]
+    .every(([f,key,delta])=>Number.isSafeInteger(acc(f,key)+delta)))continue;
   t.closeJournal=s.seq;
   post(client,{materials:t.cost},{worldStoredStock:t.cost},'世界倉庫から所有在庫を受領','operating',s);
   post(client,{otherExpense:fee},{cash:fee},'世界倉庫の利用料を精算','operating',s);
@@ -26435,10 +26447,17 @@ function worldValidateStorageServices(s,transferByAsset){
    ||!profile.eligible(t.productId)
    ||!Number.isSafeInteger(t.quantity)||t.quantity<1||t.quantity>profile.capacity
    ||!Number.isSafeInteger(t.cost)||t.cost<1||!Number.isSafeInteger(t.months)||t.months<1||t.months>12
-   ||!Number.isSafeInteger(t.unitFee)||t.unitFee<1||t.unitFee>10000000
+   ||!Number.isSafeInteger(t.unitFee)||t.unitFee<1||t.unitFee>10000000||!Number.isSafeInteger(t.quantity*t.months*t.unitFee)
    ||!Number.isSafeInteger(t.receivedAt)||t.receivedAt<warehouse.installedAt||t.receivedAt>month||t.dueAt!==t.receivedAt+t.months
    ||!matches(origin,t.journal,t.receivedAt,'worldStoredStock','materials',t.cost))
    throw Error('倉庫保管サービスの数量・引当・預託仕訳が不正：'+t?.id);
+  const entry=journals.get(origin.id)?.get(t.journal);
+  if(t.acceptance!==undefined||entry?.storageAcceptance!==undefined){
+   const a=t.acceptance;
+   if(!a||Object.keys(a).length!==2||a.mode!=='AI'||!Number.isSafeInteger(a.minimumFee)||a.minimumFee<1||t.unitFee<a.minimumFee
+    ||(entry&&JSON.stringify(entry.storageAcceptance)!==JSON.stringify(a)))
+    throw Error('独立倉庫の引受証憑が不正：'+t.id);
+  }
   if(t.closedAt===null){
    if(t.closeJournal!==null||warehouse.retiredAt!=null||warehouse.ownerCompanyId!==provider.id
     ||!client.plants.some(p=>p.id===t.plantId&&p.siteId===profile.site)
@@ -27359,7 +27378,7 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
   reservations.map(t=>option(t.id,t.id+' / '+WORLD_PASSENGER_ROUTES[t.routeId].name+' / '+t.passengers+'人')).join(''))));
  const storageChoices=[...Object.values(w.domesticWarehouses??{}),...Object.values(w.internationalWarehouses??{})].flatMap(warehouse=>{
   const provider=company(warehouse.ownerCompanyId),profile=worldStorageTerms(w,warehouse);
-  if(warehouse.retiredAt!=null||provider===firm||provider?.country!==firm.country||(!canEdit(provider)&&!provider.auto)
+  if(warehouse.retiredAt!=null||provider===firm||provider?.country!==firm.country||(!canEdit(provider)&&(!provider.auto||provider.distress.stage>=2||provider.staff.production<1))
    ||!profile||profile.reserved()>=worldWarehouseEffectiveCapacity(warehouse,profile.capacity)
    ||!worldDomesticSiteActive(provider.plants.find(p=>p.id===warehouse.plantId),profile.site))return [];
   return firm.plants.filter(p=>worldDomesticSiteActive(p,profile.site)).flatMap(p=>
