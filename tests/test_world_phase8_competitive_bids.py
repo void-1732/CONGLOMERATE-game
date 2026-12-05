@@ -287,6 +287,7 @@ def main():
  buyer.monthly.profit=20000;target.monthly.profit=100;executeMADeal(s,buyer.id,target.id,100,2.5,'ai');
  const p=s.maPlans.find(x=>x.buyer===buyer.id&&x.target===target.id);p.done=true;p.mode='completed';p.months=p.duration;p.progress=100;p.costBase=Math.floor(p.costBase/4);
  const base=parsePayload(savePayload(s)),out={};
+ groupMergerPlans(base);
  const retain=(mut,reason)=>{
   const x=structuredClone(base),b=company(buyer.id,x),t=company(target.id,x);mut(x,b,t);
   const snap=JSON.stringify(x),ev=[],result=phase8PlanWhollyOwnedMergers(x,ev),row=x.maPlans.find(z=>z.id===p.id);
