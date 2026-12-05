@@ -140,3 +140,13 @@ gb.journals.push({...journal(20,month,'当月法人税見込計上',[['taxExpens
 const taxActual=macroCtx.worldMacroInputs(state);
 assert.deepEqual([taxActual.GB.taxAudited,taxActual.GB.taxableProfit,taxActual.GB.taxAssessmentCount,taxActual.GB.tax-taxActual.GB.taxAudited],[50,200,1,21]);
 console.log('PASS: audited corporate tax accrual, posting FX and unaudited expense separation');
+
+// Active labor response retains the existing formula and boundaries.
+const employmentCtx=vm.createContext({clamp:(x,a,b)=>Math.max(a,Math.min(b,x)),isActiveCorporateFirm:f=>f.active,worldLaborHeadcount:f=>f.n});
+vm.runInContext(extract('worldMacroActiveHeadcount','updateWorld'),employmentCtx);
+assert.equal(employmentCtx.worldMacroActiveHeadcount({active:false,n:500}),0);
+assert.equal(employmentCtx.worldMacroActiveHeadcount({active:true,n:180}),180);
+assert.equal(employmentCtx.worldMacroUnemploymentRate(.1,180,-.05),Math.max(.01,Math.min(.3,.1-.001*180/180+.05*.002)));
+assert.ok(employmentCtx.worldMacroUnemploymentRate(.1,180,0)<employmentCtx.worldMacroUnemploymentRate(.1,0,0));
+assert.equal(employmentCtx.worldMacroUnemploymentRate(.02,100000,0),.01);
+console.log('PASS: active corporate employment, unchanged unemployment response and floor');

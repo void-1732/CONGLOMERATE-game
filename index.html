@@ -4178,7 +4178,10 @@ function maybeWar(s){
 }
 function nextMonthDate(s){s.month++;if(s.month>12){s.year++;s.month=1}}
 function currentMonthPrice(s,code,mat){return Math.round(s.world[code][mat==='steel'?'steelPrice':'rubberPrice'])}
-function updateWorld(s,totals){for(const [code,w] of Object.entries(s.world)){const d=totals[code]||{sales:0,prod:0,employed:0};const z=rnd(-.018,.018,s);const prevCycle=w.cycle;w.cycle=clamp(.76*w.cycle+z+clamp((d.sales/w.demand-.55)*.004,-.007,.007),-.18,.18);w.inflation=clamp(.82*w.inflation+.18*(.014+w.cycle*.09),-.02,.18);w.rate=clamp(.85*w.rate+.15*(.035+Math.max(0,w.inflation-.02)*.55),0,.23);const fast=clamp((w.steelPrice-COUNTRIES[code].steel)/COUNTRIES[code].steel,-.2,.2);w.steelPrice=Math.round(clamp(w.steelPrice*(1+w.inflation/12+.35*z+.003*d.prod/Math.max(1,w.demand)-.04*fast),COUNTRIES[code].steel*.25,COUNTRIES[code].steel*12));w.rubberPrice=Math.round(clamp(w.rubberPrice*(1+w.inflation/12+.46*z+.002),COUNTRIES[code].rubber*.25,COUNTRIES[code].rubber*12));w.unemployment=clamp(w.unemployment-.001*d.employed/180+(-w.cycle)*.002,.01,.3);w.pop=clamp(w.pop*(1+.00065),Math.min(1,COUNTRIES[code].pop),3000);w.wealth=clamp(w.wealth*(1+.0008+w.cycle*.001),.2,20);w.demand=Math.max(10,Math.round(COUNTRIES[code].demand*Math.pow(w.pop/COUNTRIES[code].pop,1.1)*Math.pow(w.wealth/COUNTRIES[code].wealth,.66)*(1+w.cycle)*((s.year<1930)?1:s.year<1960?1.1:s.year<1990?1.3:1.5)));w.fx=code==='JP'?1:clamp(w.fx*(1+rnd(-.005,.005,s)+w.cycle*.002),worldReferenceFx(code,s)*.25,worldReferenceFx(code,s)*5);}}
+// SPEC-007/070: keep the response coefficients; count only active corporate labor in world mode.
+function worldMacroActiveHeadcount(f){return isActiveCorporateFirm(f)?worldLaborHeadcount(f):0;}
+function worldMacroUnemploymentRate(before,employed,cycle){return clamp(before-.001*employed/180+(-cycle)*.002,.01,.3);}
+function updateWorld(s,totals){const employmentEvidence={};for(const [code,w] of Object.entries(s.world)){const d=totals[code]||{sales:0,prod:0,employed:0};const z=rnd(-.018,.018,s);const prevCycle=w.cycle;w.cycle=clamp(.76*w.cycle+z+clamp((d.sales/w.demand-.55)*.004,-.007,.007),-.18,.18);w.inflation=clamp(.82*w.inflation+.18*(.014+w.cycle*.09),-.02,.18);w.rate=clamp(.85*w.rate+.15*(.035+Math.max(0,w.inflation-.02)*.55),0,.23);const fast=clamp((w.steelPrice-COUNTRIES[code].steel)/COUNTRIES[code].steel,-.2,.2);w.steelPrice=Math.round(clamp(w.steelPrice*(1+w.inflation/12+.35*z+.003*d.prod/Math.max(1,w.demand)-.04*fast),COUNTRIES[code].steel*.25,COUNTRIES[code].steel*12));w.rubberPrice=Math.round(clamp(w.rubberPrice*(1+w.inflation/12+.46*z+.002),COUNTRIES[code].rubber*.25,COUNTRIES[code].rubber*12));const priorUnemployment=w.unemployment;w.unemployment=worldMacroUnemploymentRate(priorUnemployment,d.employed,w.cycle);if(s.worldExpansion)employmentEvidence[code]=[priorUnemployment,d.employed,w.cycle,w.unemployment];w.pop=clamp(w.pop*(1+.00065),Math.min(1,COUNTRIES[code].pop),3000);w.wealth=clamp(w.wealth*(1+.0008+w.cycle*.001),.2,20);w.demand=Math.max(10,Math.round(COUNTRIES[code].demand*Math.pow(w.pop/COUNTRIES[code].pop,1.1)*Math.pow(w.wealth/COUNTRIES[code].wealth,.66)*(1+w.cycle)*((s.year<1930)?1:s.year<1960?1.1:s.year<1990?1.3:1.5)));w.fx=code==='JP'?1:clamp(w.fx*(1+rnd(-.005,.005,s)+w.cycle*.002),worldReferenceFx(code,s)*.25,worldReferenceFx(code,s)*5);}return employmentEvidence;}
 // SPEC-027/159/161: bounded model responses to actual settled and booked flows.
 // Model customs cash includes reversible advances, not only final assessed duty.
 // The underlying cargo journal validator independently verifies these postings.
@@ -5875,9 +5878,9 @@ async function runMonth(){
   step('AI_EVOLUTION',()=>{competitorEvolution(trial,events);proposeAIComponentLines(trial,events);if(trial.worldExpansion)for(const f of trial.firms)worldPlanNpcMiningFacility(trial,f,events)});
   step('MARKET_STATS',()=>{
    for(const f of trial.firms)recordDelegationPerformance(trial,f);
-   const totals={};for(const f of trial.firms){const t=totals[f.country]??={sales:0,prod:0,employed:0};t.sales+=f.monthly.units||0;t.prod+=f._produced||0;t.employed+=f.staff.production+f.staff.research+f.staff.sales+engineers(f);}
-   updateWorld(trial,totals);
-   if(trial.worldExpansion){const inputs=worldMacroInputs(trial);worldMacroApply(trial,inputs);worldMatchLedgerCurrencyRates(trial);worldRecordMacroHistory(trial,inputs);worldRecordCityGrowth(trial);}
+   const totals={};for(const f of trial.firms){const t=totals[f.country]??={sales:0,prod:0,employed:0};t.sales+=f.monthly.units||0;t.prod+=f._produced||0;t.employed+=trial.worldExpansion?worldMacroActiveHeadcount(f):f.staff.production+f.staff.research+f.staff.sales+engineers(f);}
+   const employmentEvidence=updateWorld(trial,totals);
+   if(trial.worldExpansion){const inputs=worldMacroInputs(trial);for(const [code,r] of Object.entries(inputs))r.employmentEvidence=employmentEvidence[code];worldMacroApply(trial,inputs);worldMatchLedgerCurrencyRates(trial);worldRecordMacroHistory(trial,inputs);worldRecordCityGrowth(trial);}
    evolveMaterialMarkets(trial);
    for(const f of trial.firms){f.marketHistory??=[];f.marketHistory.push({month:ym(trial.year,trial.month),markets:structuredClone(f.marketThisMonth),demand:Object.fromEntries(Object.entries(trial.world).map(([code,w])=>[code,trial.marketAllocationV031?.[code]?.demand??w.demand]))});if(f.marketHistory.length>60)f.marketHistory.shift();}
   });
@@ -19305,6 +19308,7 @@ function worldRecordMacroHistory(s,inputs=null){
  const tradeFinance=inputs?rows.map(([code])=>[code,...WORLD_MACRO_TRADE_FINANCE_FIELDS.map(k=>inputs[code][k]??0)]):undefined;
  const labor=inputs?rows.map(([code])=>{const v=inputs[code];return [code,v.wagesPaid??0,v.wagesAccrued??0,v.wagesCapitalized??0,v.wageArrearsPaid??0,worldLaborCapacity(s,code),v.activeEmployment??0];}):undefined;
  const policy=inputs&&rows.every(([code])=>Array.isArray(inputs[code].policyEvidence))?rows.map(([code])=>[code,...inputs[code].policyEvidence]):undefined;
+ const employment=inputs&&rows.every(([code])=>Array.isArray(inputs[code].employmentEvidence))?rows.map(([code])=>[code,...inputs[code].employmentEvidence]):undefined;
  const taxPolicy=inputs&&rows.every(([code])=>Number.isSafeInteger(inputs[code].taxAudited))?{
   flags:phase7TaxProfileFlags(s),rows:rows.map(([code])=>{const p=phase7TaxProfileForState(s,code,month),v=inputs[code];return [code,p.bps,p.dataYear,p.status,p.sourceId??null,v.taxAudited,v.taxableProfit,v.taxAssessmentCount,v.tax-v.taxAudited];})
  }:undefined;
@@ -19312,7 +19316,7 @@ function worldRecordMacroHistory(s,inputs=null){
   modern:worldUsesModernCurrency(s)?1:0,euro:w.euroFxUnified?1:0,independent:w.modernIndependentCurrencyVersion===1?1:0,
   groups:[...new Map(rows.map(([code])=>[inputs[code].fxEvidence[0],inputs[code].fxEvidence])).values()]
  }:undefined;
- frames.push({month,registryVersion:w.marketRegistryVersion??0,rows,gdp,...(flows?{flows,external,operating,income,fiscal,finance,tradeFinance,labor}:{ }),...(policy?{policy}:{}),...(fxPolicy?{fxPolicy}:{}),...(taxPolicy?{taxPolicy}:{})});
+ frames.push({month,registryVersion:w.marketRegistryVersion??0,rows,gdp,...(flows?{flows,external,operating,income,fiscal,finance,tradeFinance,labor}:{ }),...(policy?{policy}:{}),...(fxPolicy?{fxPolicy}:{}),...(taxPolicy?{taxPolicy}:{}),...(employment?{employment}:{})});
  if(frames.length>WORLD_MACRO_HISTORY_LIMIT)frames.splice(0,frames.length-WORLD_MACRO_HISTORY_LIMIT);
 }
 function worldMacroFxModel(p){
@@ -19448,6 +19452,16 @@ function worldValidateMacroHistory(s){
     flows.delete(r[0]);
    }
   }
+  if(frame.employment!==undefined){
+   if(!frame.labor||!frame.policy||!Array.isArray(frame.employment)||frame.employment.length!==seen.size)throw Error('失業率反応の国別実績が不正');
+   const labor=new Map(frame.labor.map(r=>[r[0],r])),policy=new Map(frame.policy.map(r=>[r[0],r])),observed=new Map(frame.rows.map(r=>[r[0],r]));
+   for(const r of frame.employment){
+    if(!Array.isArray(r)||r.length!==5||!labor.has(r[0])||r.slice(1).some(v=>!Number.isFinite(v)))throw Error('失業率反応の値が不正');
+    const [code,before,headcount,cycle,after]=r;
+    if(before<0||before>1||!Number.isSafeInteger(headcount)||headcount!==labor.get(code)[6]||cycle!==policy.get(code)?.[2]||after!==worldMacroUnemploymentRate(before,headcount,cycle)||Math.abs(observed.get(code)[5]-after)>.00000051)throw Error('稼働雇用と失業率反応が不一致');
+    labor.delete(code);
+   }
+  }
   if(frame.fxPolicy!==undefined&&frame.policy===undefined)throw Error('為替実績に対応する政策履歴がありません');
   if(frame.policy!==undefined){
    const responses=new Map();
@@ -19524,9 +19538,10 @@ function worldMacroSeries(s,code,limit=120){
   const row=f.rows.find(r=>r[0]===code),flow=f.flows?.find(r=>r[0]===code),external=f.external?.find(r=>r[0]===code);
   const gdp=f.gdp?.find(r=>r[0]===code)?.[1],operating=f.operating?.find(r=>r[0]===code),income=f.income?.find(r=>r[0]===code);
   const fiscal=f.fiscal?.find(r=>r[0]===code),finance=f.finance?.find(r=>r[0]===code),tradeFinance=f.tradeFinance?.find(r=>r[0]===code),policy=f.policy?.find(r=>r[0]===code),labor=f.labor?.find(r=>r[0]===code);
+  const employment=f.employment?.find(r=>r[0]===code);
   const taxPolicy=f.taxPolicy?.rows.find(r=>r[0]===code);
   const fx=f.fxPolicy?{group:f.fxPolicy.groups.find(g=>g[0]===worldMacroCurrencyRoot(worldMacroFxModel(f.fxPolicy),code)),ledger:worldLedgerCurrencyId(worldMacroFxModel(f.fxPolicy),code)}:null;
-  return row?[{month:f.month,row,...(fx?.group?{fx}:{}),...(taxPolicy?{taxPolicy}:{}),...(flow?{flow}:{}),...(external?{external}:{}),...(operating?{operating}:{}),...(income?{income}:{}),...(fiscal?{fiscal}:{}),...(finance?{finance}:{}),...(tradeFinance?{tradeFinance}:{}),...(policy?{policy}:{}),...(labor?{labor}:{}),...(gdp!==undefined?{gdp}:{})}]:[];
+  return row?[{month:f.month,row,...(fx?.group?{fx}:{}),...(taxPolicy?{taxPolicy}:{}),...(employment?{employment}:{}),...(flow?{flow}:{}),...(external?{external}:{}),...(operating?{operating}:{}),...(income?{income}:{}),...(fiscal?{fiscal}:{}),...(finance?{finance}:{}),...(tradeFinance?{tradeFinance}:{}),...(policy?{policy}:{}),...(labor?{labor}:{}),...(gdp!==undefined?{gdp}:{})}]:[];
  });
 }
 function worldMacroHistoryPanel(s,code,series=worldMacroSeries(s,code,120),trade=null){
@@ -19585,6 +19600,8 @@ function worldMacroHistoryPanel(s,code,series=worldMacroSeries(s,code,120),trade
  const flowPanel='<h3>国別資金フロー・物価・雇用（ゲーム内実績）</h3><p class="hint">企業会計に基づく月次実績。金額は円相当です。</p><div class="scroll"><table><thead><tr><th>月</th><th>売上</th><th>設備投資</th><th>研究</th><th>法人税発生</th><th>補助金</th><th>純貿易</th><th>純資本移動</th><th>物価指数</th><th>雇用人数</th></tr></thead><tbody>'+(flowRows||'<tr><td colspan="10">記録開始前</td></tr>')+'</tbody></table></div>';
  const laborRows=series.slice(-12).reverse().filter(x=>x.labor).map(({month,labor:r,flow:f})=>'<tr><td>'+date(month)+'</td>'+[r[1]+r[2],r[1],r[2],r[3],r[4]].map(v=>'<td class="num">'+baseMoney(v)+'</td>').join('')+[r[6],f[9],r[5]].map(v=>'<td class="num">'+nfmt(v)+'</td>').join('')+'</tr>').join('');
  const laborPanel=laborRows?'<h3>企業労務・雇用実績（円相当）</h3><p class="hint">給与・部品製造の発生額、当月現金・未払、資産計上分（発生額の内数）、過去賃金の決済を区別します。企業の人員・固定労働供給上限は国全体の失業率とは異なります。旧月は未集計です。</p><div class="scroll"><table><thead><tr><th>月</th><th>労務費発生</th><th>当月分現金</th><th>当月分未払</th><th>資産計上分</th><th>過去賃金決済</th><th>稼働企業人員</th><th>全登録人員</th><th>固定供給上限</th></tr></thead><tbody>'+laborRows+'</tbody></table></div>':'';
+ const employmentRows=series.slice(-12).reverse().filter(x=>x.employment).map(({month,employment:r})=>'<tr><td>'+date(month)+'</td><td class="num">'+nfmt(r[2])+'</td>'+[r[1],r[3],r[4],r[4]-r[1]].map(v=>'<td class="num">'+percent(v)+'</td>').join('')+'</tr>').join('');
+ const employmentPanel=employmentRows?'<h3>稼働雇用とモデル失業率の月次反応</h3><p class="hint">稼働企業の人員を既存の失業率モデルの入力に使用。廃業・統合済み法人は除外します。国全体の労働力調査ではなく、既存の暫定反応式です。</p><div class="scroll"><table><thead><tr><th>月</th><th>稼働雇用入力</th><th>更新前失業率</th><th>基礎景気指数</th><th>確定失業率</th><th>失業率変化（ポイント）</th></tr></thead><tbody>'+employmentRows+'</tbody></table></div>':'';
  const operatingRows=series.slice(-12).reverse().filter(x=>x.operating).map(({month,operating:o})=>'<tr><td>'+date(month)+'</td><td class="num">'+baseMoney(o[1])+'</td><td class="num">'+baseMoney(o[2])+'</td><td class="num">'+nfmt(o[3])+'</td><td class="num">'+nfmt(o[4])+'</td></tr>').join('');
  const operatingPanel=operatingRows?'<h3>現金納税・企業延滞・製造電力実績</h3><p class="hint">対象企業の実績。旧月は未記録のまま保持し、推計で補完しません。</p><div class="scroll"><table><thead><tr><th>月</th><th>現金法人税納付（円相当）</th><th>賃金・利息・税の延滞残高（円相当）</th><th>製造電力需要（kWh）</th><th>供給不足（kWh）</th></tr></thead><tbody>'+operatingRows+'</tbody></table></div>':'';
  const externalRows=series.slice(-12).reverse().filter(x=>x.external).map(({month,external})=>
@@ -19613,7 +19630,7 @@ function worldMacroHistoryPanel(s,code,series=worldMacroSeries(s,code,120),trade
   return '<tr><td>'+date(month)+'</td>'+[flow[6],investmentIncome,flow[6]+investmentIncome].map(v=>'<td class="num">'+baseMoney(v)+'</td>').join('')+'</tr>';
  }).join('');
  const currentPanel=currentRows?'<h3>経常取引の部分収支（円相当）</h3><p class="hint">記録済の商品・サービス収支と投資所得の合計。移転所得など未接続の項目を含む正式な国際収支ではありません。</p><div class="scroll"><table><thead><tr><th>月</th><th>商品・サービス純収支</th><th>投資所得純収支</th><th>対象経常取引純収支</th></tr></thead><tbody>'+currentRows+'</tbody></table></div>':'';
- return '<section class="panel span12" data-world-macro-history><h2>'+esc(NAMES[code]??code)+'：月次マクロ履歴</h2><p class="hint">最大100年保存・直近10年グラフ。オレンジ：インフレ、青：失業率、緑：政策金利。生産規模指数は人口×相対所得×産業指数によるモデル値（基準100）です。</p>'+charts+'<div class="scroll"><table><thead><tr><th>確定月</th><th>当時の管轄</th><th>人口（百万人）</th><th>生産規模指数</th><th>インフレ</th><th>失業率</th><th>政策金利</th><th>商品貿易収支（管轄国・円相当）</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+flowPanel+externalPanel+incomePanel+operatingPanel+fiscalPanel+taxPanel+financePanel+tradeFinancePanel+currentPanel+policyPanel+laborPanel+fxPanel+'</section>';
+ return '<section class="panel span12" data-world-macro-history><h2>'+esc(NAMES[code]??code)+'：月次マクロ履歴</h2><p class="hint">最大100年保存・直近10年グラフ。オレンジ：インフレ、青：失業率、緑：政策金利。生産規模指数は人口×相対所得×産業指数によるモデル値（基準100）です。</p>'+charts+'<div class="scroll"><table><thead><tr><th>確定月</th><th>当時の管轄</th><th>人口（百万人）</th><th>生産規模指数</th><th>インフレ</th><th>失業率</th><th>政策金利</th><th>商品貿易収支（管轄国・円相当）</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+flowPanel+externalPanel+incomePanel+operatingPanel+fiscalPanel+taxPanel+financePanel+tradeFinancePanel+currentPanel+policyPanel+laborPanel+employmentPanel+fxPanel+'</section>';
 }
 function phase8TradePanel(s,trade=null){
  if(!s.worldExpansion)return '';
