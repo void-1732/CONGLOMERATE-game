@@ -1810,7 +1810,7 @@ function phase8CrisisFactor(w){
  if(!w)return 1;
  const cycle=Number.isFinite(w.cycle)?w.cycle:0,unemployment=Number.isFinite(w.unemployment)?w.unemployment:0;
  const rate=Number.isFinite(w.rate)?w.rate:0;
- const severity=Math.max(0,Math.min(1,Math.max(-cycle*5,(unemployment-.08)*5,(rate-.08)*5,w.war?.65:0)));
+ const severity=Math.max(0,Math.min(1,Math.max(-cycle*5,(unemployment-.08)*5,(rate-.08)*5,w.war?.65:0,(w.economicStress?.financial??0)*.7,(w.economicStress?.supply??0)*.6,(w.economicStress?.historical??0)*2)));
  return Math.max(.35,1-.65*severity);
 }
 function capitalBudgetAvailable(s,f,amount){
@@ -4143,10 +4143,21 @@ function updateWorld(s,totals){for(const [code,w] of Object.entries(s.world)){co
 function worldMacroInputs(s){
  const month=ym(s.year,s.month),codes=Object.keys(s.world);
  const rows=Object.fromEntries(codes.map(code=>[code,{sales:0,investment:0,research:0,tax:0,grant:0,trade:0,capital:0,
-  goodsExports:0,goodsImports:0,serviceExports:0,serviceImports:0,equityIn:0,equityOut:0,loanIn:0,loanOut:0}]));
+  goodsExports:0,goodsImports:0,serviceExports:0,serviceImports:0,equityIn:0,equityOut:0,loanIn:0,loanOut:0,arrears:0,powerDemand:0,powerShortage:0}]));
  const firms=new Map(s.firms.map(f=>[f.id,f])),currentJournals=new Map();
  for(const f of s.firms){
   const r=rows[f.country];if(!r)continue;
+  if(isActiveCorporateFirm(f)){
+   r.arrears+=Math.round((Math.max(0,-acc(f,'wagesDue'))+Math.max(0,-acc(f,'interestDue'))+Math.max(0,-acc(f,'taxDue')))*worldReferenceFx(f.country,s));
+   for(const p of f.plants){
+    if(!worldDomesticSiteActive(p,p.siteId))continue;
+    const demand=worldAiManufacturingPowerDemand(s,f,p);
+    if(demand<=0)continue;
+    const b=s.worldExpansion.powerAllocations?.[p.id];
+    const supplied=b?.month===month&&b.source!=='TEST_FIXTURE'?b.capacityKwh:0;
+    r.powerDemand+=demand;r.powerShortage+=Math.max(0,demand-supplied);
+   }
+  }
   for(let i=f.journals.length-1;i>=0;i--){
    const j=f.journals[i];if(j.when<month)break;if(j.when!==month)continue;
    const fx=j.fxAtPost??worldReferenceFx(f.country,s);
@@ -4233,6 +4244,16 @@ function worldMacroCurrencyRoot(s,code){
  const p=WORLD_MARKET_ONBOARDING[code];
  return p?.ledgerFxReference??p?.pegFxReference??code;
 }
+// Provisional macro response: distinguish realized economic stress from the
+// reference GDP series. No historical observations are invented.
+function worldEconomicStress(s,code,w,r,scale){
+ const prior=worldReferenceGdp(code,s.year-2),last=worldReferenceGdp(code,s.year-1);
+ const historical=s.config.history==='historical'&&prior>0&&last>0?clamp((prior-last)/prior,0,.35):0;
+ const financial=clamp(r.arrears/scale*4,0,1);
+ const supply=clamp(r.powerShortage/Math.max(1,r.powerDemand),0,1);
+ const recession=clamp(-w.cycle*5,0,1);
+ return {historical,financial,supply,recession};
+}
 function worldMacroApply(s,inputs){
  const groups=new Map();
  for(const [code,w] of Object.entries(s.world)){
@@ -4242,7 +4263,14 @@ function worldMacroApply(s,inputs){
   const scale=Math.max(1,r.sales+100*Math.max(1,w.demand)*Math.max(1,w.wage)*100);
   const investment=clamp(r.investment/scale,0,1),research=clamp(r.research/scale,0,1);
   const foreign=clamp(r.trade/scale,-1,1),fiscal=clamp((r.grant-r.tax)/scale,-1,1);
-  const growth=clamp(.0005+.004*investment+.003*research+.008*w.cycle+.002*foreign+.001*fiscal-(w.war?.003:0),-.012,.012);
+  const stress=worldEconomicStress(s,code,w,r,scale);
+  w.economicStress=stress;
+  const shock=clamp(.02*stress.historical+.003*stress.financial+.002*stress.supply,0,.012);
+  w.cycle=clamp(w.cycle-shock,-.18,.18);
+  // Countercyclical easing during financial stress, offset by shortage inflation.
+  w.inflation=clamp(w.inflation+.001*stress.supply,-.02,.18);
+  w.rate=clamp(w.rate-.0015*stress.financial-.001*stress.recession+.0005*stress.supply,0,.23);
+  const growth=clamp(.0005+.004*investment+.003*research+.008*w.cycle+.002*foreign+.001*fiscal-(w.war?.003:0)-shock*.35,-.012,.012);
   w.industrial=clamp((w.industrial??1)*(1+growth),.2,20);
   w.consumerPriceIndex=clamp((w.consumerPriceIndex??1)*Math.pow(1+w.inflation,1/12),.05,1000);
   const root=worldMacroCurrencyRoot(s,code);
@@ -5431,7 +5459,7 @@ async function runMonth(){
   step('WORLD',()=>{if(trial.worldExpansion&&trial.worldExpansion.appliedEvents.length<worldHistoryThrough(ym(trial.year,trial.month),trial.worldExpansion.marketRegistryVersion??0).length){applyWorldHistory(trial);syncWorldIdentities(trial);}phase7ExpireMAReservations(trial);maybeWar(trial);ensureV11(trial);ensureV20(trial);if(!trial.worldExpansion)recoverLegacyFormalMergerShares(trial);refreshPartContracts(trial)});
   step('SUPPLY_RISK',()=>advanceSupplierRisks(trial,events));
   step('FACTORY_JOBS',()=>{advanceFactoryJobsV21(trial,events);advanceComponentLines(trial,events)});
-  step('AI_PREPARE',()=>{for(const f of trial.firms){ensureFirmGameplay(f,trial);f.marketThisMonth={};f._profitStart=financials(f).profit;rivalMonthlyStrategy(trial,f,events);planAI(f,trial);autoOperations(trial,f)}worldPlanAiEquipmentSupply(trial,events)});
+  step('AI_PREPARE',()=>{worldClearNpcCatalogPlans(trial);for(const f of trial.firms){ensureFirmGameplay(f,trial);f.marketThisMonth={};f._profitStart=financials(f).profit;rivalMonthlyStrategy(trial,f,events);planAI(f,trial);autoOperations(trial,f)}worldPlanAiEquipmentSupply(trial,events);worldPlanNpcCatalog(trial,events)});
   step('PEOPLE',()=>processHumanResources(trial,events));
   step('WORLD_INFRA_DEPRECIATION',()=>worldDepreciateInfrastructure(trial));
   step('RESOURCE_PRODUCTION',()=>{worldPlanNpcMining(trial,events);laborAndPlant(trial,events,'resource');produceWorldDeposits(trial,events);worldFulfillLocalSupplyPlans(trial,events)});
@@ -5454,7 +5482,7 @@ async function runMonth(){
   step('MODULE_PRODUCTION',()=>produceModulesV21(trial,events));
   step('AUTO_LOGISTICS',()=>autoShipModulesV21(trial,events));
   step('BOM_DISPATCH',()=>autoDispatchBomParts(trial));
-  step('VEHICLE_PRODUCTION',()=>{for(const i of ['auto','manufacturing','trade','service','sales'])laborAndPlant(trial,events,i);produceWorldWire(trial,events);produceWorldSupplemental(trial,events);for(const f of trial.firms)for(const t of SUPPLY_TYPES){const fl=f.supply?.monthFlow?.[t];if(!fl)continue;fl.end=f.stock[t]?.q||0;fl.received=(f.supply.history||[]).filter(x=>x.type===t&&x.month===fl.month).reduce((n,x)=>n+x.qty,0);fl.consumed=Math.max(0,Math.round((fl.start+fl.received-fl.end)*1000)/1000);}});
+  step('VEHICLE_PRODUCTION',()=>{for(const i of ['auto','manufacturing','trade','service','sales'])laborAndPlant(trial,events,i);produceWorldWire(trial,events);produceWorldSupplemental(trial,events);worldSettleNpcCatalog(trial,events);for(const f of trial.firms)for(const t of SUPPLY_TYPES){const fl=f.supply?.monthFlow?.[t];if(!fl)continue;fl.end=f.stock[t]?.q||0;fl.received=(f.supply.history||[]).filter(x=>x.type===t&&x.month===fl.month).reduce((n,x)=>n+x.qty,0);fl.consumed=Math.max(0,Math.round((fl.start+fl.received-fl.end)*1000)/1000);}});
   step('WORLD_CONSTRUCTION',()=>worldAdvanceConstructionContracts(trial,events));
   step('DOMESTIC_WORLD_ORDERS',()=>{
    worldResolvePhysicalOrders(trial,events);
@@ -9848,12 +9876,12 @@ function savePage(){const active=SAVE_INDEX.active,gen=SAVE_INDEX.auto.map(inspe
 function sectionPanel(){return sectionTabs();}
 function render(){if(!S){document.getElementById('content').innerHTML='';document.getElementById('modalHost').innerHTML=wizardHTML();document.getElementById('topCompany').textContent='ゲーム未開始';document.getElementById('topDate').textContent='開始シナリオを選択';document.getElementById('companySelect').innerHTML='';document.getElementById('regionSelect').innerHTML='';return}if(!isActiveCorporateFirm(current()))VIEW_FIRM=S.playerId;const f=current();document.getElementById('topCompany').textContent=f.name;document.getElementById('topDate').textContent=`${dateKey()} ｜ ${NAMES[f.country]} ｜ ${industryName(f.industry)}`;document.getElementById('companySelect').innerHTML=S.firms.filter(isActiveCorporateFirm).map(x=>`<option value="${esc(x.id)}" ${VIEW_FIRM===x.id?'selected':''}>${esc(x.name)}${controller(S,x.id)?'':' (参照)'}</option>`).join('');document.getElementById('regionSelect').innerHTML=Object.keys(S.world).map(c=>`<option value="${c}" ${VIEW_COUNTRY===c?'selected':''}>${NAMES[c]}</option>`).join('');document.querySelectorAll('[data-section]').forEach(x=>x.classList.toggle('active',x.dataset.section===sectionOf(PAGE)));const html={dashboard:dashboard,marketOverview:marketOverviewV025,marketRegion:marketRegionV025,marketRivals:marketRivalsV025,marketOwn:groupMarketPage,marketExport:marketExportPage,market:worldPopulationPage,distribution:distributionPages,worldMap:worldMapPage,worldPolicy:worldPolicyPage,worldInfrastructure:worldInfrastructurePage,product:productPage,factory:factoryPage,facilityBusiness:facilityBusinessPage,facilityExpansion:facilityExpansionPage,facilityProduction:facilityProductionPage,facilityMaintenance:facilityMaintenancePage,supply:logisticsSupplyPage,supplyContracts:supplyContractsPage,transportNetwork:transportNetworkPage,logisticsHubs:logisticsHubsPage,logisticsDelivery:logisticsDeliveryPage,people:peoplePage,research:researchPageStep2,hr:hrPageStep2,finance:financePage,group:groupPage,corporateSubsidiaries:corporateSubsidiariesPage,corporateMerger:corporateMergerPage,corporateHoldings:corporateHoldingsPage,automation:automationPage,consolidated:consolidatedPage,ma:maPage,capital:capitalPage,reports:reportsPage,save:savePage,...STEP3_PAGE_RENDERERS,managementNotices:managementNoticesPage,financeFunding:financeFundingPage}[PAGE];document.getElementById('content').innerHTML=sectionPanel()+monthDiagnosticBanner()+html();document.getElementById('modalHost').innerHTML=monthlyPreview?monthModal():(MONTH_DIAGNOSTIC_OPEN?monthDiagnosticDialog():'');if(PAGE==='product')designPreview();if(FACILITY_DETAIL_PAGES.includes(PAGE)){if(PAGE==='facilityExpansion')factorySitePreview();filterFactoryList();if(PAGE==='facilityProduction')setupFactoryDetailsV026();}document.getElementById('nextMonthBtn').disabled=S.monthCommitted===ym(S.year,S.month)}
 function monthModal(){const issues=checkMonthPreview(),f=current();return `<div class="modalwrap"><div class="modal" role="dialog" aria-modal="true"><div class="eyebrow">MONTH-END / PRE-FLIGHT</div><h1>${dateKey()}の月末処理</h1><p class="muted">処理前チェックは確定状態を変更しません。実行後は当月を固定順序で計算し、資源・会計の整合性を検証して結果を確定します。</p><div class="grid">${card('対象',esc(dateKey()),'月次一括処理','span4')}${card('支配下法人',controlled().length+'社','計算は全世界の企業を含む','span4')}${card('現金残高',fnum(f,financials(f).cash),'現在選択中の法人','span4')}</div><h2 style="margin-top:20px">事前確認・警告</h2>${issues.length?issues.map(v=>`<div class="notice">${tag('注意','warn')}　${esc(v)}</div>`).join(''):`<div class="note">現時点の計画に重大な資源警告は見つかりませんでした。価格変化や供給不足など、実際の月末処理で決定される結果もあります。</div>`}<div class="note warnbox" style="margin-top:15px">数値計算は試作係数に基づきます。正式SPEC-095以降の計算方式は未確定です。処理失敗時は計算前の状態を保護します。</div><div class="footer"><button class="btn" data-action="cancelMonth">計画に戻る</button><button class="btn primary" data-action="runMonth">この月を確定する</button></div></div></div>`}
-function wizardHTML(){const stepLabels=['開始年代','創業市場','会社名','創業条件確認'];return `<div class="modalwrap"><div class="modal" role="dialog" aria-modal="true"><div class="eyebrow">NEW GAME / STEP ${wizard+1} OF 4</div><h1>新しい企業経営を始める</h1>${saveWarning?`<div class="note warnbox"><b>保存・復元に関する注意</b><p>${esc(saveWarning)}</p><button class="btn" data-action="import">JSONバックアップを読み込んで復元する</button></div>`:''}<p class="muted small">自動車メーカーを創業する試作版です。利用できる市場は既存の試作経済を使用します。都市・初期経済値・開放データには検証中の項目があります。</p><div class="steps">${stepLabels.map((x,i)=>`<span class="${i<=wizard?'on':''}" title="${x}"></span>`).join('')}</div>${wizard===0?`<h2>1. 開始年代</h2><div class="choices">${WORLD_START_YEARS.map(y=>`<label class="choice"><input type="radio" name="era" value="${y}" ${setup.era===y?'checked':''}><b>${y}年</b><span class="small muted">${y===1900?'工業化初期・自動車市場の草創期':'現代のグローバル市場'}</span></label>`).join('')}</div>`:wizard===1?`<h2>2. 創業市場</h2><div class="choices">${worldEngineCountriesAt(ym(setup.era,1)).map(c=>`<label class="choice"><input type="radio" name="country" value="${c}" ${setup.country===c?'checked':''}><b>${NAMES[c]}</b><span class="small muted">通貨：${WORLD_ENGINE_CURRENCIES[c].slice(4)} / 人口基準値 ${nfmt(anchorPopulation(c,setup.era))}百万人</span></label>`).join('')}</div>`:wizard===2?`<h2>3. 会社名</h2><div class="formgrid"><div class="field"><label>会社名</label><input id="wizardName" maxlength="38" value="${esc(setup.name)}"></div></div><div class="note" style="margin-top:20px">史実モードは主要な歴史イベントを扱い、景気循環は固定日付では発生しません。現段階ではイベントや歴史的国境・通貨の厳密再現は未完成です。</div>`:`<h2>4. 創業条件の確認</h2><div class="statrow">${[['会社名',esc(setup.name)],['開始年月',setup.era+'年1月'],['創業国',NAMES[setup.country]],['歴史モード',setup.history==='historical'?'史実':'仮想'],['初期資本（円相当）',nfmt((setup.era<1930?2400000:setup.era<1960?4200000:setup.era<1990?7000000:12000000)*(setup.difficulty==='easy'?1.6:setup.difficulty==='hard'?.7:1))]].map(([k,v])=>`<div><div class="label">${k}</div><strong>${v}</strong></div>`).join('')}</div><div class="note warnbox" style="margin-top:20px">人口は史実推計の概数を基準値に採用（${nfmt(anchorPopulation(setup.country,setup.era))}百万人）。現在の国境に対応した人口推計であり、当時の国境・通貨を再現するものではありません。為替・価格・需要は試作値です。</div>`}<div class="footer"><button class="btn" data-action="wizardBack" ${wizard===0?'disabled':''}>戻る</button><button class="btn primary" data-action="wizardNext">${wizard===3?'この条件で創業する':'次へ進む ▸'}</button></div></div></div>`}
+function wizardHTML(){const stepLabels=['開始年代','創業市場','会社名','創業条件確認'];return `<div class="modalwrap"><div class="modal" role="dialog" aria-modal="true"><div class="eyebrow">NEW GAME / STEP ${wizard+1} OF 4</div><h1>新しい企業経営を始める</h1>${saveWarning?`<div class="note warnbox"><b>保存・復元に関する注意</b><p>${esc(saveWarning)}</p><button class="btn" data-action="import">JSONバックアップを読み込んで復元する</button></div>`:''}<p class="muted small">自動車メーカーを創業する試作版です。利用できる市場は既存の試作経済を使用します。都市・初期経済値・開放データには検証中の項目があります。</p><div class="steps">${stepLabels.map((x,i)=>`<span class="${i<=wizard?'on':''}" title="${x}"></span>`).join('')}</div>${wizard===0?`<h2>1. 開始年代</h2><div class="choices">${WORLD_START_YEARS.map(y=>`<label class="choice"><input type="radio" name="era" value="${y}" ${setup.era===y?'checked':''}><b>${y}年</b><span class="small muted">${y===1900?'工業化初期・自動車市場の草創期':'現代のグローバル市場'}</span></label>`).join('')}</div>`:wizard===1?`<h2>2. 創業市場</h2><div class="choices">${worldEngineCountriesAt(ym(setup.era,1)).map(c=>`<label class="choice"><input type="radio" name="country" value="${c}" ${setup.country===c?'checked':''}><b>${NAMES[c]}</b><span class="small muted">通貨：${WORLD_ENGINE_CURRENCIES[c].slice(4)} / 人口基準値 ${nfmt(anchorPopulation(c,setup.era))}百万人</span></label>`).join('')}</div>`:wizard===2?`<h2>3. 会社名</h2><div class="formgrid"><div class="field"><label>会社名</label><input id="wizardName" maxlength="38" value="${esc(setup.name)}"></div></div><div class="note" style="margin-top:20px"><div class="choices"><label class="choice"><input type="radio" name="history" value="historical" ${setup.history!=='alternate'?'checked':''}><b>史実基準</b><span>史料GDPの変動と主要歴史ショックを反映</span></label><label class="choice"><input type="radio" name="history" value="alternate" ${setup.history==='alternate'?'checked':''}><b>仮想経済史</b><span>経営・市場結果と保存された乱数に基づく分岐</span></label></div>両モードで国家・都市の基準開放日と現代帳簿通貨を維持します。国家成立そのものの仮想分岐は未完成です。</div>`:`<h2>4. 創業条件の確認</h2><div class="statrow">${[['会社名',esc(setup.name)],['開始年月',setup.era+'年1月'],['創業国',NAMES[setup.country]],['歴史モード',setup.history==='historical'?'史実':'仮想'],['初期資本（円相当）',nfmt((setup.era<1930?2400000:setup.era<1960?4200000:setup.era<1990?7000000:12000000)*(setup.difficulty==='easy'?1.6:setup.difficulty==='hard'?.7:1))]].map(([k,v])=>`<div><div class="label">${k}</div><strong>${v}</strong></div>`).join('')}</div><div class="note warnbox" style="margin-top:20px">人口は史実推計の概数を基準値に採用（${nfmt(anchorPopulation(setup.country,setup.era))}百万人）。現在の国境に対応した人口推計であり、当時の国境・通貨を再現するものではありません。為替・価格・需要は試作値です。</div>`}<div class="footer"><button class="btn" data-action="wizardBack" ${wizard===0?'disabled':''}>戻る</button><button class="btn primary" data-action="wizardNext">${wizard===3?'この条件で創業する':'次へ進む ▸'}</button></div></div></div>`}
 async function wizardNext(){if(S)return;if(wizard===0){
  const era=Number(document.querySelector('input[name="era"]:checked')?.value);
  if(WORLD_START_YEARS.includes(era))setup.era=era;
  if(!worldEngineCountriesAt(ym(setup.era,1)).includes(setup.country))setup.country='JP';
-}if(wizard===1)setup.country=document.querySelector('input[name="country"]:checked')?.value||'JP';if(wizard===2){setup.history='historical';setup.difficulty='normal';setup.name=(inputValue('wizardName')||'').trim().slice(0,38)||'新規自動車メーカー'}if(wizard<3){wizard++;render();return}try{S=newWorldGame(setup);LAST_MONTH_DIAGNOSTIC=null;MONTH_DIAGNOSTIC_OPEN=false;VIEW_FIRM=S.playerId;VIEW_COUNTRY=setup.country;PAGE='dashboard';render();const saved=await saveAuto();render();toast(saved?'創業しました。IndexedDBに自動保存しました。':'創業しましたが、自動保存に失敗しました。JSONバックアップを保存してください。')}catch(e){S=null;toast('創業設定エラー：'+e.message);console.error(e)}}
+}if(wizard===1)setup.country=document.querySelector('input[name="country"]:checked')?.value||'JP';if(wizard===2){setup.history=document.querySelector('input[name="history"]:checked')?.value==='alternate'?'alternate':'historical';setup.difficulty='normal';setup.name=(inputValue('wizardName')||'').trim().slice(0,38)||'新規自動車メーカー'}if(wizard<3){wizard++;render();return}try{S=newWorldGame(setup);LAST_MONTH_DIAGNOSTIC=null;MONTH_DIAGNOSTIC_OPEN=false;VIEW_FIRM=S.playerId;VIEW_COUNTRY=setup.country;PAGE='dashboard';render();const saved=await saveAuto();render();toast(saved?'創業しました。IndexedDBに自動保存しました。':'創業しましたが、自動保存に失敗しました。JSONバックアップを保存してください。')}catch(e){S=null;toast('創業設定エラー：'+e.message);console.error(e)}}
 function actions(action,elem){if(MONTH_RUNNING){toast('月次処理中です。保存・計算の確定を進めています。');return;}if(action==='wizardNext')return wizardNext();if(action==='wizardBack'){wizard=Math.max(0,wizard-1);return render()}if(action==='import'){document.getElementById('importFile').click();return;}if(!S)return;switch(action){case 'previewMonth':monthlyPreview=true;return render();case 'cancelMonth':monthlyPreview=false;return render();case 'runMonth':return runMonth();case 'monthDiagnosticShow':case 'monthDiagnosticDismiss':case 'monthDiagnosticCopy':case 'monthDiagnosticDownload':case 'monthDiagnosticJump':return monthlyDiagAction(action);case 'staffToHrV023':PEOPLE_VIEW='hr';PAGE='people';render();return;case 'goProductionV023':PRODUCT_VIEW='production';PAGE='product';render();return;case 'setPlan':return setPlan();case 'createGrade':return createGrade();case 'saveQualityPolicy':return saveQualityPolicy();case 'recallModel':return recallModel(elem.dataset.modelId);case 'changeBudget':return changeBudget();case 'researchFocusSave':return researchFocusSave();case 'roadmapAdd':return roadmapAdd(elem.dataset.techId);case 'roadmapRemove':return roadmapRemove(elem.dataset.techId);case 'roadmapToggle':return roadmapToggle();case 'hireStaff':return hireStaff();case 'partOrderPlace':case 'partOrderDispatch':case 'partOrderCancel':return partTradeAction(action,elem.dataset.id);case 'bomAssemblySave':case 'bomLineSave':case 'bomShipment':return bomFactoryAction(action,elem.dataset.id);case 'lineReview':case 'linePropose':case 'lineApprove':case 'lineCancel':return lineUIAction(action,elem);case 'partLicensePropose':case 'partLicenseApprove':case 'partLicenseEnd':case 'partDevelopmentPropose':case 'partDevelopmentApprove':case 'partDevelopmentEnd':return partContractsAction(action,elem.dataset.id);case 'partFamily':case 'partRevise':case 'partSubmit':case 'partBomCreate':case 'partBomOpen':case 'partBomSave':case 'partBomApprove':return partDesignAction(action,elem.dataset.id);case 'partRepair':return partRepairAction(elem.dataset.id,Number(elem.dataset.index));case 'engineeringTraining':case 'engineeringPropose':case 'engineeringApprove':case 'engineeringAllocate':case 'engineeringPause':case 'engineeringCancel':return engineeringAction(action,elem.dataset.id);case 'hrSave':return saveHRPolicy();case 'hrNegotiate':return negotiateLabor();case 'maintain':return maintain();case 'expand':return expand();case 'develop':return develop();case 'renewModel':return startModelRevision();case 'discontinueModel':return discontinueModelAction(elem.dataset.modelId);case 'maFilter':return maFilter();case 'maSelect':return maSelect(elem.dataset.id);case 'integratedShareOpen':return integratedShareOpen(elem.dataset.targetId,elem.dataset.successorId);case 'integratedShareBuy':return integratedShareBuy(elem.dataset.targetId,elem.dataset.sourceId);case 'maQuote':return maPreview();case 'maCorpFill':return corpShareFill();case 'maCorpQuote':return corpSharePreview();case 'maCorpBuy':return corpShareBuy();case 'maFillAvailable':return maFillAvailable();case 'maBuy':return maBuy();case 'maIntegrate':return maStartIntegration();case 'issueShares':return issueSharesUI();case 'buyBackSharesV0271':return buyBackSharesUI();case 'cancelTreasurySharesV0271':return cancelTreasurySharesUI();case 'negPreview':return negotiationPreview();case 'buyStake':return buyNegotiatedStake();case 'saveDelegate':return saveDelegationPolicy();case 'designPreview':return designPreview();case 'openSupplyContracts':return openSupplyContracts();case 'saveSupply':return saveSupply();case 'saveDistribution':return saveDistribution();case 'establishSalesCorp':return establishSalesCorporation();case 'factoryBuild':return factoryBuild();case 'factoryManageV21':return manageFactoryV21(elem.dataset.plantId);case 'factoryModeV21':return saveFactoryModeV21();case 'moduleShipV21':return shipModuleV21();case 'v21RouteSave':return saveRoutesV21();case 'partsPlan':try{return partPlanning()}catch(e){toast(e.message);return}case 'shipParts':return shipInterplant();case 'reorgTransfer':return transferBusinessUI();case 'reorgIntegrate':return integrateBusinessUI();case 'mergeSibling':return mergeWhollyOwnedSubsidiariesUI();case 'mergeParentSub':return mergeParentSubsidiaryUI();case 'cancelGroupMerger':return cancelGroupMergerUI(elem.dataset.id);case 'plantSettings':return plantSettings();case 'maintainPlant':return maintainPlant();case 'researchChoose':return researchChoose();case 'startTech':return startTech(elem.dataset.techId);case 'cancelTech':return cancelTech(elem.dataset.techId);case 'borrow':return borrow();case 'spendAd':return spendAd();case 'createSub':return createSub();case 'renameCompany':return renameCompany();case 'renamePlant':return renamePlant(elem.dataset.plantId);case 'factoryRouteSaveOne':return saveFactoryRouteOne(elem.dataset.plantId);case 'factoryManageSelected':return manageFactoryV21(elem.dataset.plantId,document.getElementById('factoryOneAction')?.value);case 'acquire':return acquire(elem.dataset.id);case 'groupLoan':return groupLoan();case 'groupSale':return groupSale();case 'diagnoseStorage':return diagnoseStorage();case 'saveManual':return saveManual();case 'loadManualArchive':return loadManualArchiveV014(elem.dataset.key);case 'manualSavePrev':MANUAL_SAVE_PAGE=Math.max(0,MANUAL_SAVE_PAGE-1);return render();case 'manualSaveNext':MANUAL_SAVE_PAGE++;return render();case 'loadManual':{const i=Number(elem.dataset.slot);if(confirm('現在の未保存変更を破棄し、手動保存'+(i+1)+'を読み込みますか？'))return restore(SAVE_INDEX.manual[i]?.serialized);return}case 'loadAutoSlot':{const i=Number(elem.dataset.slot);if(confirm('自動保存世代'+(i+1)+'を読み込みますか？'))return restore(SAVE_INDEX.auto[i]?.serialized);return}case 'export':try{fileDownload(`conglomerate_${S.year}_${S.month}.json`,savePayload(S));toast('JSONバックアップを書き出しました')}catch(e){toast('書き出しに失敗：'+e.message)}return;case 'import':document.getElementById('importFile').click();return;case 'newGame':if(confirm('現在のセッションを終了し、新しいゲームを開始しますか？ 保存済みデータは削除しません。')){S=null;wizard=0;monthlyPreview=false;PAGE='dashboard';render()}return;}}
 document.addEventListener('click',e=>{const target=e.target.closest('[data-corp-open]');if(!S||!target)return;const id=target.dataset.corpOpen;if(!controlled().some(x=>x.id===id))return;VIEW_FIRM=id;PAGE=target.dataset.corpPage||'corporateSubsidiaries';render();});
 document.addEventListener('click',e=>{const product=e.target.closest('[data-product-view]');if(product&&S){PRODUCT_VIEW=product.dataset.productView;render();window.scrollTo({top:0,behavior:'instant'});return;}const people=e.target.closest('[data-people-view]');if(people&&S){PEOPLE_VIEW=people.dataset.peopleView;render();window.scrollTo({top:0,behavior:'instant'});return;}const group=e.target.closest('[data-tech-family]');if(group&&S){TECH_FAMILY=group.dataset.techFamily;TECH_DOMAIN=TECH_FAMILIES[TECH_FAMILY].domains[0];TECH_SELECTED=TECH_DOMAIN+'-1';return redrawResearchPanel({centerSelected:false})}const field=e.target.closest('[data-tech-domain]');if(field&&S){TECH_DOMAIN=field.dataset.techDomain;techScrollDomain(TECH_DOMAIN);document.querySelectorAll('[data-tech-domain]').forEach(x=>x.classList.toggle('active',x.dataset.techDomain===TECH_DOMAIN));return}const tech=e.target.closest('[data-tech-select]');if(tech&&S){chooseTech(tech.dataset.techSelect);return}const section=e.target.closest('[data-section]');if(section&&S){PAGE=SECTIONS[section.dataset.section].pages[0][0];monthlyPreview=false;render();window.scrollTo({top:0,behavior:'instant'});return}const nav=e.target.closest('[data-page]');if(nav&&S){PAGE=nav.dataset.page;monthlyPreview=false;render();window.scrollTo({top:0,behavior:'instant'});return}const el=e.target.closest('[data-action]');if(el&&!el.disabled)actions(el.dataset.action,el)});
@@ -15453,7 +15481,7 @@ function worldPolicyPage(){
    jurisdiction?baseMoney(trade?trade.exports-trade.imports:0):'未確定')}${rowstat('地域別商品貿易収支（保存済み月次）',latest?.external?baseMoney(latest.external[1]-latest.external[2]):'未記録')}${rowstat('地域別サービス純収支（保存済み月次）',latest?.external?baseMoney(latest.external[3]-latest.external[4]):'未記録')}</div>
   <p class="hint">史料GDPは2011年価格の購買力平価換算値です。モデルGDPは固定史料基準から人口・相対所得・産業指数の変化を反映するゲーム内規模推計であり、実測GDPではありません。<a href="${WORLD_REFERENCE_GDP_SOURCE}" target="_blank" rel="noopener noreferrer">Maddison Project Database 2023</a></p>`:'';
  return titlePage('政策・歴史','国別の景気・金融政策に関係する既存指標と現在のシナリオ年代を確認します。',tag('政策変更操作は未実装','warn'))+worldRegionSelector()+`<div class="grid">${card('現在の年月',S.year+'年'+S.month+'月','ゲーム内シナリオ','span3')}${card('政策金利',nfmt(w.rate*100)+'%',NAMES[code],'span3')}${card('インフレ率',nfmt(w.inflation*100)+'%',NAMES[code]+'・内部計算','span3')}${card('景気循環指数',nfmt(100+w.cycle*100),'100を中立水準とした参考値','span3')}
- <section class="panel span6"><h2>${esc(NAMES[code])}の政策・景気指標</h2>${worldStats}${rowstat('通貨',currency)}${rowstat('政策金利',nfmt(w.rate*100)+'%')}${rowstat('物価上昇率',nfmt(w.inflation*100)+'%')}${rowstat('失業率',nfmt(w.unemployment*100)+'%')}${rowstat('相対所得',nfmt(w.wealth))}${rowstat('戦争ショック',w.war?tag('影響あり','warn'):tag('なし','good'))}<p class="hint">政策金利や物価はゲーム内の景気計算値であり、実際の歴史上の同年の統計値を再現したものではありません。</p></section>
+ <section class="panel span6"><h2>${esc(NAMES[code])}の政策・景気指標</h2>${worldStats}${rowstat('通貨',currency)}${rowstat('政策金利',nfmt(w.rate*100)+'%')}${rowstat('物価上昇率',nfmt(w.inflation*100)+'%')}${rowstat('失業率',nfmt(w.unemployment*100)+'%')}${rowstat('相対所得',nfmt(w.wealth))}${rowstat('戦争ショック',w.war?tag('影響あり','warn'):tag('なし','good'))}${w.economicStress?rowstat('金融ストレス（モデル）',nfmt(w.economicStress.financial*100)+'%')+rowstat('電力供給不足率（モデル）',nfmt(w.economicStress.supply*100)+'%')+rowstat('史料GDP縮小率（前年）',nfmt(w.economicStress.historical*100)+'%'):''}<p class="hint">政策金利や物価はゲーム内の景気計算値であり、実際の歴史上の同年の統計値を再現したものではありません。</p></section>
  <section class="panel span6"><h2>国別の政策・経済比較</h2><div class="scroll"><table><thead><tr><th>国</th><th class="num">政策金利</th><th class="num">インフレ</th><th class="num">景気指数</th><th>戦争</th></tr></thead><tbody>${Object.entries(S.world).map(([c,v])=>`<tr><td>${esc(NAMES[c]||c)}</td><td class="num">${nfmt(v.rate*100)}%</td><td class="num">${nfmt(v.inflation*100)}%</td><td class="num">${nfmt(100+v.cycle*100)}</td><td>${v.war?'影響あり':'なし'}</td></tr>`).join('')}</tbody></table></div><p class="hint">新たな政策立案・条約・歴史イベントの追加は今回行っていません。</p></section>
  <section class="panel span12"><h2>既存の世界マクロ・原材料・競合データ</h2><p class="hint">旧画面の詳細表を維持しています。必要に応じて展開してください。</p><details><summary>従来の世界マクロ分析を開く</summary>${mkLegacyWorldV025()}</details></section></div>`;
 }
@@ -17701,7 +17729,8 @@ function worldCityLocation(s,cityId,atMonth=ym(s.year,s.month)){
  const market=WORLD_MARKET_BY_ID.get(territory.marketId);
  const version=s.worldExpansion.marketRegistryVersion??0;
  const current=atMonth===ym(s.year,s.month);
- const jurisdictionId=(current?s.worldExpansion.territoryJurisdictions:worldTerritoryJurisdictionsAt(atMonth,version))[territory.id];
+ const synchronized=current&&s.worldExpansion.appliedEvents.length===worldHistoryThrough(atMonth,version).length;
+ const jurisdictionId=(synchronized?s.worldExpansion.territoryJurisdictions:worldTerritoryJurisdictionsAt(atMonth,version))[territory.id];
  const historicalMoney=worldHistoricalMonetaryReference(territory.id,atMonth);
  // A shared market and a recorded jurisdiction do not create local facilities or firms.
  const code=WORLD_ENGINE_BY_TERRITORY.get(territory.id);
@@ -17745,7 +17774,9 @@ function newWorldGame(setup,legacyCurrency=false){
  validateWorldCatalog();
  const era=Number(setup.era??1900);
  if(!WORLD_START_YEARS.includes(era))throw Error('世界ゲームの開始年が不正です');
- const state=newGame({...setup,era,difficulty:'normal',history:'historical',scenario:'world'},!legacyCurrency);
+ const history=setup.history??'historical';
+ if(!['historical','alternate'].includes(history))throw Error('歴史モードが不正です');
+ const state=newGame({...setup,era,difficulty:'normal',history,scenario:'world'},!legacyCurrency);
  state.worldExpansion=makeWorldExpansion();
  state.worldExpansion.openingEconomyBaseline={version:1,rows:{}};
  for(const code of Object.keys(state.world))worldRecordOpeningBaseline(state,code,era);
@@ -17900,8 +17931,9 @@ function validateWorldExpansion(s){
      ||!Number.isSafeInteger(s.rng)||s.rng<0||s.rng>0xffffffff){
   throw Error('世界経済セーブの版、開始年、または乱数状態が不正です');
  }
- if(s.config.difficulty!=='normal')throw Error('世界経済の難易度設定が不正です');
+ if(s.config.difficulty!=='normal'||!['historical','alternate'].includes(s.config.history))throw Error('世界経済の難易度・歴史設定が不正です');
  for(const w of Object.values(s.world)){
+  if(w.economicStress!==undefined&&(!w.economicStress||!['historical','financial','supply','recession'].every(k=>Number.isFinite(w.economicStress[k])&&w.economicStress[k]>=0&&w.economicStress[k]<=1)))throw Error('経済ストレス指標が不正です');
   if(w.consumerPriceIndex!==undefined&&(!Number.isFinite(w.consumerPriceIndex)||w.consumerPriceIndex<.05||w.consumerPriceIndex>1000))throw Error('消費物価指数が不正です');
   if(w.industrial!==undefined&&(!Number.isFinite(w.industrial)||w.industrial<.2||w.industrial>20))throw Error('産業指数が不正です');
  }
@@ -18984,7 +19016,7 @@ function setWireProductionPlan(firm,plant,quantity,inputKey=plant?.wireInputStoc
      ||![WIRE_RECIPE.inputStockKey,WIRE_RECIPE.inputProductId].includes(inputKey)){
   throw Error('銅線生産計画の工場・数量または原料台帳が不正です');
  }
- delete plant.aiPowerSupplyPlan;
+ delete plant.aiPowerSupplyPlan;delete plant.aiCatalogPlan;
  plant.wirePlan=quantity;
  // Existing saves without a selection retain the original copper ledger.
  if(inputKey===WIRE_RECIPE.inputStockKey)delete plant.wireInputStockKey;
@@ -19000,6 +19032,7 @@ function validateWorldProduction(s){
   }
   for(const plant of firm.plants){
    const now=ym(s.year,s.month);
+   if(plant.aiCatalogPlan!==undefined&&(!s.worldExpansion||plant.aiCatalogPlan!==true||plant.aiPowerSupplyPlan||!canPlanWireProduction(plant)||!WORLD_SUPPLEMENTAL_BY_ID.has(plant.worldPlan?.productId)||!(plant.worldPlan.quantity>0)||plant.wirePlan>0))throw Error('AI商品生産計画が不正：'+plant.id);
    if(plant.aiPowerSupplyPlan!==undefined&&(!s.worldExpansion||plant.aiPowerSupplyPlan!==true||!canPlanWireProduction(plant)||!((plant.wirePlan>0&&!plant.worldPlan?.quantity)||(!plant.wirePlan&&['PRD-M31','PRD-E04'].includes(plant.worldPlan?.productId)&&plant.worldPlan.quantity>0))))throw Error('AI発電設備専用生産計画が不正：'+plant.id);
    for(const marker of ['wireProductionMonth','worldProductionMonth']){
     const value=plant[marker];
@@ -19287,7 +19320,7 @@ function worldPlanSave(firm,plant,productId,quantity,collectByproduct=false,join
   ||quantity<0||quantity>100000||typeof collectByproduct!=='boolean'||typeof jointRefining!=='boolean'||(collectByproduct&&jointRefining)
   ||((collectByproduct||jointRefining)&&productId!==WORLD_REFINERY_JOINT_RECIPE))
   throw Error('商品生産計画の参照・数量が不正です');
- delete plant.aiPowerSupplyPlan;
+ delete plant.aiPowerSupplyPlan;delete plant.aiCatalogPlan;
  plant.worldPlan={productId,quantity,...(collectByproduct?{collectByproduct:true}:jointRefining?{jointRefining:true}:{})};
 }
 function validateWorldRecipeGraph(){
@@ -21369,7 +21402,103 @@ function worldAiManufacturingPowerDemand(s,f,p){
 // Actual local unserved installations create the equipment demand. A single
 // already-powered manufacturing site may be assigned to the supply chain.
 // The dedicated site is excluded from vehicle allocation, not counted twice.
-function worldDedicatedEquipmentPlant(s,p){return !!s.worldExpansion&&p.aiPowerSupplyPlan===true;}
+function worldDedicatedEquipmentPlant(s,p){return !!s.worldExpansion&&(p.aiPowerSupplyPlan===true||p.aiCatalogPlan===true);}
+// Finite downstream requirements, aggregated by company and product before
+// subtracting its existing inventory. Only independent buyers participate.
+function worldNpcCatalogDemand(s){
+ const map=new Map();
+ for(const f of s.firms){
+  if(!f.auto||f.player||controller(s,f.id)||!isActiveCorporateFirm(f)||f.distress?.stage>=3)continue;
+  const own=new Map();
+  for(const p of activeFactories(f)){
+   const plan=p.worldPlan,r=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
+   if(!r||!plan.quantity||!worldRecipeUnlocked(f,r,s.year)||(r.plantKind&&r.plantKind!==p.kind))continue;
+   for(const [id,n] of r.inputs){
+    if(!WORLD_SUPPLEMENTAL_BY_ID.has(id))continue;
+    const q=Math.min(p.capacity,plan.quantity)*n;
+    if(q<=0)continue;
+    const a=own.get(id)??[];a.push({buyer:f,plant:p,id,q});own.set(id,a);
+   }
+  }
+  for(const [id,a] of own){
+   let stock=f.stock[id]?.q??0;
+   for(const row of a){
+    const covered=Math.min(stock,row.q);stock-=covered;row.q-=covered;
+    row.q=Math.min(row.q,Math.max(0,Math.floor(row.plant.capacity*10)-(f.stock[id]?.q??0)));
+    if(row.q>0){const key=row.plant.siteId+'|'+id,list=map.get(key)??[];list.push(row);map.set(key,list);}
+   }
+  }
+ }
+ return map;
+}
+function worldClearNpcCatalogPlans(s){
+ if(!s.worldExpansion)return;
+ for(const f of s.firms)for(const p of f.plants)if(p.aiCatalogPlan===true){
+  delete p.aiCatalogPlan;delete p.worldPlan;
+ }
+}
+function worldPlanNpcCatalog(s,events){
+ if(!s.worldExpansion)return;
+ const demand=worldNpcCatalogDemand(s);
+ if(!demand.size)return;
+ for(const f of s.firms){
+  if(!f.auto||f.player||controller(s,f.id)||!isActiveCorporateFirm(f)||f.distress?.stage>0||!['auto','manufacturing'].includes(f.industry))continue;
+  if(phase8CrisisFactor(s.world[f.country])<.75)continue;
+  const labor=factoryLaborPlanV026(f).byId;
+  let budget=Math.floor(worldNpcSpendableCash(s,f)/5);
+  for(const p of activeFactories(f)){
+   if(p.worldPlan?.quantity||p.wirePlan||p.componentLines?.length||p.aiPowerSupplyPlan||!(labor[p.id]?.assigned>0)
+    ||(f.partOperations?.productionPlans??[]).some(x=>x.plantId===p.id&&x.quantity>0))continue;
+   const options=[];
+   for(const r of WORLD_SUPPLEMENTAL_RECIPES){
+    if(r.plantKind&&r.plantKind!==p.kind||!worldRecipeUnlocked(f,r,s.year)||r.equipment&&!worldManufacturingTool(s,f.id,p.id,r.equipment))continue;
+    const need=(demand.get(p.siteId+'|'+r.id)??[]).filter(x=>x.buyer!==f&&x.buyer.country===f.country);
+    if(!need.length)continue;
+    const quantity=Math.max(0,need.reduce((n,x)=>n+x.q,0)-(f.stock[r.id]?.q??0));
+    if(!quantity)continue;
+    const unit=Math.max(1,localFromBase(r.cost*eraCostFactor(s.year),f.country,s));
+    let q=Math.min(quantity,staffedProductionCapacity(f,worldCatalogFactoryCapacity(f,p),labor[p.id].assigned),Math.floor(budget/unit));
+    let cost=unit;
+    for(const [input,n] of r.inputs){
+     const st=f.stock[input];q=Math.min(q,Math.floor((st?.q??0)/n));
+     if(st?.q>0)cost+=Math.ceil(st.v/st.q*n);
+    }
+    if(q<1||cost>9500000)continue;
+    const price=Math.max(1,Math.ceil(cost*1.12));
+    if(!need.some(x=>worldNpcSpendableCash(s,x.buyer)>=price))continue;
+    options.push({r,q,unit,score:q*(price-cost),need});
+   }
+   const best=options.sort((a,b)=>b.score-a.score||a.r.id.localeCompare(b.r.id))[0];
+   if(!best)continue;
+   worldPlanSave(f,p,best.r.id,best.q);p.aiCatalogPlan=true;p.lastProduced=0;
+   budget-=best.q*best.unit;
+   events.push('AI商品生産：'+f.name+' '+WORLD_PRODUCT_BY_ID.get(best.r.id).name+' '+best.q);
+   break;
+  }
+ }
+}
+function worldSettleNpcCatalog(s,events){
+ if(!s.worldExpansion)return;
+ const demand=worldNpcCatalogDemand(s);
+ for(const f of s.firms){
+  if(!f.auto||f.player||controller(s,f.id)||!isActiveCorporateFirm(f))continue;
+  for(const p of activeFactories(f)){
+   if(p.aiCatalogPlan!==true)continue;
+   const id=p.worldPlan.productId,st=f.stock[id];
+   if(!st?.q||st.v<=0)continue;
+   const price=Math.max(1,Math.ceil(st.v/st.q*1.12));
+   if(price>10000000)continue;
+   for(const row of demand.get(p.siteId+'|'+id)??[]){
+    if(row.buyer===f||row.buyer.country!==f.country||row.q<1||!st.q)continue;
+    const space=Math.max(0,Math.floor(row.plant.capacity*10)-(row.buyer.stock[id]?.q??0));
+    const q=Math.min(st.q,row.q,space,Math.floor(worldNpcSpendableCash(s,row.buyer)/price));
+    if(q<1||acc(f,'materials')<worldStockBookPortion(st,q))continue;
+    const receipt=worldLocalPhysicalDelivery(s,f.id,p.id,row.buyer.id,row.plant.id,id,q,price);
+    row.q-=receipt.quantity;events.push('AI商品検収：'+f.name+' → '+row.buyer.name+' '+receipt.quantity);
+   }
+  }
+ }
+}
 function worldAiEquipmentDemand(s){
  const demand=new Map(),w=s.worldExpansion;
  if(!w)return demand;
