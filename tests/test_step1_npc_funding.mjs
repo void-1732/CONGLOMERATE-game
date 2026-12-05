@@ -6,7 +6,7 @@ const code=html.match(/<script>\s*([\s\S]*?)<\/script>/)[1];
 new vm.Script(code,{filename:'index.html'});
 for(const id of ['world-market-catalog','world-product-catalog']){
  const start=html.indexOf('id="'+id+'">');assert.ok(start>=0);
- const data=html.slice(start+id.length+5,html.indexOf('</script>',start));
+ const data=html.slice(start+id.length+6,html.indexOf('</script>',start));
  JSON.parse(data);
 }
 function extract(name,next){
