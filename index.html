@@ -1655,12 +1655,12 @@ function planFactoryOutputDetailed(f,capacity,s=S,shared=null){
     // together; a car may also consume a delivered three-module kit.
     let low=0,high=qty;
     while(low<high){const mid=Math.floor((low+high+1)/2),needed=Math.max(0,mid-fullKits);
-     if(mid*req.steel+needed*5<=steel+1e-8&&mid*req.rubber+needed*3<=rubber+1e-8)low=mid;else high=mid-1;
+     if(mid*req.steel+needed*5<=steel+1e-8&&mid*req.rubber+needed*3<=rubber+1e-8&&mid+needed*3<=worldManufacturingPowerLimit(s,site.p))low=mid;else high=mid-1;
     }
     qty=low;internal=Math.max(0,qty-fullKits);
    }else qty=Math.min(qty,fullKits);
    if(qty<=0)continue;
-   const energy=worldManufacturingPowerDraw(s,site.p,qty,'LEGACY_VEHICLE',powerLayersByModel[m.id]??={});
+   const energy=worldManufacturingPowerDraw(s,site.p,qty,'LEGACY_VEHICLE',powerLayersByModel[m.id]??={})+(internal?worldManufacturingPowerDraw(s,site.p,internal*3,'INTERNAL_MODULE',powerLayersByModel[m.id]):0);
    if(energy){post(f,{wip:energy},{materials:energy},'完成車電力払出 '+m.id,'operating',s);powerByModel[m.id]=(powerByModel[m.id]??0)+energy;}
    const fromStock=qty-internal;
    for(const t of V21_MODULE_TYPES){inv[t]-=fromStock;moduleUsed[t]+=fromStock;}
@@ -5668,7 +5668,7 @@ async function runMonth(){
    worldFinishStorageServices(trial,events);
    worldFinishPassengerTrips(trial,events);
   });
-  step('BANKING_SERVICE',()=>worldReturnClosedBankDeposits(trial,events));
+  step('BANKING_SERVICE',()=>{worldReturnClosedBankDeposits(trial,events);worldNpcWithdrawOperatingDeposits(trial,events)});
   step('NPC_PRODUCTION',()=>produceNpcV033(trial,events));
    step('PROCUREMENT',()=>{for(const f of trial.firms){ensureNetwork(f,trial);f.supply.monthFlow=Object.fromEntries(SUPPLY_TYPES.map(t=>[t,{month:ym(trial.year,trial.month),start:f.stock[t]?.q||0}]));}procureNetwork(trial,events)});
   step('NPC_SETTLEMENT',()=>settleNpcMarketV033(trial));
@@ -21375,7 +21375,7 @@ function worldManufacturingPowerLimit(s,p,explicitRequirement=false){
 const WORLD_POWER_MANUFACTURING_DRAWS=Object.freeze({
  BOM_PART:'製造用実電力の原価振替',BOM_REWORK:'製造用実電力の原価振替',
  BOM_VEHICLE:'製造用実電力の原価振替',LEGACY_VEHICLE:'製造用実電力の原価振替',
- LEGACY_COMPONENT:'製造用実電力の原価振替',SPECIALIZED_MODULE:'製造用実電力の原価振替',
+ LEGACY_COMPONENT:'製造用実電力の原価振替',SPECIALIZED_MODULE:'製造用実電力の原価振替',INTERNAL_MODULE:'製造用実電力の原価振替',
  WIRE:'実使用電力の製品原価振替',CATALOG:'実使用電力の製品原価振替'
 });
 function worldManufacturingPowerDraw(s,p,quantity,kind,provenance=null,explicitRequirement=false){
@@ -21817,7 +21817,9 @@ function worldAiManufacturingPowerDemand(s,f,p){
  const capacity=Math.floor(p.capacity*p.condition/100);
  // Vehicle production and catalog production cannot each occupy the entire
  // factory simultaneously; size fuel for the larger feasible path plus BOM.
- const ordinary=Math.min(capacity,vehicle+parts+modules+(p.wirePlan??0));
+ const kits=p.kind==='integrated'&&f.factoryOps?.mode==='detailed'?Math.min(...V21_MODULE_TYPES.map(t=>Math.floor(moduleAtV21(f,p.id)[t]??0))):Infinity;
+ const vehicleUnits=Math.min(capacity,vehicle),internalPower=Math.max(0,vehicleUnits-kits)*3;
+ const ordinary=Math.min(capacity,vehicle+parts+modules+(p.wirePlan??0))+internalPower;
  return Math.max(0,Math.floor(Math.min(capacity,bom)+Math.max(ordinary,catalog)));
 }
 // Actual local unserved installations create the equipment demand. A single
@@ -24484,6 +24486,22 @@ function worldReturnClosedBankDeposits(s,events=[]){
   events.push('預金の取扱終了・元本を払戻 '+receipt.id);
  }
 }
+// Withdraw existing separated demand deposits before seeking a new loan
+// where actual due obligations cannot be covered by unrestricted cash.
+function worldNpcWithdrawOperatingDeposits(s,events=[]){
+ const w=s.worldExpansion;if(!w)return;
+ for(const f of s.firms){
+  if(!worldIndependentLoanParty(s,f))continue;
+  const due=(f.payables??[]).filter(p=>isPastOrDue(p,s)).reduce((n,p)=>n+p.amount,0)+Math.max(0,-acc(f,'wagesDue'));
+  if(!Number.isSafeInteger(due)||due<=phase7AvailableCash(s,f))continue;
+  const rows=(w.bankDeposits??[]).filter(t=>t.returnedAt===null&&phase8DepositPartyAt(s,t,'client')===f.id)
+   .sort((a,b)=>a.principal-b.principal||a.journal-b.journal);
+  for(const t of rows){
+   if(due<=phase7AvailableCash(s,f))break;
+   worldReturnBankDeposit(s,t);events.push('AI運転資金・預金払戻：'+f.name+' '+t.id);
+  }
+ }
+}
 function worldInternalBankDeposits(s,ids,rate){
  const byClient=new Map();
  for(const receipt of s.worldExpansion?.bankDeposits??[]){
@@ -24999,10 +25017,10 @@ function worldPassengerAvailability(w,firm,routeId,month,s=S){
 function worldPassengerEndpoint(s,firm,plantId,siteId){
  return !!s.world[findSite(siteId).country]&&worldDomesticSiteActive(firm.plants.find(p=>p.id===plantId),siteId);
 }
-function worldBookPassengerTrip(s,firmId,routeId,fromPlantId,toPlantId,passengers){
+function worldBookPassengerTrip(s,firmId,routeId,fromPlantId,toPlantId,passengers,autonomous=false){
  const w=s.worldExpansion,firm=company(firmId,s),route=worldDomesticProfile(WORLD_PASSENGER_ROUTES,routeId),
   month=ym(s.year,s.month);
- if(!w||!route||month<route.opensAt||s.monthCommitted===month||!isActiveCorporateFirm(firm)||!controller(s,firmId)
+ if(!w||!route||month<route.opensAt||s.monthCommitted===month||!isActiveCorporateFirm(firm)||!(autonomous?worldIndependentOperatingPlant(s,firm,firm.plants.find(p=>p.id===fromPlantId))&&worldIndependentOperatingPlant(s,firm,firm.plants.find(p=>p.id===toPlantId)):controller(s,firmId))
   ||!worldPassengerEndpoint(s,firm,fromPlantId,route.from)||!worldPassengerEndpoint(s,firm,toPlantId,route.to))
   throw Error('運行年代と両都市の自社稼働拠点を確認してください');
  if(!Number.isSafeInteger(passengers)||passengers<1||passengers>worldPassengerAvailability(w,firm,routeId,month,s))
@@ -25030,7 +25048,30 @@ function worldCancelPassengerTrip(s,firmId,tripId){
   throw Error('当月の未利用予約だけを取り消せます');
  worldSettlePassengerTrip(s,trip,false);
 }
+// A repeat visit requires a previous completed visit AND a recent real
+// freight relationship between the two sites. No automatic tourist demand.
+function worldPlanNpcPassengerTrips(s,events=[]){
+ const w=s.worldExpansion;if(!w)return;
+ const month=ym(s.year,s.month),seen=new Set();
+ for(const t of w.passengerTrips??[]){
+  if(t.month!==month-1||t.status!=='ARRIVED')continue;
+  const id=phase8PassengerFirmAt(s,t,t.finishJournal),firm=company(id,s),route=WORLD_PASSENGER_ROUTES[t.routeId];
+  if(!route||seen.has(id)||!worldIndependentOperatingPlant(s,firm,firm?.plants.find(p=>p.id===t.fromPlantId))||!worldIndependentOperatingPlant(s,firm,firm?.plants.find(p=>p.id===t.toPlantId))||firm.distress?.stage>0)continue;
+  if((w.passengerTrips??[]).some(p=>p.month===month&&phase8PassengerFirmAt(s,p,p.finishJournal??Infinity)===id))continue;
+  const related=(w.domesticShipments??[]).some(c=>{
+   const r=w.domesticRoutes?.[c.routeId];
+   return r&&c.dispatchedAt>=month-2&&c.dispatchedAt<=month&&['IN_TRANSIT','DELIVERED'].includes(c.status)
+    &&((r.fromSiteId===route.from&&r.toSiteId===route.to)||(r.fromSiteId===route.to&&r.toSiteId===route.from))
+    &&[phase8CargoSellerAt(s,c),phase8CargoBuyerAt(s,c)].includes(id);
+  });
+  const fare=worldPassengerFare(route,s.year,firm.country,s);
+  if(!related||worldNpcSpendableCash(s,firm)<fare||worldPassengerAvailability(w,firm,t.routeId,month,s)<1)continue;
+  worldBookPassengerTrip(s,id,t.routeId,t.fromPlantId,t.toPlantId,1,true);seen.add(id);
+  events.push('AI継続業務出張：'+firm.name);
+ }
+}
 function worldFinishPassengerTrips(s,events=[]){
+ worldPlanNpcPassengerTrips(s,events);
  const month=ym(s.year,s.month),availableStaff=new Map();
  for(const trip of s.worldExpansion?.passengerTrips??[]){
   if(trip.status!=='BOOKED'||trip.month!==month)continue;
