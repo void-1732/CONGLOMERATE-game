@@ -92,6 +92,41 @@ def main(observe_receipts=None):
           const refundDenied=(()=>{try{worldInternationalRefundShipment(S,cargo.id);return false}
             catch{return true}})();
           const inTransitValid=worldValidateInternationalLogistics(S)&&!check(S).length;
+          const boundary=structuredClone(S),late=boundary.worldExpansion.internationalShipments[0];
+          boundary.config.history='historical';
+          const rule=(profile,year,month)=>worldInternationalCustomsRule(boundary,profile,'PRD-R19',ym(year,month),late.journals.dispatch);
+          const fr='UK-FR-CHANNEL-1994',gb='FR-UK-CHANNEL-1994';
+          const deferred=rule(gb,2021,12);
+          const channelBoundaries=!rule(gb,2020,12)&&!rule(fr,2020,12)
+            &&rule(fr,2021,1)?.reviewMonths===1&&deferred?.reviewMonths===0
+            &&worldInternationalCustomsAtArrival(deferred,ym(2022,1))?.id==='CUSTOMS-GB-CHANNEL-2022'
+            &&rule(gb,2022,1)?.reviewMonths===1;
+          const advanceBoundary=(state,year,month)=>{
+            state.year=year;state.month=month;state.monthCommitted=ym(year,month)-1;
+            applyWorldHistory(state);syncWorldIdentities(state);
+          };
+          advanceBoundary(boundary,2022,1);
+          const oldBoundary=structuredClone(boundary);
+          delete oldBoundary.worldExpansion.channelCustomsFromSeq;
+          worldInternationalReceiveShipments(oldBoundary);
+          const oldCargo=oldBoundary.worldExpansion.internationalShipments[0];
+          const legacyChannel=oldCargo.status==='DELIVERED'&&!oldCargo.customs&&worldValidateInternationalLogistics(oldBoundary);
+          const exportJournal=company(seller.id,boundary).journals.find(j=>j.id===late.journals.dispatch);
+          const originalJournal=JSON.stringify(exportJournal);
+          worldInternationalReceiveShipments(boundary);
+          const lateIntake=late.status==='IN_TRANSIT'&&late.customs?.releasedAt===null
+            &&late.customs.declarationNumber===worldInternationalDeclarationNumber(late)
+            &&late.channelCustomsIntake?.importerId===buyer.id
+            &&late.customs.arrivalAt===ym(2022,1)&&JSON.stringify(exportJournal)===originalJournal
+            &&!worldInternationalCanReleaseCustoms(boundary,late,buyer.id)
+            &&worldValidateInternationalLogistics(boundary);
+          const forged=structuredClone(boundary);
+          forged.worldExpansion.internationalShipments[0].channelCustomsIntake.importerId=seller.id;
+          const invalidIntake=denied(()=>worldValidateInternationalLogistics(forged));
+          advanceBoundary(boundary,2022,2);
+          worldInternationalReceiveShipments(boundary);
+          const lateRelease=late.status==='DELIVERED'&&late.customs.releasedAt===ym(2022,2)
+            &&worldValidateInternationalLogistics(boundary);
           const retirementBlockedInTransit=denied(()=>worldRetireInternationalAsset(S,seller.id,route.id))
             &&denied(()=>worldRetireInternationalAsset(S,buyer.id,warehouse.id));
           const held=structuredClone(S);
@@ -138,6 +173,7 @@ def main(observe_receipts=None):
             &&JSON.stringify(outsideGroup)===outsideBefore;
           VIEW_FIRM=buyer.id;PAGE='logisticsHubs';render();
           return {assets,earlyDenied,queued,savedOrder,dispatched,refundDenied,
+            channelBoundaries,legacyChannel,lateIntake,invalidIntake,lateRelease,
             inTransitValid,refunded,delivered,restored,tamper,ui,wrongOwnerDenied,unauthorizedDenied,
             retirementBlockedByOrder,retirementBlockedInTransit};
         }""")
@@ -309,6 +345,33 @@ def main(observe_receipts=None):
             sharedFuelDenied,sharedFuelQuoted,sharedFuelDispatched};
         }""")
         assert all(multimodal.values()),multimodal
+        trade_policy=page.evaluate("""() => {
+          S=newWorldGame({country:'UK',name:'Commercial liquidity'});
+          S.config.history='historical';S.year=1942;S.month=1;
+          S.monthCommitted=ym(1942,1)-1;
+          applyWorldHistory(S);syncWorldIdentities(S);
+          const trader=initFirm(S,{name:'Independent Japan merchant',country:'JP',industry:'trade',seedBase:850000});
+          trader.auto=true;trader.staff.sales=100;trader.marketPresence=['JP'];
+          trader.marketHistory=[{month:ym(1941,12),markets:{JP:{models:{TRADE:{units:100}}}}}];
+          const stock=trader.goods.TRADE,originalQuantity=stock.q,payable=acc(trader,'payable');
+          const reserve=worldNpcOperatingReserve(S,trader),budget=localFromBase(1800,'JP',S);
+          const change=reserve+budget-acc(trader,'cash');
+          if(change>0)post(trader,{cash:change},{capital:change},'検証用資本','financing',S);
+          if(change<0)post(trader,{otherExpense:-change},{cash:-change},'検証用支出','operating',S);
+          worldReplenishTradeGoods(S,trader);
+          const cashOnly=stock.q===originalQuantity+2&&acc(trader,'cash')===reserve&&acc(trader,'payable')===payable;
+          worldReplenishTradeGoods(S,trader);
+          const reserveProtected=stock.q===originalQuantity+2&&acc(trader,'cash')===reserve;
+          trader.marketPresence=['US'];
+          post(trader,{cash:reserve},{capital:reserve},'検証用資本','financing',S);
+          worldReplenishTradeGoods(S,trader);
+          const blocksPurchases=stock.q===originalQuantity+2;
+          const revenue=acc(trader,'sales');
+          sellMonthly(S,[]);
+          const blocksSales=stock.q===originalQuantity+2&&acc(trader,'sales')===revenue;
+          return {cashOnly,reserveProtected,blocksPurchases,blocksSales};
+        }""")
+        assert all(trade_policy.values()),trade_policy
         browser.close()
     print("PASS Phase 4: cross-border physical assets, partial delivery, FX prepayment, "
           "title, customs, revenue, refund, tamper rejection and restore")

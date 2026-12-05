@@ -71,11 +71,20 @@ const duplicateDrawTamper=reject(()=>parsePayload(savePayload(duplicated)));
 const historic=structuredClone(withPublic);
 delete historic.worldExpansion.powerAllocations[g.id];delete historic.worldExpansion.powerAllocations[pid];
 const historicRestores=!reject(()=>parsePayload(savePayload(historic)));
+const wrongOrigin=structuredClone(historic);
+wrongOrigin.worldExpansion.publicPowerSales[0].fuelOrigins={domesticCostLayers:{'PD-1':1}};
+const archiveOriginTamper=reject(()=>parsePayload(savePayload(wrongOrigin)));
+const wrongFuelJournal=structuredClone(historic);
+const receipt=wrongFuelJournal.worldExpansion.energyReceipts.find(row=>row.id===pub.parentReceiptId);
+const fuelJournal=phase8PowerJournalAt(company(sid,wrongFuelJournal),Number(receipt.id.slice(4))-1);
+fuelJournal.powerFuelOrigins={internationalCostLayers:{'IX-1':1}};
+const journalOriginTamper=reject(()=>parsePayload(savePayload(wrongFuelJournal)));
 historic.worldExpansion.publicPowerSales[0].sourceKwhOffset=1000;
 const historicTamper=reject(()=>parsePayload(savePayload(historic)));
 return {ui:panel.includes(sid+'|'+g.id+'|'+pid),pending,unauthorized,installed,limits,metered,product,journal,tamper,clean,shortage,persistent:sav.worldExpansion.powerSupplyContracts[0].status==='ACTIVE',
- publicPanel,foreign,publicAsset,publicOutage,publicBudget,powerBalanced,funded,publicTamper,validCostTrace,costTraceTamper,duplicateDrawTamper,historicRestores,historicTamper};}""")
-        assert len(result)==25 and all(result.values()),result
+ publicPanel,foreign,publicAsset,publicOutage,publicBudget,powerBalanced,funded,publicTamper,validCostTrace,costTraceTamper,duplicateDrawTamper,historicRestores,historicTamper,
+ archiveOriginTamper,journalOriginTamper};}""")
+        assert all(result.values()),result
         hospital=page.evaluate("""async()=>{
  S=newWorldGame({country:'JP',name:'Hospital priority acceptance'});VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';saveAuto=async()=>true;const root=S.playerId;
  const sub=name=>{VIEW_FIRM=root;PAGE='corporateSubsidiaries';render();document.getElementById('subName').value=name;document.getElementById('subCountry').value='JP';document.getElementById('subIndustry').value='service';document.getElementById('subCapital').value='650000';createSub();syncWorldIdentities(S);return S.firms.find(f=>f.name===name).id;};
@@ -218,8 +227,14 @@ return {ui:panel.includes(sid+'|'+g.id+'|'+pid),pending,unauthorized,installed,l
               total:closed.usedKwh===45&&worldCommittedFuelCost(closed)===cost};
           };
           const {clean,remainder,produced,total}=finish(s),legacy=structuredClone(s);
-          legacy.worldExpansion.powerTransfers[0].fuelBookCost=expected+1;
-          legacy.worldExpansion.powerAllocations[a.id].transferredFuelCost=expected+1;
+          const w=legacy.worldExpansion,oldTransfer=w.powerTransfers[0],oldGeneration=w.energyReceipts[0];
+          w.powerDispatchRangesFromSeq=legacy.seq;w.powerFuelOriginsFromSeq=legacy.seq;
+          delete oldGeneration.fuelOrigins;
+          delete phase8PowerJournalAt(company(f.id,legacy),Number(oldGeneration.id.slice(4))-1).powerFuelOrigins;
+          delete oldTransfer.fuelOrigins;delete oldTransfer.sourceKwhOffset;delete oldTransfer.sourceDrawIndex;
+          delete w.powerAllocations[a.id].costMeter;delete w.powerAllocations[b.id].costMeter;
+          oldTransfer.fuelBookCost=expected+1;
+          w.powerAllocations[a.id].transferredFuelCost=expected+1;
           const previous=finish(legacy);
           return {generation:generation.deliveredKwh===45,local,direct:transfer.fuelBookCost,expected,clean,
             localExact:local===expected,transferExact:transfer.fuelBookCost===expected,sent:transfer.sentKwh===41,
