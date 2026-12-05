@@ -372,6 +372,45 @@ def main(observe_receipts=None):
           return {cashOnly,reserveProtected,blocksPurchases,blocksSales};
         }""")
         assert all(trade_policy.values()),trade_policy
+        agency=page.evaluate("""() => {
+          S=newWorldGame({country:'UK',name:'Agency settlement'});
+          const maker=company(S.playerId,S),capital=300000,parentJournal=S.seq;
+          post(maker,{investment:capital},{cash:capital},'検証用海外法人の正式設立','investing',S);
+          const agent=initFirm(S,{name:'France sales agent',country:'FR',industry:'sales',seedBase:570000,publicOwnership:false});
+          agent.owners=[{id:maker.id,econ:1,vote:1}];
+          registerEquityLink(S,{parentId:maker.id,childId:agent.id,ratio:1,kind:'foundation',
+            considerationLocal:capital,buyerJournal:parentJournal,
+            childJournal:agent.journals.find(j=>j.text==='創業資本').id,
+            bookEquityBase:baseFromLocal(capital,'UK'),
+            cashAcquiredBase:baseFromLocal(acc(agent,'cash'),'FR')});
+          syncWorldIdentities(S);
+          maker.distribution.salesCorporations.FR=agent.id;
+          maker.distribution.contracts.FR.channel='subsidiary';
+          const turnover=100000,market='FR';
+          post(maker,{cash:turnover},{sales:turnover},'検証用の顧客売上','operating',S);
+          registerMarketSale(maker,market,maker.models[0].id,3,turnover,S);
+          maker._salesNow=turnover;
+          settleRegionalSalesAgentsV035(S,[]);
+          const receipt=S.worldExpansion.agencyServiceReceipts[0],pair=worldAgencyCashPairs(S)[0];
+          worldValidateAgencyServices(S);
+          const settled=receipt.turnover===turnover&&receipt.payerAmount===4000
+            &&receipt.fee===Math.round(4000*S.world.UK.fx/S.world.FR.fx)
+            &&maker._salesNow===96000&&agent._salesNow===receipt.fee;
+          const cashLegs=pair.fromJournal===receipt.providerJournal&&pair.toJournal===receipt.payerJournal
+            &&pair.fromCash===receipt.fee&&pair.toCash===-receipt.payerAmount;
+          const rejected=mutate=>{
+            const copy=structuredClone(S);mutate(copy.worldExpansion.agencyServiceReceipts[0]);
+            try{worldValidateAgencyServices(copy);return false}catch{return true}
+          };
+          const rateTamper=rejected(r=>{r.payerFx*=2;}),turnoverTamper=rejected(r=>{r.turnover=999;});
+          const old=structuredClone(S),oldReceipt=old.worldExpansion.agencyServiceReceipts[0];
+          old.worldExpansion.agencyAccountingFromSeq=old.seq;
+          delete oldReceipt.payerFx;delete oldReceipt.providerFx;delete oldReceipt.turnover;
+          worldValidateAgencyServices(old);
+          const legacyCashLegs=worldAgencyCashPairs(old)[0].fromCash===receipt.fee;
+          return {settled,cashLegs,rateTamper,turnoverTamper,legacyCashLegs};
+        }""")
+        assert all(agency.values()),agency
         browser.close()
     print("PASS Phase 4: cross-border physical assets, partial delivery, FX prepayment, "
           "title, customs, revenue, refund, tamper rejection and restore")

@@ -4289,7 +4289,7 @@ function settleRegionalSalesAgentsV035(s,events){
       channel?.dealerId!==agent.id||!(market?.units>0)||!(market?.revenue>0))continue;
    if((agent.staff?.sales||0)<1)continue;
    const wanted=Math.max(0,Math.round(market.revenue*.04));
-   const parentFee=Math.min(wanted,Math.max(0,acc(maker,'cash')));
+   const parentFee=Math.min(wanted,phase7AvailableCash(s,maker));
    const makerFx=Number(s.world?.[maker.country]?.fx??worldReferenceFx(maker.country,s));
    const agentFx=Number(s.world?.[agent.country]?.fx??worldReferenceFx(agent.country,s));
    const agentFee=Math.round(parentFee*makerFx/agentFx);
@@ -4313,7 +4313,8 @@ function settleRegionalSalesAgentsV035(s,events){
    agent.agencyOperations={month,principalId:maker.id,market:code,units:count,revenue:agentFee};
    if(s.worldExpansion){
     (s.worldExpansion.agencyServiceReceipts??=[]).push({id:'WSA-'+s.seq++,providerId:agent.id,customerId:maker.id,
-     month,market:code,quantity:count,fee:agentFee,payerAmount:parentFee,payerJournal,providerJournal:payerJournal+1});
+     month,market:code,quantity:count,fee:agentFee,payerAmount:parentFee,payerJournal,providerJournal:payerJournal+1,
+     turnover,payerFx:makerFx,providerFx:agentFx});
    }
    registerMarketSale(agent,code,'AGENCY',count,agentFee,s);
    events.push(agent.name+'：'+maker.name+'の現地販売 '+count+'台を代理し手数料収益を計上');
@@ -7919,6 +7920,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.powerDispatchRangesFromSeq??=s.seq;
   s.worldExpansion.powerFuelOriginsFromSeq??=s.seq;
   s.worldExpansion.channelCustomsFromSeq??=s.seq;
+  s.worldExpansion.agencyAccountingFromSeq??=s.seq;
   s.worldExpansion.medicalSuccessionFromSeq??=s.seq;
   s.worldExpansion.corporateTaxFromSeq??=s.seq;
   s.worldExpansion.corporateTaxJPFromSeq??=s.seq;
@@ -8574,7 +8576,7 @@ function consolidate(s,rootId=s.playerId){
   }
  }
  const internationalLegs=new Map();
- for(const t of worldInternationalCashPairs(s)){
+ for(const t of [...worldInternationalCashPairs(s),...worldAgencyCashPairs(s)]){
   if(!ids.has(t.seller)||!ids.has(t.buyer)||!insidePeriod(t))continue;
   internationalLegs.set(t.fromJournal,t.fromCash);
   internationalLegs.set(t.toJournal,t.toCash);
@@ -8726,7 +8728,7 @@ function computePeriodCF(s,rootId,g,bridge){
  const scope=consolidationScope(s,scopeHistory,members,rootId),opens=scope.months;
  const linksEntering=new Map(Object.entries(scope.entries).filter(([id])=>id!==rootId));
  const ignored=new Set(),internationalLegs=new Map();let loanPairs=0;
- for(const t of [...phase7DividendCashPairs(s),...(s.intercompanyTx||[]),...developmentCashPairs(s),...partCashPairs(s),...worldTelephoneCashPairs(s),...worldMedicalCashPairs(s),...worldPropertyCashPairs(s),...worldStorageCashPairs(s),...worldToolServiceCashPairs(s),...worldTrainingCashPairs(s),...worldPowerCashPairs(s),...worldConstructionCashPairs(s),...worldMiningLandCashPairs(s),...worldLocalPhysicalCashPairs(s),...worldDomesticAssetCashPairs(s),...worldInternationalCashPairs(s)]){
+ for(const t of [...phase7DividendCashPairs(s),...(s.intercompanyTx||[]),...developmentCashPairs(s),...partCashPairs(s),...worldTelephoneCashPairs(s),...worldMedicalCashPairs(s),...worldPropertyCashPairs(s),...worldStorageCashPairs(s),...worldToolServiceCashPairs(s),...worldTrainingCashPairs(s),...worldPowerCashPairs(s),...worldConstructionCashPairs(s),...worldMiningLandCashPairs(s),...worldLocalPhysicalCashPairs(s),...worldDomesticAssetCashPairs(s),...worldInternationalCashPairs(s),...worldAgencyCashPairs(s)]){
   if(!memberIds.has(t.seller)||!memberIds.has(t.buyer))continue;
   if(t.yearMonth<Math.max(opens[t.seller]??0,opens[t.buyer]??0))continue;
   if(s.worldExpansion&&!phase7TransactionInScope(scope,t))continue;
@@ -16864,6 +16866,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.powerDispatchRangesFromSeq=1;
  state.worldExpansion.powerFuelOriginsFromSeq=1;
  state.worldExpansion.channelCustomsFromSeq=1;
+ state.worldExpansion.agencyAccountingFromSeq=1;
  state.worldExpansion.medicalSuccessionFromSeq=1;
  // Existing saves keep their booked exchange-rate histories. New games share the EUR rate.
  state.worldExpansion.euroFxUnified=true;
@@ -17009,6 +17012,8 @@ function validateWorldExpansion(s){
   ||world.powerFuelOriginsFromSeq<1||world.powerFuelOriginsFromSeq>s.seq))throw Error('発電燃料由来層の適用開始が不正');
  if(Object.hasOwn(world,'channelCustomsFromSeq')&&(!Number.isSafeInteger(world.channelCustomsFromSeq)
   ||world.channelCustomsFromSeq<1||world.channelCustomsFromSeq>s.seq))throw Error('英仏通関制度の適用開始が不正');
+ if(Object.hasOwn(world,'agencyAccountingFromSeq')&&(!Number.isSafeInteger(world.agencyAccountingFromSeq)
+  ||world.agencyAccountingFromSeq<1||world.agencyAccountingFromSeq>s.seq))throw Error('地域販売代行の会計適用開始が不正');
  if(Object.hasOwn(world,'customsDeclarationFromSeq')&&(!Number.isSafeInteger(world.customsDeclarationFromSeq)||world.customsDeclarationFromSeq<1||world.customsDeclarationFromSeq>s.seq))throw Error('個別通関申告番号の適用開始が不正');
  if(Object.hasOwn(world,'routeDistanceVersion')&&![1,2].includes(world.routeDistanceVersion))throw Error('路線距離の版が不正');
  if(Object.hasOwn(world,'modernCurrencyVersion')&&world.modernCurrencyVersion!==1)throw Error('現代通貨制度の版が不正');
@@ -26172,27 +26177,38 @@ function worldValidateAgencyServices(s){
  const rows=s.worldExpansion.agencyServiceReceipts??[];
  if(!Array.isArray(rows))throw Error('地域販売代行の履行台帳が不正');
  if(!rows.length)return;
- const journals=new Map();
+ const periods=new Set(),match=worldServiceJournalMatcher(s);
  let seq=0;
- function matches(f,id,month,amount,debit,credit){
-  if(!journals.has(f.id))journals.set(f.id,new Map(f.journals.map(j=>[j.id,j])));
-  const j=journals.get(f.id).get(id);
-  if(!j&&f.journals.length===10000&&id<f.journals[0].id)return true;
-  return j?.when===month&&j.dr.length===1&&j.cr.length===1&&j.amount===amount
-   &&j.dr[0][0]===debit&&j.dr[0][1]===amount&&j.cr[0][0]===credit&&j.cr[0][1]===amount;
- }
  for(const t of rows){
   const provider=company(t?.providerId,s),customer=company(t?.customerId,s),id=Number(t?.id?.split('-')[1]);
+  const period=t?.customerId+'|'+t?.market+'|'+t?.month;
+  const exact=id>=(s.worldExpansion.agencyAccountingFromSeq??Infinity)||t?.turnover!==undefined;
   if(!/^WSA-\d+$/.test(t?.id)||!Number.isSafeInteger(id)||id<=seq||id>=s.seq
    ||t.providerJournal!==id-1||t.payerJournal!==id-2||!provider||!customer||provider===customer
    ||provider.country!==t.market||!Number.isSafeInteger(t.month)||t.month<WORLD_START_MONTH||t.month>ym(s.year,s.month)
    ||!Number.isSafeInteger(t.quantity)||t.quantity<1||!Number.isSafeInteger(t.fee)||t.fee<1
    ||!Number.isSafeInteger(t.payerAmount)||t.payerAmount<1
-   ||!matches(provider,t.providerJournal,t.month,t.fee,'cash','serviceRevenue')
-   ||!matches(customer,t.payerJournal,t.month,t.payerAmount,'sales','cash'))
+   ||!match(provider,t.providerJournal,t.month,t.fee,'cash','serviceRevenue','operating')
+   ||!match(customer,t.payerJournal,t.month,t.payerAmount,'sales','cash','operating','現地販売法人への顧客売上分配 '+NAMES[t.market]))
    throw Error('地域販売代行の実売上と仕訳が一致しません：'+t?.id);
+  if(exact){
+   const payerJournal=phase8PowerJournalAt(customer,t.payerJournal),providerJournal=phase8PowerJournalAt(provider,t.providerJournal);
+   if(periods.has(period)||!Number.isSafeInteger(t.turnover)||t.turnover<1||t.payerAmount>Math.round(t.turnover*.04)
+    ||!Number.isFinite(t.payerFx)||t.payerFx<=0||!Number.isFinite(t.providerFx)||t.providerFx<=0
+    ||(payerJournal&&payerJournal.fxAtPost!==t.payerFx)
+    ||(providerJournal&&(providerJournal.fxAtPost!==t.providerFx||!providerJournal.text.startsWith('地域販売代理売上 ')))
+    ||t.fee!==Math.round(t.payerAmount*t.payerFx/t.providerFx))
+    throw Error('地域販売代行の実売上上限・通貨換算が不正：'+t.id);
+   periods.add(period);
+  }
   seq=id;
  }
+}
+function worldAgencyCashPairs(s){
+ return (s.worldExpansion?.agencyServiceReceipts??[]).map(t=>({
+  kind:'domesticTradeCash',seller:t.providerId,buyer:t.customerId,yearMonth:t.month,
+  fromJournal:t.providerJournal,toJournal:t.payerJournal,fromCash:t.fee,toCash:-t.payerAmount
+ }));
 }
 function worldValidateTrainingServices(s){
  const rows=s.worldExpansion.trainingServiceReceipts??[],match=worldServiceJournalMatcher(s);
