@@ -2413,6 +2413,7 @@ function deliverMaterials(s,f,events){const month=ym(s.year,s.month),arrivals=f.
    }
    const provenance={},sellerJournal=s.seq,account=shipment.type==='components'?'materials':'goods';
    worldMoveCostLayers(src,provenance,received,src.q);worldMoveInternationalLayers(src,provenance,received,src.q);
+   delete src.mineralOrigin;
    src.q-=received;src.v-=amount;
    post(seller,{cash:amount},{[account]:amount},'グループ内資材の簿価移管：'+SUPPLY_LABELS[shipment.type],'operating',s);
    const buyerJournal=s.seq;
@@ -4322,6 +4323,9 @@ function consume(f,key,q,provenance=null){
  const st=f.stock[key];
  if(q<=0)return 0;
  const amount=worldStockBookPortion(st,q);
+ // An origin statement is limited to the undivided extraction lot. Any
+ // withdrawal (including an ordinary domestic sale) invalidates that marker.
+ delete st.mineralOrigin;
  worldMoveCostLayers(st,provenance,q,st.q);
  worldMoveInternationalLayers(st,provenance,q,st.q);
  st.q-=q;st.v-=amount;
@@ -19645,8 +19649,19 @@ function worldExtractFromDeposit(s,firmId,plantId,depositId,wanted,unitCost,even
  if(!Number.isSafeInteger(cost)||!Number.isSafeInteger(acc(f,'materials')+cost)
   ||!Number.isSafeInteger((existing?.q??0)+quantity)||!Number.isSafeInteger((existing?.v??0)+cost))
   throw Error('採掘原価・在庫の整数上限を超えました');
+ const journal=s.seq,siteId=p.siteId,title=s.worldExpansion.miningLandTitles?.[siteId];
+ const proof=['MODEL_KNOWN','MODEL_DISCOVERED'].includes(d.status)&&title?.firmId===f.id
+  ?{id:'MEX-'+journal,journal,firmId:f.id,plantId:p.id,depositId:d.id,siteId,country:f.country,productId:d.productId,
+   month,quantity,cost,unitCost:effectiveUnitCost,baseUnitCost:unitCost,extractedBefore:d.extracted,landTitleId:title.id,
+   singleLot:!(existing?.q??0)&&!(existing?.v??0)}:null;
  post(f,{materials:cost},{cash:cost},'有限鉱床からの採掘 '+d.id,'operating',s);
  const stock=f.stock[d.productId]??={q:0,v:0};
+ delete stock.mineralOrigin;
+ if(proof){
+  (s.worldExpansion.mineralExtractionReceipts??=[]).push(proof);
+  f.journals.at(-1).mineralExtraction={...proof};
+  if(proof.singleLot)stock.mineralOrigin=proof.id;
+ }
  stock.q+=quantity;stock.v+=cost;
  d.remaining-=quantity;d.extracted+=quantity;d.lastExtractedAt=month;d.lastExtractedQuantity=quantity;
  events.push(WORLD_PRODUCT_BY_ID.get(d.productId).name+'を採掘：'+quantity);
@@ -19675,6 +19690,58 @@ function worldSetMiningPlan(s,firmId,plantId,depositId,quantity,unitCost){
   validateWorldResourceDeposits(s);
  }
  p.worldMiningPlan=quantity?{depositId,quantity,unitCost}:null;
+}
+// Source evidence is recorded only for titled finite deposits; old inventory
+// has no inferred country of origin. Historical rights are checked at extraction.
+function worldMineralExtractionIndex(s){
+ const w=s.worldExpansion,rows=w.mineralExtractionReceipts??[],index=new Map(),byDeposit=new Map(),journalMaps=new Map();
+ if(!Array.isArray(rows))throw Error('鉱物採掘証憑台帳が不正');
+ let last=0;
+ for(const r of rows){
+  const d=w.resourceDeposits?.[r?.depositId],f=company(r?.firmId,s),site=findSite(r?.siteId),title=w.miningLandTitles?.[r?.siteId];
+  const origin=d&&worldDepositOrigin(s,d),prior=byDeposit.get(r?.depositId),id=r?.journal;
+  if(!r||!Number.isSafeInteger(id)||id<=last||id>=s.seq||r.id!=='MEX-'+id
+   ||!d||!['MODEL_KNOWN','MODEL_DISCOVERED'].includes(d.status)||!f||f.industry!=='resource'||!site
+   ||r.country!==site.country||r.country!==f.country||d.locationId!=='LOC-'+site.id||r.productId!==d.productId
+   ||!origin||Number(origin.id.split('-').at(-1))>=id||!worldMiningLandSupportsAction(s,r,id,site.id)
+   ||typeof r.plantId!=='string'||!title||typeof r.singleLot!=='boolean'
+   ||!Number.isSafeInteger(r.month)||r.month<origin.month||r.month>ym(s.year,s.month)
+   ||!Number.isSafeInteger(r.quantity)||r.quantity<1||r.quantity>100000
+   ||!Number.isSafeInteger(r.extractedBefore)||r.extractedBefore<0||r.extractedBefore+r.quantity>d.extracted
+   ||(prior&&(prior.extractedBefore+prior.quantity!==r.extractedBefore||prior.month>=r.month))
+   ||!Number.isSafeInteger(r.baseUnitCost)||r.baseUnitCost<1||r.baseUnitCost>1000000
+   ||r.unitCost!==worldDepositUnitCost({...d,extracted:r.extractedBefore},r.baseUnitCost)
+   ||!Number.isSafeInteger(r.cost)||r.cost!==r.quantity*r.unitCost)
+   throw Error('鉱物の採掘数量・原産地・所有権証憑が不正：'+r?.id);
+  if(!journalMaps.has(f.id))journalMaps.set(f.id,new Map(f.journals.map(j=>[j.id,j])));
+  const j=journalMaps.get(f.id).get(id),archived=!j&&f.journals.length===10000&&id<f.journals[0].id;
+  if(!archived&&(!j||j.when!==r.month||j.kind!=='operating'||j.text!=='有限鉱床からの採掘 '+r.depositId
+   ||j.dr.length!==1||j.cr.length!==1||journalAccountFlow(j,'materials')!==r.cost||journalAccountFlow(j,'cash')!==-r.cost
+   ||JSON.stringify(j.mineralExtraction)!==JSON.stringify(r)))throw Error('鉱物の原産地採掘仕訳が不正：'+r.id);
+  index.set(r.id,r);byDeposit.set(d.id,r);last=id;
+ }
+ for(const [id,r] of byDeposit){
+  if(w.resourceDeposits[id].extracted!==r.extractedBefore+r.quantity)throw Error('鉱物採掘履歴と有限埋蔵量が不一致：'+id);
+ }
+ return index;
+}
+function worldValidateMineralOrigins(s){
+ const w=s.worldExpansion,index=worldMineralExtractionIndex(s),used=new Set();
+ // The marker may be stale after an inflow, but never authorizes a mixed lot.
+ for(const f of s.firms)for(const [productId,stock] of Object.entries(f.stock??{})){
+  if(stock.mineralOrigin===undefined)continue;
+  const r=index.get(stock.mineralOrigin);
+  if(!r||!r.singleLot||r.firmId!==f.id||r.productId!==productId||stock.q<r.quantity||stock.v<r.cost||used.has(r.id))
+   throw Error('鉱物の現物原産地証憑が不正：'+stock.mineralOrigin);
+  used.add(r.id);
+ }
+ for(const t of w.internationalShipments??[]){
+  if(t.originClaim===undefined)continue;
+  const r=index.get(t.originClaim?.extractionId),route=w.internationalRoutes?.[t.routeId];
+  if(!r||used.has(r.id)||!worldMineralOriginClaimValid(s,t,route?.profileId,r))
+   throw Error('鉱物の輸出原産地証明が不正または重複：'+t.id);
+  used.add(r.id);
+ }
 }
 function validateWorldMiningPlans(s){
  for(const f of s.firms)for(const p of f.plants){
@@ -24426,6 +24493,45 @@ function worldInternationalOrderBank(profileId,order){
  return bank&&order.paymentDays>0&&(!bank.selectable||order.bankId===bank.id)?bank:null;
 }
 const WORLD_PHASE4_TARIFF_BPS=Object.freeze({JP:350,US:300,UK:250,FR:300,DE:300,NO:250,CA:300,AU:300,NZ:300,MX:300,BR:300,AR:300,CL:300,CO:300,SE:250,NL:300,BE:300,IT:300,EG:300,IN:300,ZA:250,TH:300,SG:0,CN:300,ID:300,NG:250,ES:250,PT:300,IE:300,LU:300,YU:300,AL:300,PH:300,RU:300,KR:300,TR:300,MY:250,KE:250,MA:300,CH:300,AT:300,PL:250,GR:300,VN:300,IR:300,SA:300});
+// UK-EU TCA: a narrowly evidenced, direct, wholly obtained mineral lot.
+ // The approved ordinary country duty is the default for every other lot.
+const WORLD_TCA_ORIGIN_SOURCE='https://www.gov.uk/guidance/general-rules-to-determine-the-origin-your-products-for-trade-between-the-uk-and-eu';
+const WORLD_TCA_STATEMENT_SOURCE='https://www.gov.uk/guidance/proving-originating-status-and-claiming-a-reduced-rate-of-customs-duty-for-trade-between-the-uk-and-eu';
+function worldTcaMineralTrade(s,profileId,month){
+ const p=worldDomesticProfile(WORLD_INTERNATIONAL_CORRIDORS,profileId),from=p&&findSite(p.from)?.country,to=p&&findSite(p.to)?.country;
+ return s.config?.history==='historical'&&month>=ym(2021,1)&&!!p&&!p.transfer
+  &&((from==='UK'&&WORLD_BREXIT_EU_MEMBERS.has(to))||(to==='UK'&&WORLD_BREXIT_EU_MEMBERS.has(from)));
+}
+function worldMineralOriginClaim(s,profileId,seller,productId,quantity){
+ const month=ym(s.year,s.month),stock=seller.stock[productId],id=stock?.mineralOrigin;
+ if(!id||!worldTcaMineralTrade(s,profileId,month))return null;
+ const r=(s.worldExpansion.mineralExtractionReceipts??[]).find(x=>x.id===id);
+ // Only a complete, unprocessed extraction lot exported by its actual miner;
+ // no inference for mixed stock, reseller stock, earlier legacy stock or
+ // processed goods. This intentionally models only one origin criterion.
+ if(!r?.singleLot||r.firmId!==seller.id||r.productId!==productId||r.country!==seller.country||r.month!==month
+  ||quantity!==r.quantity||stock.q!==r.quantity||stock.v!==r.cost
+  ||(s.worldExpansion.internationalShipments??[]).some(t=>t.originClaim?.extractionId===id))return null;
+ return {version:1,criterion:'WHOLLY_OBTAINED_MINERAL',extractionId:id,country:r.country,quantity,
+  statementId:'ORG-'+s.seq};
+}
+function worldMineralOriginClaimValid(s,t,profileId,r){
+ const claim=t.originClaim,seller=company(t.sellerId,s),dispatch=t.journals?.dispatch;
+ if(!claim||!r||!seller||!Number.isSafeInteger(dispatch)||dispatch<=r.journal
+  ||!worldTcaMineralTrade(s,profileId,t.dispatchedAt)||!r.singleLot||r.firmId!==seller.id
+  ||r.country!==seller.country||r.productId!==t.productId||r.month!==t.dispatchedAt
+  ||r.quantity!==t.quantity||r.cost!==t.bookCost||claim.version!==1||Object.keys(claim).length!==6
+  ||claim.criterion!=='WHOLLY_OBTAINED_MINERAL'||claim.extractionId!==r.id||claim.country!==r.country
+  ||claim.quantity!==t.quantity||claim.statementId!=='ORG-'+dispatch)return false;
+ const journal=phase8PowerJournalAt(seller,dispatch);
+ return (!journal&&seller.journals.length===10000&&dispatch<seller.journals[0].id)
+  ||JSON.stringify(journal?.mineralOriginClaim)===JSON.stringify(claim);
+}
+function worldInternationalPreferentialRule(rule,claim){
+ if(!rule?.channelCustoms||!claim)return rule;
+ return {...rule,tariffBps:0,originPreference:'TCA_WHOLLY_OBTAINED_MINERAL',
+  ...(rule.laterImportDuty?{laterImportDuty:{...rule.laterImportDuty,tariffBps:0,originPreference:'TCA_WHOLLY_OBTAINED_MINERAL'}}:{})};
+}
 function worldInternationalCustomsMonthAllowed(rule,month){
  return (rule.fromImportMonth==null||month>=rule.fromImportMonth)
   &&(rule.untilImportMonth==null||month<rule.untilImportMonth);
@@ -24552,6 +24658,7 @@ function worldInternationalDeclaration(rule,t,arrivalAt=null,releasedAt=null,num
  const assessment=releasedAt===null?null:worldInternationalCustomsAtArrival(rule,arrivalAt);
  return {...(numbered?{declarationNumber:worldInternationalDeclarationNumber(t)}:{}),authorityId:rule.id,siteId:rule.siteId,jurisdictionId:rule.jurisdictionId,currencyId:rule.currencyId,
   importerId:t.buyerId,warehouseId:t.warehouseId,productId:t.productId,weightKg:t.quantity,
+  ...(rule.originPreference?{originCountry:t.originClaim.country,originStatementId:t.originClaim.statementId,originCriterion:t.originClaim.criterion}:{}),
   ...(rule.centsPerHundredweight!=null?{centsPerHundredweight:rule.centsPerHundredweight}:{}),
   ...(assessment&&assessment!==rule?{assessmentId:assessment.id,
    assessedDuty:assessment.uniformCountryDuty?t.dutyBuyer:worldInternationalWeightDuty(assessment,t.quantity)}:{}),
@@ -24581,6 +24688,10 @@ function worldInternationalCustomsEvidenceValid(s,rule,t,profile,month){
   if(numbered&&!archived&&dispatch?.customsDeclarationNumber!==declaration.declarationNumber)return false;
   if(!numbered&&dispatch?.customsDeclarationNumber!==undefined)return false;
  }
+ if(t.originClaim!==undefined){
+  const extraction=(s.worldExpansion.mineralExtractionReceipts??[]).find(x=>x.id===t.originClaim?.extractionId);
+  if(!rule.originPreference||!worldMineralOriginClaimValid(s,t,s.worldExpansion.internationalRoutes[t.routeId]?.profileId,extraction))return false;
+ }else if(dispatch?.mineralOriginClaim!==undefined)return false;
  const terminal=t.receivedAt??t.refund?.confirmedAt??t.refundedAt??month;
  const assessment=worldInternationalCustomsAtArrival(rule,arrivalAt);
  return t.tariffBps===rule.tariffBps&&Number.isSafeInteger(t.dutyBuyer)&&t.dutyBuyer>=0
@@ -24624,8 +24735,10 @@ function worldInternationalQuote(s,route,productId,quantity,unitPriceSeller,buye
  const sellerRate=Math.round(s.world[seller.country].fx*100000),
   buyerRate=Math.round(s.world[buyer.country].fx*100000);
  const prepaidBuyer=Math.round(prepaidSeller*sellerRate/buyerRate);
- const customsRule=worldInternationalCustomsRule(s,route.profileId,productId,
+ const baseCustomsRule=worldInternationalCustomsRule(s,route.profileId,productId,
   ym(s.year,s.month)+profile.transitMonths,s.seq);
+ const originClaim=baseCustomsRule?.channelCustoms?worldMineralOriginClaim(s,route.profileId,seller,productId,quantity):null;
+ const customsRule=worldInternationalPreferentialRule(baseCustomsRule,originClaim);
  const documented=WORLD_INTERNATIONAL_CUSTOMS[route.profileId];
  if(s.seq>=(s.worldExpansion.customsHistoricalBoundaryFromSeq??Infinity)&&documented?.productId===productId&&!customsRule)return {problem:'予定到着月の通関根拠がありません（史料の年代範囲外）'};
  if(customsRule?.annualQuotaKg!=null){
@@ -24647,7 +24760,7 @@ function worldInternationalQuote(s,route,productId,quantity,unitPriceSeller,buye
   return {problem:'国際取引の原価・通貨換算・実残高が不足'};
  return {quantity,...load,unitPriceSeller,bookCost,fuelRequired,fuelCost,goodsSeller,
   prepaidSeller,prepaidBuyer,sellerRate,buyerRate,...(priced?{freightSeller}:{}),
-  ...(tariffBps===undefined?{}:{tariffBps}),dutyBuyer,totalBuyer};
+  ...(tariffBps===undefined?{}:{tariffBps}),...(originClaim?{originClaim}:{}),dutyBuyer,totalBuyer};
 }
 function worldInternationalResolveOrders(s,events=[]){
  const w=s.worldExpansion;if(!w)return;
@@ -24722,7 +24835,8 @@ function worldProcessInternationalOrders(s,events,pending,controlled){
    const bank=worldInternationalOrderBank(route.profileId,o);
    if(bank&&t.credit)t.credit.remittance={bankId:bank.id,currencyId:bank.currencyId,
     principal:t.prepaidBuyer,sentAt:null,sentJournal:null,returnedAt:null,returnJournal:null};
-   const rule=worldInternationalCustomsRule(s,route.profileId,t.productId,t.dueAt,start);
+   const rule=worldInternationalPreferentialRule(worldInternationalCustomsRule(s,route.profileId,t.productId,t.dueAt,start),t.originClaim);
+   if(t.originClaim)seller.journals.find(j=>j.id===start).mineralOriginClaim={...t.originClaim};
    if(rule){
     const numbered=rule.channelCustoms||start>=w.customsDeclarationFromSeq;
     t.customs=worldInternationalDeclaration(rule,t,null,null,numbered);
@@ -24781,7 +24895,8 @@ function worldInternationalClearedQuantity(t,journal=Infinity){
 }
 function worldInternationalCustomsReleaseRule(s,t){
  const route=s.worldExpansion?.internationalRoutes?.[t.routeId];
- return worldInternationalCustomsRule(s,route?.profileId,t.productId,t.channelCustomsIntake?.month??t.dueAt,t.journals?.dispatch);
+ const rule=worldInternationalCustomsRule(s,route?.profileId,t.productId,t.channelCustomsIntake?.month??t.dueAt,t.journals?.dispatch);
+ return worldInternationalPreferentialRule(rule,t.originClaim);
 }
 function worldInternationalPendingChannelCustoms(s,t,month=ym(s.year,s.month)){
  if(t.customs)return null;
@@ -25561,6 +25676,7 @@ function worldInternationalTradePanel(firm,editable){
   +(t.customs?'</td><td>'+esc(t.customs.declarationNumber??'旧申告')+' ／ '+esc(t.customs.authorityId)+' ／ '
    +(t.customs.releasedAt!==null?'輸入許可':t.customs.arrivalAt!==null?'保税・通関審査中':'申告準備')
    +(t.customs.assessmentId?' ／ 到着時制度 '+esc(t.customs.assessmentId):'')
+   +(t.customs.originStatementId?' ／ 原産地証明 '+esc(t.customs.originStatementId)+'（'+esc(t.customs.originCountry)+'・鉱物完全生産品）':'')
    +(t.customs.centsPerHundredweight!=null?' ／ 通常重量税（原産地特恵未適用）':'')
    +' ／ '+(t.customs.assessedDuty!=null?nfmt(t.customs.assessedDuty)+'（改定後の査定額）'
     :t.customs.duty?nfmt(t.customs.duty):'無税')+(t.unassessedDutyReturned?'（返戻済み）':'')
@@ -27112,6 +27228,7 @@ function validateWorldSupplemental(state){
  validateWorldProductCatalog();
  validateWorldResourceDeposits(state);
  worldValidateExploration(state);
+ worldValidateMineralOrigins(state);
  validateWorldRecipeGraph();
  for(const recipe of WORLD_SUPPLEMENTAL_RECIPES){
   if(!WORLD_PRODUCT_BY_ID.has(recipe.id)||!TECH_BY_ID[recipe.tech]

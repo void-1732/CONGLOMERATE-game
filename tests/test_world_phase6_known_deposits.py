@@ -141,6 +141,13 @@ def main():
  const after=JSON.stringify(npc);produceWorldDeposits(npc,[]);worldFulfillLocalSupplyPlans(npc,[]);
  if(JSON.stringify(npc)!==after)throw Error('duplicate autonomous extraction');
  validateWorldResourceDeposits(npc);worldValidateLocalSupply(npc);validateWorldPhysicalDeliveries(npc);
+ worldValidateMineralOrigins(npc);
+ const provenance=npc.worldExpansion.mineralExtractionReceipts.at(-1);
+ if(!provenance||provenance.depositId!==nd.id||provenance.quantity!==2||provenance.country!=='JP'
+    ||mine.stock[nd.productId].mineralOrigin!==undefined)throw Error('extraction receipt and local withdrawal origin invalidation');
+ const corrupted=structuredClone(npc);corrupted.worldExpansion.mineralExtractionReceipts.at(-1).country='UK';
+ let badOrigin=false;try{worldValidateMineralOrigins(corrupted);}catch(e){badOrigin=true;}
+ if(!badOrigin)throw Error('mineral extraction evidence tamper');
  const before=JSON.stringify(s),reject=fn=>{try{fn();return false}catch(e){return true}};
  const wrongSite=reject(()=>worldTransferMiningLand(s,a.id,z.id,'JP-ASHIO'))&&before===JSON.stringify(s);
  // Real game fixtures: a title transfer must not leave the old seller in a live supply plan.
