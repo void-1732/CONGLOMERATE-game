@@ -410,8 +410,10 @@ def main():
           independent.auto=true;independent.distress.stage=2;
           independentChecks=independentChecks&&refuses(20);independent.distress.stage=0;
           independentChecks=independentChecks&&refuses(risk.minimumPremium-1);
-          const excess=acc(independent,'cash')-19;
-          post(independent,{otherExpense:excess},{cash:excess},'検証用資金制限','operating',trial);
+          const cashAdjustment=acc(independent,'cash')-19;
+          if(cashAdjustment>0)post(independent,{otherExpense:cashAdjustment},{cash:cashAdjustment},'検証用資金制限','operating',trial);
+          if(cashAdjustment<0)post(independent,{cash:-cashAdjustment},{capital:-cashAdjustment},'検証用資金調整','financing',trial);
+          const expenseAtBoundary=acc(independent,'otherExpense');
           independentChecks=independentChecks&&refuses(20);
           post(independent,{cash:1},{capital:1},'検証用資本追加','financing',trial);
           const premium=risk.minimumPremium,preCash=acc(tc,'cash');
@@ -431,7 +433,7 @@ def main():
           worldValidateCargoInsurance(trial);
           independentChecks=independentChecks&&badRisk&&independentPolicy.payout===20
             &&acc(independent,'worldInsuranceReserve')===0&&acc(independent,'worldInsuranceUnearned')===0
-            &&-acc(independent,'serviceRevenue')===premium&&acc(independent,'otherExpense')===excess+20;
+            &&-acc(independent,'serviceRevenue')===premium&&acc(independent,'otherExpense')===expenseAtBoundary+20;
           const independentRestored=parsePayload(savePayload(trial));
           independentChecks=independentChecks&&!check(independentRestored).length&&!consolidate(independentRestored).errors.length;
           const claim=worldBuyCargoInsurance(S,parent.id,insurer.id,lost.id,20,4);
