@@ -19641,8 +19641,10 @@ function worldExtractFromDeposit(s,firmId,plantId,depositId,wanted,unitCost,even
  const effectiveUnitCost=worldDepositUnitCost(d,unitCost);
  const quantity=Math.min(wanted,d.remaining,capacity,workforce,Math.floor(phase7AvailableCash(s,f)/effectiveUnitCost));
  if(quantity<=0)return 0;
- const cost=quantity*effectiveUnitCost;
- if(!Number.isSafeInteger(cost))throw Error('採掘原価の整数上限を超えました');
+ const cost=quantity*effectiveUnitCost,existing=f.stock[d.productId];
+ if(!Number.isSafeInteger(cost)||!Number.isSafeInteger(acc(f,'materials')+cost)
+  ||!Number.isSafeInteger((existing?.q??0)+quantity)||!Number.isSafeInteger((existing?.v??0)+cost))
+  throw Error('採掘原価・在庫の整数上限を超えました');
  post(f,{materials:cost},{cash:cost},'有限鉱床からの採掘 '+d.id,'operating',s);
  const stock=f.stock[d.productId]??={q:0,v:0};
  stock.q+=quantity;stock.v+=cost;
@@ -19686,14 +19688,44 @@ function validateWorldMiningPlans(s){
  }
  return true;
 }
+// Autonomous mines may satisfy an actual accepted local offtake without a
+// player-authored extraction plan. The external cost coefficient (20% of one
+// worker's monthly wage) is a provisional game assumption; wages remain booked
+// separately. No synthetic reserve, buyer, inventory, or revenue is created.
+function worldNpcMineOfftakePlan(s,f,p){
+ const w=s.worldExpansion,month=ym(s.year,s.month);
+ if(!w||!f.auto||f.player||controller(s,f.id)||f.industry!=='resource'||!isActiveCorporateFirm(f)
+  ||f.distress.stage>=3||!worldDomesticSiteActive(p,p.siteId))return null;
+ const wage=worldNpcWage(s,f),unitCost=Math.max(1,Math.min(1000000,Math.ceil(wage/5)));
+ const workforce=factoryLaborPlanV026(f).byId[p.id]?.assigned??0;
+ const candidates=[];
+ for(const d of Object.values(w.resourceDeposits??{})){
+  const supply=w.localSupplyPlans?.[d.id];
+  if(!['MODEL_KNOWN','MODEL_DISCOVERED'].includes(d.status)||d.ownerCompanyId!==f.id||d.plantId!==p.id||d.remaining<1
+   ||d.lastExtractedAt===month||s.year<d.availableFromYear||(d.requiredTech&&!f.research.tree.done.includes(d.requiredTech))
+   ||!supply||supply.lastDeliveredAt===month)continue;
+  const buyer=company(supply.buyerId,s),bp=buyer?.plants.find(x=>x.id===supply.buyerPlantId);
+  if(!isActiveCorporateFirm(buyer)||!worldDomesticSiteActive(bp,p.siteId))continue;
+  const cost=worldDepositUnitCost(d,unitCost);
+  if(supply.unitPrice<=cost+wage)continue;
+  const room=Math.max(0,Math.floor(bp.capacity*10)-(buyer.stock[d.productId]?.q??0));
+  const sellerRoom=Math.max(0,Math.floor(p.capacity*10)-(f.stock[d.productId]?.q??0));
+  const quantity=Math.min(d.remaining,100000,supply.quantity,room,sellerRoom,workforce,Math.floor(p.capacity*p.condition/100),
+   Math.floor(worldNpcSpendableCash(s,buyer)/supply.unitPrice),Math.floor(worldNpcSpendableCash(s,f)/cost));
+  if(quantity>0)candidates.push({depositId:d.id,quantity,unitCost,margin:quantity*(supply.unitPrice-cost-wage)});
+ }
+ return candidates.sort((a,b)=>b.margin-a.margin||a.depositId.localeCompare(b.depositId))[0]??null;
+}
 function produceWorldDeposits(s,events){
  if(!s.worldExpansion)return;
  validateWorldMiningPlans(s);
  for(const f of s.firms)for(const p of f.plants){
-  const plan=p.worldMiningPlan;
-  // A saved plan is not permission to mine while the firm or facility is inactive.
-  if(plan?.quantity>0&&isActiveCorporateFirm(f)&&worldDomesticSiteActive(p,p.siteId))
-   worldExtractFromDeposit(s,f.id,p.id,plan.depositId,plan.quantity,plan.unitCost,events);
+  if(!isActiveCorporateFirm(f)||!worldDomesticSiteActive(p,p.siteId))continue;
+  const plan=p.worldMiningPlan??worldNpcMineOfftakePlan(s,f,p);
+  if(!plan?.quantity)continue;
+  const d=s.worldExpansion.resourceDeposits[plan.depositId],independent=f.auto&&!f.player&&!controller(s,f.id);
+  const quantity=independent?Math.min(plan.quantity,Math.floor(worldNpcSpendableCash(s,f)/worldDepositUnitCost(d,plan.unitCost))):plan.quantity;
+  if(quantity>0)worldExtractFromDeposit(s,f.id,p.id,plan.depositId,quantity,plan.unitCost,events);
  }
 }
 
@@ -19783,7 +19815,7 @@ function worldFulfillLocalSupplyPlans(s,events=[]){
   if(!isActiveCorporateFirm(seller)||!isActiveCorporateFirm(buyer)||!worldDomesticSiteActive(sp,sp?.siteId)||!worldDomesticSiteActive(bp,sp?.siteId))continue;
   const available=Math.max(0,Math.floor(bp.capacity*10)-(buyer.stock[p.productId]?.q??0));
   const q=Math.min(p.quantity,d.lastExtractedQuantity,seller.stock[p.productId]?.q??0,
-   Math.floor(phase7AvailableCash(s,buyer)/p.unitPrice),available);
+   Math.floor(worldNpcSpendableCash(s,buyer)/p.unitPrice),available);
   if(q<1)continue;
   const r=worldLocalPhysicalDelivery(s,seller.id,p.sellerPlantId,buyer.id,p.buyerPlantId,
    p.productId,q,p.unitPrice);

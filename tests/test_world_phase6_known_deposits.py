@@ -122,6 +122,25 @@ def main():
  const a=mk('Mine A'),b=mk('Mine B'),c=mk('Independent mine',false),z=mk('Wrong site',true,'JP-TOK');
  const t=worldPurchaseMiningLand(s,a.id,'JP-ASHIO'),d=worldClaimKnownDeposit(s,a.id,a.plants[0].id,'JP-ASHIO');
  worldSetMiningPlan(s,a.id,a.plants[0].id,d.id,2,100);
+ // Autonomous plan on a clone of the actual titled mine and signed supply
+ // fixture. No player-controlled plan is replaced.
+ const npc=structuredClone(s),mine=company(a.id,npc),client=company(b.id,npc),np=mine.plants[0],nd=npc.worldExpansion.resourceDeposits[d.id];
+ mine.owners=[{id:'PUBLIC',econ:1,vote:1}];mine.auto=true;np.worldMiningPlan=null;
+ mine.staff.production=20;mine.staffTarget.production=20;syncPlant(mine);
+ const wage=worldNpcWage(npc,mine),price=Math.min(10000000,Math.ceil(wage*2));
+ worldSetLocalSupplyPlan(npc,nd.id,client.id,client.plants[0].id,2,price);
+ const noContract=structuredClone(npc);delete noContract.worldExpansion.localSupplyPlans[nd.id];
+ if(worldNpcMineOfftakePlan(noContract,company(mine.id,noContract),company(mine.id,noContract).plants[0])!==null)throw Error('uncontracted extraction');
+ const lowPrice=structuredClone(npc);lowPrice.worldExpansion.localSupplyPlans[nd.id].unitPrice=1;
+ if(worldNpcMineOfftakePlan(lowPrice,company(mine.id,lowPrice),company(mine.id,lowPrice).plants[0])!==null)throw Error('unprofitable extraction');
+ const beforeReserve=nd.remaining,plan=worldNpcMineOfftakePlan(npc,mine,np);
+ if(!plan||plan.quantity!==2||plan.depositId!==nd.id)throw Error('funded autonomous mine quote');
+ produceWorldDeposits(npc,[]);worldFulfillLocalSupplyPlans(npc,[]);
+ if(nd.remaining!==beforeReserve-2||npc.worldExpansion.physicalDeliveries.at(-1)?.quantity!==2
+    ||npc.worldExpansion.physicalDeliveries.at(-1)?.supplyDepositId!==nd.id)throw Error('autonomous physical offtake');
+ const after=JSON.stringify(npc);produceWorldDeposits(npc,[]);worldFulfillLocalSupplyPlans(npc,[]);
+ if(JSON.stringify(npc)!==after)throw Error('duplicate autonomous extraction');
+ validateWorldResourceDeposits(npc);worldValidateLocalSupply(npc);validateWorldPhysicalDeliveries(npc);
  const before=JSON.stringify(s),reject=fn=>{try{fn();return false}catch(e){return true}};
  const wrongSite=reject(()=>worldTransferMiningLand(s,a.id,z.id,'JP-ASHIO'))&&before===JSON.stringify(s);
  // Real game fixtures: a title transfer must not leave the old seller in a live supply plan.
