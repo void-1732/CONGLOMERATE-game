@@ -21,7 +21,7 @@ const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommit
 S.year=1950;S.month=4;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
 b=company(bid,S);const a=company(sid,S);p=b.plants.find(x=>x.id===pid);const g=a.plants[0];for(const f of [a,b]){f.auto=false;f.delegate.mode='manual';f.staff.production=160;f.staffTarget.production=160;for(const key of ['energy-1','materials-1','production-1'])if(!f.research.tree.done.includes(key))f.research.tree.done.push(key);for(const m of f.models)f.plans[m.id]=0}
 b.factoryOps.staffAssignments[pid]=20;
-const add=(f,key,q,price)=>{const amount=q*price;post(f,{materials:amount},{cash:amount},'試験用実物購入','operating',S);const st=f.stock[key]??={q:0,v:0};st.q+=q;st.v+=amount};
+const add=(f,key,q,price,state=S)=>{const amount=q*price;post(f,{materials:amount},{cash:amount},'試験用実物購入','operating',state);const st=f.stock[key]??={q:0,v:0};st.q+=q;st.v+=amount};
 add(a,'PRD-E04',1,300);add(a,'PRD-R04',5,19);add(b,'PRD-M06',6,20);add(b,'PRD-E29',1,150);add(b,'PRD-R30',4,5);
 worldInstallGenerator(S,sid,g.id);worldSetGridPlan(S,sid,g.id,'fuel',5);worldPlanSave(b,p,'PRD-M43',2);
 const reject=fn=>{try{fn();return false}catch{return true}},panel=worldPowerContractPanel(b,true);
@@ -69,8 +69,22 @@ const duplicated=structuredClone(withPublic);
 duplicated.worldExpansion.publicPowerSales[0].sourceDrawIndex=privateReceipt.sourceDrawIndex;
 const duplicateDrawTamper=reject(()=>parsePayload(savePayload(duplicated)));
 const historic=structuredClone(withPublic);
-delete historic.worldExpansion.powerAllocations[g.id];delete historic.worldExpansion.powerAllocations[pid];
-const historicRestores=!reject(()=>parsePayload(savePayload(historic)));
+const nextMonth=Math.max(ym(historic.year,historic.month),pub.month+1);
+historic.year=Math.floor(nextMonth/12);historic.month=nextMonth%12+1;
+historic.monthCommitted=nextMonth-1;
+add(company(sid,historic),'PRD-R04',5,19,historic);
+const replacement=worldGeneratePower(historic,sid,g.id,5);
+const renewed=worldTransferPower(historic,bid,g.id,pid,15,true);
+const original=historic.worldExpansion.energyReceipts.find(row=>row.id===pub.parentReceiptId);
+const receiving=historic.worldExpansion.powerTransfers.find(row=>row.id===privateReceipt.id);
+const historicRestores=original.archivedAllocation?.replacementId===replacement.id
+ &&receiving.archivedAllocation?.replacementId===renewed.id&&!reject(()=>parsePayload(savePayload(historic)));
+const changedArchive=structuredClone(historic);
+changedArchive.worldExpansion.energyReceipts.find(row=>row.id===pub.parentReceiptId).archivedAllocation.budget.usedKwh--;
+const usedPowerTamper=reject(()=>parsePayload(savePayload(changedArchive)));
+const missingArchive=structuredClone(historic);
+delete missingArchive.worldExpansion.powerTransfers.find(row=>row.id===privateReceipt.id).archivedAllocation;
+const missingPowerArchive=reject(()=>parsePayload(savePayload(missingArchive)));
 const wrongOrigin=structuredClone(historic);
 wrongOrigin.worldExpansion.publicPowerSales[0].fuelOrigins={domesticCostLayers:{'PD-1':1}};
 const archiveOriginTamper=reject(()=>parsePayload(savePayload(wrongOrigin)));
@@ -83,7 +97,7 @@ historic.worldExpansion.publicPowerSales[0].sourceKwhOffset=1000;
 const historicTamper=reject(()=>parsePayload(savePayload(historic)));
 return {ui:panel.includes(sid+'|'+g.id+'|'+pid),pending,unauthorized,installed,limits,metered,product,journal,tamper,clean,shortage,persistent:sav.worldExpansion.powerSupplyContracts[0].status==='ACTIVE',
  publicPanel,foreign,publicAsset,publicOutage,publicBudget,powerBalanced,funded,publicTamper,validCostTrace,costTraceTamper,duplicateDrawTamper,historicRestores,historicTamper,
- archiveOriginTamper,journalOriginTamper};}""")
+ archiveOriginTamper,journalOriginTamper,usedPowerTamper,missingPowerArchive};}""")
         assert all(result.values()),result
         hospital=page.evaluate("""async()=>{
  S=newWorldGame({country:'JP',name:'Hospital priority acceptance'});VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';saveAuto=async()=>true;const root=S.playerId;

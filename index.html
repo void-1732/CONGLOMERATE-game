@@ -8137,6 +8137,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.historicalTradeRulesFromSeq??=s.seq;
   s.worldExpansion.powerDispatchRangesFromSeq??=s.seq;
   s.worldExpansion.powerFuelOriginsFromSeq??=s.seq;
+  s.worldExpansion.powerAllocationArchiveFromSeq??=s.seq;
   s.worldExpansion.channelCustomsFromSeq??=s.seq;
   s.worldExpansion.euGbCustomsFromSeq??=s.seq;
   s.worldExpansion.europeTradeRestrictionsFromSeq??=s.seq;
@@ -17280,6 +17281,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.historicalTradeRulesFromSeq=1;
  state.worldExpansion.powerDispatchRangesFromSeq=1;
  state.worldExpansion.powerFuelOriginsFromSeq=1;
+ state.worldExpansion.powerAllocationArchiveFromSeq=1;
  state.worldExpansion.channelCustomsFromSeq=1;
  state.worldExpansion.euGbCustomsFromSeq=1;
  state.worldExpansion.europeTradeRestrictionsFromSeq=1;
@@ -17427,6 +17429,8 @@ function validateWorldExpansion(s){
   ||world.powerDispatchRangesFromSeq<1||world.powerDispatchRangesFromSeq>s.seq))throw Error('送電計量位置の適用開始が不正');
  if(Object.hasOwn(world,'powerFuelOriginsFromSeq')&&(!Number.isSafeInteger(world.powerFuelOriginsFromSeq)
   ||world.powerFuelOriginsFromSeq<1||world.powerFuelOriginsFromSeq>s.seq))throw Error('発電燃料由来層の適用開始が不正');
+ if(Object.hasOwn(world,'powerAllocationArchiveFromSeq')&&(!Number.isSafeInteger(world.powerAllocationArchiveFromSeq)
+  ||world.powerAllocationArchiveFromSeq<1||world.powerAllocationArchiveFromSeq>s.seq))throw Error('電力割当繰越台帳の適用開始が不正');
  if(Object.hasOwn(world,'channelCustomsFromSeq')&&(!Number.isSafeInteger(world.channelCustomsFromSeq)
   ||world.channelCustomsFromSeq<1||world.channelCustomsFromSeq>s.seq))throw Error('英仏通関制度の適用開始が不正');
  for(const field of ['euGbCustomsFromSeq','europeTradeRestrictionsFromSeq']){
@@ -18498,7 +18502,7 @@ function produceWorldWire(s,events){
    const provenance={};
    const inputCost=consume(firm,inputKey,quantity*recipe.inputPerUnit,provenance);
    post(firm,{materials:processingCost},{cash:processingCost},'銅線の加工費・'+plant.name,'operating',s);
-   const energyCost=powerLimit===Infinity?0:worldConsumePower(s,plant.id,quantity,provenance);
+   const energyCost=powerLimit===Infinity?0:worldManufacturingPowerDraw(s,plant,quantity,'WIRE',provenance);
    const output=firm.stock[recipe.productId]??={q:0,v:0};
    output.q+=quantity;output.v+=inputCost+processingCost+energyCost;
    worldMergeCostLayers(output,provenance.domesticCostLayers);
@@ -19872,6 +19876,17 @@ function worldPowerHasDispatchRanges(s,power){
 function worldPowerTracksFuelOrigins(s,receipt){
  return Number(receipt.id.slice(4))>=(s.worldExpansion.powerFuelOriginsFromSeq??Infinity);
 }
+function worldPowerTracksAllocationArchive(s,receipt){
+ return Object.hasOwn(receipt,'fuelOrigins')&&Number(receipt.id.split('-')[1])>=(s.worldExpansion.powerAllocationArchiveFromSeq??Infinity);
+}
+function worldArchivePowerAllocation(s,previous,replacement){
+ if(!previous||previous.source==='TEST_FIXTURE')return;
+ const rows=previous.source==='FUEL_GENERATED'?s.worldExpansion.energyReceipts:s.worldExpansion.powerTransfers;
+ const receipt=rows?.find(t=>t.id===previous.receiptId);
+ if(!receipt||!worldPowerTracksAllocationArchive(s,receipt))return;
+ if(receipt.archivedAllocation||previous.month>=replacement.month)throw Error('電力割当を繰り越せません：'+receipt.id);
+ receipt.archivedAllocation={replacementId:replacement.id,budget:structuredClone(previous)};
+}
 function worldPowerOriginPortion(opening,basis,start,end){
  const origins={};
  if(start===end)return origins;
@@ -20064,6 +20079,7 @@ function worldGeneratePower(s,firmId,plantId,fuelQty){
   receipt.fuelOrigins=structuredClone(provenance);
   if(fuelBookCost)phase8PowerJournalAt(f,journal).powerFuelOrigins=structuredClone(provenance);
  }
+ worldArchivePowerAllocation(s,prev,receipt);
  (s.worldExpansion.energyReceipts??=[]).push(receipt);
  (s.worldExpansion.powerAllocations??={})[plantId]={
   plantId,source:'FUEL_GENERATED',receiptId:receipt.id,month,
@@ -20091,6 +20107,12 @@ function worldManufacturingPowerLimit(s,p){
  const b=w.powerAllocations?.[p.id];
  return b&&b.source!=='TEST_FIXTURE'?worldPowerAvailable(s,p.id):0;
 }
+const WORLD_POWER_MANUFACTURING_DRAWS=Object.freeze({
+ BOM_PART:'製造用実電力の原価振替',BOM_REWORK:'製造用実電力の原価振替',
+ BOM_VEHICLE:'製造用実電力の原価振替',LEGACY_VEHICLE:'製造用実電力の原価振替',
+ LEGACY_COMPONENT:'製造用実電力の原価振替',SPECIALIZED_MODULE:'製造用実電力の原価振替',
+ WIRE:'実使用電力の製品原価振替',CATALOG:'実使用電力の製品原価振替'
+});
 function worldManufacturingPowerDraw(s,p,quantity,kind,provenance=null){
  if(!quantity||worldManufacturingPowerLimit(s,p)===Infinity)return 0;
  const b=s.worldExpansion.powerAllocations?.[p.id];
@@ -20100,7 +20122,7 @@ function worldManufacturingPowerDraw(s,p,quantity,kind,provenance=null){
  // legacy/BOM stock without losing intercompany profit provenance.
  const transfer=b.source==='FUEL_TRANSFERRED'?s.worldExpansion.powerTransfers.find(t=>t.id===b.receiptId):null;
  const capitalize=provenance!==null||((b.source==='FUEL_GENERATED'||(transfer&&!transfer.contractId))&&!Object.keys(b.domesticCostLayers??{}).length&&!Object.keys(b.internationalCostLayers??{}).length);
- const journal=s.seq,cost=worldConsumePower(s,p.id,quantity,provenance,!capitalize,'製造用実電力の原価振替');
+ const journal=s.seq,cost=worldConsumePower(s,p.id,quantity,provenance,!capitalize,WORLD_POWER_MANUFACTURING_DRAWS[kind]);
  (b.manufacturingDraws??=[]).push({kind,start,kwh:quantity,cost,...(capitalize&&cost?{capitalizationJournal:journal}:{})});
  return capitalize?cost:0;
 }
@@ -20793,6 +20815,7 @@ function worldTransferPower(s,firmId,sourceId,targetId,sentKwh,scheduled=false){
  const t={id:'XFER-'+s.seq++,lineId:line.id,parentReceiptId:receipt.id,
   month,ownerCompanyId:firmId,sourcePlantId:sourceId,targetPlantId:targetId,
   sentKwh,lossKwh:loss,deliveredKwh:delivered,fuelBookCost:fuelCost,...dispatch,...(sale??{})};
+ worldArchivePowerAllocation(s,target,t);
  (s.worldExpansion.powerTransfers??=[]).push(t);
  const received=worldReceivedPowerLayers(t,provenance);
  s.worldExpansion.powerAllocations[targetId]={plantId:targetId,source:'FUEL_TRANSFERRED',
@@ -20827,7 +20850,8 @@ function worldValidatePowerDispatchDraw(s,source,receipt,transfer,draws){
   if(!worldValidPowerFuelOrigins(transfer.fuelOrigins)||!worldExactFinishedLayersMatch(transfer.fuelOrigins,[origins]))
    throw Error('送電の燃料取得由来が不一致：'+transfer.id);
  }else if(transfer.fuelOrigins!==undefined)throw Error('旧送電に未確認の燃料由来があります：'+transfer.id);
- if(source?.receiptId!==receipt.id||!source.costMeter)return origins;
+ if(source?.receiptId!==receipt.id)source=receipt.archivedAllocation?.budget;
+ if(!source?.costMeter)return origins;
  const meter=source.costMeter.draws,draw=meter[index];
  if(!Number.isSafeInteger(index)||draw?.costField!=='transferredFuelCost'
   ||draw.kwh!==transfer.sentKwh||draw.cost!==transfer.fuelBookCost
@@ -20987,7 +21011,7 @@ function worldValidatePhase2E(s){
    throw Error('送電の実電力・追加損失・燃料原価が不一致');
   const sent=(sentByReceipt.get(r.id)??0)+t.sentKwh,cost=(costByReceipt.get(r.id)??0)+t.fuelBookCost;
   if(sent>r.deliveredKwh||cost>r.fuelBookCost)throw Error('発電元の有限電力・燃料原価を超える送電');
-  const target=w.powerAllocations?.[t.targetPlantId];
+  const current=w.powerAllocations?.[t.targetPlantId],target=current?.receiptId===t.id?current:t.archivedAllocation?.budget;
   const draw=worldValidatePowerDispatchDraw(s,w.powerAllocations?.[t.sourcePlantId],r,t,draws);
   if(draw&&target?.receiptId===t.id&&(!target.costMeter||!worldExactFinishedLayersMatch(target.costMeter.opening,[worldReceivedPowerLayers(t,draw)])))
    throw Error('送電の発電元・受電側の原価由来層が不一致：'+t.id);
@@ -26363,12 +26387,44 @@ function worldValidateBankDeposits(s){
    ||acc(f,'worldBankDeposits')!==(clientBalances.get(f.id)??0))throw Error('銀行預金・準備金・預金負債の残高が不一致：'+f.id);
  }
 }
+function worldPowerEvidenceAllocations(s,powers){
+ const live=Object.values(s.worldExpansion.powerAllocations??{}),budgets=new Map(live.map(b=>[b.receiptId,b]));
+ const byPlant=new Map();
+ for(const power of powers.values()){
+  const plant=power.targetPlantId??power.plantId;
+  const list=byPlant.get(plant)??[];
+  list.push(power);byPlant.set(plant,list);
+ }
+ for(const [plant,list] of byPlant){
+  list.sort((a,b)=>a.month-b.month);
+  for(let i=0;i<list.length;i++){
+   const power=list[i],tracked=worldPowerTracksAllocationArchive(s,power),archive=power.archivedAllocation;
+   if(!tracked&&archive===undefined)continue;
+   const next=list[i+1],current=budgets.get(power.id);
+   const fail=()=>Error('電力割当の繰越台帳が不正です：'+power.id);
+   if(!tracked||(next?current||!archive||archive.replacementId!==next.id||next.month<=power.month:!current||archive!==undefined))
+    throw fail();
+   if(!archive)continue;
+   const b=archive.budget,basis=power.amount??power.fuelBookCost;
+   const opening=power.targetPlantId?worldReceivedPowerLayers(power,power.fuelOrigins??{}):power.fuelOrigins;
+   if(!b||b.receiptId!==power.id||b.plantId!==plant||b.month!==power.month
+    ||b.source!==(power.targetPlantId?'FUEL_TRANSFERRED':'FUEL_GENERATED')||b.capacityKwh!==power.deliveredKwh
+    ||!Number.isSafeInteger(b.usedKwh)||b.usedKwh<0||b.usedKwh>b.capacityKwh
+    ||!b.costMeter||!opening||!worldExactFinishedLayersMatch(b.costMeter.opening,[opening]))throw fail();
+   worldValidatePowerCostMeter(b,basis);
+   if(worldCommittedFuelCost(b)>basis)throw fail();
+   budgets.set(power.id,b);
+  }
+ }
+ return budgets;
+}
 function worldValidateTelephoneCalls(s){
  const w=s.worldExpansion,exchanges=w.telephoneExchanges??{},calls=w.telephoneCalls??[],profile=WORLD_TELEPHONE_PROFILE;
  if(!exchanges||typeof exchanges!=='object'||Array.isArray(exchanges)||!Array.isArray(calls))
   throw Error('電話交換機・通話の台帳が不正です');
  const month=ym(s.year,s.month),matches=worldServiceJournalMatcher(s),installed=new Set();
- const powers=new Map(calls.length||Object.values(w.powerAllocations??{}).some(b=>b.manufacturingDraws!==undefined)?[...(w.energyReceipts??[]),...(w.powerTransfers??[])].map(t=>[t.id,t]):[]);
+ const powers=new Map([...(w.energyReceipts??[]),...(w.powerTransfers??[])].map(t=>[t.id,t]));
+ const budgets=worldPowerEvidenceAllocations(s,powers);
  for(const [id,t] of Object.entries(exchanges)){
   const owner=company(t?.ownerCompanyId,s),seq=Number(id.split('-')[1]);
   if(!t||t.id!==id||!/^WTX-\d+$/.test(id)||!Number.isSafeInteger(seq)||seq>=s.seq||t.journal!==seq-1
@@ -26396,56 +26452,74 @@ function worldValidateTelephoneCalls(s){
    ||!matches(provider,t.journal+1,t.month,t.fee,'cash','serviceRevenue'))
    throw Error('通話の交換機・実電力・利用料が不正です：'+t?.id);
   const expectedCost=worldPowerIntervalCost(power,t.powerUseAt,1,worldPowerHasDispatchRanges(s,power));
-  const budget=w.powerAllocations?.[exchange.plantId],key=t.exchangeId+'|'+t.month,count=(counts.get(key)??0)+1;
+  const budget=budgets.get(power.id),key=t.exchangeId+'|'+t.month,count=(counts.get(key)??0)+1;
   if(t.fuelCost!==expectedCost||count>profile.callsPerMonth
    ||(budget?.receiptId===power.id&&budget.usedKwh<=t.powerUseAt))
    throw Error('通話の燃料原価・容量が不正です：'+t.id);
   counts.set(key,count);previous.set(power.id,t.powerUseAt+1);sequence=id;
   fuelCostByReceipt.set(power.id,(fuelCostByReceipt.get(power.id)??0)+t.fuelCost);
  }
- const ranges=new Map();
+ const ranges=new Map(),dispatchedCost=new Map();
+ const record=(id,start,end,field)=>{
+  const intervals=ranges.get(id)??[];
+  intervals.push({start,end,field});ranges.set(id,intervals);
+ };
  for(const t of [...(w.powerTransfers??[]),...(w.publicPowerSales??[])]){
   if(t.sourceKwhOffset===undefined)continue;
-  const a=ranges.get(t.parentReceiptId)??[];
-  a.push([t.sourceKwhOffset,t.sourceKwhOffset+t.sentKwh]);ranges.set(t.parentReceiptId,a);
+  record(t.parentReceiptId,t.sourceKwhOffset,t.sourceKwhOffset+t.sentKwh,'transferredFuelCost');
+  dispatchedCost.set(t.parentReceiptId,(dispatchedCost.get(t.parentReceiptId)??0)+t.fuelBookCost);
  }
- for(const t of calls){const a=ranges.get(t.powerReceiptId)??[];a.push([t.powerUseAt,t.powerUseAt+1]);ranges.set(t.powerReceiptId,a);}
+ for(const t of calls)record(t.powerReceiptId,t.powerUseAt,t.powerUseAt+1,'expensedFuelCost');
  for(const t of w.medicalTreatments??[]){
   if(t.powerReceiptId===undefined)continue;
   if(typeof t.powerReceiptId!=='string'||!Number.isSafeInteger(t.powerUseAt)||t.powerUseAt<0
    ||!Number.isSafeInteger(t.powerKwh)||t.powerKwh<1||!Number.isSafeInteger(t.powerCost)||t.powerCost<0)
    throw Error('診療の電力消費明細が不正です');
-  const a=ranges.get(t.powerReceiptId)??[];a.push([t.powerUseAt,t.powerUseAt+t.powerKwh]);ranges.set(t.powerReceiptId,a);
+  record(t.powerReceiptId,t.powerUseAt,t.powerUseAt+t.powerKwh,'expensedFuelCost');
   fuelCostByReceipt.set(t.powerReceiptId,(fuelCostByReceipt.get(t.powerReceiptId)??0)+t.powerCost);
  }
- // Audit current metered manufacturing draws alongside service draws.
- for(const b of Object.values(w.powerAllocations??{})){
-  if(b.manufacturingDraws===undefined)continue;
+ for(const b of budgets.values()){
+  if(b.manufacturingDraws===undefined&&b.source==='TEST_FIXTURE')continue;
   const power=powers.get(b.receiptId);
-  if(!Array.isArray(b.manufacturingDraws)||b.source==='TEST_FIXTURE'||!power)
+  const draws=b.manufacturingDraws??[];
+  if(!Array.isArray(draws)||b.source==='TEST_FIXTURE'||!power)
    throw Error('製造電力消費台帳が不正です');
   let capitalizedManufacturing=0;
-  for(const d of b.manufacturingDraws){
-   if(!d||!['BOM_PART','BOM_REWORK','BOM_VEHICLE','LEGACY_VEHICLE','LEGACY_COMPONENT','SPECIALIZED_MODULE'].includes(d.kind)
+  for(const d of draws){
+   if(!d||!Object.hasOwn(WORLD_POWER_MANUFACTURING_DRAWS,d.kind)
     ||!Number.isSafeInteger(d.start)||d.start<0||!Number.isSafeInteger(d.kwh)||d.kwh<1
     ||d.start+d.kwh>b.usedKwh||!Number.isSafeInteger(d.cost)||d.cost<0)
     throw Error('製造電力消費数量が不正です');
    if(d.cost!==worldPowerIntervalCost(power,d.start,d.kwh))throw Error('製造電力原価が不正です');
-   const a=ranges.get(b.receiptId)??[];a.push([d.start,d.start+d.kwh]);ranges.set(b.receiptId,a);
+   const field=d.capitalizationJournal!==undefined?'capitalizedFuelCost':d.cost===0?null:'expensedFuelCost';
+   record(b.receiptId,d.start,d.start+d.kwh,field);
    if(d.capitalizationJournal!==undefined){
     const owner=company(worldPowerOwnerAt(s,power,d.capitalizationJournal),s);
-    if(!owner||d.cost<=0||!matches(owner,d.capitalizationJournal,b.month,d.cost,'materials','otherExpense','operating','製造用実電力の原価振替'))
+    if(!owner||d.cost<=0||!matches(owner,d.capitalizationJournal,b.month,d.cost,'materials','otherExpense','operating',WORLD_POWER_MANUFACTURING_DRAWS[d.kind]))
      throw Error('製造電力原価振替仕訳が不正です');
     capitalizedManufacturing+=d.cost;
    }else fuelCostByReceipt.set(b.receiptId,(fuelCostByReceipt.get(b.receiptId)??0)+d.cost);
   }
   if(capitalizedManufacturing>(b.capitalizedFuelCost??0))throw Error('製造電力の資産原価が不一致です');
+  if(worldPowerTracksAllocationArchive(s,power)){
+   const covered=(ranges.get(power.id)??[]).sort((a,b)=>a.start-b.start),details=b.costMeter?.draws;
+   let offset=0;
+   if(!Array.isArray(details)||covered.length!==details.length||capitalizedManufacturing!==(b.capitalizedFuelCost??0)
+    ||(dispatchedCost.get(power.id)??0)!==(b.transferredFuelCost??0))throw Error('電力払出と使用証憑が一致しません：'+power.id);
+   for(let i=0;i<details.length;i++){
+    const use=covered[i],draw=details[i];
+    if(use.start!==offset||use.end!==offset+draw.kwh||(use.field&&use.field!==draw.costField))
+     throw Error('電力払出区間と使用目的が一致しません：'+power.id);
+    offset=use.end;
+   }
+   if(offset!==b.usedKwh)throw Error('電力払出の累計数量が一致しません：'+power.id);
+  }
  }
  for(const a of ranges.values()){
-  a.sort((x,y)=>x[0]-y[0]);
-  for(let i=1;i<a.length;i++)if(a[i][0]<a[i-1][1])throw Error('送電・診療・通話・製造の電力消費が重複しています');
+  a.sort((x,y)=>x.start-y.start);
+  for(let i=1;i<a.length;i++)if(a[i].start<a[i-1].end)throw Error('送電・診療・通話・製造の電力消費が重複しています');
  }
- for(const budget of Object.values(w.powerAllocations??{})){
+ for(const budget of budgets.values()){
   if((budget.expensedFuelCost??0)!==(fuelCostByReceipt.get(budget.receiptId)??0))
    throw Error('通話・診療・製造の燃料消費額と電力台帳が一致しません');
  }
@@ -26947,7 +27021,7 @@ function produceWorldSupplemental(state,events){
    const processingCost=quantity*conversion;
    if(!plan.collectByproduct&&!plan.jointRefining)post(firm,{materials:processingCost},{cash:processingCost},
     '世界商品加工費・'+WORLD_PRODUCT_BY_ID.get(recipe.id).name,'operating',state);
-   const energyCost=powerPerUnit?worldConsumePower(state,plant.id,quantity*powerPerUnit,provenance):0;
+   const energyCost=powerPerUnit?worldManufacturingPowerDraw(state,plant,quantity*powerPerUnit,'CATALOG',provenance):0;
    const jointCost=inputCost+processingCost+energyCost;
    const batch=plan.collectByproduct||plan.jointRefining?{firmId:firm.id,plantId:plant.id,month,quantity,inputCost,energyCost,
     processingCost,byproductCost:Math.floor(jointCost/(plan.jointRefining?3:2)),journal:state.seq}:null;
