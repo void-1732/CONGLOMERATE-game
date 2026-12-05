@@ -2213,7 +2213,7 @@ function rawCommitmentsV032(s){
  }
  return used;
 }
-function worldCorporateMaterialSupplier(s,shipment){
+function worldCorporateMaterialSupplier(s,shipment,journal=Infinity){
  const [,id,type]=String(shipment.supplierId??'').split(':');
  if(type!==shipment.type)return null;
  let firm=company(id,s);
@@ -2222,9 +2222,10 @@ function worldCorporateMaterialSupplier(s,shipment){
   visited.add(firm.id);
   const plan=(s.groupMergerPlans??[]).find(p=>p.status==='completed'&&p.fromId===firm.id&&p.toId===firm.integrationInto);
   if(!plan)return null;
+  if(journal!==Infinity&&!(plan.succession?.targetJournal<journal))return firm;
   firm=company(plan.toId,s);
  }
- return isActiveCorporateFirm(firm)?firm:null;
+ return journal!==Infinity||isActiveCorporateFirm(firm)?firm:null;
 }
 function rawSplitV032(f,quantity){
  ensureRawV032(f);
@@ -2424,10 +2425,25 @@ function deliverMaterials(s,f,events){const month=ym(s.year,s.month),arrivals=f.
     worldMergeCostLayers(stock,provenance.domesticCostLayers,edge);
     worldMergeInternationalLayers(stock,provenance.internationalCostLayers,edge);
    }else worldCarryProductionLayers(stock,provenance);
+   phase8RecordMergedPurchase(s,f,shipment,received,amount,buyerJournal,seller.id);
    f.supply.history.push({month,type:shipment.type,origin:shipment.origin,qty:received,totalBase:baseFromLocal(amount,f.country,s)/100,firmId:seller.id,group:true});continue;
  }
- if(corporate){events.push('グループ内調達取消：現物を引き渡せる法人がない '+shipment.id);continue;}
- const total=localFromBase(shipment.totalBase,f.country,s);if(!total)continue;post(f,{materials:total},{payable:total},'調達品受領：'+SUPPLY_LABELS[shipment.type]+' '+shipment.qty,'operating',s);const stock=f.stock[shipment.type]??={q:0,v:0};stock.q+=shipment.qty;stock.v+=total;f.payables.push({amount:total,due:month+1,note:'国際調達／部品仕入',account:'payable'});f.supply.history.push({month,type:shipment.type,origin:shipment.origin,qty:shipment.qty,totalBase:shipment.totalBase});if(f.supply.history.length>96)f.supply.history.shift();}}
+ if(corporate){
+  phase8RecordMergedPurchase(s,f,shipment,shipment.qty,0,null,seller?.id??null,seller===f?'SELF':'UNAVAILABLE');
+  events.push('グループ内調達取消：現物を引き渡せる法人がない '+shipment.id);continue;
+ }
+ const total=localFromBase(shipment.mergerTransit?shipment.quotedUnitBase*shipment.qty:shipment.totalBase,f.country,s);
+ if(!total&&!shipment.mergerTransit)continue;
+ const journal=s.seq;
+ if(total){
+  post(f,{materials:total},{payable:total},'調達品受領：'+SUPPLY_LABELS[shipment.type]+' '+shipment.qty,'operating',s);
+  f.payables.push({amount:total,due:month+1,note:'国際調達／部品仕入',account:'payable'});
+ }
+ const stock=f.stock[shipment.type]??={q:0,v:0};stock.q+=shipment.qty;stock.v+=total;
+ phase8RecordMergedPurchase(s,f,shipment,shipment.qty,total,journal,null);
+ f.supply.history.push({month,type:shipment.type,origin:shipment.origin,qty:shipment.qty,totalBase:shipment.totalBase});
+ if(f.supply.history.length>96)f.supply.history.shift();
+}}
 /* STEP 2: build all monthly purchase requests before assigning suppliers. No
    company gets priority merely because it appears first in s.firms. */
 function procureNetwork(s,events){
@@ -3411,8 +3427,9 @@ function siblingMergerEligibility(s,parent,from,to,actor='player'){
  if(from.projects?.length||from.partOperations?.engineering?.projects?.some(p=>!engineeringFinished(p)&&!transferableProjects.includes(p.id)))throw Error('統合元の未承継開発・研究案件を完了してください');
  if((s.worldExpansion?phase8PartLotMoves(s,from,to)===null:from.partOperations?.inventoryLots?.length)||from.partOperations?.productionPlans?.length||from.partOperations?.approvedModels?.length||from.models.some(m=>m.componentMode==='detailed'))throw Error('BOM・部品の取引や在庫を解消してください');
  if(from.factoryOps?.mode!==to.factoryOps?.mode)throw Error('製造方式をそろえてください');
- if(from.supply?.inbound?.length||(s.worldExpansion?phase8MergerTransitMoves(s,from,to)===null:
-  from.distribution?.outbound?.length||from.interplant?.shipments?.length||from.factoryOps?.shipments?.length))throw Error('未到着の輸送・調達の承継条件が不正です');
+ if(s.worldExpansion?phase8MergerTransitMoves(s,from,to)===null:
+  from.supply?.inbound?.length||from.distribution?.outbound?.length||from.interplant?.shipments?.length||from.factoryOps?.shipments?.length)
+  throw Error('未到着の輸送・調達の承継条件が不正です');
  if(to.loans?.some(l=>l.parent)||(from.loans?.some(l=>l.parent)&&(!s.worldExpansion||!phase8BankBorrowerSuccessionSafe(s,from,to))))throw Error('未対応の会社間貸付を先に清算してください');
  if(from.treasuryShares||from.treasuryCostLocal)throw Error('統合元の自己株式を消却してください');
  if(['auto','manufacturing'].includes(from.industry)&&
@@ -3570,7 +3587,10 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
  if(succession&&transitMoves.length){
   for(const kind of Object.keys(WORLD_MERGER_TRANSIT)){
    const list=phase8TransitRows(from,kind);
-   for(const shipment of list)shipment.mergerTransit=true;
+   for(const shipment of list){
+    shipment.mergerTransit=true;
+    if(kind==='purchase')shipment.quotedUnitBase??=shipment.totalBase/shipment.qty;
+   }
    phase8TransitRows(to,kind).push(...list);
    list.length=0;
   }
@@ -11714,7 +11734,8 @@ const WORLD_MERGER_TRANSIT=Object.freeze({
  component:{section:'interplant',rows:'shipments',prefix:'T',account:'materialsTransit',received:'materials',
   posted:'工場間部品入荷・輸送中在庫解消'},
  module:{section:'factoryOps',rows:'shipments',prefix:'FM',account:'materialsTransit',received:'materials',
-  posted:'専門部品到着・輸送中在庫振替'}
+  posted:'専門部品到着・輸送中在庫振替'},
+ purchase:{section:'supply',rows:'inbound',prefix:'SHIP'}
 });
 function phase8TransitRows(f,kind){
  const {section,rows}=WORLD_MERGER_TRANSIT[kind];
@@ -11722,6 +11743,11 @@ function phase8TransitRows(f,kind){
 }
 function phase8TransitTerms(kind,shipment){
  const {id,qty,bookCost,due}=shipment;
+ if(kind==='purchase'){
+  const {type,supplierId,origin}=shipment;
+  return {id,kind,qty,bookCost:0,due,type,supplierId,origin,npcReserved:shipment.npcReserved===true,
+   quotedUnitBase:shipment.quotedUnitBase??shipment.totalBase/qty};
+ }
  const route=kind==='vehicle'?{key:shipment.key,country:shipment.country,unitPriceBase:shipment.unitPriceBase}:
   {from:shipment.from,to:shipment.to,...(kind==='module'?{typ:shipment.typ}:{})};
  return {id,kind,qty,bookCost,due,...route};
@@ -11730,11 +11756,22 @@ function phase8ValidTransitTerms(s,t,before=s.seq){
  const spec=Object.hasOwn(WORLD_MERGER_TRANSIT,t?.kind)?WORLD_MERGER_TRANSIT[t.kind]:null;
  if(!spec||typeof t.id!=='string'||!t.id.startsWith(spec.prefix))return false;
  const sequence=Number(t.id.slice(spec.prefix.length));
- return Number.isSafeInteger(sequence)&&sequence>0&&sequence<before&&t.id===spec.prefix+sequence
-  &&Number.isSafeInteger(t.qty)&&t.qty>0&&Number.isSafeInteger(t.bookCost)&&t.bookCost>=0
-  &&Number.isSafeInteger(t.due)&&t.due>=WORLD_START_MONTH
-  &&(t.kind==='vehicle'?Object.hasOwn(s.world,t.country)&&typeof t.key==='string'&&Number.isFinite(t.unitPriceBase)&&t.unitPriceBase>0:
-   typeof t.from==='string'&&typeof t.to==='string'&&t.from!==t.to&&(t.kind!=='module'||V21_MODULE_TYPES.includes(t.typ)));
+ if(!Number.isSafeInteger(sequence)||sequence<1||sequence>=before||t.id!==spec.prefix+sequence
+  ||!Number.isSafeInteger(t.qty)||t.qty<1||!Number.isSafeInteger(t.bookCost)||t.bookCost<0
+  ||!Number.isSafeInteger(t.due)||t.due<WORLD_START_MONTH)return false;
+ if(t.kind==='vehicle')return Object.hasOwn(s.world,t.country)&&typeof t.key==='string'&&Number.isFinite(t.unitPriceBase)&&t.unitPriceBase>0;
+ if(t.kind==='purchase'){
+  if(t.bookCost!==0||!SUPPLY_TYPES.includes(t.type)||!Object.hasOwn(s.world,t.origin)||typeof t.supplierId!=='string'
+   ||typeof t.npcReserved!=='boolean'||!Number.isFinite(t.quotedUnitBase)||t.quotedUnitBase<0)return false;
+  if(t.npcReserved)return t.supplierId===npcIdV033(t.origin,t.type);
+  const [kind,id,type]=t.supplierId.split(':');
+  return kind!=='CORP'||company(id,s)?.country===t.origin&&type===t.type&&t.supplierId==='CORP:'+id+':'+type;
+ }
+ return typeof t.from==='string'&&typeof t.to==='string'&&t.from!==t.to&&(t.kind!=='module'||V21_MODULE_TYPES.includes(t.typ));
+}
+function phase8PurchaseQuoteMatches(t,shipment){
+ const quote=t.quotedUnitBase*t.qty;
+ return Number.isFinite(shipment.totalBase)&&Math.abs(quote-shipment.totalBase)<=Math.max(1e-8,quote*1e-12);
 }
 function phase8MergerTransitMoves(s,from,to){
  const moves=[],ids=new Set(),costs={materialsTransit:0,goodsTransit:0};
@@ -11742,9 +11779,11 @@ function phase8MergerTransitMoves(s,from,to){
   for(const shipment of phase8TransitRows(from,kind)){
    const t=phase8TransitTerms(kind,shipment);
    if(!phase8ValidTransitTerms(s,t)||ids.has(t.id)||phase8TransitRows(to,kind).some(x=>x.id===t.id)
-    ||(kind==='vehicle'?!from.models.some(m=>m.id===t.key)||t.country===from.country:
-     !from.plants.some(p=>p.id===t.to)||!from.plants.some(p=>p.id===t.from)))return null;
-   ids.add(t.id);moves.push(t);costs[spec.account]+=t.bookCost;
+    ||(kind==='vehicle'&&(!from.models.some(m=>m.id===t.key)||t.country===from.country))
+    ||(kind==='purchase'?!phase8PurchaseQuoteMatches(t,shipment):
+     kind!=='vehicle'&&(!from.plants.some(p=>p.id===t.to)||!from.plants.some(p=>p.id===t.from))))return null;
+   ids.add(t.id);moves.push(t);
+   if(spec.account)costs[spec.account]+=t.bookCost;
   }
  }
  return Object.entries(costs).every(([account,n])=>Number.isSafeInteger(n)&&n===acc(from,account))?moves:null;
@@ -11756,12 +11795,42 @@ function phase8RecordMergedTransit(s,f,kind,shipment,journal,writtenOff=false){
   qty:shipment.qty,bookCost:shipment.bookCost,journal:shipment.bookCost?journal:null,writtenOff
  });
 }
+function phase8RecordMergedPurchase(s,f,shipment,qty,amount,journal,supplierId,cancellation=null){
+ if(!shipment.mergerTransit)return;
+ (s.worldExpansion.mergedTransitReceipts??=[]).push({
+  sequence:s.seq++,id:shipment.id,kind:'purchase',firmId:f.id,month:ym(s.year,s.month),
+  qty,bookCost:0,journal:amount?journal:null,writtenOff:false,amount,supplierId,cancellation
+ });
+}
+function phase8ValidateMergedPurchase(s,receipt,step,firm,procurements,match){
+ const {amount,journal,sequence,supplierId,cancellation}=receipt,{terms}=step;
+ const corporate=terms.supplierId.startsWith('CORP:');
+ if(receipt.bookCost||receipt.writtenOff||!Number.isSafeInteger(amount)||amount<0
+  ||(amount?(!Number.isSafeInteger(journal)||journal<=step.sequence||journal>=sequence):journal!==null))return false;
+ if(corporate){
+  const supplier=worldCorporateMaterialSupplier(s,terms,sequence);
+  if(cancellation!==null){
+   return amount===0&&(cancellation==='SELF'?supplier?.id===firm.id&&supplierId===firm.id:
+    cancellation==='UNAVAILABLE'&&supplierId!==firm.id&&(supplierId===null||supplierId===supplier?.id));
+  }
+  if(!supplier||supplier.id!==supplierId||supplier===firm)return false;
+  if(!amount)return true;
+  const t=procurements.get(journal);
+  return t&&t.seller===supplierId&&t.buyer===firm.id&&t.yearMonth===receipt.month&&journal===sequence-2
+   &&t.materialTransfer.orderId===terms.id&&t.materialTransfer.type===terms.type
+   &&t.materialTransfer.qty===receipt.qty&&t.materialTransfer.amount===amount;
+ }
+ return supplierId===null&&cancellation===null&&amount===localFromBase(terms.quotedUnitBase*receipt.qty,firm.country,s)
+  &&(!amount||journal===sequence-1&&match(firm,journal,receipt.month,amount,'materials','payable','operating',
+   '調達品受領：'+SUPPLY_LABELS[terms.type]+' '+receipt.qty+'単位'));
+}
 function phase8ValidateMergedTransit(s){
- const inventory=new Map(),chains=new Map(),match=worldServiceJournalMatcher(s);
+ const inventory=new Map(),unmarked=new Set(),chains=new Map(),match=worldServiceJournalMatcher(s);
  for(const firm of s.firms)for(const kind of Object.keys(WORLD_MERGER_TRANSIT))for(const shipment of phase8TransitRows(firm,kind)){
-  if(!shipment.mergerTransit)continue;
+  if(!shipment.mergerTransit){unmarked.add(shipment.id);continue;}
   const terms=phase8TransitTerms(kind,shipment);
-  if(shipment.mergerTransit!==true||!phase8ValidTransitTerms(s,terms)||inventory.has(terms.id))
+  if(shipment.mergerTransit!==true||!phase8ValidTransitTerms(s,terms)||inventory.has(terms.id)
+   ||(kind==='purchase'&&!phase8PurchaseQuoteMatches(terms,shipment)))
    throw Error('承継輸送貨物ID・数量・原価が不正：'+shipment.id);
   inventory.set(terms.id,{firmId:firm.id,terms});
  }
@@ -11777,6 +11846,7 @@ function phase8ValidateMergedTransit(s){
  const receipts=s.worldExpansion.mergedTransitReceipts??[];
  if(!Array.isArray(receipts))throw Error('承継輸送貨物の検収台帳が不正です');
  const events=new Map();
+ const procurements=new Map((s.intercompanyTx??[]).filter(t=>t.materialTransfer).map(t=>[t.toJournal,t]));
  let previous=0;
  for(const receipt of receipts){
   const chain=chains.get(receipt?.id),firm=company(receipt?.firmId,s),spec=Object.hasOwn(WORLD_MERGER_TRANSIT,receipt?.kind)?WORLD_MERGER_TRANSIT[receipt.kind]:null;
@@ -11788,7 +11858,8 @@ function phase8ValidateMergedTransit(s){
    ||!Number.isSafeInteger(receipt.qty)||receipt.qty<1||!Number.isSafeInteger(receipt.bookCost)||receipt.bookCost<0
    ||typeof receipt.writtenOff!=='boolean'||(receipt.writtenOff&&receipt.kind!=='vehicle')
    ||(!receipt.writtenOff&&receipt.month<step.terms.due)
-   ||(receipt.bookCost?(receipt.journal<=step.sequence||receipt.journal!==receipt.sequence-1
+   ||(receipt.kind==='purchase'?!phase8ValidateMergedPurchase(s,receipt,step,firm,procurements,match):
+    receipt.bookCost?(receipt.journal<=step.sequence||receipt.journal!==receipt.sequence-1
     ||!match(firm,receipt.journal,receipt.month,receipt.bookCost,receipt.writtenOff?'otherExpense':spec.received,spec.account)
     ||(journal&&!journal.text.startsWith(receipt.writtenOff?'車種即時廃止・輸送中製品の販売取消・廃棄：':spec.posted))):receipt.journal!==null))
    throw Error('承継輸送貨物の検収仕訳が不正：'+receipt?.id);
@@ -11796,6 +11867,7 @@ function phase8ValidateMergedTransit(s){
   previous=receipt.sequence;
  }
  for(const [id,chain] of chains){
+  if(unmarked.has(id))throw Error('承継輸送貨物の二重登録：'+id);
   const terminal=inventory.get(id),rows=events.get(id)??[];
   for(let i=0;i<chain.length;i++){
    const step=chain[i],next=chain[i+1];
@@ -11833,7 +11905,9 @@ function phase8ValidateSuccession(s,p){
   ||(tj&&JSON.stringify(tj.mergerTransit??[])!==JSON.stringify(transit)))throw fail();
  for(const row of transit){
   if(!phase8ValidTransitTerms(s,row,a.sourceJournal)||transitIds.has(row.id))throw fail();
-  transitIds.add(row.id);transitTotals[WORLD_MERGER_TRANSIT[row.kind].account]+=row.bookCost;
+  const account=WORLD_MERGER_TRANSIT[row.kind].account;
+  transitIds.add(row.id);
+  if(account)transitTotals[account]+=row.bookCost;
  }
  for(const [account,amount] of Object.entries(transitTotals)){
   const posted=tj??a.accountTransfer;

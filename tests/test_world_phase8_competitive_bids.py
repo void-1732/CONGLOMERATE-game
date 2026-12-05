@@ -361,10 +361,10 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
         transit_succession=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'In-transit asset succession'}),root=company(s.playerId,s);
  const make=name=>initFirm(s,{name,country:'JP',industry:'manufacturing',seedBase:650000,publicOwnership:true});
- const source=make('Transit origin'),survivor=make('Transit successor');
+ const source=make('Transit origin'),survivor=make('Transit successor'),remainingSupplier=make('Remaining supplier');
  syncWorldIdentities(s);ensureMAState(s);
  post(root,{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
- for(const f of [source,survivor])executeMADeal(s,root.id,f.id,100,2.5);
+ for(const f of [source,survivor,remainingSupplier])executeMADeal(s,root.id,f.id,100,2.5);
  const model=source.models[0],factory=source.plants[0];
  post(source,{goods:800},{cash:800},'検証用完成車取得','operating',s);
  source.goods[model.id]={q:2,v:800};
@@ -379,6 +379,18 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  source.stock.components={q:3,v:900};
  const supplyId='SHIP'+s.seq++,supplierId='CORP:'+source.id+':components';
  root.supply.inbound.push({id:supplyId,type:'components',origin:'JP',supplierId,qty:2,totalBase:9,due:ym(s.year,s.month)+1,npcReserved:false});
+ const due=ym(s.year,s.month)+1;
+ const inheritedId='SHIP'+s.seq++,sameCompany='SHIP'+s.seq++,marketId='SHIP'+s.seq++;
+ post(remainingSupplier,{materials:300},{cash:300},'検証用在庫','operating',s);
+ remainingSupplier.stock.components={q:1,v:300};
+ source.supply.inbound.push(
+  {id:inheritedId,type:'components',origin:'JP',supplierId:'CORP:'+remainingSupplier.id+':components',qty:2,totalBase:8,due,npcReserved:false},
+  {id:sameCompany,type:'components',origin:'JP',supplierId:'CORP:'+survivor.id+':components',qty:1,totalBase:4,due,npcReserved:false}
+ );
+ produceNpcV033(s,[]);
+ const npc=npcMarketV033(s,'JP','steel');
+ npc.stock--;npc.dispatchedTotal++;npc.lastShipped++;
+ source.supply.inbound.push({id:marketId,type:'steel',origin:'JP',supplierId:npcIdV033('JP','steel'),qty:1,totalBase:900,due,npcReserved:true});
  const p=startGroupMerger(s,root.id,source.id,survivor.id);
  for(let n=0;n<p.duration;n++){
   const month=ym(s.year,s.month)+1;s.year=Math.floor(month/12);s.month=month%12+1;s.monthCommitted=month-1;
@@ -388,9 +400,11 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  if(done.status!=='completed')throw Error(done.issue);
  const loaded=parsePayload(savePayload(s)),buyer=company(survivor.id,loaded);
  const transferred=acc(buyer,'goodsTransit')===800&&acc(buyer,'materialsTransit')===500
-  &&done.succession.transitMoves.length===2&&acc(company(source.id,loaded),'goodsTransit')===0;
+  &&done.succession.transitMoves.length===5&&acc(company(source.id,loaded),'goodsTransit')===0
+  &&buyer.supply.inbound.length===3&&company(source.id,loaded).supply.inbound.length===0;
  const rejected=mutate=>{const bad=structuredClone(loaded);mutate(bad);try{parsePayload(savePayload(bad));return false}catch{return true}};
  const routeTamper=rejected(state=>{company(survivor.id,state).distribution.outbound[0].country='FR';});
+ const priceTamper=rejected(state=>{company(survivor.id,state).supply.inbound[0].totalBase++;});
  const month=Math.max(ym(loaded.year,loaded.month),...done.succession.transitMoves.map(m=>m.due));
  loaded.year=Math.floor(month/12);loaded.month=month%12+1;loaded.monthCommitted=month;
  applyWorldHistory(loaded);syncWorldIdentities(loaded);
@@ -407,9 +421,18 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  const supplierSuccession=material?.seller===buyer.id&&material.buyer===purchasing.id
   &&purchasing.stock.components.q===oldUnits+2&&supplierCost-acc(buyer,'materials')===material.materialTransfer.amount
   &&worldDomesticCostEdges(loaded).get('RC-'+material.toJournal)?.sellerId===buyer.id;
+ const payable=-acc(buyer,'payable'),steel=buyer.stock.steel.q;
+ deliverMaterials(loaded,buyer,[]);
+ const partial=buyer.supply.inbound.find(t=>t.id===inheritedId);
+ const bought=loaded.worldExpansion.mergedTransitReceipts.find(t=>t.id===marketId);
+ const extinguished=loaded.worldExpansion.mergedTransitReceipts.find(t=>t.id===sameCompany);
+ const buyerSuccession=partial?.qty===1&&partial.quotedUnitBase===4&&bought?.amount===90000
+  &&-acc(buyer,'payable')===payable+bought.amount&&buyer.stock.steel.q===steel+1
+  &&extinguished?.cancellation==='SELF'&&extinguished?.journal===null
+  &&!!parsePayload(savePayload(loaded));
  const forged=structuredClone(loaded);forged.worldExpansion.mergedTransitReceipts[0].qty++;
  let quantityTamper=false;try{parsePayload(savePayload(forged))}catch{quantityTamper=true;}
- return {transferred,routeTamper,completed,quantityTamper,supplierSuccession};
+ return {transferred,routeTamper,priceTamper,completed,quantityTamper,supplierSuccession,buyerSuccession};
 }""")
         assert all(transit_succession.values()),transit_succession
 
