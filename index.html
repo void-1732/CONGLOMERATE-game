@@ -21613,7 +21613,7 @@ function worldAiServicePowerDemand(s,f,p){
  for(const t of Object.values(w.telephoneExchanges??{})){
   if(t.ownerCompanyId!==f.id||t.plantId!==p.id||t.retiredAt!=null||!f.staff.sales)continue;
   const previous=(w.telephoneCalls??[]).filter(r=>r.exchangeId===t.id&&r.month===month-1).length;
-  demand+=Math.min(Math.floor(WORLD_TELEPHONE_PROFILE.callsPerMonth*(t.condition??100)/100),Math.max(1,previous));
+  demand+=Math.min(Math.floor(WORLD_TELEPHONE_PROFILE.callsPerMonth*(t.condition??100)/100),Math.max(1,previous,worldNpcTelephoneDemand(s).filter(d=>d.id!==f.id).length));
  }
  return Math.max(0,Math.floor(demand));
 }
@@ -22137,6 +22137,7 @@ function worldPlanAiManufacturingPower(s,events=[]){
 function worldDispatchGrid(s,events=[]){
  const w=s.worldExpansion;if(!w)return;
  const month=ym(s.year,s.month);
+ worldPlanNpcTelephoneInvestment(s,events);
  worldPlanAiManufacturingPower(s,events);
  worldPlanAiPublicPower(s,events);
  for(const c of w.powerSupplyContracts??[])if(c.status==='OFFERED'&&!controller(s,phase8PowerSellerAt(s,c))&&worldPowerContractReady(s,c))worldAcceptPowerSupply(s,phase8PowerSellerAt(s,c),c.id,true);
@@ -23195,7 +23196,7 @@ function worldInstallConstructionMachine(s,firmId,plantId,ai=false){
  const w=s.worldExpansion,f=company(firmId,s),p=f?.plants.find(x=>x.id===plantId);
  if(!w||!worldConstructionMachineReady(s,f,p)||!(ai?f.auto&&!f.player&&!controller(s,firmId):controller(s,firmId)))
   throw Error('稼働中の建設会社・機械技術・所有工場が必要です');
- const journal=s.seq,asset=worldCapitalizeDomesticEquipment(s,f,['PRD-E14'],'建設機械の現物設備取得');
+ const journal=s.seq,asset=worldCapitalizeDomesticEquipment(s,f,['PRD-E14'],'建設機械の現物設備取得',p.siteId);
  const machine={...asset,id:'CM-'+s.seq++,ownerCompanyId:firmId,plantId,productId:'PRD-E14',journal};
  (w.constructionMachines??={})[plantId]=machine;return machine;
 }
@@ -24369,9 +24370,9 @@ function worldCanInstallTelephone(s,provider,plant){
   &&provider.stock[p.equipment]?.q>=1
   &&!Object.values(s.worldExpansion.telephoneExchanges??{}).some(t=>t.plantId===plant.id&&t.retiredAt==null);
 }
-function worldInstallTelephone(s,providerId,plantId){
+function worldInstallTelephone(s,providerId,plantId,autonomous=false){
  const w=s.worldExpansion,provider=company(providerId,s),plant=provider?.plants.find(p=>p.id===plantId);
- if(!w||!controller(s,providerId)||!worldCanInstallTelephone(s,provider,plant))
+ if(!w||!(autonomous?worldIndependentOperatingPlant(s,provider,plant):controller(s,providerId))||!worldCanInstallTelephone(s,provider,plant))
   throw Error('電話の取扱年代・東京の稼働拠点・研究・交換機の現物を確認してください');
  const journal=s.seq,asset=worldCapitalizeDomesticEquipment(s,provider,[WORLD_TELEPHONE_PROFILE.equipment],
   '有線電話交換機の現物設置',plant.siteId);
@@ -24427,10 +24428,11 @@ function worldPlaceTelephoneCall(s,clientId,exchangeId,fromPlantId,toPlantId,aut
 }
 // Actual Tokyo–Yokohama freight activity is a provisional proxy for a
 // single inter-office business call. No customer or provider is fabricated.
-function worldPerformNpcTelephoneCalls(s,events){
- const w=s.worldExpansion;if(!w||ym(s.year,s.month)<WORLD_TELEPHONE_PROFILE.opensAt)return;
- const month=ym(s.year,s.month),profile=WORLD_TELEPHONE_PROFILE,fee=worldTelephoneFee(s);
- const demand=new Set();
+// A real recent freight relationship is the demand signal; never create a
+// notional customer or charge an unrelated company for a projected call.
+function worldNpcTelephoneDemand(s){
+ const w=s.worldExpansion;if(!w||ym(s.year,s.month)<WORLD_TELEPHONE_PROFILE.opensAt)return [];
+ const month=ym(s.year,s.month),profile=WORLD_TELEPHONE_PROFILE,fee=worldTelephoneFee(s),demand=new Set(),result=[];
  for(const t of w.domesticShipments??[]){
   const route=w.domesticRoutes?.[t.routeId];
   if(!route||!((route.fromSiteId===profile.from&&route.toSiteId===profile.to)||(route.fromSiteId===profile.to&&route.toSiteId===profile.from))
@@ -24443,7 +24445,52 @@ function worldPerformNpcTelephoneCalls(s,events){
   if(!client?.auto||client.player||controller(s,id)||!isActiveCorporateFirm(client)||client.country!=='JP'||client.distress?.stage>0||!client.staff.sales||used.has(id)||worldNpcSpendableCash(s,client)<fee)continue;
   const from=client.plants.find(p=>worldPassengerEndpoint(s,client,p.id,profile.from));
   const to=client.plants.find(p=>worldPassengerEndpoint(s,client,p.id,profile.to));
-  if(!from||!to)continue;
+  if(from&&to)result.push({id,client,from,to});
+ }
+ return result;
+}
+// Model investment only for a surplus, independently powered operating site.
+// Reserve existing exchange capacity first; require physical capital, payroll
+// coverage and positive 48-month recovery under the observed monthly demand.
+function worldPlanNpcTelephoneInvestment(s,events=[]){
+ const w=s.worldExpansion;if(!w)return;
+ const profile=WORLD_TELEPHONE_PROFILE,fee=worldTelephoneFee(s),demand=worldNpcTelephoneDemand(s);
+ if(!demand.length)return;
+ const active=Object.values(w.telephoneExchanges??{}).filter(t=>{
+  const f=company(t.ownerCompanyId,s),p=f?.plants.find(p=>p.id===t.plantId);
+  return t.retiredAt==null&&worldIndependentOperatingPlant(s,f,p)&&f.staff.sales>0;
+ });
+ const reserved=active.reduce((n,t)=>n+Math.floor(profile.callsPerMonth*(t.condition??100)/100),0);
+ const unmet=Math.max(0,demand.length-reserved);
+ if(!unmet)return;
+ const proposals=[];
+ for(const f of s.firms){
+  if(f.country!=='JP'||f.industry!=='service'||!f.staff.sales||f.distress?.stage>0||phase8CrisisFactor(s.world[f.country])<.85)continue;
+  for(const p of f.plants){
+   if(!worldIndependentOperatingPlant(s,f,p)||!worldCanInstallTelephone(s,f,p))continue;
+   const g=w.powerGenerators?.[p.id];
+   if(!g||g.retiredAt!=null||g.ownerCompanyId!==f.id||g.aiManufacturing!==true||w.powerLines?.[p.id]
+    ||Object.values(w.publicPowerLines??{}).some(l=>l.plantId===p.id&&l.retiredAt==null)
+    ||Object.values(w.powerLines??{}).some(l=>l.sourcePlantId===p.id&&l.retiredAt==null))continue;
+   const stock=f.stock[profile.equipment],fuel=f.stock[g.fuelProductId],capital=worldSiteBookPortion(stock,1,p.siteId);
+   if(capital<1||acc(f,'materials')<capital||worldLocalPhysicalAvailable(f,profile.equipment,p.siteId)<1||!fuel?.q)continue;
+   const calls=Math.min(unmet,profile.callsPerMonth,demand.filter(d=>d.id!==f.id).length);
+   const existing=worldAiServicePowerDemand(s,f,p),qty=Math.ceil((calls+existing)/Math.max(1,worldGeneratorNetOutput(g,1)));
+   if(!calls||qty<1||qty>worldGeneratorFuelCapacity(p,g)||qty>worldLocalPhysicalAvailable(f,g.fuelProductId,p.siteId))continue;
+   const powerCost=worldSiteBookPortion(fuel,qty,p.siteId),net=calls*fee-powerCost-worldNpcWage(s,f)-(g.constructionMaintenance??0);
+   if(!Number.isSafeInteger(net)||net<=0||capital>net*48||worldNpcSpendableCash(s,f)<worldNpcWage(s,f)+powerCost)continue;
+   proposals.push({f,p,capital,net});
+  }
+ }
+ proposals.sort((a,b)=>a.capital/a.net-b.capital/b.net||a.p.id.localeCompare(b.p.id));
+ const best=proposals[0];if(!best)return;
+ worldInstallTelephone(s,best.f.id,best.p.id,true);
+ events.push('AI電話設備投資：'+best.f.name+' '+best.p.name);
+}
+function worldPerformNpcTelephoneCalls(s,events){
+ const w=s.worldExpansion;if(!w)return;
+ const fee=worldTelephoneFee(s);
+ for(const {id,client,from,to} of worldNpcTelephoneDemand(s)){
   for(const exchange of Object.values(w.telephoneExchanges??{}).sort((a,b)=>a.id.localeCompare(b.id))){
    const provider=company(exchange.ownerCompanyId,s);
    if(!provider?.auto||provider===client||provider.player||controller(s,provider.id)||!isActiveCorporateFirm(provider))continue;
