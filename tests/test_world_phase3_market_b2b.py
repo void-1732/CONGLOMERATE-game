@@ -123,6 +123,31 @@ def main():
           return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed,sectorPressure,sectorCleared,currentQuarter,quarterActual,quarterReadOnly,rounding,exactLarge,quarterRestored,catalogPlan,separatePlanOrder};
         }""")
         assert all(result.values()), result
+        local_nonmass = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Same-site non-mass trade'}),buyer=initFirm(s,{name:'Local equipment maker',country:'JP',industry:'manufacturing',seedBase:5000000}),seller=initFirm(s,{name:'Local parts maker',country:'JP',industry:'manufacturing',seedBase:5000000});
+ const bp=buyer.plants[0],sp=seller.plants[0],id='PRD-M33',recipe=WORLD_SUPPLEMENTAL_BY_ID.get('PRD-E06');
+ bp.siteId=sp.siteId='JP-TOK';buyer.auto=seller.auto=true;
+ if(!buyer.research.tree.done.includes(recipe.tech))buyer.research.tree.done.push(recipe.tech);
+ for(const f of [buyer,seller])for(const model of f.models)f.plans[model.id]=0;
+ bp.componentLines=[];syncPlant(buyer);syncPlant(seller);syncWorldIdentities(s);
+ worldPlanSave(buyer,bp,recipe.id,1);
+ post(seller,{materials:100},{cash:100},'検証用部品在庫','operating',s);seller.stock[id]={q:10,v:100};
+ const manual=structuredClone(s);company(seller.id,manual).auto=false;
+ const manualBefore=JSON.stringify(manual),manualProtected=worldPlanLocalNonMassPurchases(manual).length===0&&manualBefore===JSON.stringify(manual);
+ const bc=acc(buyer,'cash'),sc=acc(seller,'cash'),price=worldPhase3RegionalB2BUnitPrice(s,seller,id,bp.siteId);
+ const receipts=worldPlanLocalNonMassPurchases(s),receipt=receipts.find(x=>x.productId===id);
+ const actual=receipts.length===1&&receipt?.quantity===2&&receipt.unitPrice===price&&buyer.stock[id].q===2&&seller.stock[id].q===8
+  &&bc-acc(buyer,'cash')===receipt.amount&&acc(seller,'cash')-sc===receipt.amount;
+ const once=worldPlanLocalNonMassPurchases(s).length===0;
+ const monthly=worldPhase3B2BMarketSnapshot(s,'MKT-14').find(x=>x.productId===id);
+ const observed=monthly?.deliveredQty===2&&monthly.realizedUnitPrice===price;
+ const saved=parsePayload(savePayload(s));saved.month=4;
+ const share=worldPhase3B2BQuarterShares(saved,'MKT-14').find(x=>x.productId===id);
+ const quarter=share?.totalQuantity===2&&share.sellers.length===1&&share.sellers[0].sellerId===seller.id&&share.sellers[0].shareBps===10000;
+ return {manualProtected,actual,once,observed,quarter,books:!check(s).length};
+}""")
+        assert all(local_nonmass.values()),local_nonmass
+        print("PASS same-site independent non-mass input trade, manual protection and actual receipt shares:",len(local_nonmass),flush=True)
         pressure = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Market aggregate audit'}),f=company(s.playerId,s);
  const buyer=initFirm(s,{name:'Aggregate buyer',country:'JP',industry:'manufacturing',seedBase:2000000});
