@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source_checkpoint": "7374c3af4bb96265f82b060eee8dcdcc6a85694e",
-  "game_candidate": "8543f9666c8f5b44d013bcc6af88dfe318e9037c",
+  "game_candidate": "d3994a42ba0cf0323e2b75fc44667e2cfd228cce",
   "last_formally_certified": {
     "sha": "a6a28f02cb130639ff5ce486ae389a753b1174ab",
     "accepted": 32,
@@ -1980,12 +1980,12 @@
         "tests/test_world_phase7_control.py"
       ],
       "implementation_readiness": "IMPLEMENTATION_CANDIDATE_UNTESTED",
-      "latest_implementation_note": "Common modeled capital floor for new subsidiaries, regional sales companies, infrastructure JVs and new independent entrants; actual destination-currency initial expenditures are included. Exact-floor and one-below checks authored but not executed. Historical statutory minimum capital and pre-existing scenario seeds are not certified.",
-      "latest_implementation_sha": "bda577636bde4c9bb40bf0555b66cff9d5080277",
+      "latest_implementation_note": "Extended existing common modeled admission floor to attainability of regional-sales contributions in later eras/FX changes. Existing exact/one-below subsidiary UI checks retained. No historical statutory capital claim.",
+      "latest_implementation_sha": "d3994a42ba0cf0323e2b75fc44667e2cfd228cce",
       "development_status": "INCOMPLETE",
       "formal_status": "OPEN_SCOPE",
       "work_group": "industry",
-      "individual_test_status": "NOT_VERIFIED_ON_LATEST_CANDIDATE",
+      "individual_test_status": "PHASE7_BROWSER_FAILED",
       "related_files": [
         "tests/test_step10_37_pages.py",
         "tests/test_world_phase7_control.py"
@@ -6921,6 +6921,23 @@
         "tests/test_world_phase8_competitive_bids.py"
       ],
       "time": "2026-12-05T08:42:40.442407+00:00"
+    },
+    {
+      "id": "PHASE7-FOUNDATION-FX-SALES-CAPITAL",
+      "status": "PARTIAL_IMPLEMENTATION",
+      "spec_ids": [
+        51
+      ],
+      "base": "a0bd459257116c1943a8fa3825cb623a048063dd",
+      "candidate_sha": "d3994a42ba0cf0323e2b75fc44667e2cfd228cce",
+      "changes": "Regional-sales foundation now funds the existing destination-currency minimum in late eras/FX changes, retaining the 450000 base-unit lower bound. Shows the actual selected-country funding, validates before debit, snapshots before network normalization. Existing Phase 7 test preserved and extended; candidate-targeted has a Phase 7-only selector/job.",
+      "tested": "Full inline JS compilation; 128 isolated extracted funding boundary cases PASS; candidate-fast PASS run 47503528292; Phase 7 browser FAIL run 47503528280. No formal promotion.",
+      "paths": [
+        "index.html",
+        "tests/test_world_phase7_control.py",
+        ".github/workflows/step1-candidate-targeted.yml"
+      ],
+      "execution": "GitHub API expected-head fast-forward; lock ref absent before push; authenticated CLI inaccessible (DNS); guard not executed."
     }
   ],
   "test_records": [
@@ -7302,6 +7319,37 @@
       "status": "PASS",
       "exit_code": 0,
       "time": "2026-12-05T09:02:35.213138+00:00"
+    },
+    {
+      "id": "foundation-fx-sales-isolated-v8",
+      "target_sha": "d3994a42ba0cf0323e2b75fc44667e2cfd228cce",
+      "status": "PASS",
+      "scope": "Compiled full inline JS; executed extracted foundation functions with controlled JP/US rate and era fixtures, 128 cases. Not full browser and no CLI fingerprint.",
+      "conditions": "8 years x 4 source rates x 4 destination rates; floor and predecessor, legacy lower bound; exact source blob 9564646c619f94dbb19170af798634b3e011bf65"
+    },
+    {
+      "id": "candidate-fast-foundation-fx-sales",
+      "target_sha": "d3994a42ba0cf0323e2b75fc44667e2cfd228cce",
+      "status": "PASS",
+      "run_id": 47503528292,
+      "job_id": 145622620258,
+      "evidence_url": "https://github.com/void-1732/CONGLOMERATE-game/actions/runs/47503528292",
+      "scope": "Existing candidate-fast syntax/NPC check; not formal gate"
+    },
+    {
+      "id": "phase7-control-foundation-fx-sales",
+      "target_sha": "d3994a42ba0cf0323e2b75fc44667e2cfd228cce",
+      "status": "FAIL",
+      "run_id": 47503528280,
+      "job_id": 145622651677,
+      "evidence_url": "https://github.com/void-1732/CONGLOMERATE-game/actions/runs/47503528280/job/145622651677",
+      "command": [
+        "python",
+        "-u",
+        "-B",
+        "tests/test_world_phase7_control.py"
+      ],
+      "scope": "Existing full Phase 7 browser script including SPEC-051 UI, extended sales floor. Check actual job conclusion and logs before promotion."
     }
   ],
   "required_final_gates": [
@@ -7325,7 +7373,7 @@
   "official_development_head": "e9682aedf1369a9d082a546ff606035036efc815",
   "fixed_integration_candidate": null,
   "active_tests": [],
-  "last_updated": "2026-12-05T09:02:45.078153+00:00",
+  "last_updated": "2026-12-05T09:13:00Z",
   "next_work": {
     "ids": [
       4,
@@ -7358,25 +7406,26 @@
       140,
       160
     ],
-    "task": "Phase 8 impact passed at 92f47b610869d7db926bafd179112a3e686a4a62. Continue with the unrun Phase 7 capital-control coverage on the candidate, including SPEC-051 exact and one-below opening capital, then continue the remaining dependencies. Preserve the completed Phase 8 results for unchanged inputs. Retrieve the original 174-spec ledger, detailed design and historical coefficient approvals using targeted archive search. Continue only remaining industry, macro/trade and merger work in dependency order under the existing guard. Once the entire mandatory scope is implemented, fix one integration candidate, run the eight existing final gates and review all 174 items against that same candidate."
+    "task": "Resolve existing Phase 7 browser run 47503528280 at d3994a42ba0cf0323e2b75fc44667e2cfd228cce; do not restart it. If failed, inspect failing assertion and fix root cause; if passed, record evidence and continue remaining industry, macro/trade and merger dependencies. Recovered full 174-spec ledger, v0.1 detailed design, 40-market city candidate JSON, master prompt and v1.0 final proposal report from ChatGPT Library; v1.0 report is labeled approval-pending; original final approval and historical coefficient approvals not established. Do not promote provisional data. Phase 8 old PASS retained as historical evidence; new implementation requires appropriate impact/final verification. Once entire mandatory scope is implemented, fix one integration candidate and run existing eight final gates."
   },
   "last_work": {
-    "id": "MERGER-ENGINEERING-SKILL-SUCCESSION",
+    "id": "PHASE7-FOUNDATION-FX-SALES-CAPITAL",
     "status": "PARTIAL_IMPLEMENTATION",
     "spec_ids": [
-      14,
-      58,
-      114,
-      116,
-      119,
-      136,
-      138
+      51
     ],
-    "changes": "Preserved engineering skill across legal mergers in proportion to design headcount, including journal-mirrored proof. Corrected double-counting of shared sites in merger savings and aligned inherited procurement receipt validation with the posted journal memo, and restored the inspection period when a shipment is reassessed under a later tariff.",
-    "tested": "Focused staff and engineering skill 14/14; sourced customs succession 435 cases and 8559 assertions; full Phase 8 impact suite PASS at 92f47b610869d7db926bafd179112a3e686a4a62 in Chromium 156.0.8078.79.",
-    "candidate_sha": "8543f9666c8f5b44d013bcc6af88dfe318e9037c"
+    "base": "a0bd459257116c1943a8fa3825cb623a048063dd",
+    "candidate_sha": "d3994a42ba0cf0323e2b75fc44667e2cfd228cce",
+    "changes": "Regional-sales foundation now funds the existing destination-currency minimum in late eras/FX changes, retaining the 450000 base-unit lower bound. Shows the actual selected-country funding, validates before debit, snapshots before network normalization. Existing Phase 7 test preserved and extended; candidate-targeted has a Phase 7-only selector/job.",
+    "tested": "Full inline JS compilation; 128 isolated extracted funding boundary cases PASS; candidate-fast PASS run 47503528292; Phase 7 browser FAIL run 47503528280. No formal promotion.",
+    "paths": [
+      "index.html",
+      "tests/test_world_phase7_control.py",
+      ".github/workflows/step1-candidate-targeted.yml"
+    ],
+    "execution": "GitHub API expected-head fast-forward; lock ref absent before push; authenticated CLI inaccessible (DNS); guard not executed."
   },
-  "stop_reason": "The user reported 15% remaining on the five-hour usage allowance and requested a handoff to a regular chat at a safe checkpoint. The current guarded browser suite has finished and its result is recorded. Specification originals and historical approvals still require targeted retrieval from the prior ChatGPT chats or archives. The Cloud Browser was signed out and the prior workspace history could not be searched without authenticated access.",
+  "stop_reason": "Regular chat GitHub CLI inaccessible (DNS), no direct full source transfer into local Chromium; API safe fast-forward used. Existing Phase 7 browser running on Actions; formal candidate not fixed; approvals outstanding. Resume from canonical ledger and existing run, not duplicate.",
   "historical_integration": {
     "official_head": "e9682aedf1369a9d082a546ff606035036efc815",
     "successful_run_count": 12,
