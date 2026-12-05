@@ -264,6 +264,9 @@ def main():
         print("PASS independent merchant stock resale and manual/contract protections:",len(independent_resale),flush=True)
         auto_wholesale=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Independent wholesale and retail'}),id='PRD-C02';
+ // Isolate the two firms for exact bilateral cash and quantity assertions.
+ // The seeded world also contains independent competing merchants.
+ for(const f of s.firms)f.auto=false;
  const buyer=initFirm(s,{name:'Wholesale buyer',country:'JP',industry:'trade',seedBase:600000});
  const seller=initFirm(s,{name:'Wholesale supplier',country:'JP',industry:'manufacturing',seedBase:600000});
  const bp=buyer.plants[0],sp=seller.plants[0];
@@ -282,6 +285,18 @@ def main():
  const protection=blocked(manual)&&blocked(stop)&&blocked(reserve)&&blocked(expensive);
  const automatic=clone();delete company(buyer.id,automatic).plants[0].householdOutlet;
  const autonomous=worldPlanSameSitePurchases(automatic).some(r=>r.buyerId===buyer.id&&r.productId===id&&r.quantity>0);
+ // A separate competing-buyer case must reconcile the full set of real receipts,
+ // rather than attribute every supplier movement to the focal merchant.
+ const competing=clone(),other=initFirm(competing,{name:'Second wholesale buyer',country:'JP',industry:'trade',seedBase:600000});
+ other.plants[0].siteId='JP-TOK';other.auto=true;other.staff.sales=10;other.marketPresence=['JP'];
+ other.plants[0].householdOutlet={productId:id,quantity:4};syncPlant(other);syncWorldIdentities(competing);
+ const cs=company(seller.id,competing),cb=company(buyer.id,competing);
+ const priorCash=new Map([cb,other].map(f=>[f.id,acc(f,'cash')])),beforeSupplier=acc(cs,'cash');
+ const multi=worldPlanSameSitePurchases(competing).filter(x=>x.sellerId===seller.id&&x.productId===id);
+ const totalQty=multi.reduce((n,x)=>n+x.quantity,0),totalAmount=multi.reduce((n,x)=>n+x.amount,0);
+ const competition=multi.length===2&&new Set(multi.map(x=>x.buyerId)).size===2&&totalQty===stock&&cs.stock[id].q===stock-totalQty&&acc(cs,'cash')-beforeSupplier===totalAmount
+  &&multi.every(x=>x.quantity>0&&x.quantity<=4&&company(x.buyerId,competing).stock[id].q===x.quantity&&priorCash.get(x.buyerId)-acc(company(x.buyerId,competing),'cash')===x.amount)
+  &&!check(parsePayload(savePayload(competing))).length;
  const receipts=worldPlanSameSitePurchases(s),r=receipts.find(x=>x.buyerId===buyer.id);
  const bought=!!r&&r.quantity===4&&r.sellerId===seller.id&&buyer.stock[id].q===4&&seller.stock[id].q===opening-4&&cash-acc(buyer,'cash')===r.amount&&acc(seller,'cash')-sellerCash===r.amount;
  const snapshot=JSON.stringify(s),once=worldPlanSameSitePurchases(s).every(x=>x.buyerId!==buyer.id)&&JSON.stringify(s)===snapshot;
@@ -289,7 +304,7 @@ def main():
  const sold=(s.worldExpansion.householdSales??[]).find(x=>x.sellerId===buyer.id&&x.productId===id);
  const resale=!!sold&&sold.quantity===4&&sold.bookCost===r.amount&&acc(buyer,'cash')-cash===sold.quantity*sold.unitPrice-r.amount;
  const restore=!check(parsePayload(savePayload(s))).length;
- return {protection,autonomous,bought,once,resale,restore};
+ return {protection,autonomous,bought,once,resale,restore,competition};
 }""")
         assert all(auto_wholesale.values()),auto_wholesale
         print("PASS independent merchant funded same-site wholesale and retail, protection and save:",len(auto_wholesale),flush=True)
