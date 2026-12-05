@@ -40,14 +40,25 @@ def main():
           if(JSON.stringify(sp.worldPlan)!==first||reservations.cash.get(buyer.id)!==reserved)throw Error('Duplicate plan/reservation');
           const id=plan.productId,before=buyer.stock[id]?.q??0;
           produceWorldSupplemental(s,events);
+          const stopped=(seller.stock[id]?.q??0)===0;
+          if(!stopped)throw Error('Manufacturing without metered power must stop');
+          if(!seller.research.tree.done.includes('energy-1'))seller.research.tree.done.push('energy-1');
+          const buy=(key,q,value)=>{
+            post(seller,{materials:value},{cash:value},'実電力試験の現物仕入','operating',s);
+            const stock=seller.stock[key]??={q:0,v:0};stock.q+=q;stock.v+=value;
+          };
+          buy('PRD-E04',1,300);buy('PRD-R04',2,38);
+          worldInstallGenerator(s,seller.id,sp.id);
+          worldGeneratePower(s,seller.id,sp.id,2);
+          produceWorldSupplemental(s,events);
           const supply=seller.stock[id]?.q??0;
           const buyerCash=acc(buyer,'cash'),sellerCash=acc(seller,'cash');
           worldSettleNpcCatalog(s,events);
           const received=(buyer.stock[id]?.q??0)-before;
           const clean=check(s);
-          return {id,plan:plan.quantity,reserved,supply,received,cashDebited:acc(buyer,'cash')<buyerCash,cashCredited:acc(seller,'cash')>sellerCash,errors:clean};
+          return {id,plan:plan.quantity,reserved,supply,received,stopped,powerUsed:s.worldExpansion.powerAllocations[sp.id].usedKwh,cashDebited:acc(buyer,'cash')<buyerCash,cashCredited:acc(seller,'cash')>sellerCash,errors:clean};
         }""")
-        assert planned["reserved"] > 0 and planned["supply"] > 0 and planned["received"] > 0 and planned["cashDebited"] and planned["cashCredited"] and not planned["errors"], planned
+        assert planned["reserved"] > 0 and planned["supply"] > 0 and planned["received"] > 0 and planned["stopped"] and planned["powerUsed"] > 0 and planned["cashDebited"] and planned["cashCredited"] and not planned["errors"], planned
         print("PASS: actual NPC planning, two-pass no duplicate reservation, physical production/receipt and cash settlement", json.dumps(planned))
         for era in (1900, 2020):
             result = page.evaluate("""async era => {
