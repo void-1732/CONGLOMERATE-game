@@ -4394,6 +4394,15 @@ function worldEconomicStress(s,code,w,r,scale){
  const recession=clamp(-w.cycle*5,0,1);
  return {historical,financial,supply,recession};
 }
+// Shared existing response equations: history records inputs, not a new policy model.
+function worldMacroPolicyResponse(cycle,rate,inflation,industrial,war,stress,investment,research,foreign,fiscal){
+ const shock=clamp(.02*stress.historical+.003*stress.financial+.002*stress.supply,0,.012);
+ cycle=clamp(cycle-shock,-.18,.18);
+ inflation=clamp(inflation+.001*stress.supply,-.02,.18);
+ rate=clamp(rate-.0015*stress.financial-.001*stress.recession+.0005*stress.supply,0,.23);
+ const growth=clamp(.0005+.004*investment+.003*research+.008*cycle+.002*foreign+.001*fiscal-(war?.003:0)-shock*.35,-.012,.012);
+ return {cycle,inflation,rate,industrial:clamp(industrial*(1+growth),.2,20),growth};
+}
 function worldMacroApply(s,inputs){
  const groups=new Map();
  for(const [code,w] of Object.entries(s.world)){
@@ -4405,13 +4414,9 @@ function worldMacroApply(s,inputs){
   const foreign=clamp(r.trade/scale,-1,1),fiscal=clamp((r.grant+(r.publicPurchase??0)+(r.customsReturned??0)-(r.taxPaid??r.tax)-(r.customsPaid??0))/scale,-1,1);
   const stress=worldEconomicStress(s,code,w,r,scale);
   w.economicStress=stress;
-  const shock=clamp(.02*stress.historical+.003*stress.financial+.002*stress.supply,0,.012);
-  w.cycle=clamp(w.cycle-shock,-.18,.18);
-  // Countercyclical easing during financial stress, offset by shortage inflation.
-  w.inflation=clamp(w.inflation+.001*stress.supply,-.02,.18);
-  w.rate=clamp(w.rate-.0015*stress.financial-.001*stress.recession+.0005*stress.supply,0,.23);
-  const growth=clamp(.0005+.004*investment+.003*research+.008*w.cycle+.002*foreign+.001*fiscal-(w.war?.003:0)-shock*.35,-.012,.012);
-  w.industrial=clamp((w.industrial??1)*(1+growth),.2,20);
+  const response=worldMacroPolicyResponse(w.cycle,w.rate,w.inflation,w.industrial??1,!!w.war,stress,investment,research,foreign,fiscal);
+  r.policyEvidence=[scale,w.cycle,w.rate,w.inflation,w.industrial??1,w.war?1:0,stress.historical,stress.financial,stress.supply,stress.recession,response.cycle,response.growth];
+  w.cycle=response.cycle;w.rate=response.rate;w.inflation=response.inflation;w.industrial=response.industrial;
   w.consumerPriceIndex=clamp((w.consumerPriceIndex??1)*Math.pow(1+w.inflation,1/12),.05,1000);
   const root=worldMacroCurrencyRoot(s,code);
   const g=groups.get(root)??{scale:0,trade:0,capital:0,rate:0,inflation:0};
@@ -19249,7 +19254,8 @@ function worldRecordMacroHistory(s,inputs=null){
  const fiscal=inputs?rows.map(([code])=>{const v=inputs[code],paid=v.taxPaid??0,purchase=v.publicPurchase??0,duty=v.customsPaid??0,returned=v.customsReturned??0;return [code,paid,v.grant,purchase,paid+duty-returned-v.grant-purchase,duty,returned];}):undefined;
  const finance=inputs?rows.map(([code])=>{const v=inputs[code];return [code,v.bankIssued??0,v.bankPrincipalPaid??0,v.bankInterestPaid??0,v.bankOutstanding??0,v.bankAllowance??0,v.bankDeposits??0];}):undefined;
  const tradeFinance=inputs?rows.map(([code])=>[code,...WORLD_MACRO_TRADE_FINANCE_FIELDS.map(k=>inputs[code][k]??0)]):undefined;
- frames.push({month,registryVersion:w.marketRegistryVersion??0,rows,gdp,...(flows?{flows,external,operating,income,fiscal,finance,tradeFinance}:{})});
+ const policy=inputs&&rows.every(([code])=>Array.isArray(inputs[code].policyEvidence))?rows.map(([code])=>[code,...inputs[code].policyEvidence]):undefined;
+ frames.push({month,registryVersion:w.marketRegistryVersion??0,rows,gdp,...(flows?{flows,external,operating,income,fiscal,finance,tradeFinance}:{ }),...(policy?{policy}:{})});
  if(frames.length>WORLD_MACRO_HISTORY_LIMIT)frames.splice(0,frames.length-WORLD_MACRO_HISTORY_LIMIT);
 }
 function worldValidateMacroHistory(s){
@@ -19322,6 +19328,20 @@ function worldValidateMacroHistory(s){
    const left=new Set(seen);
    for(const row of frame.operating){if(!Array.isArray(row)||row.length!==5||!left.delete(row[0])||row.slice(1).some(v=>!Number.isSafeInteger(v)||v<0)||row[4]>row[3])throw Error('税納付・延滞・電力実績が不正');}
   }
+  if(frame.policy!==undefined){
+   if(!frame.flows||!frame.operating||!frame.fiscal||!Array.isArray(frame.policy)||frame.policy.length!==seen.size)throw Error('政策実績の国別台帳が不正');
+   const left=new Set(seen),flows=new Map(frame.flows.map(r=>[r[0],r])),operating=new Map(frame.operating.map(r=>[r[0],r])),fiscal=new Map(frame.fiscal.map(r=>[r[0],r])),observed=new Map(frame.rows.map(r=>[r[0],r]));
+   const same=(a,b)=>Math.abs(a-b)<=1e-10,rounded=(a,b)=>Math.abs(a-b)<=.00000051;
+   for(const r of frame.policy){
+    if(!Array.isArray(r)||r.length!==13||!left.delete(r[0])||r.slice(1).some(v=>!Number.isFinite(v)))throw Error('政策実績が不正');
+    const [code,scale,cycle,rate,inflation,industrial,war,historical,financial,supply,recession,afterCycle,growth]=r;
+    const f=flows.get(code),o=operating.get(code),cash=fiscal.get(code),row=observed.get(code);
+    if(!f||!o||!cash||!row||scale<1||cycle<-.18||cycle>.18||rate<0||rate>.23||inflation<-.02||inflation>.18||industrial<.2||industrial>20||![0,1].includes(war)||historical<0||historical>.35
+      ||!same(financial,clamp(o[2]/scale*4,0,1))||!same(supply,clamp(o[4]/Math.max(1,o[3]),0,1))||!same(recession,clamp(-cycle*5,0,1)))throw Error('政策実績と危機指標が不一致');
+    const result=worldMacroPolicyResponse(cycle,rate,inflation,industrial,!!war,{historical,financial,supply,recession},clamp(f[2]/scale,0,1),clamp(f[3]/scale,0,1),clamp(f[6]/scale,-1,1),clamp(-cash[4]/scale,-1,1));
+    if(!same(afterCycle,result.cycle)||!same(growth,result.growth)||!rounded(row[4],result.inflation)||!rounded(row[6],result.rate))throw Error('政策実績と反応が不一致');
+   }
+  }
   if(frame.fiscal!==undefined){
    if(!frame.flows||!frame.operating||!Array.isArray(frame.fiscal)||frame.fiscal.length!==seen.size)throw Error('財政実績の国別台帳が不正');
    const flows=new Map(frame.flows.map(r=>[r[0],r])),operating=new Map(frame.operating.map(r=>[r[0],r]));
@@ -19379,8 +19399,8 @@ function worldMacroSeries(s,code,limit=120){
  return (s.worldExpansion?.macroHistory?.frames??[]).slice(-limit).flatMap(f=>{
   const row=f.rows.find(r=>r[0]===code),flow=f.flows?.find(r=>r[0]===code),external=f.external?.find(r=>r[0]===code);
   const gdp=f.gdp?.find(r=>r[0]===code)?.[1],operating=f.operating?.find(r=>r[0]===code),income=f.income?.find(r=>r[0]===code);
-  const fiscal=f.fiscal?.find(r=>r[0]===code),finance=f.finance?.find(r=>r[0]===code),tradeFinance=f.tradeFinance?.find(r=>r[0]===code);
-  return row?[{month:f.month,row,...(flow?{flow}:{}),...(external?{external}:{}),...(operating?{operating}:{}),...(income?{income}:{}),...(fiscal?{fiscal}:{}),...(finance?{finance}:{}),...(tradeFinance?{tradeFinance}:{}),...(gdp!==undefined?{gdp}:{})}]:[];
+  const fiscal=f.fiscal?.find(r=>r[0]===code),finance=f.finance?.find(r=>r[0]===code),tradeFinance=f.tradeFinance?.find(r=>r[0]===code),policy=f.policy?.find(r=>r[0]===code);
+  return row?[{month:f.month,row,...(flow?{flow}:{}),...(external?{external}:{}),...(operating?{operating}:{}),...(income?{income}:{}),...(fiscal?{fiscal}:{}),...(finance?{finance}:{}),...(tradeFinance?{tradeFinance}:{}),...(policy?{policy}:{}),...(gdp!==undefined?{gdp}:{})}]:[];
  });
 }
 function worldMacroHistoryPanel(s,code,series=worldMacroSeries(s,code,120),trade=null){
@@ -19451,12 +19471,14 @@ function worldMacroHistoryPanel(s,code,series=worldMacroSeries(s,code,120),trade
  const financePanel=financeRows?'<h3>国別銀行実績（登録契約・円相当）</h3><p class="hint">融資・返済・利息は当月実績、貸出元本・引当・預金は月末処理時点の残高（基準換算レート）。中央銀行や銀行外金融を含みません。</p><div class="scroll"><table><thead><tr><th>月</th><th>融資実行</th><th>元本回収</th><th>利息回収</th><th>貸出残高</th><th>損失引当</th><th>預金残高</th></tr></thead><tbody>'+financeRows+'</tbody></table></div>':'';
  const tradeFinanceRows=series.slice(-12).reverse().filter(x=>x.tradeFinance).map(({month,tradeFinance})=>'<tr><td>'+date(month)+'</td>'+tradeFinance.slice(1).map(v=>'<td class="num">'+baseMoney(v)+'</td>').join('')+'</tr>').join('');
  const tradeFinancePanel=tradeFinanceRows?'<h3>国際貿易金融・未決済元本残高（円相当）</h3><p class="hint">検収済掛債権・前払金・返金債権と対応債務。出荷時の売主記録レートで両国に同額を記録し、商品・運賃の収益や融資実行と二重計上しません。関税債務と銀行預託は含みません。</p><div class="scroll"><table><thead><tr><th>月</th><th>検収済掛債権</th><th>検収済掛債務</th><th>前払債権</th><th>前受債務</th><th>返金債権</th><th>返金債務</th></tr></thead><tbody>'+tradeFinanceRows+'</tbody></table></div>':'';
+ const policyRows=series.slice(-12).reverse().filter(x=>x.policy).map(({month,row,policy:p,fiscal:f})=>'<tr><td>'+date(month)+'</td>'+[p[11],p[7],p[8],p[9],p[10],row[6]-p[3],row[4]-p[4],f?-f[4]/p[1]:0,p[12]].map(v=>'<td class="num">'+percent(v)+'</td>').join('')+'</tr>').join('');
+ const policyPanel=policyRows?'<h3>景気・危機・政策反応（月次モデル実績）</h3><p class="hint">既存の計算式による危機反応と産業成長率。政策金利・物価変化は月次基礎更新後の追加反応、財政刺激は対象取引資金収支÷規模（符号反転、上限適用前）。史実の政策金利そのものではありません。</p><div class="scroll"><table><thead><tr><th>月</th><th>景気指数</th><th>史料GDP縮小</th><th>金融ストレス</th><th>電力不足</th><th>景気後退</th><th>金利追加変化</th><th>物価追加変化</th><th>財政刺激</th><th>産業成長率</th></tr></thead><tbody>'+policyRows+'</tbody></table></div>':'';
  const currentRows=series.slice(-12).reverse().filter(x=>x.flow&&x.income).map(({month,flow,income})=>{
   const investmentIncome=income[1]-income[2]+income[3]-income[4];
   return '<tr><td>'+date(month)+'</td>'+[flow[6],investmentIncome,flow[6]+investmentIncome].map(v=>'<td class="num">'+baseMoney(v)+'</td>').join('')+'</tr>';
  }).join('');
  const currentPanel=currentRows?'<h3>経常取引の部分収支（円相当）</h3><p class="hint">記録済の商品・サービス収支と投資所得の合計。移転所得など未接続の項目を含む正式な国際収支ではありません。</p><div class="scroll"><table><thead><tr><th>月</th><th>商品・サービス純収支</th><th>投資所得純収支</th><th>対象経常取引純収支</th></tr></thead><tbody>'+currentRows+'</tbody></table></div>':'';
- return '<section class="panel span12" data-world-macro-history><h2>'+esc(NAMES[code]??code)+'：月次マクロ履歴</h2><p class="hint">最大100年保存・直近10年グラフ。オレンジ：インフレ、青：失業率、緑：政策金利。生産規模指数は人口×相対所得×産業指数によるモデル値（基準100）です。</p>'+charts+'<div class="scroll"><table><thead><tr><th>確定月</th><th>当時の管轄</th><th>人口（百万人）</th><th>生産規模指数</th><th>インフレ</th><th>失業率</th><th>政策金利</th><th>商品貿易収支（管轄国・円相当）</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+flowPanel+externalPanel+incomePanel+operatingPanel+fiscalPanel+financePanel+tradeFinancePanel+currentPanel+'</section>';
+ return '<section class="panel span12" data-world-macro-history><h2>'+esc(NAMES[code]??code)+'：月次マクロ履歴</h2><p class="hint">最大100年保存・直近10年グラフ。オレンジ：インフレ、青：失業率、緑：政策金利。生産規模指数は人口×相対所得×産業指数によるモデル値（基準100）です。</p>'+charts+'<div class="scroll"><table><thead><tr><th>確定月</th><th>当時の管轄</th><th>人口（百万人）</th><th>生産規模指数</th><th>インフレ</th><th>失業率</th><th>政策金利</th><th>商品貿易収支（管轄国・円相当）</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+flowPanel+externalPanel+incomePanel+operatingPanel+fiscalPanel+financePanel+tradeFinancePanel+currentPanel+policyPanel+'</section>';
 }
 function phase8TradePanel(s,trade=null){
  if(!s.worldExpansion)return '';

@@ -90,3 +90,13 @@ const customs=macroCtx.worldMacroInputs(state);
 assert.deepEqual([customs.GB.customsPaid,customs.GB.customsReturned],[62,26]);
 assert.equal(customs.JP.customsPaid,0);assert.equal(customs.GB.trade,0);
 console.log('PASS: customs cash, mixed settlement, refund, accrual and unrelated journal exclusions');
+
+// Crisis/response equations retain existing coefficients, independently exercised.
+const policyCtx=vm.createContext({clamp:(x,a,b)=>Math.max(a,Math.min(b,x))});
+vm.runInContext(extract('worldMacroPolicyResponse','worldMacroApply'),policyCtx);
+const neutral=policyCtx.worldMacroPolicyResponse(0,.05,.02,1,false,{historical:0,financial:0,supply:0,recession:0},0,0,0,0);
+const stressed=policyCtx.worldMacroPolicyResponse(-.1,.05,.02,1,false,{historical:.1,financial:.5,supply:.5,recession:.5},0,0,0,0);
+assert.ok(stressed.rate<neutral.rate&&stressed.inflation>neutral.inflation&&stressed.cycle<-.1&&stressed.growth<neutral.growth);
+const expansion=policyCtx.worldMacroPolicyResponse(0,.05,.02,1,false,{historical:0,financial:0,supply:0,recession:0},.1,.1,.1,.1);
+assert.ok(expansion.growth>neutral.growth);
+console.log('PASS: unchanged existing crisis, interest, inflation and fiscal growth response equations');

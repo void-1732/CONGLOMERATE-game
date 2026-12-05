@@ -7,6 +7,7 @@ on:
       - tests/test_step1_macro_actuals.py
       - tests/test_step1_macro_trade_finance.py
       - tests/test_step1_macro_customs.py
+      - tests/test_step1_macro_policy.py
       - tests/test_world_phase7_control.py
       - tests/test_world_international_partial_receipts.py
       - tests/test_step1_guard.py
@@ -16,7 +17,7 @@ on:
     inputs:
       suite:
         type: choice
-        options: [browser, guard, both, phase7, international, macro, macrotrade, macrocustoms]
+        options: [browser, guard, both, phase7, international, macro, macrotrade, macrocustoms, macropolicy]
         default: both
         required: true
 permissions:
@@ -35,6 +36,7 @@ jobs:
       macro: ${{ steps.select.outputs.macro }}
       macrotrade: ${{ steps.select.outputs.macrotrade }}
       macrocustoms: ${{ steps.select.outputs.macrocustoms }}
+      macropolicy: ${{ steps.select.outputs.macropolicy }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,6 +56,7 @@ jobs:
             if [ "$SUITE" = macro ]; then echo 'macro=true' >> "$GITHUB_OUTPUT"; fi
             if [ "$SUITE" = macrotrade ]; then echo 'macrotrade=true' >> "$GITHUB_OUTPUT"; fi
             if [ "$SUITE" = macrocustoms ]; then echo 'macrocustoms=true' >> "$GITHUB_OUTPUT"; fi
+            if [ "$SUITE" = macropolicy ]; then echo 'macropolicy=true' >> "$GITHUB_OUTPUT"; fi
             exit 0
           fi
           if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- scripts/step1_guard.py tests/test_step1_guard.py; then echo 'guard=true' >> "$GITHUB_OUTPUT"; fi
@@ -63,6 +66,7 @@ jobs:
           if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- tests/test_step1_macro_actuals.py; then echo 'macro=true' >> "$GITHUB_OUTPUT"; fi
           if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- tests/test_step1_macro_trade_finance.py; then echo 'macrotrade=true' >> "$GITHUB_OUTPUT"; fi
           if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- tests/test_step1_macro_customs.py; then echo 'macrocustoms=true' >> "$GITHUB_OUTPUT"; fi
+          if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- tests/test_step1_macro_policy.py; then echo 'macropolicy=true' >> "$GITHUB_OUTPUT"; fi
   guard:
     needs: changes
     if: needs.changes.outputs.guard == 'true'
@@ -178,3 +182,20 @@ jobs:
           python -m pip install playwright
           python -m playwright install --with-deps chromium
       - run: python -u -B tests/test_step1_macro_customs.py
+
+  macropolicy:
+    needs: changes
+    if: needs.changes.outputs.macropolicy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - run: python -u -B tests/test_step1_macro_policy.py
