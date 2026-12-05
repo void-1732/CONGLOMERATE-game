@@ -4673,6 +4673,15 @@ function worldSiteCostCovered(st,q,siteId){
 function worldSiteBookPortion(st,q,siteId){
  return worldSiteCostCovered(st,q,siteId)?worldStockBookPortion(st.worldSiteCosts[siteId],q):worldStockBookPortion(st,q);
 }
+// Preview successive cargo and fuel draws from the same commodity.
+function worldSiteSequentialCost(st,first,second,siteId){
+ const copy={q:st.q,v:st.v,
+  ...(st.worldSiteQuantities?{worldSiteQuantities:{...st.worldSiteQuantities}}:{}),
+  ...(st.worldSiteCosts?{worldSiteCosts:structuredClone(st.worldSiteCosts)}:{})};
+ const firstCost=worldSiteBookPortion(copy,first,siteId);
+ worldDebitSiteStock(copy,first,siteId,firstCost);copy.q-=first;copy.v-=firstCost;
+ return {firstCost,secondCost:worldSiteBookPortion(copy,second,siteId)};
+}
 function worldSiteQuoteUnit(st,siteId,markup){
  const row=st.worldSiteCosts?.[siteId];
  return Math.max(1,Math.ceil((row?.q?row.v/row.q:st.v/st.q)*markup));
@@ -20918,9 +20927,9 @@ function worldInstallGenerator(s,firmId,plantId,kind='coal'){
   throw Error('発電設備の所有、年代または研究条件を満たしません');
  if((s.worldExpansion.constructionContracts??[]).some(c=>c.kind==='PG'&&c.status==='ACTIVE'&&c.buyerPlantId===plantId))
   throw Error('同じ施設で発電設備の請負工事が進行中です');
- if(!f.stock[equipment]||f.stock[equipment].q<1||worldStockBookPortion(f.stock[equipment],1)<1||acc(f,'materials')<worldStockBookPortion(f.stock[equipment],1))throw Error('取得原価を伴う物理的な発電機が在庫にありません');
+ if(!f.stock[equipment]||f.stock[equipment].q<1||worldSiteBookPortion(f.stock[equipment],1,p.siteId)<1||acc(f,'materials')<worldSiteBookPortion(f.stock[equipment],1,p.siteId))throw Error('取得原価を伴う物理的な発電機が在庫にありません');
  const provenance={};
- const assetValue=consume(f,equipment,1,provenance);
+ const assetValue=consume(f,equipment,1,provenance,p.siteId);
  if(!assetValue)throw Error('取得原価のない設備は設置できません');
  const acquisitionJournal=s.seq;post(f,{ppe:assetValue},{materials:assetValue},'世界発電設備の設置','investing',s);
  const unit={...worldGeneratorRecord(firmId,plantId,kind),assetValue,acquisitionJournal,installedAt:ym(s.year,s.month),
@@ -21383,7 +21392,7 @@ function worldInstallPublicPowerLine(s,firmId,plantId,siteId,ai=false){
   ||!siteVisibleInGame(region.site,s)||f.country!==region.site.country||!worldDomesticSiteActive(p,p.siteId)||g?.ownerCompanyId!==firmId||g.retiredAt!=null
   ||Object.values(w.publicPowerLines??{}).some(l=>l.cityId===region.city.id&&l.retiredAt==null))
   throw Error('稼働中の所有発電機と、未接続の国内公共需要地区を選択してください');
- const journal=s.seq,asset=worldCapitalizePowerLine(s,f,terms,'公共配電線の現物設備取得');
+ const journal=s.seq,asset=worldCapitalizePowerLine(s,f,terms,'公共配電線の現物設備取得',p.siteId);
  const line={...asset,id:'PPL-'+s.seq++,journal,ownerCompanyId:firmId,plantId,siteId,cityId:region.city.id,
   capacityKwh:terms.capacityKwh,lossBps:terms.lossBps};
  (w.publicPowerLines??={})[line.id]=line;
@@ -21700,7 +21709,7 @@ function worldNpcCatalogQuote(s,f,p,r,q,unit,budget,inputs){
  let cash=q*unit,cost=cash;const purchases=[];
  for(const input of inputs){
   const {id,n,stock,available,offers}=input,need=q*n,own=Math.min(need,available);
-  cost+=own*(stock?.q>0?Math.ceil(stock.v/stock.q):0);
+  cost+=own?worldSiteBookPortion(stock,own,p.siteId):0;
   let missing=need-own;
   if(missing>Math.max(0,Math.floor(p.capacity*10)-(stock?.q??0)))return null;
   for(const o of offers){
@@ -21858,7 +21867,7 @@ function worldSettleNpcCatalog(s,events){
    if(p.aiCatalogPlan!==true)continue;
    const id=p.worldPlan.productId,st=f.stock[id];
    if(!st?.q||st.v<=0)continue;
-   const price=Math.max(1,Math.ceil(st.v/st.q*1.12));
+   const price=worldSiteQuoteUnit(st,p.siteId,1.12);
    if(price>10000000)continue;
    for(const row of demand.get(p.siteId+'|'+id)??[]){
     if(row.buyer===f||row.buyer.country!==f.country||row.q<1||!st.q)continue;
@@ -22170,17 +22179,17 @@ function worldDispatchGrid(s,events=[]){
   if(sent<line.monthlyRequestKwh)events.push('電力供給不足・停電：'+b.name+' '+sent+'/'+line.monthlyRequestKwh+' kWh');
  }
 }
-function worldCapitalizePowerLine(s,firm,terms,description){
+function worldCapitalizePowerLine(s,firm,terms,description,siteId=null){
  const copper=firm.stock['PRD-M06'],transformer=firm.stock['PRD-E29'];
- const wireValue=copper?.q>=terms.quantity?worldStockBookPortion(copper,terms.quantity):0;
- const transformValue=terms.regional&&transformer?.q>=1?worldStockBookPortion(transformer,1):0;
+ const wireValue=copper?.q>=terms.quantity?worldSiteBookPortion(copper,terms.quantity,siteId):0;
+ const transformValue=terms.regional&&transformer?.q>=1?worldSiteBookPortion(transformer,1,siteId):0;
  const assetValue=wireValue+transformValue;
  if((copper?.q??0)<terms.quantity||wireValue<1||!Number.isSafeInteger(assetValue)
   ||(terms.regional&&((transformer?.q??0)<1||transformValue<1))||acc(firm,'materials')<assetValue)
   throw Error('実物銅線・広域用変圧器の数量または原価が不足');
  const provenance={};
- consume(firm,'PRD-M06',terms.quantity,provenance);
- if(terms.regional)consume(firm,'PRD-E29',1,provenance);
+ consume(firm,'PRD-M06',terms.quantity,provenance,siteId);
+ if(terms.regional)consume(firm,'PRD-E29',1,provenance,siteId);
  post(firm,{ppe:assetValue},{materials:assetValue},description,'investing',s);
  return {...provenance,assetValue,wireValue,transformValue,internationalBasisVersion:1,installedAt:ym(s.year,s.month),
   accumulatedDepreciation:0,lastDepreciatedAt:null,condition:100,retiredAt:null};
@@ -22195,7 +22204,7 @@ function worldInstallPowerLine(s,firmId,sourceId,targetId,contract=null){
   ||s.worldExpansion.powerGenerators?.[sourceId]?.ownerCompanyId!==provider?.id
   ||s.worldExpansion.powerGenerators?.[sourceId]?.retiredAt!=null
   ||s.worldExpansion.powerLines?.[targetId])throw Error('同一国内の稼働拠点と所有発電機が必要');
- const acquisitionJournal=s.seq,{wireValue,transformValue,...asset}=worldCapitalizePowerLine(s,f,terms,'世界電力の実物送電線');
+ const acquisitionJournal=s.seq,{wireValue,transformValue,...asset}=worldCapitalizePowerLine(s,f,terms,'世界電力の実物送電線',b.siteId);
  const line={...asset,id:'LINE-'+targetId,ownerCompanyId:firmId,sourcePlantId:sourceId,
   targetPlantId:targetId,productId:'PRD-M06',quantity:terms.quantity,
   ...(terms.regional?{gridMode:'REGIONAL',sourceSiteId:a.siteId,targetSiteId:b.siteId,transformerId:'PRD-E29',transformerQuantity:1,wireValue,transformValue}:{}),
@@ -24696,12 +24705,12 @@ function worldStartStorageService(s,clientId,plantId,warehouseId,productId,quant
  if(quantity+profile.reserved()>worldWarehouseEffectiveCapacity(warehouse,profile.capacity))
   throw Error('倉庫の保管余力が不足しています');
  // Match consume(): a full lot carries its exact remaining book value.
- const stock=client.stock[productId],cost=stock?.q>=quantity?worldStockBookPortion(stock,quantity):0;
+ const stock=client.stock[productId],cost=stock?.q>=quantity&&worldLocalPhysicalAvailable(client,productId,plant.siteId)>=quantity?worldSiteBookPortion(stock,quantity,plant.siteId):0;
  if(!Number.isSafeInteger(cost)||cost<1||acc(client,'materials')<cost
   ||!Number.isSafeInteger(acc(client,'worldStoredStock')+cost))throw Error('保管する現物在庫または帳簿容量が不足しています');
  const acceptance=independent?{mode:'AI',minimumFee}:null;
  const provenance={},journal=s.seq;
- consume(client,productId,quantity,provenance);
+ consume(client,productId,quantity,provenance,plant.siteId);
  post(client,{worldStoredStock:cost},{materials:cost},'世界倉庫に現物を預託','operating',s);
  const record={id:'WST-'+s.seq++,clientId,providerId:provider.id,plantId,warehouseId,productId,
   quantity,months,unitFee,cost,receivedAt:month,dueAt:month+months,closedAt:null,journal,closeJournal:null,...provenance,
@@ -24943,8 +24952,11 @@ function worldDomesticQuote(cargo,quantity,unitPrice,s=S,deferred=false){
  if(!stock||stock.q<quantity+(shared?fuelRequired:0)||stock.v<1
   ||!fuel||fuel.q<fuelRequired||fuel.v<1)
   return {problem:'輸送貨物または燃料の実在庫・取得原価が不足しています'};
- const bookCost=worldStockBookPortion(stock,quantity);
- const fuelBookCost=worldStockBookPortion({q:fuel.q-(shared?quantity:0),v:fuel.v-(shared?bookCost:0)},fuelRequired);
+ const siteId=route.fromSiteId;
+ if(worldLocalPhysicalAvailable(seller,productId,siteId)<quantity+(shared?fuelRequired:0)||worldLocalPhysicalAvailable(seller,fuelId,siteId)<fuelRequired)
+  return {problem:'出発拠点の貨物または燃料が不足しています'};
+ const costs=shared?worldSiteSequentialCost(stock,quantity,fuelRequired,siteId):{firstCost:worldSiteBookPortion(stock,quantity,siteId),secondCost:worldSiteBookPortion(fuel,fuelRequired,siteId)};
+ const bookCost=costs.firstCost,fuelBookCost=costs.secondCost;
  const priced=profile&&cargo.w.freightRateFromSeq!==undefined;
  const freight=priced?worldFreightCharge(profile,quantity,seller.country,s):fuelBookCost;
  const amount=quantity*unitPrice,prepay=amount+freight;
@@ -24975,8 +24987,9 @@ function worldPostDomesticShipment(s,cargo,quote,order){
  const {w,route,seller,buyer,from,to,productId,profile,warehouse,month}=cargo;
  const {quantity,unitPrice,bookCost,amount,prepay,fuelId,fuelRequired}=quote;
  const ledgerStart=s.seq,cargoOrigins={},fuelOrigins={};
- consume(seller,productId,quantity,cargoOrigins);
- const fuelBookCost=consume(seller,fuelId,fuelRequired,fuelOrigins);
+ const actualBookCost=consume(seller,productId,quantity,cargoOrigins,route.fromSiteId);
+ const fuelBookCost=consume(seller,fuelId,fuelRequired,fuelOrigins,route.fromSiteId);
+ if(actualBookCost!==bookCost||fuelBookCost!==(quote.fuelBookCost??quote.freight))throw Error('国内輸送の見積・実払出原価が一致しません');
  post(seller,{worldShipmentStock:bookCost},{materials:bookCost},'国内貨物の所有権留保・輸送中在庫','operating',s);
  post(seller,{otherExpense:fuelBookCost},{materials:fuelBookCost},'現物燃料による国内輸送','operating',s);
  const deferred=order?.settlementVersion===1&&order.paymentTerms.paymentDays>0;
@@ -26119,10 +26132,11 @@ function worldInternationalQuote(s,route,productId,quantity,unitPriceSeller,buye
   ||(productId===profile.fuel&&cargo.q<quantity+fuelRequired)
   ||!Number.isSafeInteger(quantity)||quantity<1)
   return {problem:'国際貨物または実使用燃料が不足'};
- const bookCost=worldStockBookPortion(cargo,quantity);
- const fuelCost=productId===profile.fuel
-  ?worldStockBookPortion({q:cargo.q-quantity,v:cargo.v-bookCost},fuelRequired)
-  :worldStockBookPortion(fuel,fuelRequired);
+ const siteId=profile.from,shared=productId===profile.fuel;
+ if(worldLocalPhysicalAvailable(seller,productId,siteId)<quantity+(shared?fuelRequired:0)||worldLocalPhysicalAvailable(seller,profile.fuel,siteId)<fuelRequired)
+  return {problem:'国際出発拠点の貨物または実使用燃料が不足'};
+ const costs=shared?worldSiteSequentialCost(cargo,quantity,fuelRequired,siteId):{firstCost:worldSiteBookPortion(cargo,quantity,siteId),secondCost:worldSiteBookPortion(fuel,fuelRequired,siteId)};
+ const bookCost=costs.firstCost,fuelCost=costs.secondCost;
  const priced=s.seq>=s.worldExpansion.freightRateFromSeq;
  const freightSeller=priced?worldFreightCharge(profile,load.loadKg,seller.country,s):fuelCost;
  const goodsSeller=quantity*unitPriceSeller,prepaidSeller=goodsSeller+freightSeller;
@@ -26198,9 +26212,9 @@ function worldProcessInternationalOrders(s,events,pending,controlled){
    const quote=worldInternationalQuote(s,route,o.productId,q,o.unitPriceSeller,buyer.id,paymentDays,load.cargoLitres);
    if(quote.problem||quote.totalBuyer>o.maxPaymentBuyer||quote.goodsSeller<quote.bookCost)continue;
    const start=s.seq,provenance={},fuelProvenance={};
-   consume(seller,o.productId,q,provenance);
-   const spentFuel=consume(seller,profile.fuel,quote.fuelRequired,fuelProvenance);
-   if(spentFuel!==quote.fuelCost)throw Error('国際輸送の実燃料簿価が一致しません');
+   const spentCargo=consume(seller,o.productId,q,provenance,profile.from);
+   const spentFuel=consume(seller,profile.fuel,quote.fuelRequired,fuelProvenance,profile.from);
+   if(spentCargo!==quote.bookCost||spentFuel!==quote.fuelCost)throw Error('国際輸送の実燃料簿価が一致しません');
    worldCarryProductionLayers(provenance,fuelProvenance);
    post(seller,{worldShipmentStock:quote.bookCost},{materials:quote.bookCost},
     '国際貨物の所有権留保・輸送中在庫','operating',s);
