@@ -68,8 +68,9 @@ def test(test_id,command):
     if not command: fail('Explicit test command required')
     if test_id.startswith(('endurance','integrated','independent','save-final')): fail('Final gates use fixed-candidate manual CI, not local repeat runner')
     key=fingerprint(test_id,command)
-    prior=[x for x in d['test_records'] if x['fingerprint']==key]
+    prior=[x for x in d['test_records'] if x.get('fingerprint')==key]
     if any(x['status']=='PASS' for x in prior): fail('Identical successful test already recorded')
+    if any(x['status']=='RUNNING' for x in prior): fail('Identical test is running')
     if sum(x['status']=='FAIL' for x in prior)>=2: fail('Repeated identical failure: investigate root cause before retry')
     result=subprocess.run(command,cwd=ROOT)
     d['test_records'].append({'id':test_id,'fingerprint':key,'target_sha':git('rev-parse','HEAD'),'command':command,'status':'PASS' if result.returncode==0 else 'FAIL','exit_code':result.returncode,'time':now()})
