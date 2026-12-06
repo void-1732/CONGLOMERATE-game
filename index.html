@@ -17057,8 +17057,8 @@ function worldPhase3ConsumerQuoteForEngine(s,market,productId,code,adoption=null
 // Same-site physical receipts and domestic cargo acceptance lots are disjoint ledgers.
 // Keep actual historical counterparties; do not attribute prior sales to a later merger owner.
 function worldPhase3DomesticReceiptIndex(s,to=ym(s.year,s.month)-1,from=to){
- const rows=new Map(),firms=new Map(s.firms.map(f=>[f.id,f])),key=(code,id)=>code+'|'+id;
- const add=(productId,sellerId,buyerId,quantity,amount,month)=>{
+ const rows=new Map(),bySite=new Map(),firms=new Map(s.firms.map(f=>[f.id,f])),key=(code,id)=>code+'|'+id,siteKey=(code,site,id)=>code+'|'+site+'|'+id;
+ const add=(productId,sellerId,buyerId,quantity,amount,month,siteId)=>{
   if(month<from||month>to)return;
   const code=firms.get(sellerId)?.country,product=WORLD_PRODUCT_BY_ID.get(productId);
   if(!code||firms.get(buyerId)?.country!==code||!product||product.category==='service')return;
@@ -17067,14 +17067,22 @@ function worldPhase3DomesticReceiptIndex(s,to=ym(s.year,s.month)-1,from=to){
   if(!Number.isSafeInteger(row.quantity)||!Number.isSafeInteger(row.amount))throw Error('実取引集計が上限超過');
   row.sellers.set(sellerId,(row.sellers.get(sellerId)??0)+quantity);
   rows.set(k,row);
+  // Immutable receipt location, not the buyer's present facility or a national
+  // mean. Each verified lot contributes once to its destination-site history.
+  if(siteId&&findSite(siteId)?.country===code){
+   const sk=siteKey(code,siteId,productId),local=bySite.get(sk)??{country:code,siteId,productId,quantity:0,amount:0};
+   local.quantity+=quantity;local.amount+=amount;
+   if(!Number.isSafeInteger(local.quantity)||!Number.isSafeInteger(local.amount))throw Error('地域実取引集計が上限超過');
+   bySite.set(sk,local);
+  }
  };
- for(const x of s.worldExpansion.physicalDeliveries??[])add(x.productId,x.sellerId,x.buyerId,x.quantity,x.amount,x.month);
+ for(const x of s.worldExpansion.physicalDeliveries??[])add(x.productId,x.sellerId,x.buyerId,x.quantity,x.amount,x.month,x.siteId);
  for(const t of s.worldExpansion.domesticShipments??[]){
   // The date filter also avoids reconstructing historical costs and successor parties outside the window.
   if(t.acceptances?!t.acceptances.some(r=>r.month>=from&&r.month<=to):t.status!=='DELIVERED'||t.receivedAt<from||t.receivedAt>to)continue;
-  for(const lot of worldDomesticReceiptLots(s,t))add(t.productId,lot.sellerId,lot.buyerId,lot.quantity,lot.amount,lot.receivedAt);
+  for(const lot of worldDomesticReceiptLots(s,t))add(t.productId,lot.sellerId,lot.buyerId,lot.quantity,lot.amount,lot.receivedAt,t.toSiteId);
  }
- return {rows,key};
+ return {rows,key,bySite,siteKey};
 }
 // Actual domestic B2B evidence, never a synthetic market clearing or sale.
 function worldPhase3B2BMarketSnapshot(s,marketId,month=ym(s.year,s.month),code=WORLD_ENGINE_BY_MARKET[marketId],receipts=null){
@@ -22897,8 +22905,8 @@ function worldPhase3PlannedInputIndex(s){
    const firmNeeds=byFirm.get(f.id)??new Map();byFirm.set(f.id,firmNeeds);
    for(const [id,perUnit] of recipe.inputs)if(WORLD_PRODUCT_BY_ID.has(id)){
     add(planned,key(f.country,id),target*perUnit);add(group,id,target*perUnit);
-    const n=firmNeeds.get(id)??{quantity:0,plants:[]};
-    n.quantity+=target*perUnit;n.plants.push(p);firmNeeds.set(id,n);
+    const n=firmNeeds.get(id)??{quantity:0,plants:[],siteQuantities:new Map()};
+    n.quantity+=target*perUnit;n.plants.push(p);add(n.siteQuantities,p.siteId,target*perUnit);firmNeeds.set(id,n);
    }
   }
  }
@@ -23028,7 +23036,9 @@ function worldPhase3RegionalB2BUnitPrice(s,seller,productId,receivingSiteId,inde
   +Math.min(.08,orders/Math.max(1,supply)*.025);
  const cost=stock.v/stock.q,scarcity=1+worldResourceScarcityBps(s,seller.country,productId)/10000;
  const floor=cost*1.05*scarcity,quoted=cost*Math.max(1.05,premium)*scarcity;
- const actual=receipts?.rows.get(receipts.key(seller.country,productId));
+ // Only completed receipts at the actual destination inform the local
+ // historical adjustment. Do not leak another city's price into this quote.
+ const actual=receipts?.bySite?.get(receipts.siteKey(seller.country,receivingSiteId,productId));
  // Bound the prior-month price adjustment to 5% before currency rounding.
  const adjusted=actual?.quantity?clamp(actual.amount/actual.quantity,quoted*.95,quoted*1.05):quoted;
  return Math.max(1,Math.ceil(Math.max(floor,adjusted)));
@@ -26099,6 +26109,35 @@ function worldCatalogPaidPowerQuote(s,p,recipe){
 // for catalog goods. Existing explicit plans (even zero) and player group are protected.
 // Only already stocked inputs and confirmed available technology/equipment are used;
 // metered power must be backed by a real receipt; complex co-production stays explicit.
+// A legal firm's stock is pooled in the existing inventory model. When a firm
+// can trade at several sites, allocate its free stock once across the reachable
+// unmet requirements, rather than counting the full balance at every site.
+// This is a forecast only; actual procurement still uses its own cash and
+// physical receipt checks. No new site inventory or synthetic order is created.
+function worldCatalogReachableSupply(s,eligible,needs,holds,grossReserves,demand){
+ const demandTotals=new Map(),offers=[];
+ for(const [k,rows] of demand){
+  const q=rows.reduce((n,r)=>n+r.missing,0);
+  if(!Number.isSafeInteger(q)||q<0)throw Error('地域投入需要が上限超過');
+  if(q)demandTotals.set(k,q);
+ }
+ for(const f of s.firms)if(eligible(f)){
+  const sites=new Set(f.plants.filter(p=>worldDomesticSiteActive(p,p.siteId)&&findSite(p.siteId)?.country===f.country).map(p=>p.siteId));
+  for(const [id,stock] of Object.entries(f.stock??{})){
+   if(!WORLD_PRODUCT_BY_ID.has(id)||!Number.isSafeInteger(stock?.q)||stock.q<1||!Number.isSafeInteger(stock.v)||stock.v<1)continue;
+   const reserved=Math.max(needs.byFirm.get(f.id)?.get(id)?.quantity??0,grossReserves.quantity(f,id))+(holds.get(f.id+'|'+id)??0);
+   const free=Math.max(0,stock.q-reserved),firmKey=f.id+'|'+id;
+   if(!free)continue;
+   for(const site of sites){
+    const cityKey=f.country+'|'+site+'|'+id,cityDemand=demandTotals.get(cityKey)??0;
+    if(cityDemand)offers.push({id:firmKey+'|'+site,firmKey,cityKey,availableStock:free,cityDemand,target:Math.min(free,cityDemand)});
+   }
+  }
+ }
+ const assigned=worldAllocateHouseholdOffers(offers),localSupply=new Map();
+ for(const o of offers){const q=assigned.get(o.id)??0;if(q)localSupply.set(o.cityKey,(localSupply.get(o.cityKey)??0)+q);}
+ return localSupply;
+}
 function worldPlanIndependentCatalogOutput(s,events=[]){
  if(!s.worldExpansion)return [];
  const controlled=controlSet(s),eligible=f=>f.auto&&!f.player&&!controlled.has(f.id)&&isActiveCorporateFirm(f)&&!(f.distress?.stage>=3);
@@ -26109,18 +26148,6 @@ function worldPlanIndependentCatalogOutput(s,events=[]){
  const {commitments,holds,grossReserves}=observations;
  const adoption=worldConsumerDemandAdoptionIndex(s),quotes=new Map(),plannedOutput=new Map(),result=[];
  const key=(code,id)=>code+'|'+id,siteKey=(code,site,id)=>code+'|'+site+'|'+id;
- // Stock at an unrelated site is not an offer to the local buyer.
- // Count each firm once per reachable site; no stock is moved or pledged here.
- const localSupply=new Map();
- for(const f of s.firms)if(eligible(f)){
-  const sites=new Set(f.plants.filter(p=>worldDomesticSiteActive(p,p.siteId)&&findSite(p.siteId)?.country===f.country).map(p=>p.siteId));
-  for(const [id,stock] of Object.entries(f.stock??{})){
-   if(!WORLD_PRODUCT_BY_ID.has(id)||!Number.isSafeInteger(stock?.q)||stock.q<1||!Number.isSafeInteger(stock.v)||stock.v<1)continue;
-   const reserved=Math.max(needs.byFirm.get(f.id)?.get(id)?.quantity??0,grossReserves.quantity(f,id))+(holds.get(f.id+'|'+id)??0);
-   const free=Math.max(0,stock.q-reserved);
-   for(const site of sites){const k=siteKey(f.country,site,id);localSupply.set(k,(localSupply.get(k)??0)+free);}
-  }
- }
  // Demand is based on exact existing independent buyer recipes and net unmet
  // input requirements. Existing orders and transit are not additional demand.
  const demand=new Map(),buyers=new Map(s.firms.map(f=>[f.id,f]));
@@ -26131,11 +26158,20 @@ function worldPlanIndependentCatalogOutput(s,events=[]){
   if(!budget)continue;
   for(const [id,need] of products){
    const missing=Math.max(0,need.quantity-(buyer.stock[id]?.q??0)-(commit.ordered.get(id)??0)-(commit.shipping.get(id)??0));
-   const site=need.plants.map(p=>p.siteId).filter(Boolean).sort()[0];
-   if(!missing||!site)continue;
-   const k=buyer.country+'|'+site+'|'+id,rows=demand.get(k)??[];rows.push({buyerId,missing,budget});demand.set(k,rows);
+   if(!missing)continue;
+   const sites=[...need.siteQuantities].filter(([site,q])=>site&&q>0).sort(([a],[b])=>a.localeCompare(b))
+    .map(([id,target])=>({id,target}));
+   // Deduct pooled on-hand and committed stock once from legal-firm demand,
+   // then distribute the remaining physical requirements to actual plants.
+   const allocated=worldAllocatePlannedDemand(sites,missing);
+   for(const [site,q] of allocated){
+    if(!q)continue;
+    const k=siteKey(buyer.country,site,id),rows=demand.get(k)??[];
+    rows.push({buyerId,missing:q,budget});demand.set(k,rows);
+   }
   }
  }
+ const localSupply=worldCatalogReachableSupply(s,eligible,needs,holds,grossReserves,demand);
  // Forecast only output from eligible same-site sellers that can actually
  // manufacture with current labor, equipment, paid electricity, stock and cash.
  // The scratch balances are per legal firm and shared by its planned factories.

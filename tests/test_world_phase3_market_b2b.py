@@ -181,6 +181,30 @@ def main():
 }""")
         assert all(local_nonmass.values()),local_nonmass
         print("PASS same-site independent non-mass input trade, manual protection and actual receipt shares:",len(local_nonmass),flush=True)
+        regional_receipts = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Regional actual price feedback'}),id='PRD-M33';
+ const make=(name,site)=>{const f=initFirm(s,{name,country:'JP',industry:'manufacturing',seedBase:5000000});
+  f.plants[0].siteId=site;syncPlant(f);return f;};
+ const tok=make('Tokyo seller','JP-TOK'),osa=make('Osaka seller','JP-OSA'),tb=make('Tokyo buyer','JP-TOK'),ob=make('Osaka buyer','JP-OSA');
+ for(const f of [tok,osa]){post(f,{materials:1000},{cash:1000},'検証用地域商品','operating',s);f.stock[id]={q:10,v:1000};}
+ syncWorldIdentities(s);
+ const a=worldLocalPhysicalDelivery(s,tok.id,tok.plants[0].id,tb.id,tb.plants[0].id,id,1,1000),
+  b=worldLocalPhysicalDelivery(s,osa.id,osa.plants[0].id,ob.id,ob.plants[0].id,id,1,100);
+ s.month=2;s.monthCommitted=ym(s.year,s.month)-1;
+ const snap=JSON.stringify(s),idx=worldPhase3DomesticReceiptIndex(s),p=worldPhase3MarketPressureIndex(s);
+ const tr=idx.bySite.get(idx.siteKey('JP','JP-TOK',id)),or=idx.bySite.get(idx.siteKey('JP','JP-OSA',id)),national=idx.rows.get(idx.key('JP',id));
+ const direct=site=>worldPhase3RegionalB2BUnitPrice(s,tok,id,site,p);
+ const actual=site=>worldPhase3RegionalB2BUnitPrice(s,tok,id,site,p,idx);
+ return {exact:tr?.quantity===1&&tr.amount===a.amount&&or?.quantity===1&&or.amount===b.amount,
+  national:national?.quantity===2&&national.amount===a.amount+b.amount,
+  localHigh:actual('JP-TOK')>direct('JP-TOK'),localLow:actual('JP-OSA')<=direct('JP-OSA'),
+  unrelated:actual('JP-YOK')===direct('JP-YOK'),
+  readOnly:JSON.stringify(s)===snap,
+  priorOnly:!worldPhase3DomesticReceiptIndex(s,ym(s.year,s.month)).bySite.size,
+  restored:!check(parsePayload(savePayload(s))).length};
+}""")
+        assert all(regional_receipts.values()),regional_receipts
+        print("PASS actual regional B2B receipt price isolation and save:",len(regional_receipts),flush=True)
         local_mass = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Same-site bulk trade'}),buyer=initFirm(s,{name:'Local mill',country:'JP',seedBase:5000000}),seller=initFirm(s,{name:'Local timber supplier',country:'JP',seedBase:5000000});
  const id='PRD-R19',bp=buyer.plants[0],sp=seller.plants[0];

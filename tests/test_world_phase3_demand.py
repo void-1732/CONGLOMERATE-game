@@ -176,6 +176,26 @@ def main():
  const reachableStock=supplyCase('local-stock')===0,remoteStock=supplyCase('remote-stock')===4,
   blockedPlan=supplyCase('blocked-plan')===4,manualPlan=supplyCase('manual-plan')===4,
   readyPlan=supplyCase('ready-plan')===0;
+ // A real multi-site buyer has two material requirements, not one at the
+ // alphabetically first plant. A seller's pooled stock must cover only four
+ // units across both sites, leaving four units for independent production.
+ const multi=structuredClone(s),mb=company(buyer.id,multi),first=mb.plants[0];
+ const second={...structuredClone(first),id:'P-MULTISITE-BUY-'+multi.seq++,siteId:'JP-OSA'};
+ mb.plants.push(second);mb.staff.production=100;syncPlant(mb);
+ const peer=initFirm(multi,{name:'Osaka material producer',country:code,industry:'manufacturing',seedBase:5000000}),pp=peer.plants[0];
+ pp.kind='integrated';pp.siteId='JP-OSA';pp.lastProduced=0;pp.componentLines=[];peer.staff.production=40;peer.staff.sales=0;
+ if(!peer.research.tree.done.includes('materials-1'))peer.research.tree.done.push('materials-1');
+ post(peer,{materials:8},{cash:8},'検証用大阪原料','operating',multi);peer.stock['PRD-R20']={q:8,v:8};syncPlant(peer);
+ const pool=initFirm(multi,{name:'Two site pooled stock',country:code,industry:'manufacturing',seedBase:5000000}),poolPlant=pool.plants[0];
+ poolPlant.siteId='JP-TOK';poolPlant.lastProduced=0;pool.staff.sales=0;
+ pool.plants.push({...structuredClone(poolPlant),id:'P-MULTISITE-SELL-'+multi.seq++,siteId:'JP-OSA'});
+ post(pool,{materials:4},{cash:4},'検証用共有現物','operating',multi);pool.stock['PRD-M36']={q:4,v:4};
+ syncPlant(pool);syncWorldIdentities(multi);
+ const inputIndex=worldPhase3PlannedInputIndex(multi),need=inputIndex.byFirm.get(mb.id)?.get('PRD-M36');
+ const separateSites=need?.quantity===8&&need.siteQuantities.get('JP-TOK')===4&&need.siteQuantities.get('JP-OSA')===4;
+ const forecast=worldPlanIndependentCatalogOutput(multi,[]).filter(x=>x.productId==='PRD-M36'&&[b.id,peer.id].includes(x.firmId));
+ const singlePool=forecast.length===2&&forecast.reduce((n,x)=>n+x.quantity,0)===4&&forecast.every(x=>x.quantity===2);
+ const forecastOnly=pool.stock['PRD-M36'].q===4&&!company(b.id,multi).stock['PRD-M36']&&!peer.stock['PRD-M36'];
  const plans=worldPlanIndependentCatalogOutput(s,[]),retail=plans.find(r=>r.firmId===a.id),material=plans.find(r=>r.firmId===b.id);
  const planned=retail?.productId==='PRD-C02'&&retail.quantity===3&&material?.productId==='PRD-M36'&&material.quantity===4;
  const protectedPlans=manual.plants[0].worldPlan.quantity===0&&!disabled.plants[0].worldPlan&&JSON.stringify(player.plants.map(p=>p.worldPlan))===playerPlan
@@ -197,7 +217,7 @@ def main():
   &&sale.bookCost===beforeSale.v&&acc(a,'cash')===beforeSale.cash+sale.quantity*sale.unitPrice
   &&acc(a,'sales')===beforeSale.sales-sale.quantity*sale.unitPrice
   &&acc(a,'materials')===beforeSale.materials-sale.bookCost&&acc(a,'cogs')===beforeSale.cogs+sale.bookCost;
- return {planned,protectedPlans,noSynthetic,repeat,made,b2b,settled,reachableStock,remoteStock,blockedPlan,manualPlan,readyPlan,restore:!check(parsePayload(savePayload(s))).length};
+ return {planned,protectedPlans,noSynthetic,repeat,made,b2b,settled,reachableStock,remoteStock,blockedPlan,manualPlan,readyPlan,separateSites,singlePool,forecastOnly,restore:!check(parsePayload(savePayload(s))).length};
 }""")
         assert all(independent_catalog.values()),independent_catalog
         print("PASS autonomous idle catalog production, exact same-site input sale and household settlement:",len(independent_catalog),flush=True)
