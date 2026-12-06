@@ -164,7 +164,12 @@ def main():
   for(const id of ['production-1','materials-1'])if(!f.research.tree.done.includes(id))f.research.tree.done.push(id);
   syncPlant(f);
   const put=(id,q)=>{post(f,{materials:q},{cash:q},'検証用競合供給','operating',t);f.stock[id]={q,v:q};};
-  if(mode==='remote-stock'||mode==='local-stock')put('PRD-M36',4);
+  if(mode==='remote-stock'||mode==='local-stock'||mode==='unaffordable-stock'){
+   if(mode==='unaffordable-stock'){
+    post(f,{cash:100000000},{capital:100000000},'検証用資本','financing',t);
+    post(f,{materials:40000000},{cash:40000000},'検証用高額在庫','operating',t);f.stock['PRD-M36']={q:4,v:40000000};
+   }else put('PRD-M36',4);
+  }
   else{
    worldPlanSave(f,p,'PRD-M36',4);
    if(mode!=='blocked-plan')put('PRD-R20',8);
@@ -174,6 +179,7 @@ def main():
   return row?.quantity??0;
  };
  const reachableStock=supplyCase('local-stock')===0,remoteStock=supplyCase('remote-stock')===4,
+  unaffordableStock=supplyCase('unaffordable-stock')===4,
   blockedPlan=supplyCase('blocked-plan')===4,manualPlan=supplyCase('manual-plan')===4,
   readyPlan=supplyCase('ready-plan')===0;
  // A real multi-site buyer has two material requirements, not one at the
@@ -217,7 +223,7 @@ def main():
   &&sale.bookCost===beforeSale.v&&acc(a,'cash')===beforeSale.cash+sale.quantity*sale.unitPrice
   &&acc(a,'sales')===beforeSale.sales-sale.quantity*sale.unitPrice
   &&acc(a,'materials')===beforeSale.materials-sale.bookCost&&acc(a,'cogs')===beforeSale.cogs+sale.bookCost;
- return {planned,protectedPlans,noSynthetic,repeat,made,b2b,settled,reachableStock,remoteStock,blockedPlan,manualPlan,readyPlan,separateSites,singlePool,forecastOnly,restore:!check(parsePayload(savePayload(s))).length};
+ return {planned,protectedPlans,noSynthetic,repeat,made,b2b,settled,reachableStock,remoteStock,unaffordableStock,blockedPlan,manualPlan,readyPlan,separateSites,singlePool,forecastOnly,restore:!check(parsePayload(savePayload(s))).length};
 }""")
         assert all(independent_catalog.values()),independent_catalog
         print("PASS autonomous idle catalog production, exact same-site input sale and household settlement:",len(independent_catalog),flush=True)

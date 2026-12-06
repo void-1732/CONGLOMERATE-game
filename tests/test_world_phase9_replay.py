@@ -290,6 +290,8 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
   telecom:at(1985,3,'JP','PRD-S10')===0&&at(1985,4,'JP','PRD-S10')===1,
   bank:at(1900,1,'JP','PRD-S05')===1&&at(1929,9,'PL','PRD-S06')===0&&at(1929,10,'PL','PRD-S06')===1,
   independent:at(2020,1,'JP','PRD-S02')===0&&at(2020,1,'US','PRD-S10')===0,
+  freight:at(1911,12,'JP','PRD-S03')===0&&at(1912,1,'JP','PRD-S03')===1&&at(2020,1,'US','PRD-S03')===0,
+  storage:at(1900,1,'JP','PRD-S04')===0&&at(1912,1,'JP','PRD-S04')===1,
   other:at(1900,1,'JP','PRD-S12')===1,
   scores:Object.values(worldIndependentSectorScores(s,'JP')).every(Number.isFinite)};
 }""")
@@ -356,6 +358,26 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
 }""")
         assert all(manufacturing_close.values()),manufacturing_close
         print("PASS representative manufacturing monthly fixed cost and depreciation journal state equivalence:",len(manufacturing_close),flush=True)
+        full_representative_close=page.evaluate("""async()=>{
+ const initial=newWorldGame({country:'JP',name:'Full monthly representative equivalence',era:2020});
+ const renderBefore=render,saveBefore=saveAuto,stateBefore=S,viewBefore=VIEW_FIRM;
+ const op=worldRepresentativeOperatingPlans,pay=worldRepresentativePayroll;
+ const run=async direct=>{
+  S=structuredClone(initial);VIEW_FIRM=S.playerId;render=()=>{};saveAuto=async()=>true;
+  worldRepresentativeOperatingPlans=direct?(()=>null):op;
+  worldRepresentativePayroll=direct?(()=>null):pay;
+  await runMonth();
+  if(LAST_MONTH_DIAGNOSTIC||S.monthCommitted!==initial.monthCommitted+1)throw Error('Representative month failed: '+JSON.stringify(LAST_MONTH_DIAGNOSTIC));
+  return structuredClone(S);
+ };
+ try{
+  const direct=await run(true),grouped=await run(false);
+  return {state:JSON.stringify(direct)===JSON.stringify(grouped),accounts:!check(grouped).length,
+   consolidation:!consolidate(grouped).errors.length,restored:!check(parsePayload(savePayload(grouped))).length};
+ }finally{worldRepresentativeOperatingPlans=op;worldRepresentativePayroll=pay;S=stateBefore;VIEW_FIRM=viewBefore;render=renderBefore;saveAuto=saveBefore;}
+}""")
+        assert all(full_representative_close.values()),full_representative_close
+        print("PASS full real month direct versus representative entire-state equivalence:",len(full_representative_close),flush=True)
         sector_development=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Sector development flows',era:2020}),code='JP';
  const f=s.firms.find(q=>q.country===code&&isActiveCorporateFirm(q)&&q.industry==='manufacturing');

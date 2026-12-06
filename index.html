@@ -2003,6 +2003,16 @@ function worldSectorDevelopmentIndex(s,code,members,groups=new Map()){
 function worldSectorServicePathWeight(s,code,id){
  const month=ym(s.year,s.month);
  if(id==='PRD-S01'||id==='PRD-S02')return Number(Object.values(WORLD_PASSENGER_ROUTES).some(p=>p.productId===id&&month>=p.opensAt&&[p.from,p.to].some(site=>findSite(site)?.country===code)));
+ if(id==='PRD-S03')return Number(Object.values(WORLD_DOMESTIC_CORRIDORS).some(p=>month>=p.opensAt&&findSite(p.from)?.country===code));
+ if(id==='PRD-S04'){
+  const domestic=Object.values(WORLD_DOMESTIC_WAREHOUSE_PROFILES).some(p=>month>=p.opensAt&&findSite(p.site)?.country===code);
+  const international=Object.entries(WORLD_INTERNATIONAL_CORRIDORS).some(([key,p])=>{
+   const evidence=worldDomesticProfile(WORLD_INTERNATIONAL_ROUTE_EVIDENCE,key);
+   return !!evidence&&findSite(p.to)?.country===code&&month>=worldInternationalOpeningMonth(p,evidence)
+    &&(evidence.untilMonth==null||month<evidence.untilMonth);
+  });
+  return Number(domestic||international);
+ }
  if(id==='PRD-S05'||id==='PRD-S06'){const p=worldBankServiceProfile(code);return Number(!!p&&month>=p.opensAt);}
  if(id==='PRD-S08')return Number(code===WORLD_MEDICAL_PROFILE.country&&month>=WORLD_MEDICAL_PROFILE.opensAt);
  if(id==='PRD-S10')return Number(findSite(WORLD_TELEPHONE_PROFILE.from)?.country===code&&month>=WORLD_TELEPHONE_PROFILE.opensAt);
@@ -4101,7 +4111,15 @@ function phase8ReopenPostMergerPlant(s,f,review,events){
  if(!['auto','manufacturing'].includes(f.industry))return false;
  const {planned,effective:capacity}=phase8PostMergerBuyerDemand(f);
  if(planned<=capacity||Math.floor(f.staff.production*54/40)<=capacity)return false;
- const plant=phase8PostMergerReopenCandidates(s,f,review)[0];
+ const headroom=Math.min(planned,Math.floor(f.staff.production*54/40))-capacity;
+ const candidates=phase8PostMergerReopenCandidates(s,f,review).map(p=>({
+  p,usable:Math.min(headroom,phase8PostMergerCapacity(p)),
+  cost:phase8PostMergerAvoidableLocalCost(s,f,p,false)
+ })).filter(row=>row.usable>0&&phase7AvailableCash(s,f)>=row.cost);
+ // Reopening should buy useful incremental production capacity, not merely
+ // maximize nameplate size while ignoring idle capacity and recurring costs.
+ candidates.sort((a,b)=>a.cost/a.usable-b.cost/b.usable||b.usable-a.usable||a.p.id.localeCompare(b.p.id));
+ const plant=candidates[0]?.p;
  if(!plant)return false;
  plant.paused=false;
  syncPlant(f);
@@ -26114,7 +26132,7 @@ function worldCatalogPaidPowerQuote(s,p,recipe){
 // unmet requirements, rather than counting the full balance at every site.
 // This is a forecast only; actual procurement still uses its own cash and
 // physical receipt checks. No new site inventory or synthetic order is created.
-function worldCatalogReachableSupply(s,eligible,needs,holds,grossReserves,demand){
+function worldCatalogReachableSupply(s,eligible,needs,holds,grossReserves,demand,observations){
  const demandTotals=new Map(),offers=[];
  for(const [k,rows] of demand){
   const q=rows.reduce((n,r)=>n+r.missing,0);
@@ -26130,7 +26148,12 @@ function worldCatalogReachableSupply(s,eligible,needs,holds,grossReserves,demand
    if(!free)continue;
    for(const site of sites){
     const cityKey=f.country+'|'+site+'|'+id,cityDemand=demandTotals.get(cityKey)??0;
-    if(cityDemand)offers.push({id:firmKey+'|'+site,firmKey,cityKey,availableStock:free,cityDemand,target:Math.min(free,cityDemand)});
+    if(!cityDemand)continue;
+    const price=worldPhase3RegionalB2BUnitPrice(s,f,id,site,observations.pressure,observations.receipts);
+    if(!Number.isSafeInteger(price)||price<1||price>10000000)continue;
+    const affordable=(demand.get(cityKey)??[]).filter(row=>row.buyerId!==f.id)
+     .reduce((n,row)=>n+Math.min(row.missing,Math.floor(row.budget/price)),0);
+    if(affordable)offers.push({id:firmKey+'|'+site,firmKey,cityKey,availableStock:free,cityDemand,target:Math.min(free,cityDemand,affordable)});
    }
   }
  }
@@ -26171,7 +26194,7 @@ function worldPlanIndependentCatalogOutput(s,events=[]){
    }
   }
  }
- const localSupply=worldCatalogReachableSupply(s,eligible,needs,holds,grossReserves,demand);
+ const localSupply=worldCatalogReachableSupply(s,eligible,needs,holds,grossReserves,demand,observations);
  // Forecast only output from eligible same-site sellers that can actually
  // manufacture with current labor, equipment, paid electricity, stock and cash.
  // The scratch balances are per legal firm and shared by its planned factories.
