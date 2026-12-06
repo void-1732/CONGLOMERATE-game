@@ -25233,6 +25233,8 @@ function worldPlanConfiguredMerchantPurchases(s,buyer,plans,observations,bySite,
 function worldPlanMerchantPurchases(s,events,plans,observations,firms,bySite){
  const {commitments,receipts:observed,pressure,holds,grossReserves=worldGrossInputReserveIndex(s)}=observations;
  const month=ym(s.year,s.month),quotes=new Map(),prior=new Set(),priorByBuyer=new Map(),wholesaleByCity=new Map(),firmById=new Map(s.firms.map(f=>[f.id,f]));
+ // A recorded household clearance closes both configured and autonomous merchant procurement for this month.
+ if((s.worldExpansion.householdSales??[]).at(-1)?.month>=month)return [];
  let adoption=null;
  const cityKey=(code,city,id)=>code+'|'+city+'|'+id;
  const addWholesale=(code,city,id,q)=>{
@@ -25257,7 +25259,6 @@ function worldPlanMerchantPurchases(s,events,plans,observations,firms,bySite){
   const market=WORLD_MARKET_BY_ID.get(WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY[buyer.country])?.marketId);
   if(!market||s.worldExpansion.openMarkets[market.id]==null)continue;
   if(buyer.plants.some(p=>p.householdOutlet?.quantity>0)){
-   if((s.worldExpansion.householdSales??[]).at(-1)?.month>=month)continue;
    const quoteFor=id=>{
     const k=buyer.country+'|'+id;
     if(!quotes.has(k)){adoption??=worldConsumerDemandAdoptionIndex(s);quotes.set(k,worldPhase3ConsumerQuoteForEngine(s,market,id,buyer.country,adoption));}
@@ -25292,7 +25293,9 @@ function worldPlanMerchantPurchases(s,events,plans,observations,firms,bySite){
      if(!city?.quantity)continue;
      const target=Math.min(city.quantity,Math.floor(bp.capacity*bp.condition/100),plan?.quantity??Number.MAX_SAFE_INTEGER);
      const existing=buyer.stock[id]?.q??0;
-     const missing=target-existing-(commitment.ordered.get(id)??0)-(commitment.shipping.get(id)??0);
+     // Reserved units occupy storage but cannot meet household demand.
+     const freeExisting=Math.max(0,existing-grossReserves.quantity(buyer,id)-(holds.get(buyer.id+'|'+id)??0));
+     const missing=target-freeExisting-(commitment.ordered.get(id)??0)-(commitment.shipping.get(id)??0);
      if(missing<1)continue;
      const reserve=Math.max(plans.byFirm.get(seller.id)?.get(id)?.quantity??0,grossReserves.quantity(seller,id))+(holds.get(seller.id+'|'+id)??0);
      if(stock.q<=reserve)continue;

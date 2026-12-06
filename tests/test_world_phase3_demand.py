@@ -488,6 +488,23 @@ def main():
  delete fb.plants[0].householdOutlet;
  post(fb,{materials:4},{cash:4},'検証用販売在庫','operating',freeLine);fb.stock[otherId]={q:4,v:4};
  const freeFirst=worldPlanSameSitePurchases(freeLine).every(r=>r.buyerId!==fb.id);
+ // Reserved stock of the very same consumer line is not free retail stock.
+ const sameLine=clone(),sb=company(buyer.id,sameLine),sseller=company(seller.id,sameLine);
+ delete sb.plants[0].householdOutlet;sb.plants[0].capacity=4;sb.plants[0].condition=100;
+ post(sb,{materials:4},{cash:4},'検証用同一品目予約在庫','operating',sameLine);sb.stock[id]={q:4,v:4};
+ sameLine.worldExpansion.internationalOrders.push({id:'IO-'+sameLine.seq++,sellerId:sb.id,buyerId:sameLine.playerId,productId:id,quantity:4,status:'OPEN'});
+ const sbcash=acc(sb,'cash'),sbc=acc(sseller,'cash'),sr=worldPlanSameSitePurchases(sameLine).filter(r=>r.buyerId===sb.id);
+ const reservedSame=sr.length===1&&sr[0].quantity===4&&sb.stock[id].q===8&&sseller.stock[id].q===2&&sbcash-acc(sb,'cash')===sr[0].amount&&acc(sseller,'cash')-sbc===sr[0].amount;
+ worldClearHouseholdMarkets(sameLine,[]);
+ const sameSale=(sameLine.worldExpansion.householdSales??[]).find(r=>r.sellerId===sb.id&&r.productId===id);
+ const sameResale=reservedSame&&sameSale?.quantity===4&&sb.stock[id].q===4;
+ // A real retail receipt closes the month for both configured and autonomous merchants.
+ const closed=clone(),clb=company(buyer.id,closed),retailer=initFirm(closed,{name:'Already cleared retailer',country:'JP',industry:'trade',seedBase:600000});
+ delete clb.plants[0].householdOutlet;
+ retailer.plants[0].siteId='JP-TOK';retailer.auto=true;retailer.staff.sales=10;retailer.marketPresence=['JP'];
+ post(retailer,{materials:4},{cash:4},'検証用小売在庫','operating',closed);retailer.stock[otherId]={q:4,v:4};
+ syncPlant(retailer);syncWorldIdentities(closed);worldClearHouseholdMarkets(closed,[]);
+ const closedSnapshot=JSON.stringify(closed),afterClose=(closed.worldExpansion.householdSales??[]).some(r=>r.sellerId===retailer.id)&&worldPlanSameSitePurchases(closed).every(r=>r.buyerId!==clb.id)&&JSON.stringify(closed)===closedSnapshot;
  // A separate competing-buyer case must reconcile the full set of real receipts,
  // rather than attribute every supplier movement to the focal merchant.
  const competing=clone(),other=initFirm(competing,{name:'Second wholesale buyer',country:'JP',industry:'trade',seedBase:600000});
@@ -518,7 +535,7 @@ def main():
  const sold=(s.worldExpansion.householdSales??[]).find(x=>x.sellerId===buyer.id&&x.productId===id);
  const resale=!!sold&&sold.quantity===4&&sold.bookCost===r.amount&&acc(buyer,'cash')-cash===sold.quantity*sold.unitPrice-r.amount;
  const restore=!check(parsePayload(savePayload(s))).length;
- return {protection,autonomous,bought,once,resale,restore,competition,cityCap,capRestore,reservedLine,freeFirst};
+ return {protection,autonomous,bought,once,resale,restore,competition,cityCap,capRestore,reservedLine,freeFirst,reservedSame,sameResale,afterClose};
 }""")
         assert all(auto_wholesale.values()),auto_wholesale
         print("PASS independent merchant funded same-site wholesale and retail, protection and save:",len(auto_wholesale),flush=True)
