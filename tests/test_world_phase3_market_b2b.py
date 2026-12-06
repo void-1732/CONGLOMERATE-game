@@ -235,6 +235,37 @@ def main():
 }""")
         assert all(local_nonmass.values()),local_nonmass
         print("PASS same-site independent non-mass input trade, manual protection and actual receipt shares:",len(local_nonmass),flush=True)
+        asking_prices=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Quarterly corporate asking prices'}),id='PRD-M05',other='PRD-C01';
+ for(const f of s.firms)f.auto=false;
+ const f=initFirm(s,{name:'Independent supplier',country:'JP',industry:'manufacturing',seedBase:600000});
+ f.plants[0].siteId='JP-TOK';f.auto=true;
+ const put=(id,q,v)=>{post(f,{materials:v},{cash:v},'検証用商品仕入','operating',s);f.stock[id]={q,v};};
+ put(id,10,1000);syncPlant(f);syncWorldIdentities(s);
+ const player=company(s.playerId,s);post(player,{materials:100},{cash:100},'検証用商品仕入','operating',s);player.stock[id]={q:1,v:100};
+ const before=s.seq,cash=acc(f,'cash'),inventory=acc(f,'materials');
+ worldRefreshCatalogDesiredPrices(s);
+ const r=f.catalogDesiredPrices[id],first=r.price===105&&r.costValue===1000&&r.costQuantity===10&&r.marginBps===500;
+ const readonly=s.seq===before&&acc(f,'cash')===cash&&acc(f,'materials')===inventory&&!player.catalogDesiredPrices;
+ const initial=worldPhase3RegionalB2BUnitPrice(s,f,id,'JP-TOK');
+ post(f,{materials:100},{cash:100},'検証用商品仕入','operating',s);f.stock[id].q+=10;f.stock[id].v+=100;
+ s.month=2;worldRefreshCatalogDesiredPrices(s);
+ const fixed=JSON.stringify(f.catalogDesiredPrices[id])===JSON.stringify(r)&&worldCatalogCurrentDesiredPrice(s,f,id)===105;
+ const market=worldPhase3RegionalB2BUnitPrice(s,f,id,'JP-TOK')>=105&&initial>=105;
+ put(other,2,40);worldRefreshCatalogDesiredPrices(s);
+ const newLine=f.catalogDesiredPrices[other].price===21&&f.catalogDesiredPrices[other].month===ym(s.year,s.month);
+ const snapshot=JSON.stringify(f.catalogDesiredPrices);worldRefreshCatalogDesiredPrices(s);
+ const repeat=JSON.stringify(f.catalogDesiredPrices)===snapshot;
+ s.month=4;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);worldRefreshCatalogDesiredPrices(s);
+ const renewed=f.catalogDesiredPrices[id].price===58&&f.catalogDesiredPrices[id].quarter===ym(s.year,4)&&worldCatalogCurrentDesiredPrice(s,f,id)===58;
+ const currentFloor=(()=>{post(f,{materials:1000},{cash:1000},'検証用商品仕入','operating',s);f.stock[id].q+=1;f.stock[id].v+=1000;return worldPhase3RegionalB2BUnitPrice(s,f,id,'JP-TOK')>=Math.ceil(f.stock[id].v/f.stock[id].q*1.05)&&f.catalogDesiredPrices[id].price===58;})();
+ const save=parsePayload(savePayload(s)),restore=JSON.stringify(company(f.id,save).catalogDesiredPrices)===JSON.stringify(f.catalogDesiredPrices)&&!check(save).length;
+ const rejects=mutate=>{const x=structuredClone(s);mutate(company(f.id,x).catalogDesiredPrices[id]);try{parsePayload(savePayload(x));return false}catch(e){return e.message.includes('商品希望価格')}};
+ const audit=rejects(r=>r.price++)&&rejects(r=>r.quarter++)&&rejects(r=>r.marginBps++)&&rejects(r=>r.costQuantity=0);
+ return {first,readonly,fixed,market,newLine,repeat,renewed,currentFloor,restore,audit};
+}""")
+        assert len(asking_prices)==10 and all(asking_prices.values()),asking_prices
+        print("PASS quarterly catalog corporate asking prices, markup, actual cost floor and save:",len(asking_prices),flush=True)
         regional_receipts = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Regional actual price feedback'}),id='PRD-M33';
  const make=(name,site)=>{const f=initFirm(s,{name,country:'JP',industry:'manufacturing',seedBase:5000000});

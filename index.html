@@ -5643,6 +5643,7 @@ async function runMonth(){
   step('DOMESTIC_WORLD_ORDERS',()=>{
    worldResolvePhysicalOrders(trial,events);
    if(trial.worldExpansion){
+    worldRefreshCatalogDesiredPrices(trial);
     const plans=worldPhase3PlannedInputIndex(trial);
     const controlled=controlSet(trial),hasMerchant=trial.firms.some(f=>f.industry==='trade'&&f.auto&&!f.player&&!controlled.has(f.id)&&isActiveCorporateFirm(f)&&!(f.distress?.stage>=3)&&f.staff.sales>0);
     const observations=plans.byFirm.size||hasMerchant?worldProcurementObservations(trial,plans.byFirm.keys()):null;
@@ -17127,6 +17128,7 @@ function validateWorldExpansion(s){
   if(w.simulatedEmployment!==undefined&&(!Number.isSafeInteger(w.simulatedEmployment)||w.simulatedEmployment<0))throw Error('雇用集計が不正です');
  }
  worldValidateMacroHistory(s);
+ worldValidateCatalogDesiredPrices(s);
  const registryVersion=world.marketRegistryVersion??0;
  if(!Number.isSafeInteger(registryVersion)||registryVersion<0||registryVersion>WORLD_MARKET_REGISTRY_VERSION)
   throw Error('世界市場レジストリの版が不正です');
@@ -23330,6 +23332,53 @@ function worldPhase3CatalogMarket(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketI
    serviceUnit:physical?null:worldServiceTerms(id).unit,serviceObservedQuantity:physical?null:(services.rows.get(k)?.quantity??null)};
  });
 }
+// SPEC-052/089: a nominal corporate asking-price schedule is separate from
+// the executable regional quote. Freeze the cost and markup for the calendar
+// quarter; newly available products initialize once, and redenomination
+// invalidates the old currency schedule. The market quote still protects
+// current stock cost and responds to destination-specific conditions.
+const WORLD_CATALOG_TARGET_MARKUP_BPS=500;
+function worldCatalogDesiredPrice(costValue,costQuantity,marginBps){
+ if(!Number.isSafeInteger(costValue)||costValue<1||!Number.isSafeInteger(costQuantity)||costQuantity<1||marginBps!==WORLD_CATALOG_TARGET_MARKUP_BPS)
+  throw Error('商品希望価格の原価または目標利益率が不正');
+ const denominator=BigInt(costQuantity)*10000n;
+ const price=Number((BigInt(costValue)*BigInt(10000+marginBps)+denominator-1n)/denominator);
+ if(!Number.isSafeInteger(price)||price<1)throw Error('商品希望価格が上限超過');
+ return price;
+}
+function worldRefreshCatalogDesiredPrices(s){
+ const month=ym(s.year,s.month),quarter=Math.floor(month/3)*3,controlled=controlSet(s);
+ for(const f of s.firms){
+  if(!isActiveCorporateFirm(f)||!f.auto||f.player||controlled.has(f.id)||f.distress?.stage>=3)continue;
+  const currency=firmCurrency(f,s);
+  for(const [id,stock] of Object.entries(f.stock??{})){
+   const product=WORLD_PRODUCT_BY_ID.get(id);
+   if(!product||product.category==='service'||!Number.isSafeInteger(stock?.q)||stock.q<1||!Number.isSafeInteger(stock.v)||stock.v<1)continue;
+   const prices=f.catalogDesiredPrices??={},previous=prices[id];
+   if(previous?.quarter===quarter&&previous.currency===currency)continue;
+   const price=worldCatalogDesiredPrice(stock.v,stock.q,WORLD_CATALOG_TARGET_MARKUP_BPS);
+   prices[id]={quarter,month,currency,costValue:stock.v,costQuantity:stock.q,marginBps:WORLD_CATALOG_TARGET_MARKUP_BPS,price};
+  }
+ }
+}
+function worldCatalogCurrentDesiredPrice(s,f,id){
+ const r=f.catalogDesiredPrices?.[id],quarter=Math.floor(ym(s.year,s.month)/3)*3;
+ return r?.quarter===quarter&&r.currency===firmCurrency(f,s)?r.price:null;
+}
+function worldValidateCatalogDesiredPrices(s){
+ const month=ym(s.year,s.month);
+ for(const f of s.firms){
+  const prices=f.catalogDesiredPrices;
+  if(prices===undefined)continue;
+  if(!prices||typeof prices!=='object'||Array.isArray(prices))throw Error('商品希望価格台帳が不正');
+  for(const [id,r] of Object.entries(prices)){
+   const p=WORLD_PRODUCT_BY_ID.get(id);
+   if(!p||p.category==='service'||!r||!Number.isSafeInteger(r.quarter)||r.quarter%3!==0||r.quarter<WORLD_START_MONTH
+    ||!Number.isSafeInteger(r.month)||r.month<r.quarter||r.month>=r.quarter+3||r.month>month||!(/^[A-Z]{3}$/).test(r.currency)
+    ||r.price!==worldCatalogDesiredPrice(r.costValue,r.costQuantity,r.marginBps))throw Error('商品希望価格の四半期台帳が不正');
+  }
+ }
+}
 function worldPhase3RegionalB2BUnitPrice(s,seller,productId,receivingSiteId,index=null,receipts=null){
  const stock=seller.stock?.[productId],marketId=
   WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY[seller.country])?.marketId;
@@ -23356,7 +23405,8 @@ function worldPhase3RegionalB2BUnitPrice(s,seller,productId,receivingSiteId,inde
   +clamp(w.cycle??0,-.3,.3)*.08+cityPressure*.03
   +Math.min(.08,orders/Math.max(1,supply)*.025);
  const cost=stock.v/stock.q,scarcity=1+worldResourceScarcityBps(s,seller.country,productId)/10000;
- const floor=cost*1.05*scarcity,quoted=cost*Math.max(1.05,premium)*scarcity;
+ const floor=cost*1.05*scarcity,desired=worldCatalogCurrentDesiredPrice(s,seller,productId);
+ const quoted=desired===null?cost*Math.max(1.05,premium)*scarcity:Math.max(floor,desired*Math.max(1,premium/1.05)*scarcity);
  // Only completed receipts at the actual destination inform the local
  // historical adjustment. Do not leak another city's price into this quote.
  const actual=receipts?.byCity?receipts.byCity.get(receipts.cityKey(seller.country,receivingSiteId,productId)):
