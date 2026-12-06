@@ -689,7 +689,8 @@ def main():
           const ownNeeds=worldDomesticPlannedInput(reserved,reservedSeller,product);
           worldPlanDomesticPurchases(reserved);
           const protectedOrders=reserved.worldExpansion.domesticOrders;
-          const ownReserve=ownNeeds===10&&protectedOrders.length===1&&protectedOrders[0].routeId===road.id&&protectedOrders[0].requestedQty===4&&reservedSeller.stock[product].q===10;
+          worldPlanDomesticPurchases(reserved);
+          const ownReserve=ownNeeds===10&&protectedOrders.length===1&&protectedOrders[0].routeId===road.id&&protectedOrders[0].requestedQty===2&&reservedSeller.stock[product].q===10;
           // A different buyer's earlier real order must not be promised again to this buyer.
           const held=structuredClone(S),hs=company(sellerB.id,held);
           const other=initFirm(held,{name:'Earlier rail customer',country:'JP',seedBase:5000000});
@@ -710,12 +711,24 @@ def main():
             &&hs.stock[product].q===heldStock&&acc(hs,'cash')===heldCash;
           const stock=JSON.stringify(buyer.stock),cash=acc(buyer,'cash');
           worldPlanDomesticPurchases(S);worldPlanDomesticPurchases(S);
-          worldPlanDomesticPurchases(fallback);worldPlanDomesticPurchases(limited);
+          worldPlanDomesticPurchases(fallback);worldPlanDomesticPurchases(fallback);worldPlanDomesticPurchases(limited);
           const orders=S.worldExpansion.domesticOrders,backup=fallback.worldExpansion.domesticOrders;
           const costComparison=roadPrice.unitPrice<railPrice.unitPrice&&roadPrice.prepay>railPrice.prepay;
-          const cheapest=orders.length===1&&orders[0].routeId===rail.id&&orders[0].requestedQty===4
-            &&orders[0].requestedQty*orders[0].unitPrice+orders[0].maxFreight===railPrice.prepay;
-          const available=backup.length===1&&backup[0].routeId===road.id;
+          // The two routes serve DIFFERENT plants, not interchangeable destinations.
+          // Choose the cheaper route first but do not send Nagoya's requirement to Yokohama.
+          const cheapest=orders.length===2&&orders[0].routeId===rail.id&&orders[0].requestedQty===2
+            &&orders[1].routeId===road.id&&orders[1].requestedQty===2
+            &&orders[0].requestedQty*orders[0].unitPrice+orders[0].maxFreight<orders[1].requestedQty*orders[1].unitPrice+orders[1].maxFreight;
+          const available=backup.length===1&&backup[0].routeId===road.id&&backup[0].requestedQty===2;
+          const fb=company(buyer.id,fallback),fp=worldPhase3PlannedInputIndex(fallback);
+          const fo=worldProcurementObservations(fallback,fp.byFirm.keys());
+          const allocated=worldProcurementSiteNeeds(fb,product,fp.byFirm.get(fb.id).get(product),fo);
+          const destinationOutstanding=(allocated.get(roadSite)??0)===0&&allocated.get(railSite)===2;
+          // A cancelled real order releases only its destination's obligation.
+          backup[0].status='CANCELLED';
+          const released=worldProcurementSiteNeeds(fb,product,fp.byFirm.get(fb.id).get(product),worldProcurementObservations(fallback,fp.byFirm.keys()));
+          const destinationReleased=released.get(roadSite)===2&&released.get(railSite)===2;
+          backup[0].status='OPEN';
           const split=limited.worldExpansion.domesticOrders;
           const residual=split.length===2&&split[0].routeId===rail.id&&split[0].requestedQty===2
             &&split[1].routeId===road.id&&split[1].requestedQty===2;
@@ -724,10 +737,10 @@ def main():
           const restore=JSON.stringify(saved.worldExpansion.domesticOrders)===JSON.stringify(orders)
             &&JSON.stringify(savedFallback.worldExpansion.domesticOrders)===JSON.stringify(backup)
             &&!check(saved).length&&!check(savedFallback).length;
-          return {costComparison,cheapest,available,residual,ownReserve,priorHold,unchanged,restore,roadPrice,railPrice};
+          return {costComparison,cheapest,available,residual,ownReserve,priorHold,unchanged,restore,destinationOutstanding,destinationReleased,roadPrice,railPrice};
         }""")
-        assert all(landed_cost[name] for name in ("costComparison", "cheapest", "available", "residual", "ownReserve", "priorHold", "unchanged", "restore")), landed_cost
-        print("PASS AI B2B compares landed prices and falls back when the cheapest route lacks fuel")
+        assert all(landed_cost[name] for name in ("costComparison", "cheapest", "available", "residual", "ownReserve", "priorHold", "unchanged", "restore", "destinationOutstanding", "destinationReleased")), landed_cost
+        print("PASS AI B2B landed prices, distinct destination commitments, unavailable fuel, repeat and cancellation")
         browser.close()
     print("PASS Phase 3: demand-aware AI purchase, regional price, real stock, "
           "dispatch, delivery, accounting and validated save")

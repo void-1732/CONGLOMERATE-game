@@ -24721,30 +24721,44 @@ document.addEventListener('submit',event=>{
 
 // Resolve outstanding obligations once per procurement stage; legal owner and
 // product remain separate. No transactions or balances are pooled.
+function worldRecordProcurementDestination(row,id,site,q){
+ if(!site||!Number.isSafeInteger(q)||q<1)return;
+ const sites=row.bySite.get(id)??new Map();
+ const total=(sites.get(site)??0)+q;
+ if(!Number.isSafeInteger(total))throw Error('配送先別調達数量が上限超過');
+ sites.set(site,total);row.bySite.set(id,sites);
+}
 function worldProcurementCommitments(s,buyerIds){
- const rows=new Map([...buyerIds].map(id=>[id,{commitment:0,ordered:new Map(),shipping:new Map()}]));
+ const w=s.worldExpansion;
+ const rows=new Map([...buyerIds].map(id=>[id,{commitment:0,ordered:new Map(),shipping:new Map(),bySite:new Map()}]));
  const add=(map,id,q)=>map.set(id,(map.get(id)??0)+q);
  for(const o of s.worldExpansion.domesticOrders??[]){
   if(o.status!=='OPEN')continue;
   const row=rows.get(phase8LogisticsOrderPartyAt(s,o,'buyer'));if(!row)continue;
   row.commitment+=o.requestedQty*o.unitPrice+o.maxFreight;
   add(row.ordered,o.productId,o.requestedQty);
+  worldRecordProcurementDestination(row,o.productId,w.domesticRoutes?.[o.routeId]?.toSiteId,o.requestedQty);
  }
  for(const t of s.worldExpansion.domesticShipments??[]){
   if(t.status!=='IN_TRANSIT')continue;
   const row=rows.get(phase8CargoBuyerAt(s,t));if(!row)continue;
-  add(row.shipping,t.productId,t.quantity-worldDomesticAcceptedQty(t));
+  const q=t.quantity-worldDomesticAcceptedQty(t);
+  add(row.shipping,t.productId,q);
+  worldRecordProcurementDestination(row,t.productId,t.toSiteId??w.domesticRoutes?.[t.routeId]?.toSiteId,q);
  }
  for(const o of s.worldExpansion.internationalOrders??[]){
   if(o.status!=='OPEN')continue;
   const row=rows.get(phase8LogisticsOrderPartyAt(s,o,'buyer'));if(!row)continue;
   row.commitment+=o.maxPaymentBuyer;
   add(row.ordered,o.productId,o.quantity);
+  worldRecordProcurementDestination(row,o.productId,WORLD_INTERNATIONAL_CORRIDORS[w.internationalRoutes?.[o.routeId]?.profileId]?.to,o.quantity);
  }
  for(const t of s.worldExpansion.internationalShipments??[]){
   if(t.status!=='IN_TRANSIT')continue;
   const row=rows.get(phase8InternationalCargoPartyAt(s,t,'buyer'));if(!row)continue;
-  add(row.shipping,t.productId,t.quantity-worldInternationalAcceptedQty(t));
+  const q=t.quantity-worldInternationalAcceptedQty(t);
+  add(row.shipping,t.productId,q);
+  worldRecordProcurementDestination(row,t.productId,WORLD_INTERNATIONAL_CORRIDORS[w.internationalRoutes?.[t.routeId]?.profileId]?.to,q);
  }
  return rows;
 }
@@ -24768,10 +24782,16 @@ function worldUseProcurementBudget(observations,buyerId,amount){
 function worldProcurementSiteNeeds(buyer,id,need,observations){
  const index=observations.siteNeeds??=new Map(),key=buyer.id+'|'+id;
  if(!index.has(key)){
-  const c=observations.commitments.get(buyer.id);
-  const missing=Math.max(0,need.quantity-(buyer.stock[id]?.q??0)-(c?.ordered.get(id)??0)-(c?.shipping.get(id)??0));
-  const sites=[...need.siteQuantities].filter(([site,q])=>site&&q>0).sort(([a],[b])=>a.localeCompare(b)).map(([id,target])=>({id,target}));
-  index.set(key,worldAllocatePlannedDemand(sites,missing));
+  const c=observations.commitments.get(buyer.id),destinations=c?.bySite?.get(id)??new Map();
+  const committed=(c?.ordered.get(id)??0)+(c?.shipping.get(id)??0);
+  const located=[...destinations.values()].reduce((n,q)=>n+q,0);
+  // Open orders and cargo bound to a known destination cannot supply a different
+  // site. Only actual pooled stock and obligations without a known site are
+  // allocated across the remaining production requirements.
+  const sites=[...need.siteQuantities].filter(([site,q])=>site&&q>0).sort(([a],[b])=>a.localeCompare(b)).map(([id,target])=>({id,target:Math.max(0,target-(destinations.get(id)??0))})).filter(r=>r.target>0);
+  const residual=sites.reduce((n,r)=>n+r.target,0);
+  const pooled=(buyer.stock[id]?.q??0)+Math.max(0,committed-located);
+  index.set(key,worldAllocatePlannedDemand(sites,Math.max(0,residual-pooled)));
  }
  return index.get(key);
 }
@@ -24987,6 +25007,7 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
     worldUseProcurementBudget(observations,buyerId,quote.prepay);
     worldUseProcurementSiteNeed(sites,cargo.to.siteId,quote.quantity);
     commit.commitment+=quote.prepay;orderedByProduct.set(productId,(orderedByProduct.get(productId)??0)+quote.quantity);
+    worldRecordProcurementDestination(commit,productId,cargo.to.siteId,quote.quantity);
     budget-=quote.prepay;missing-=quote.quantity;
     sources.splice(best.index,1);
     events.push('国内B2B '+order.id+' 生産用原料を発注');
