@@ -20090,6 +20090,16 @@ function worldValidateEnergyAsset(asset,s){
     ||(asset.lastDepreciatedAt!=null&&asset.lastDepreciatedAt>asset.retiredAt))))
   throw Error('電力・物流設備の取得原価・減価償却・閉鎖日不正');
 }
+// SPEC-090: direct freight installations incur the same nominal-capacity
+// fixed upkeep as construction-funded freight. Test-only routes are excluded.
+function worldDirectFreightMaintenance(s,asset,owner){
+ if(asset.constructionReceiptId||asset.status==='TEST_FIXTURE')return 0;
+ const kind=asset.id?.split('-')[0];
+ if(!['DR','DW','IR','IW'].includes(kind)||!asset.profileId)return 0;
+ const terms=worldConstructionTerms(s,kind,asset.profileId);
+ if(!terms||!Number.isSafeInteger(terms.capacity)||terms.capacity<1)throw Error('物流設備の固定維持費規模が不正');
+ return Math.max(1,localFromBase(terms.maintenanceBase,owner.country,s));
+}
 function worldDepreciateAsset(s,asset,owner,month,desc){
  worldValidateEnergyAsset(asset,s);
  if(asset.retiredAt!=null||asset.lastDepreciatedAt===month
@@ -20100,6 +20110,7 @@ function worldDepreciateAsset(s,asset,owner,month,desc){
  worldMoveCostLayers(asset,null,expense,asset.assetValue-old);
  if(asset.constructionReceiptId||/^(CM|PPL)-/.test(asset.id??'')||(/^WMT-/.test(asset.id??'')&&asset.internationalBasisVersion===1))worldMoveInternationalLayers(asset,null,expense,asset.assetValue-old);
  if(asset.constructionReceiptId)spendExpense(owner,'maintenance',asset.constructionMaintenance,'請負建設インフラの固定維持費 '+asset.id,'operating',s);
+ else {const upkeep=worldDirectFreightMaintenance(s,asset,owner);if(upkeep)spendExpense(owner,'maintenance',upkeep,'直接取得物流設備の固定維持費 '+asset.id,'operating',s);}
  asset.accumulatedDepreciation=old+expense;
  asset.lastDepreciatedAt=month;asset.condition=Math.max(10,(asset.condition??100)-1);
  return expense;

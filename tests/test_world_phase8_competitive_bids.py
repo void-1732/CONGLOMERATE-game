@@ -775,6 +775,42 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
         print("PASS restricted foreign corporate minority exchange and original-currency basis:",len(foreign_minority),flush=True)
         print("PASS corporate and mixed minority exchange, basis succession and atomic refusal:",len(corporate_minority),flush=True)
 
+        treasury_exchange=page.evaluate("""()=>{
+const s=newWorldGame({country:'JP',name:'Treasury survivor',era:2020});
+ const b=initFirm(s,{name:'Survivor',country:'JP',industry:'service',seedBase:2000000});
+ const t=initFirm(s,{name:'Target',country:'JP',industry:'service',seedBase:2000000});
+ const h=initFirm(s,{name:'Holder A',country:'JP',industry:'manufacturing',seedBase:2000000});
+ const j=initFirm(s,{name:'Holder B',country:'JP',industry:'trade',seedBase:2000000});
+ for(const f of [b,h,j])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ syncWorldIdentities(s);ensureMAState(s);b.monthly.profit=20000;
+ executeShareBuybackV0271(s,b.id,5,1.5);
+ executeMADeal(s,h.id,b.id,10,2.5,'ai');executeMADeal(s,h.id,t.id,10,2.5,'ai');
+ executeMADeal(s,j.id,t.id,10,2.5,'ai');executeMADeal(s,b.id,t.id,70,2.5,'ai');
+ const q=phase8MinorityExchangeQuote(s,b,t),beforeTreasury=b.treasuryShares,treasuryCost=b.treasuryCostLocal;
+ const inv=acc(h,'investment'),jinv=acc(j,'investment'),cash=[b,t,h,j].map(f=>acc(f,'cash'));
+ const br=phase7ReadShareRegistry(b),oldCount=id=>br.owners.find(o=>o.id===id)?.count??0;
+ const plan=startGroupMerger(s,b.id,t.id,b.id,'ai');
+ for(let n=0;n<plan.duration;n++){const m=ym(s.year,s.month)+1;s.year=Math.floor(m/12);s.month=m%12+1;s.monthCommitted=m-1;applyWorldHistory(s);processGroupMergers(s,[]);}
+ const p=s.groupMergerPlans.find(p=>p.id===plan.id),nb=company(b.id,s),nh=company(h.id,s),nj=company(j.id,s),nt=company(t.id,s);
+ const registry=phase7ReadShareRegistry(nb),active=q.postShares-beforeTreasury;
+ const allocations=[...q.corporateAllocations,...q.allocations];
+ const denominator=BigInt(q.targetRegistry.issued-q.targetRegistry.treasury)*BigInt(q.buyerValue)*10000n;
+ const rounding=allocations.every(a=>{const numerator=BigInt(a.oldShares)*BigInt(q.targetValue)*BigInt(q.activeShares)*BigInt(q.premiumBps);return BigInt(a.newShares)*denominator>=numerator&&BigInt(a.newShares-1)*denominator<numerator});
+ return {completed:p.status==='completed',twoCorporate:q.corporateAllocations.length===2,publicClasses:q.allocations.length>=2,
+ treasury:beforeTreasury===50000&&nb.treasuryShares===beforeTreasury&&nb.treasuryCostLocal===treasuryCost,
+ issued:registry.issued===q.postShares&&q.activeShares===br.issued-br.treasury,
+ votes:registry.owners.reduce((n,o)=>n+o.votes,0)===active&&registry.owners.every(o=>o.count===o.votes),
+ dilution:q.dilution===q.newShares/active,rounding,
+ holders:q.corporateAllocations.every(a=>registry.owners.find(o=>o.id===a.id)?.count===oldCount(a.id)+a.newShares),
+ basis:acc(nh,'investment')===inv&&acc(nj,'investment')===jinv,
+ cash:acc(nb,'cash')===cash[0]+cash[1]&&acc(nh,'cash')===cash[2]&&acc(nj,'cash')===cash[3],
+ archive:nt.reorgStatus==='integrated'&&p.exchangeReceipt.corporateReceipts.length===2,
+ clean:!check(s).length&&!consolidate(s,b.id).errors.length&&!consolidate(s,h.id).errors.length&&!consolidate(s,j.id).errors.length,
+ restored:!check(parsePayload(savePayload(s))).length};
+}""")
+        assert len(treasury_exchange)==14 and all(treasury_exchange.values()),treasury_exchange
+        print("PASS surviving treasury shares, two corporate holders and public share classes:",len(treasury_exchange),flush=True)
+
         staff_succession=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Staff succession'}),root=company(s.playerId,s);
  const make=name=>initFirm(s,{name,country:'JP',industry:'manufacturing',seedBase:650000,publicOwnership:true});

@@ -839,6 +839,105 @@ def main():
         }""")
         assert all(landed_cost[name] for name in ("costComparison", "cheapest", "available", "residual", "ownReserve", "priorHold", "unchanged", "restore", "destinationOutstanding", "destinationReleased")), landed_cost
         print("PASS AI B2B landed prices, distinct destination commitments, unavailable fuel, repeat and cancellation")
+        direct_upkeep=page.evaluate("""()=>{
+          S=newWorldGame({country:'JP',name:'Landed cost comparison'});
+          S.year=1970;S.month=1;S.monthCommitted=ym(1970,1)-1;
+          applyWorldHistory(S);
+          const sellerA=company(S.playerId),sellerB=initFirm(S,{name:'Near origin',country:'JP',seedBase:5000000});
+          const buyer=initFirm(S,{name:'AI processor',country:'JP',seedBase:5000000});
+          const product='PRD-R23',roadSite='JP-NGO',railSite='JP-YOK';
+          const roadPlant=buyer.plants[0],railPlant={...structuredClone(roadPlant),id:'P-TEST-RECEIVER-RAIL'};
+          buyer.plants.push(railPlant);
+          roadPlant.siteId=roadSite;railPlant.siteId=railSite;
+          for(const seller of [sellerA,sellerB])seller.plants[0].siteId='JP-TOK';
+          for(const firm of [sellerA,sellerB,buyer]){
+            if(!firm.research.tree.done.includes('production-1'))firm.research.tree.done.push('production-1');
+            syncPlant(firm);
+          }
+          for(const plant of [roadPlant,railPlant]){
+            plant.kind='assembly';plant.componentLines=[];plant.lastProduced=0;
+            worldPlanSave(buyer,plant,'PRD-C02',1);
+          }
+          syncPlant(buyer);syncWorldIdentities(S);
+          const put=(firm,id,q,v)=>{
+            post(firm,{materials:v},{cash:v},'検証用現物購入','operating',S);
+            firm.stock[id]={q,v};
+          };
+          put(sellerA,'PRD-E15',1,1000);put(sellerA,'PRD-M16',12,240);put(sellerA,product,10,100);
+          put(sellerB,'PRD-E16',1,1200);put(sellerB,'PRD-E17',1,300);
+          put(sellerB,'PRD-R04',12,120);put(sellerB,product,10,900);
+          put(buyer,'PRD-E20',2,480);
+          const road=worldRegisterDomesticRoute(S,sellerA.id,'JP-TOK',roadSite,347,'VERIFIED','JP-TOMEI-TOKYO-KOMAKI');
+          const rail=worldRegisterDomesticRoute(S,sellerB.id,'JP-TOK',railSite,29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
+          worldInstallDomesticWarehouse(S,buyer.id,roadPlant.id,'JP-NAGOYA-SILO');
+          worldInstallDomesticWarehouse(S,buyer.id,railPlant.id,'JP-YOKOHAMA-SHINKO');
+
+const assets=[...Object.values(S.worldExpansion.domesticRoutes),...Object.values(S.worldExpansion.domesticWarehouses)];
+const month=ym(S.year,S.month),amounts=assets.map(a=>worldDirectFreightMaintenance(S,a,company(a.ownerCompanyId,S)));
+const nominal=assets.length===4&&amounts.every((v,i)=>v===Math.max(1,localFromBase(worldConstructionTerms(S,assets[i].id.split('-')[0],assets[i].profileId).capacity*10,'JP',S)))&&amounts[0]<amounts[1];
+const pre=Object.fromEntries(S.firms.map(f=>[f.id,acc(f,'maintenance')]));
+worldDepreciateInfrastructure(S);
+const booked=assets.every((a,i)=>company(a.ownerCompanyId,S).journals.some(j=>j.text==='直接取得物流設備の固定維持費 '+a.id&&j.when===month&&journalAccountFlow(j,'maintenance')===amounts[i]));
+const exact=Object.entries(pre).every(([id,n])=>acc(company(id,S),'maintenance')-n===assets.reduce((sum,a,i)=>sum+(a.ownerCompanyId===id?amounts[i]:0),0));
+const once=JSON.stringify(S);worldDepreciateInfrastructure(S);
+const idempotent=once===JSON.stringify(S);
+const fixed=assets.every((a,i)=>worldDirectFreightMaintenance(S,{...a,condition:0},company(a.ownerCompanyId,S))===amounts[i]);
+const legacy=worldDirectFreightMaintenance(S,{...assets[0],status:'TEST_FIXTURE'},company(assets[0].ownerCompanyId,S))===0;
+const funded=worldDirectFreightMaintenance(S,{...assets[0],constructionReceiptId:'ICR-test'},company(assets[0].ownerCompanyId,S))===0;
+const clean=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
+return {nominal,booked,exact,idempotent,fixed,legacy,funded,clean};
+}""")
+        assert len(direct_upkeep)==8 and all(direct_upkeep.values()),direct_upkeep
+        print("PASS direct domestic logistics fixed nominal-capacity maintenance:",len(direct_upkeep),flush=True)
+        international_upkeep=page.evaluate("""()=>{
+          S=newWorldGame({country:'UK',name:'Phase 4 Channel freight'});
+          // Historical exact-amount fixture; new tariff is covered by the monthly freight audit.
+          delete S.worldExpansion.freightRateFromSeq;
+          const buyer=company(S.playerId),bp=buyer.plants[0];
+          const capital=300000,parentJournal=S.seq;
+          post(buyer,{investment:capital},{cash:capital},'検証用海外法人の正式設立','investing',S);
+          const seller=initFirm(S,{name:'France exporter',country:'FR',seedBase:570000,publicOwnership:false});
+          seller.owners=[{id:buyer.id,econ:1,vote:1}];
+          registerEquityLink(S,{parentId:buyer.id,childId:seller.id,ratio:1,kind:'foundation',
+            considerationLocal:capital,buyerJournal:parentJournal,
+            childJournal:seller.journals.find(j=>j.text==='創業資本').id,
+            bookEquityBase:baseFromLocal(capital,'UK'),
+            cashAcquiredBase:baseFromLocal(acc(seller,'cash'),'FR')});
+          const sp=seller.plants[0];
+          bp.siteId='UK-LON';sp.siteId='FR-PAR';
+          buyer.auto=false;seller.auto=false;
+          for(const f of [seller,buyer]){
+            if(!f.research.tree.done.includes('production-1'))
+              f.research.tree.done.push('production-1');
+            for(const m of f.models)f.plans[m.id]=0;
+          }
+          const put=(f,id,q,v)=>{
+            post(f,{materials:v},{cash:v},'検証用現物取得','operating',S);
+            f.stock[id]={q,v};
+          };
+          put(seller,'PRD-E15',1,2500);
+          put(seller,'PRD-M16',30,300);
+          put(seller,'PRD-R19',12,600);
+          put(buyer,'PRD-E20',1,200);
+          // Found the foreign subsidiary with balanced 1900 books; travel begins after 1994.
+          S.year=2000;S.month=1;S.monthCommitted=ym(2000,1)-1;
+          applyWorldHistory(S);syncWorldIdentities(S);
+          const route=worldInternationalRegisterRoute(S,seller.id,'FR-UK-CHANNEL-1994');
+          const warehouse=worldInternationalInstallWarehouse(S,buyer.id,bp.id,'FR-UK-CHANNEL-1994');
+const assets=[route,warehouse],month=ym(S.year,S.month),quotes=assets.map(a=>worldDirectFreightMaintenance(S,a,company(a.ownerCompanyId,S)));
+const exact=quotes.every((v,i)=>v===Math.max(1,localFromBase(worldConstructionTerms(S,assets[i].id.split('-')[0],assets[i].profileId).capacity*10,company(assets[i].ownerCompanyId,S).country,S)));
+worldDepreciateInfrastructure(S);
+const booked=assets.every((a,i)=>company(a.ownerCompanyId,S).journals.some(j=>j.text==='直接取得物流設備の固定維持費 '+a.id&&journalAccountFlow(j,'maintenance')===quotes[i]));
+const restored=!check(parsePayload(savePayload(S))).length,clean=!check(S).length&&!consolidate(S).errors.length;
+worldRetireInternationalAsset(S,seller.id,route.id);
+const count=()=>seller.journals.filter(j=>j.text==='直接取得物流設備の固定維持費 '+route.id).length;
+const prior=count();S.month++;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);
+worldDepreciateInfrastructure(S);
+const retired=route.retiredAt===month&&count()===prior;
+return {exact,booked,restored,clean,retired};
+}""")
+        assert len(international_upkeep)==5 and all(international_upkeep.values()),international_upkeep
+        print("PASS direct international logistics maintenance and retirement:",len(international_upkeep),flush=True)
         browser.close()
     print("PASS Phase 3: demand-aware AI purchase, regional price, real stock, "
           "dispatch, delivery, accounting and validated save")
