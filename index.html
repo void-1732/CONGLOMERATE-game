@@ -26045,9 +26045,34 @@ function worldPlanIndependentCatalogOutput(s,events=[]){
    const k=buyer.country+'|'+site+'|'+id,rows=demand.get(k)??[];rows.push({buyerId,missing,budget});demand.set(k,rows);
   }
  }
- for(const f of s.firms)if(isActiveCorporateFirm(f))for(const p of f.plants??[]){
-  if(!p.worldPlan?.quantity||!worldDomesticSiteActive(p,p.siteId))continue;
-  const k=siteKey(f.country,p.siteId,p.worldPlan.productId);plannedOutput.set(k,(plannedOutput.get(k)??0)+Math.min(p.capacity,p.worldPlan.quantity));
+ // Forecast only output from eligible same-site sellers that can actually
+ // manufacture with current labor, equipment, paid electricity, stock and cash.
+ // The scratch balances are per legal firm and shared by its planned factories.
+ // Never pledge forecast output or mutate any stock, payroll, cash or receipt.
+ const month=ym(s.year,s.month);
+ for(const f of s.firms)if(eligible(f)&&f.plants.some(p=>p.worldPlan?.quantity>0)){
+  const labor=factoryLaborPlanV026(f).byId,remaining=new Map();
+  let cash=phase7AvailableCash(s,f);
+  const available=id=>remaining.has(id)?remaining.get(id):Math.max(0,f.stock[id]?.q??0);
+  for(const p of activeFactories(f)){
+   const plan=p.worldPlan,recipe=plan&&WORLD_SUPPLEMENTAL_BY_ID.get(plan.productId),target=needs.byPlant.get(p.id)??0;
+   if(!recipe||!target||!worldDomesticSiteActive(p,p.siteId)||findSite(p.siteId)?.country!==f.country
+    ||p.worldProductionMonth===month||p.wireProductionMonth===month||p.lastProduced>0||p.componentLines?.length)continue;
+   const tool=recipe.equipment?worldManufacturingTool(s,f.id,p.id,recipe.equipment):null;
+   if(recipe.equipment&&!tool)continue;
+   const power=worldCatalogPaidPowerQuote(s,p,recipe);
+   const conversion=Math.max(1,localFromBase(recipe.cost*eraCostFactor(s.year),f.country,s));
+   const cap=staffedProductionCapacity(f,Math.floor(p.capacity*Math.min(p.condition,tool?.condition??100)/100),labor[p.id]?.assigned??0);
+   let q=Math.min(target,cap,power.capacity,Math.floor(cash/conversion));
+   // Aggregate repeated input entries before limiting the common stock balance.
+   const inputs=new Map();
+   for(const [id,n] of recipe.inputs)inputs.set(id,(inputs.get(id)??0)+n);
+   for(const [id,n] of inputs)q=Math.min(q,Math.floor(available(id)/n));
+   if(!Number.isSafeInteger(q)||q<1)continue;
+   for(const [id,n] of inputs)remaining.set(id,available(id)-q*n);
+   cash-=q*conversion;
+   const k=siteKey(f.country,p.siteId,plan.productId);plannedOutput.set(k,(plannedOutput.get(k)??0)+q);
+  }
  }
  for(const f of firms){
   const market=WORLD_MARKET_BY_ID.get(WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY[f.country])?.marketId);

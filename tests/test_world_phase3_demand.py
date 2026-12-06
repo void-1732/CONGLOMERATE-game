@@ -154,6 +154,28 @@ def main():
  worldPlanSave(buyer,buyer.plants[0],'PRD-C09',2);worldPlanSave(manual,manual.plants[0],'PRD-C02',0);disabled.auto=false;
  syncWorldIdentities(s);
  const player=company(s.playerId,s),playerPlan=JSON.stringify(player.plants.map(p=>p.worldPlan)),aCash=acc(a,'cash'),bCash=acc(b,'cash');
+ // Evaluate independent clones before the actual production and sale below:
+ // remote stock, an impossible local production plan and an ineligible manual
+ // supplier must not suppress a reachable producer. Real local supply must.
+ const supplyCase=mode=>{
+  const t=structuredClone(s),f=initFirm(t,{name:'Competing supply '+mode,country:code,industry:'manufacturing',seedBase:5000000}),p=f.plants[0];
+  p.siteId=mode==='remote-stock'?'JP-OSA':'JP-TOK';p.kind='integrated';p.lastProduced=0;p.componentLines=[];
+  f.auto=mode!=='manual-plan';f.staff.production=40;f.staff.sales=0;
+  for(const id of ['production-1','materials-1'])if(!f.research.tree.done.includes(id))f.research.tree.done.push(id);
+  syncPlant(f);
+  const put=(id,q)=>{post(f,{materials:q},{cash:q},'検証用競合供給','operating',t);f.stock[id]={q,v:q};};
+  if(mode==='remote-stock'||mode==='local-stock')put('PRD-M36',4);
+  else{
+   worldPlanSave(f,p,'PRD-M36',4);
+   if(mode!=='blocked-plan')put('PRD-R20',8);
+  }
+  syncWorldIdentities(t);
+  const row=worldPlanIndependentCatalogOutput(t,[]).find(r=>r.firmId===b.id&&r.productId==='PRD-M36');
+  return row?.quantity??0;
+ };
+ const reachableStock=supplyCase('local-stock')===0,remoteStock=supplyCase('remote-stock')===4,
+  blockedPlan=supplyCase('blocked-plan')===4,manualPlan=supplyCase('manual-plan')===4,
+  readyPlan=supplyCase('ready-plan')===0;
  const plans=worldPlanIndependentCatalogOutput(s,[]),retail=plans.find(r=>r.firmId===a.id),material=plans.find(r=>r.firmId===b.id);
  const planned=retail?.productId==='PRD-C02'&&retail.quantity===3&&material?.productId==='PRD-M36'&&material.quantity===4;
  const protectedPlans=manual.plants[0].worldPlan.quantity===0&&!disabled.plants[0].worldPlan&&JSON.stringify(player.plants.map(p=>p.worldPlan))===playerPlan
@@ -175,7 +197,7 @@ def main():
   &&sale.bookCost===beforeSale.v&&acc(a,'cash')===beforeSale.cash+sale.quantity*sale.unitPrice
   &&acc(a,'sales')===beforeSale.sales-sale.quantity*sale.unitPrice
   &&acc(a,'materials')===beforeSale.materials-sale.bookCost&&acc(a,'cogs')===beforeSale.cogs+sale.bookCost;
- return {planned,protectedPlans,noSynthetic,repeat,made,b2b,settled,restore:!check(parsePayload(savePayload(s))).length};
+ return {planned,protectedPlans,noSynthetic,repeat,made,b2b,settled,reachableStock,remoteStock,blockedPlan,manualPlan,readyPlan,restore:!check(parsePayload(savePayload(s))).length};
 }""")
         assert all(independent_catalog.values()),independent_catalog
         print("PASS autonomous idle catalog production, exact same-site input sale and household settlement:",len(independent_catalog),flush=True)
