@@ -74,6 +74,23 @@ def main():
 }""")
         assert all(quoted_ranking.values()),quoted_ranking
         print("PASS strategic ranking uses operating size and actual accepted consideration:",len(quoted_ranking),flush=True)
+        valuation=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Observed acquisition price',era:2020}),buyer=company(s.playerId,s);
+ const t=initFirm(s,{name:'Market observation target',country:'JP',industry:'manufacturing',seedBase:2000000,publicOwnership:true});
+ post(buyer,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);syncWorldIdentities(s);ensureMAState(s);
+ const fundamental=maValuation(s,t).reference,prior=maQuote(s,buyer,t,10,2.5);
+ const deal=executeMADeal(s,buyer.id,t.id,10,2.5),same=maQuote(s,buyer,t,10,2.5);
+ s.month=2;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);syncWorldIdentities(s);
+ const before=JSON.stringify(s),next=maQuote(s,buyer,t,10,2.5),basis=maValuation(s,t).reference;
+ const expected=Math.round(basis*.8+clamp(deal.priceBase*10,basis*.5,basis*1.5)*.2);
+ const readonly=before===JSON.stringify(s),related=phase8AcquisitionPriceReference(s,buyer,t,.7,maValuation(s,t),false);
+ return {first:prior.reference===fundamental&&prior.marketReference===null,
+  sameMonth:same.marketReference===null,observed:next.marketReference===deal.priceBase*10,
+  paidQuote:next.reference===expected&&next.total===Math.round(expected*.1*2.5),
+  noSynergy:next.synergyBase===0,related:related.reference===basis&&related.marketReference===null,readonly};
+}""")
+        assert all(valuation.values()),valuation
+        print("PASS actual prior market consideration in acquisition pricing and related-party isolation:",len(valuation),flush=True)
         # Exact additional voting shares, including group ownership and treasury.
         control_cases = [[100,0,[["PUBLIC",100,100]],["A"],70],[100,0,[["A",30,30],["PUBLIC",70,70]],["A"],40],[100,0,[["A",20,20],["B",25,25],["PUBLIC",55,55]],["A","B"],25],[100,10,[["A",20,20],["PUBLIC",70,70]],["A"],43],[100,0,[["A",30,40],["PUBLIC",70,60]],["A"],35],[100,0,[["A",30,30],["B",40,40],["PUBLIC",30,30]],["A"],0],[100,0,[["A",70,70],["PUBLIC",30,30]],["A"],0],[3,0,[["A",1,1],["PUBLIC",2,2]],["A"],2]]
         for issued, treasury, owners, group, expected in control_cases:

@@ -9813,6 +9813,35 @@ function maValuation(s,f){
  const reference=Math.max(150000,Math.round((bookComponent*.75+operation*.25)*(1-risk)));
  return {book,cash,debt,sales,profit,risk,operation,reference,method:'純資産80%補正・年換算業績・財務リスク'};
 }
+// SPEC-116: external acquisition consideration uses completed public trades
+// as a bounded market observation and a conservative, buyer-specific estimate
+// of avoidable inherited fixed costs. No unrealized saving is posted to books.
+// Related-party transfers and legacy games retain the pre-existing valuation.
+function phase8AcquisitionPriceReference(s,buyer,target,fraction,standalone,external=true){
+ const fundamental=standalone.reference,month=ym(s.year,s.month);
+ if(!s.worldExpansion||!external)return {reference:fundamental,marketReference:null,synergyBase:0};
+ let quantity=0,consideration=0;
+ for(const t of s.maDeals??[]){
+  if(t.target!==target.id||t.seller||!Number.isSafeInteger(t.month)||t.month>=month||t.month<month-12
+   ||!Number.isFinite(t.percent)||t.percent<10||t.percent>100||!Number.isSafeInteger(t.priceBase)||t.priceBase<1)continue;
+  quantity+=t.percent;consideration+=t.priceBase;
+ }
+ const marketReference=quantity?Math.round(consideration*100/quantity):null;
+ const marketAdjusted=marketReference===null?fundamental:Math.round(fundamental*.8+clamp(marketReference,fundamental*.5,fundamental*1.5)*.2);
+ let synergyBase=0;
+ if(fraction>=.7&&!controller(s,target.id,buyer.id)&&phase8MergerBusinessCase(s,buyer,target)){
+  const buyerDemand=phase8PostMergerBuyerDemand(buyer),targetDemand=phase8PostMergerBuyerDemand(target);
+  for(const p of target.plants??[]){
+   if(p.paused||!phase8PostMergerLegacyPlant(p)||p.lastProduced>0||p.lastUtilization>0||worldDomesticBlocksReorganization(s,target.id,p))continue;
+   const local=buyer.plants.filter(q=>!q.paused&&q.siteId===p.siteId&&phase8PostMergerLegacyPlant(q)).reduce((n,q)=>n+phase8PostMergerCapacity(q),0);
+   const cap=phase8PostMergerCapacity(p);
+   if(cap<1||local<cap||buyerDemand.effective+targetDemand.effective-cap<buyerDemand.planned+targetDemand.planned)continue;
+   synergyBase=Math.max(synergyBase,12*phase8PostMergerAvoidableCost(s,target,p,false));
+  }
+ }
+ synergyBase=Math.min(Math.round(marketAdjusted*.10),synergyBase);
+ return {reference:marketAdjusted+synergyBase,marketReference,synergyBase};
+}
 // SPEC-056/134: until the share registry stores integer quantities as its
 // authoritative values, reject percentage quotes that cannot represent a whole
 // number of voting shares exactly. Do not silently round the consideration.
@@ -9975,11 +10004,12 @@ function maQuote(s,buyer,target,percent,multiplier){
   if(takeUnits>0){lots.push({id:h.id,name:h.name,holding:takeUnits/1000000,reserve:h.reserve});leftUnits-=takeUnits;}
  }
  // Never grant an extremely small share position for zero consideration.
- const total=Math.max(1,Math.round(v.reference*q*multiplier));
+ const priceReference=phase8AcquisitionPriceReference(s,buyer,target,q,v);
+ const total=Math.max(1,Math.round(priceReference.reference*q*multiplier));
  const localAvailable=s.worldExpansion?phase7AcquisitionCash(s,buyer):acc(buyer,'cash');
  const available=Math.max(0,Math.round(localAvailable*worldReferenceFx(buyer.country,s)/100));
  const paid=localFromBase(total,buyer.country,s),affordable=s.worldExpansion?paid>0&&paid<=localAvailable:total<=available;
- return {...v,percent:registry?percent:requestedUnits/10000,fraction:q,multiplier,total,available,lots,shareQuantity,
+ return {...v,...priceReference,percent:registry?percent:requestedUnits/10000,fraction:q,multiplier,total,available,lots,shareQuantity,
   missing:leftUnits/1000000,accepted:leftUnits===0&&affordable,
   consent:leftUnits===0,affordable,publicHolding,...(regulation?{regulation}:{})};
 }
@@ -10339,12 +10369,13 @@ function corporateShareQuote(s,buyerId,targetId,sellerId,percent,mode,offerFacto
  if(mode==='turnaround'&&value.profit>=0&&!(target.distress?.stage>0))throw Error('再生案件は赤字・経営難の子会社に限定します');
  if((s.groupMergerPlans||[]).some(p=>(p.status==='pending'||p.status==='blocked')&&[buyer.id,target.id,seller.id].some(id=>p.fromId===id||p.toId===id)))throw Error('合併手続き中の法人は株式を譲渡できません');
  const fraction=s.worldExpansion?shareQuantity/((target.sharesOutstanding??1000000)-(target.treasuryShares??0)):units/1000000,reserve=corporateSellerDemand(s,buyer,seller,target,fraction,mode);
- const total=Math.max(1,Math.round(value.reference*fraction*offerFactor));
+ const priceReference=phase8AcquisitionPriceReference(s,buyer,target,fraction,value,!['group','successor'].includes(mode));
+ const total=Math.max(1,Math.round(priceReference.reference*fraction*offerFactor));
  const buyerPay=localFromBase(total,buyer.country,s),sellerReceive=localFromBase(total,seller.country,s);
  const consent=offerFactor+1e-9>=reserve.factor;
  const affordable=buyerPay>0&&sellerReceive>0&&buyerPay<=(s.worldExpansion?phase7AcquisitionCash(s,buyer):acc(buyer,'cash'));
  return {buyer,target,seller,units,percent:s.worldExpansion?percent:units/10000,fraction,mode,offerFactor,reserve:reserve.factor,shareQuantity,
-  reasons:reserve.reasons,available:stake,reference:value.reference,total,buyerPay,sellerReceive,consent,affordable,accepted:consent&&affordable,discounted,...(regulation?{regulation}:{})};
+  reasons:reserve.reasons,available:stake,...priceReference,total,buyerPay,sellerReceive,consent,affordable,accepted:consent&&affordable,discounted,...(regulation?{regulation}:{})};
 }
 function executeCorporateShareTransfer(s,buyerId,targetId,sellerId,percent,mode,offerFactor){
  if(s.worldExpansion){
@@ -24731,6 +24762,24 @@ function worldUseProcurementBudget(observations,buyerId,amount){
  if(!Number.isSafeInteger(amount)||amount<0||!Number.isSafeInteger(current)||amount>current)throw Error('法人調達予算の超過');
  observations.budgets.set(buyerId,current-amount);
 }
+// The firm owns pooled inventory and existing commitments only once. Allocate
+// the residual to actual recipe sites, then consume it in the same clearing pass
+// across direct inspection and domestic freight, never a separate national pool.
+function worldProcurementSiteNeeds(buyer,id,need,observations){
+ const index=observations.siteNeeds??=new Map(),key=buyer.id+'|'+id;
+ if(!index.has(key)){
+  const c=observations.commitments.get(buyer.id);
+  const missing=Math.max(0,need.quantity-(buyer.stock[id]?.q??0)-(c?.ordered.get(id)??0)-(c?.shipping.get(id)??0));
+  const sites=[...need.siteQuantities].filter(([site,q])=>site&&q>0).sort(([a],[b])=>a.localeCompare(b)).map(([id,target])=>({id,target}));
+  index.set(key,worldAllocatePlannedDemand(sites,missing));
+ }
+ return index.get(key);
+}
+function worldUseProcurementSiteNeed(sites,site,quantity){
+ const available=sites.get(site)??0;
+ if(!Number.isSafeInteger(quantity)||quantity<1||quantity>available)throw Error('地域投入需要の割当超過');
+ sites.set(site,available-quantity);
+}
 function worldProcurementObservations(s,buyers){
  const ids=new Set(buyers),controlled=controlSet(s),holds=new Map();
  for(const f of s.firms)if(f.industry==='trade'&&f.auto&&!f.player&&!controlled.has(f.id)&&isActiveCorporateFirm(f)&&!(f.distress?.stage>=3))ids.add(f.id);
@@ -24739,7 +24788,7 @@ function worldProcurementObservations(s,buyers){
   const key=phase8LogisticsOrderPartyAt(s,o,'seller')+'|'+o.productId;
   holds.set(key,(holds.get(key)??0)+(o.requestedQty??o.quantity));
  }
- return {commitments:worldProcurementCommitments(s,ids),receipts:worldPhase3DomesticReceiptIndex(s),pressure:worldPhase3MarketPressureIndex(s),holds,grossReserves:worldGrossInputReserveIndex(s),budgets:new Map()};
+ return {commitments:worldProcurementCommitments(s,ids),receipts:worldPhase3DomesticReceiptIndex(s),pressure:worldPhase3MarketPressureIndex(s),holds,grossReserves:worldGrossInputReserveIndex(s),budgets:new Map(),siteNeeds:new Map()};
 }
 // Reuse the same observed price and contract snapshot as recipe procurement.
 // Buy only from a non-trading independent firm at the same registered site;
@@ -24821,10 +24870,12 @@ function worldPlanSameSitePurchases(s,events=[],plans=null,observations=null){
   const commitment=commitments.get(buyer.id);
   let budget=worldProcurementBudget(s,buyer,observations);
   for(const [id,need] of needs){
-   let missing=need.quantity-(buyer.stock[id]?.q??0)-(commitment.ordered.get(id)??0)-(commitment.shipping.get(id)??0);
+   const sites=worldProcurementSiteNeeds(buyer,id,need,observations);
+   let missing=[...sites.values()].reduce((n,q)=>n+q,0);
    if(missing<=0||budget<=0)continue;
    const offers=[];
    for(const bp of need.plants)for(const {f: seller,p:sp} of bySite.get(buyer.country+'|'+bp.siteId)??[]){
+    if(!(sites.get(bp.siteId)>0))continue;
     const stock=seller.stock?.[id];
     if(seller===buyer||!stock||!Number.isSafeInteger(stock.q)||stock.q<=0||!Number.isSafeInteger(stock.v)||stock.v<=0)continue;
     // Bulk inventory keeps the same conservative reserve as routed dispatch.
@@ -24837,11 +24888,11 @@ function worldPlanSameSitePurchases(s,events=[],plans=null,observations=null){
    offers.sort((a,b)=>a.price-b.price||a.seller.id.localeCompare(b.seller.id)||a.bp.id.localeCompare(b.bp.id));
    for(const {seller,sp,bp,price,reserve} of offers){
     const stock=seller.stock[id],space=Math.max(0,Math.floor(bp.capacity*10)-(buyer.stock[id]?.q??0));
-    const qty=Math.min(missing,Math.max(0,(stock?.q??0)-reserve),space,Math.floor(Math.min(budget,phase7AvailableCash(s,buyer))/price));
+    const qty=Math.min(missing,sites.get(bp.siteId)??0,Math.max(0,(stock?.q??0)-reserve),space,Math.floor(Math.min(budget,phase7AvailableCash(s,buyer))/price));
     if(qty<=0)continue;
     const receipt=worldLocalPhysicalDelivery(s,seller.id,sp.id,buyer.id,bp.id,id,qty,price);
     pressure.recordReceipt(receipt);
-    receipts.push(receipt);worldUseProcurementBudget(observations,buyer.id,receipt.amount);budget-=receipt.amount;missing-=qty;
+    receipts.push(receipt);worldUseProcurementBudget(observations,buyer.id,receipt.amount);worldUseProcurementSiteNeed(sites,bp.siteId,qty);budget-=receipt.amount;missing-=qty;
     events.push(buyer.name+'：同一拠点で '+WORLD_PRODUCT_BY_ID.get(id).name+' を '+qty+' 検収');
     if(missing<=0||budget<=0)break;
    }
@@ -24892,9 +24943,10 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
   // The same envelope is used for already settled direct purchases and new orders.
   let budget=worldProcurementBudget(s,buyer,observations);
   for(const [productId,need] of byProduct){
-   const ordered=orderedByProduct.get(productId)??0;
-   const shipping=shippingByProduct.get(productId)??0;
-   let missing=need.quantity-(buyer.stock[productId]?.q??0)-ordered-shipping;
+   const fullNeed=plans.byFirm.get(buyerId)?.get(productId);
+   if(!fullNeed)continue;
+   const sites=worldProcurementSiteNeeds(buyer,productId,fullNeed,observations);
+   let missing=[...sites.values()].reduce((n,q)=>n+q,0);
    if(missing<1||budget<1)continue;
    const sources=[];
    for(const h of need.warehouses){
@@ -24906,7 +24958,7 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
      const from=seller.plants.find(p=>worldDomesticSiteActive(p,route.fromSiteId));
      const cargo=worldDomesticCargo(s,route.id,seller.id,from?.id,buyerId,h.plantId,productId);
      if(cargo.problem)continue;
-     const capacity=Math.min(free(seller,productId),Math.floor(route.capacityQty*(route.condition??100)/100),cargo.receiving.capacity);
+     const capacity=Math.min(sites.get(cargo.to.siteId)??0,free(seller,productId),Math.floor(route.capacityQty*(route.condition??100)/100),cargo.receiving.capacity);
      if(capacity>0)sources.push({cargo,capacity});
     }
    }
@@ -24915,7 +24967,7 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
     for(const [index,{cargo,capacity}] of sources.entries()){
      const unitPrice=worldPhase3RegionalB2BUnitPrice(s,cargo.seller,productId,cargo.to.siteId,pressure,receipts);
      if(!Number.isSafeInteger(unitPrice)||unitPrice<1||unitPrice>10000000)continue;
-     for(let quantity=Math.min(missing,capacity,free(cargo.seller,productId));quantity>=1;quantity--){
+     for(let quantity=Math.min(missing,sites.get(cargo.to.siteId)??0,capacity,free(cargo.seller,productId));quantity>=1;quantity--){
       const quote=worldDomesticQuote(cargo,quantity,unitPrice,s);
       if(quote.problem||quote.prepay>budget||quote.freight>100000000)continue;
       if(free(cargo.seller,quote.fuelId)<quote.fuelRequired+(quote.fuelId===productId?quantity:0))continue;
@@ -24933,6 +24985,7 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
     const holdKey=cargo.seller.id+'|'+productId;
     holds.set(holdKey,(holds.get(holdKey)??0)+quote.quantity);
     worldUseProcurementBudget(observations,buyerId,quote.prepay);
+    worldUseProcurementSiteNeed(sites,cargo.to.siteId,quote.quantity);
     commit.commitment+=quote.prepay;orderedByProduct.set(productId,(orderedByProduct.get(productId)??0)+quote.quantity);
     budget-=quote.prepay;missing-=quote.quantity;
     sources.splice(best.index,1);
@@ -26235,13 +26288,7 @@ function worldPlanIndependentCatalogOutput(s,events=[]){
   const budget=Math.max(0,Math.min(phase7AvailableCash(s,buyer),Math.floor(acc(buyer,'cash')/10)-commit.commitment));
   if(!budget)continue;
   for(const [id,need] of products){
-   const missing=Math.max(0,need.quantity-(buyer.stock[id]?.q??0)-(commit.ordered.get(id)??0)-(commit.shipping.get(id)??0));
-   if(!missing)continue;
-   const sites=[...need.siteQuantities].filter(([site,q])=>site&&q>0).sort(([a],[b])=>a.localeCompare(b))
-    .map(([id,target])=>({id,target}));
-   // Deduct pooled on-hand and committed stock once from legal-firm demand,
-   // then distribute the remaining physical requirements to actual plants.
-   const allocated=worldAllocatePlannedDemand(sites,missing);
+   const allocated=worldProcurementSiteNeeds(buyer,id,need,observations);
    for(const [site,q] of allocated){
     if(!q)continue;
     const k=siteKey(buyer.country,site,id),rows=demand.get(k)??[];

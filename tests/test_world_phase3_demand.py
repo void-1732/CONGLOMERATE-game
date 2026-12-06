@@ -199,6 +199,18 @@ def main():
  syncPlant(pool);syncWorldIdentities(multi);
  const inputIndex=worldPhase3PlannedInputIndex(multi),need=inputIndex.byFirm.get(mb.id)?.get('PRD-M36');
  const separateSites=need?.quantity===8&&need.siteQuantities.get('JP-TOK')===4&&need.siteQuantities.get('JP-OSA')===4;
+ // In a separate real settlement, only the Tokyo part of the buyer's
+ // requirements is reachable. Eight pooled units must not all be purchased
+ // at Tokyo merely because the buyer also operates an Osaka plant.
+ const direct=structuredClone(multi),dp=company(pool.id,direct),db=company(mb.id,direct);
+ dp.plants=dp.plants.filter(p=>p.siteId==='JP-TOK');syncPlant(dp);
+ post(dp,{materials:4},{cash:4},'検証用東京在庫追加','operating',direct);dp.stock['PRD-M36']={q:8,v:8};
+ syncWorldIdentities(direct);
+ const directPlans=worldPhase3PlannedInputIndex(direct),directObs=worldProcurementObservations(direct,directPlans.byFirm.keys());
+ const directReceipts=worldPlanSameSitePurchases(direct,[],directPlans,directObs).filter(r=>r.buyerId===db.id&&r.productId==='PRD-M36');
+ const directSites=worldProcurementSiteNeeds(db,'PRD-M36',directPlans.byFirm.get(db.id).get('PRD-M36'),directObs);
+ const actualSiteLimit=directReceipts.reduce((n,r)=>n+r.quantity,0)===4&&directReceipts.every(r=>r.siteId==='JP-TOK')
+  &&db.stock['PRD-M36']?.q===4&&dp.stock['PRD-M36'].q===4&&directSites.get('JP-OSA')===4&&directSites.get('JP-TOK')===0;
  const forecast=worldPlanIndependentCatalogOutput(multi,[]).filter(x=>x.productId==='PRD-M36'&&[b.id,peer.id].includes(x.firmId));
  const singlePool=forecast.length===2&&forecast.reduce((n,x)=>n+x.quantity,0)===4&&forecast.every(x=>x.quantity===2);
  const forecastOnly=pool.stock['PRD-M36'].q===4&&!company(b.id,multi).stock['PRD-M36']&&!peer.stock['PRD-M36'];
@@ -223,7 +235,7 @@ def main():
   &&sale.bookCost===beforeSale.v&&acc(a,'cash')===beforeSale.cash+sale.quantity*sale.unitPrice
   &&acc(a,'sales')===beforeSale.sales-sale.quantity*sale.unitPrice
   &&acc(a,'materials')===beforeSale.materials-sale.bookCost&&acc(a,'cogs')===beforeSale.cogs+sale.bookCost;
- return {planned,protectedPlans,noSynthetic,repeat,made,b2b,settled,reachableStock,remoteStock,unaffordableStock,blockedPlan,manualPlan,readyPlan,separateSites,singlePool,forecastOnly,restore:!check(parsePayload(savePayload(s))).length};
+ return {planned,protectedPlans,noSynthetic,repeat,made,b2b,settled,reachableStock,remoteStock,unaffordableStock,blockedPlan,manualPlan,readyPlan,separateSites,singlePool,forecastOnly,actualSiteLimit,restore:!check(parsePayload(savePayload(s))).length};
 }""")
         assert all(independent_catalog.values()),independent_catalog
         print("PASS autonomous idle catalog production, exact same-site input sale and household settlement:",len(independent_catalog),flush=True)
