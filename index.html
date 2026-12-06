@@ -25146,7 +25146,7 @@ function worldPhase3NetInputIndex(s,plans=worldPhase3PlannedInputIndex(s)){
 // no new freight route, synthetic inventory, inter-company subsidy or circular resale.
 // Explicit independent retail outlets clear by product and actual site,
 // sharing legal-firm inventory, cash and city demand ceilings.
-function worldPlanConfiguredMerchantPurchases(s,buyer,plans,observations,bySite,quoteFor,cityRemaining,addWholesale,events){
+function worldPlanConfiguredMerchantPurchases(s,buyer,plans,observations,bySite,quoteFor,cityRemaining,addWholesale,events,priorReceipts=new Map()){
  const {commitments,receipts:observed,pressure,holds,grossReserves=worldGrossInputReserveIndex(s)}=observations;
  const commitment=commitments.get(buyer.id),groups=new Map(),result=[];
  if(!commitment)return result;
@@ -25175,8 +25175,14 @@ function worldPlanConfiguredMerchantPurchases(s,buyer,plans,observations,bySite,
   const unlocated=Math.max(0,committed-[...located.values()].reduce((n,q)=>n+q,0));
   const rows=[...sites.values()].sort((a,b)=>a.site.localeCompare(b.site)).map(row=>({id:row.site,target:Math.max(0,row.target-(located.get(row.site)??0))}));
   const freeStock=Math.max(0,(buyer.stock[id]?.q??0)-grossReserves.quantity(buyer,id)-(holds.get(buyer.id+'|'+id)??0));
-  const residual=Math.max(0,rows.reduce((n,row)=>n+row.target,0)-freeStock-unlocated);
-  const needs=worldAllocatePlannedDemand(rows,residual);
+  // Credit actual same-month local receipts to their destination before allocating
+  // remaining fungible free stock. Credit cannot exceed current unreserved stock.
+  const receivedRows=rows.map(row=>({id:row.id,target:Math.min(row.target,priorReceipts.get(id+'|'+row.id)??0)}));
+  const received=worldAllocatePlannedDemand(receivedRows,freeStock);
+  const credited=receivedRows.reduce((n,row)=>n+(received.get(row.id)??0),0);
+  const outstanding=rows.map(row=>({id:row.id,target:row.target-(received.get(row.id)??0)}));
+  const residual=Math.max(0,outstanding.reduce((n,row)=>n+row.target,0)-(freeStock-credited)-unlocated);
+  const needs=worldAllocatePlannedDemand(outstanding,residual);
   for(const row of rows){
    const {site,city,plants}=sites.get(row.id);
    let missing=Math.min(needs.get(site)??0,cityRemaining(city,id));
@@ -25209,7 +25215,7 @@ function worldPlanConfiguredMerchantPurchases(s,buyer,plans,observations,bySite,
 }
 function worldPlanMerchantPurchases(s,events,plans,observations,firms,bySite){
  const {commitments,receipts:observed,pressure,holds,grossReserves=worldGrossInputReserveIndex(s)}=observations;
- const month=ym(s.year,s.month),quotes=new Map(),prior=new Set(),wholesaleByCity=new Map(),firmById=new Map(s.firms.map(f=>[f.id,f]));
+ const month=ym(s.year,s.month),quotes=new Map(),prior=new Set(),priorByBuyer=new Map(),wholesaleByCity=new Map(),firmById=new Map(s.firms.map(f=>[f.id,f]));
  let adoption=null;
  const cityKey=(code,city,id)=>code+'|'+city+'|'+id;
  const addWholesale=(code,city,id,q)=>{
@@ -25221,11 +25227,16 @@ function worldPlanMerchantPurchases(s,events,plans,observations,firms,bySite){
  for(const r of s.worldExpansion.physicalDeliveries??[])if(r.month===month&&WORLD_PRODUCT_BY_ID.get(r.productId)?.category==='consumer'){
   prior.add(r.buyerId);
   const f=firmById.get(r.buyerId);
-  if(f?.industry==='trade')addWholesale(f.country,WORLD_SITE_CITIES[r.siteId],r.productId,r.quantity);
+  if(f?.industry==='trade'){
+   addWholesale(f.country,WORLD_SITE_CITIES[r.siteId],r.productId,r.quantity);
+   const received=priorByBuyer.get(f.id)??new Map(),k=r.productId+'|'+r.siteId,n=(received.get(k)??0)+r.quantity;
+   if(!Number.isSafeInteger(n)||n<0)throw Error('商社の当月検収数量が上限超過');
+   received.set(k,n);priorByBuyer.set(f.id,received);
+  }
  }
  const result=[];
  for(const buyer of firms){
-  if(buyer.industry!=='trade'||prior.has(buyer.id)||!(buyer.staff.sales>0)||!buyer.marketPresence.includes(buyer.country))continue;
+  if(buyer.industry!=='trade'||!(buyer.staff.sales>0)||!buyer.marketPresence.includes(buyer.country))continue;
   const market=WORLD_MARKET_BY_ID.get(WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY[buyer.country])?.marketId);
   if(!market||s.worldExpansion.openMarkets[market.id]==null)continue;
   if(buyer.plants.some(p=>p.householdOutlet?.quantity>0)){
@@ -25236,9 +25247,11 @@ function worldPlanMerchantPurchases(s,events,plans,observations,firms,bySite){
     return quotes.get(k);
    };
    const cityRemaining=(city,id)=>Math.max(0,city.quantity-(wholesaleByCity.get(cityKey(buyer.country,city.cityId,id))??0));
-   result.push(...worldPlanConfiguredMerchantPurchases(s,buyer,plans,observations,bySite,quoteFor,cityRemaining,addWholesale,events));
+   result.push(...worldPlanConfiguredMerchantPurchases(s,buyer,plans,observations,bySite,quoteFor,cityRemaining,addWholesale,events,priorByBuyer.get(buyer.id)));
    continue;
   }
+  // The one-receipt guard only applies to autonomous single-line selection.
+  if(prior.has(buyer.id))continue;
   const commitment=commitments.get(buyer.id);
   if(!commitment)continue;
   const budget=worldProcurementBudget(s,buyer,observations);

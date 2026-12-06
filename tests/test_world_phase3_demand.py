@@ -525,6 +525,22 @@ def main():
  const put=(f,id,q)=>{post(f,{materials:q},{cash:q},'検証用卸売在庫','operating',s);f.stock[id]={q,v:q};};
  put(a,ids[0],2);put(c,ids[0],2);put(a,ids[1],3);put(d,ids[0],3);
  for(const f of [b,a,c,d])syncPlant(f);syncWorldIdentities(s);
+ // An earlier receipt must not suppress other configured products or destinations.
+ const resumed=structuredClone(s),rb=company(b.id,resumed),ra=company(a.id,resumed);
+ const rcash=acc(rb,'cash'),acash=acc(ra,'cash');
+ const priorReceipt=worldLocalPhysicalDelivery(resumed,ra.id,ra.plants[0].id,rb.id,rb.plants[0].id,ids[0],2,2);
+ const continuation=worldPlanSameSitePurchases(resumed).filter(r=>r.buyerId===rb.id);
+ const resumedQuantities=rb.stock[ids[0]]?.q===7&&rb.stock[ids[1]]?.q===3
+  &&continuation.filter(r=>r.productId===ids[0]&&r.siteId==='JP-TOK').reduce((n,r)=>n+r.quantity,0)===2
+  &&continuation.filter(r=>r.productId===ids[0]&&r.siteId==='JP-NGO').reduce((n,r)=>n+r.quantity,0)===3
+  &&continuation.filter(r=>r.productId===ids[1]).reduce((n,r)=>n+r.quantity,0)===3;
+ const resumedCash=rcash-acc(rb,'cash')===priorReceipt.amount+continuation.reduce((n,r)=>n+r.amount,0)
+  &&acc(ra,'cash')-acash===priorReceipt.amount+continuation.filter(r=>r.sellerId===ra.id).reduce((n,r)=>n+r.amount,0);
+ const resumedSnapshot=JSON.stringify(resumed),resumedOnce=worldPlanSameSitePurchases(resumed).every(r=>r.buyerId!==rb.id)&&JSON.stringify(resumed)===resumedSnapshot;
+ const resumedRestore=!check(parsePayload(savePayload(resumed))).length;
+ worldClearHouseholdMarkets(resumed,[]);
+ const resumedRetail=(resumed.worldExpansion.householdSales??[]).filter(r=>r.sellerId===rb.id).reduce((n,r)=>n+r.quantity,0)===10
+  &&worldPlanSameSitePurchases(resumed).every(r=>r.buyerId!==rb.id)&&!check(parsePayload(savePayload(resumed))).length;
  const before=acc(b,'cash'),rs=worldPlanSameSitePurchases(s).filter(r=>r.buyerId===b.id);
  const counts=(id,site)=>rs.filter(r=>r.productId===id&&r.siteId===site).reduce((n,r)=>n+r.quantity,0);
  const byProduct=counts(ids[0],'JP-TOK')===4&&counts(ids[1],'JP-TOK')===3;
@@ -538,10 +554,10 @@ def main():
  const retail=sold.reduce((n,r)=>n+r.quantity,0)===10&&sold.reduce((n,r)=>n+r.bookCost,0)===cost;
  const afterClose=worldPlanSameSitePurchases(s).every(r=>r.buyerId!==b.id);
  const clean=!check(s).length&&!consolidate(s).errors.length&&!check(parsePayload(savePayload(s))).length;
- return {byProduct,byCity,split,funded,once,restore,retail,afterClose,clean};
+ return {byProduct,byCity,split,funded,once,restore,retail,afterClose,clean,resumedQuantities,resumedCash,resumedOnce,resumedRestore,resumedRetail};
 }""")
-        assert len(configured_wholesale)==9 and all(configured_wholesale.values()),configured_wholesale
-        print("PASS multi-product, multi-site configured wholesale: 9/9",flush=True)
+        assert len(configured_wholesale)==14 and all(configured_wholesale.values()),configured_wholesale
+        print("PASS multi-product, multi-site configured wholesale and continuation: 14/14",flush=True)
         legacy_clearing=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Legacy shared goods demand',era:2020});
  const a=initFirm(s,{name:'Trade A',country:'JP',industry:'trade',seedBase:2000000}),b=initFirm(s,{name:'Trade B',country:'JP',industry:'trade',seedBase:2000000});
