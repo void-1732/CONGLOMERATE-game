@@ -201,6 +201,24 @@ def main():
 }""")
         assert all(independent_catalog.values()),independent_catalog
         print("PASS autonomous idle catalog production, exact same-site input sale and household settlement:",len(independent_catalog),flush=True)
+        household_flow=page.evaluate("""()=>{
+ const make=(id,f,c,target,availableStock,cityDemand)=>({id,firmKey:f,cityKey:c,target,availableStock,cityDemand});
+ // A can sell in both cities; B can sell only in X. The first proportional
+ // pass strands stock and demand; an alternating path must reroute A to Y.
+ const offers=[make('AX','A','X',4,4,4),make('AY','A','Y',4,4,4),make('BX','B','X',4,4,4)];
+ const before=JSON.stringify(offers),a=worldAllocateHouseholdOffers(offers);
+ const isolated=worldAllocateHouseholdOffers([make('one','P1','X1',3,3,3),make('two','P2','X2',2,2,5)]);
+ const capped=worldAllocateHouseholdOffers([make('c1','C','Z',1,10,10),make('c2','D','Z',2,10,10)]);
+ const fair=worldAllocateHouseholdOffers([make('f1','E','Q',4,4,4),make('f2','F','Q',4,4,4)]);
+ const sum=(rows,map)=>rows.reduce((n,r)=>n+(map.get(r.id)??0),0);
+ return {full:sum(offers,a)===8,reroute:a.get('AX')===0&&a.get('AY')===4&&a.get('BX')===4,
+  bounds:offers.every(o=>a.get(o.id)>=0&&a.get(o.id)<=o.target),
+  isolated:isolated.get('one')===3&&isolated.get('two')===2,capped:capped.get('c1')===1&&capped.get('c2')===2,
+  fair:fair.get('f1')===2&&fair.get('f2')===2,readOnly:JSON.stringify(offers)===before,
+  deterministic:JSON.stringify([...a])===JSON.stringify([...worldAllocateHouseholdOffers(offers)])};
+}""")
+        assert all(household_flow.values()),household_flow
+        print("PASS household residual city clearing and exact inventory allocation:",len(household_flow),flush=True)
         paid_power_quote=page.evaluate("""()=>{
  const s=newWorldGame({era:2020,country:'JP',name:'Paid catalog power quote'}),f=company(s.playerId,s),p=f.plants[0];
  p.kind='integrated';p.lastProduced=0;p.componentLines=[];syncPlant(f);

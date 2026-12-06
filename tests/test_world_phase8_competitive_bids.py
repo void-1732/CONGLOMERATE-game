@@ -319,6 +319,9 @@ def main():
  const activeCost=worldFactoryFixedCostBase(trial,tf,tp,false),idleCost=worldFactoryFixedCostBase(trial,tf,tp,true);
  const avoided=activeCost>idleCost&&idleCost>0&&phase8PostMergerAvoidableCost(trial,tf,tp,false)===activeCost-idleCost
   &&phase8PostMergerAvoidableCost(trial,tf,tp,true)===idleCost;
+ const localActive=localFromBase(activeCost,tf.country,trial),localIdle=localFromBase(idleCost,tf.country,trial);
+ const localSavings=phase8PostMergerAvoidableLocalCost(trial,tf,tp,false)===localActive-localIdle
+  &&phase8PostMergerAvoidableLocalCost(trial,tf,tp,true)===localIdle;
  const reopening=phase8PostMergerReopenCandidates(trial,tf,{pausedPlants:[tp.id,older.id],soldPlants:[]});
  const rankedReopen=reopening.length===2&&reopening[0].id===tp.id
   &&phase8PostMergerReopenCandidates(trial,tf,{pausedPlants:[tp.id,older.id],soldPlants:[{id:tp.id}]}).every(q=>q.id!==tp.id);
@@ -334,7 +337,7 @@ def main():
  const rollover=phase8PostMergerSaleReceiptValid(archived,plan,review,receipt);
  delete sf.phase7FundingArchive.pmiJournals[receipt.sellerJournal];
  const missing=!phase8PostMergerSaleReceiptValid(archived,plan,review,receipt);
- return {blocked,pressure,incompatible,observed,rankedIdle,rankedReopen,avoided,inactivePlanIgnored,receipt:receipt.buyerId===b.id,valid,tamper:!phase8PostMergerSaleReceiptValid(s,plan,review,corrupt),rollover,missing,once:phase8SellPostMergerPlant(s,f,p,review,[])===null,
+ return {blocked,pressure,incompatible,observed,rankedIdle,rankedReopen,avoided,localSavings,inactivePlanIgnored,receipt:receipt.buyerId===b.id,valid,tamper:!phase8PostMergerSaleReceiptValid(s,plan,review,corrupt),rollover,missing,once:phase8SellPostMergerPlant(s,f,p,review,[])===null,
   cash:acc(f,'cash')-cash===basis.price&&buyerCash-acc(b,'cash')===basis.price,
   ppe:ppe-acc(f,'ppe')===basis.gross&&acc(b,'ppe')-buyerPpe===basis.price,
   physical:!f.plants.some(q=>q.id===p.id)&&b.plants.some(q=>q.id===p.id&&!q.paused),

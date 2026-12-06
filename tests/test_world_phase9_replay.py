@@ -281,6 +281,20 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
 }""")
         assert all(era_weights.values()),era_weights
         print("PASS dated product demand development, technology adoption and bounded weights:",len(era_weights),flush=True)
+        service_era=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Dated service entry',era:2020});
+ const at=(y,m,code,id)=>worldSectorServicePathWeight({...s,year:y,month:m},code,id);
+ return {rail:at(1964,9,'JP','PRD-S01')===0&&at(1964,10,'JP','PRD-S01')===1,
+  eurostar:at(1994,11,'UK','PRD-S02')===0&&at(1994,12,'UK','PRD-S02')===1&&at(1994,12,'FR','PRD-S02')===1,
+  medical:at(1949,12,'JP','PRD-S08')===0&&at(1950,1,'JP','PRD-S08')===1,
+  telecom:at(1985,3,'JP','PRD-S10')===0&&at(1985,4,'JP','PRD-S10')===1,
+  bank:at(1900,1,'JP','PRD-S05')===1&&at(1929,9,'PL','PRD-S06')===0&&at(1929,10,'PL','PRD-S06')===1,
+  independent:at(2020,1,'JP','PRD-S02')===0&&at(2020,1,'US','PRD-S10')===0,
+  other:at(1900,1,'JP','PRD-S12')===1,
+  scores:Object.values(worldIndependentSectorScores(s,'JP')).every(Number.isFinite)};
+}""")
+        assert all(service_era.values()),service_era
+        print("PASS dated country service pathway weights and sector entry:",len(service_era),flush=True)
         representative=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Representative production plans',era:2020});
  const f=s.firms.find(q=>!q.player&&!controller(s,q.id)&&q.industry==='manufacturing'&&isActiveCorporateFirm(q)&&q.models.some(m=>m.status==='active'));
@@ -327,6 +341,21 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
 }""")
         assert all(payroll_close.values()),payroll_close
         print("PASS representative payroll actual monthly wage journals and entire-state equivalence:",len(payroll_close),flush=True)
+        manufacturing_close=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Representative actual manufacturing close',era:2020});
+ const a=initFirm(s,{name:'Factory A',country:'JP',industry:'manufacturing',seedBase:2000000,size:.5}),b=initFirm(s,{name:'Factory B',country:'JP',industry:'manufacturing',seedBase:2000000,size:.5});
+ syncWorldIdentities(s);
+ const direct=structuredClone(s),grouped=structuredClone(s),e1=[],e2=[],idx=worldRepresentativePayroll(grouped);
+ worldWithTechDiffusionIndex(direct,()=>laborAndPlant(direct,e1,'manufacturing'));
+ worldWithTechDiffusionIndex(grouped,()=>laborAndPlant(grouped,e2,'manufacturing',idx));
+ const journals=(q,id)=>company(id,q).journals.filter(j=>j.when===ym(q.year,q.month)&&(j.text==='設備減価償却'||j.text.startsWith('工場維持固定費：')));
+ const actual=[a.id,b.id].every(id=>{const rows=journals(direct,id);return rows.some(j=>j.text==='設備減価償却')&&rows.some(j=>j.text.startsWith('工場維持固定費：'));});
+ return {actual,journals:[a.id,b.id].every(id=>JSON.stringify(journals(direct,id))===JSON.stringify(journals(grouped,id))),
+  entireState:JSON.stringify(direct)===JSON.stringify(grouped),events:JSON.stringify(e1)===JSON.stringify(e2),
+  fixedReuse:idx.fixedCostStats().hits>0,depreciationReuse:idx.depreciationStats().hits>0};
+}""")
+        assert all(manufacturing_close.values()),manufacturing_close
+        print("PASS representative manufacturing monthly fixed cost and depreciation journal state equivalence:",len(manufacturing_close),flush=True)
         sector_development=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Sector development flows',era:2020}),code='JP';
  const f=s.firms.find(q=>q.country===code&&isActiveCorporateFirm(q)&&q.industry==='manufacturing');
