@@ -281,6 +281,28 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
 }""")
         assert all(era_weights.values()),era_weights
         print("PASS dated product demand development, technology adoption and bounded weights:",len(era_weights),flush=True)
+        representative=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Representative production plans',era:2020});
+ const f=s.firms.find(q=>!q.player&&!controller(s,q.id)&&q.industry==='manufacturing'&&isActiveCorporateFirm(q)&&q.models.some(m=>m.status==='active'));
+ if(!f)throw Error('missing small manufacturer');
+ f.auto=true;f.plant.capacity=40;f.staff.production=10;f.staff.sales=3;f.staff.research=3;
+ f.staff.engineering=0;f.engineering={};f.history=[];f.monthly.profit=0;
+ for(const m of f.models)if(m.status==='active')f.goods[m.id]={q:0,v:0};
+ const peer=structuredClone(f);peer.id='REPRESENTATIVE-FIXTURE';s.firms.push(peer);
+ if(worldFirmSizeBucket(f)!=='small'||worldFirmSizeBucket(peer)!=='small')throw Error('fixture not small');
+ const active=f.models.filter(m=>m.status==='active').length,idx=worldRepresentativeOperatingPlans(s);
+ const snap=JSON.stringify(s),direct=(q,runway)=>Math.round(q.plant.capacity*(runway<1?.4:.83)*worldIndependentOperatingFactor(s,q)/Math.max(1,active));
+ const one=idx.quantity(f,2,active),two=idx.quantity(peer,2,active),stats=idx.stats();
+ const same=one===direct(f,2)&&two===direct(peer,2)&&stats.evaluations===1&&stats.hits===1;
+ const unchanged=JSON.stringify(s)===snap;
+ peer.monthly.profit=-1;
+ const split=idx.quantity(peer,2,active)===direct(peer,2)&&idx.stats().evaluations===2;
+ const cash=idx.quantity(peer,.5,active)===direct(peer,.5)&&idx.stats().evaluations===3;
+ const player=company(s.playerId,s),fallback=idx.quantity(player,2,active)===direct(player,2)&&idx.stats().evaluations===3;
+ return {same,unchanged,split,cash,fallback,legal:f.id!==peer.id&&f.goods!==peer.goods&&f.journals!==peer.journals};
+}""")
+        assert all(representative.values()),representative
+        print("PASS exact small firm representative operating plans and legal isolation:",len(representative),flush=True)
         sector_development=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Sector development flows',era:2020}),code='JP';
  const f=s.firms.find(q=>q.country===code&&isActiveCorporateFirm(q)&&q.industry==='manufacturing');

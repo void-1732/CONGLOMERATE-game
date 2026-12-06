@@ -114,6 +114,29 @@ def main():
             closed,service,preview,compositePreview,separateB2B,wrongCountry,untouched,restored,wealth,prices,industryDemand,priceLevel,wageDemand,gdpConsistent,catalogComplete,catalogRestore,serviceNoFabrication};
         }""")
         assert all(result.values()),result
+        dated_demand=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Dated household demand',era:2020}),code='JP',market=WORLD_MARKET_BY_ID.get('MKT-14');
+ const f=s.firms.find(q=>q.country===code&&isActiveCorporateFirm(q)&&['auto','manufacturing'].includes(q.industry));
+ const recipes=WORLD_SUPPLEMENTAL_RECIPES.filter(r=>WORLD_PRODUCT_BY_ID.get(r.id)?.category==='consumer'&&Math.max(r.year,TECH_BY_ID[r.tech].year)<=s.year);
+ const a=recipes[0],b=recipes.find(r=>r.tech!==a.tech);
+ if(!f||!a||!b)throw Error('missing independent product technology fixture');
+ for(const p of s.firms)if(p.country===code){p.research??={};p.research.completed=(p.research.completed??[]).filter(r=>r.techId!==a.tech);}
+ const base=worldPhase3ConsumerQuoteForEngine(s,market,a.id,code),other=worldPhase3ConsumerQuoteForEngine(s,market,b.id,code);
+ if(!f.research.tree.done.includes(a.tech))f.research.tree.done.push(a.tech);
+ f.research.completed.push({techId:a.tech,month:ym(s.year,s.month)-1});
+ const recent=worldPhase3ConsumerQuoteForEngine(s,market,a.id,code);
+ f.research.completed.at(-1).month=ym(s.year,s.month)-12;
+ const snap=JSON.stringify(s),idx=worldConsumerDemandAdoptionIndex(s),after=worldPhase3ConsumerQuoteForEngine(s,market,a.id,code,idx);
+ const unchanged=worldPhase3ConsumerQuoteForEngine(s,market,b.id,code,idx);
+ return {lag:recent.developmentWeight===base.developmentWeight,adoption:after.developmentWeight>base.developmentWeight,
+  demand:after.nationalQuantity>base.nationalQuantity,price:after.referencePrice===base.referencePrice,
+  noSubstitution:JSON.stringify(other)===JSON.stringify(unchanged),
+  exactCities:after.cities.reduce((n,r)=>n+r.quantity,0)===after.nationalQuantity,
+  direct:JSON.stringify(after)===JSON.stringify(worldPhase3ConsumerQuoteForEngine(s,market,a.id,code)),
+  readOnly:JSON.stringify(s)===snap};
+}""")
+        assert all(dated_demand.values()),dated_demand
+        print("PASS actual dated household demand and observed technology adoption:",len(dated_demand),flush=True)
         retail=page.evaluate("""async()=>{
  const s=newWorldGame({country:'JP',name:'Household retail'}),id='PRD-C02',cityId=WORLD_SITE_CITIES['JP-TOK'];
  const player=company(s.playerId,s),quote=()=>worldPhase3ConsumerQuote(s,'MKT-14',id);

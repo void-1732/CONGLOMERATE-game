@@ -316,6 +316,9 @@ def main():
  tf.plants.push(older);
  const ranked=phase8PostMergerIdleCandidates(trial,tf,[tp.id,older.id],true);
  const rankedIdle=ranked.length===2&&ranked[0].id===older.id;
+ const reopening=phase8PostMergerReopenCandidates(trial,tf,{pausedPlants:[tp.id,older.id],soldPlants:[]});
+ const rankedReopen=reopening.length===2&&reopening[0].id===tp.id
+  &&phase8PostMergerReopenCandidates(trial,tf,{pausedPlants:[tp.id,older.id],soldPlants:[{id:tp.id}]}).every(q=>q.id!==tp.id);
  tf.plans['retired-fixture']=1000000;
  tf.models.push({id:'retired-fixture',status:'legacy'});
  const inactivePlanIgnored=phase8PostMergerPlantCandidate(trial,tf,tp,true);
@@ -328,7 +331,7 @@ def main():
  const rollover=phase8PostMergerSaleReceiptValid(archived,plan,review,receipt);
  delete sf.phase7FundingArchive.pmiJournals[receipt.sellerJournal];
  const missing=!phase8PostMergerSaleReceiptValid(archived,plan,review,receipt);
- return {blocked,pressure,incompatible,observed,rankedIdle,inactivePlanIgnored,receipt:receipt.buyerId===b.id,valid,tamper:!phase8PostMergerSaleReceiptValid(s,plan,review,corrupt),rollover,missing,once:phase8SellPostMergerPlant(s,f,p,review,[])===null,
+ return {blocked,pressure,incompatible,observed,rankedIdle,rankedReopen,inactivePlanIgnored,receipt:receipt.buyerId===b.id,valid,tamper:!phase8PostMergerSaleReceiptValid(s,plan,review,corrupt),rollover,missing,once:phase8SellPostMergerPlant(s,f,p,review,[])===null,
   cash:acc(f,'cash')-cash===basis.price&&buyerCash-acc(b,'cash')===basis.price,
   ppe:ppe-acc(f,'ppe')===basis.gross&&acc(b,'ppe')-buyerPpe===basis.price,
   physical:!f.plants.some(q=>q.id===p.id)&&b.plants.some(q=>q.id===p.id&&!q.paused),
