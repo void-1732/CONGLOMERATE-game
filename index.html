@@ -22514,6 +22514,8 @@ function worldActOnDomesticOrder(s,actorId,id,action){
 }
 function worldDomesticPlannedInput(s,firm,productId){
  return firm.plants.reduce((total,plant)=>{
+  const wire=worldCatalogWireTarget(s,plant);
+  if(wire)return total+(productId===WIRE_RECIPE.inputProductId?wire*WIRE_RECIPE.inputPerUnit:0);
   const plan=plant.worldPlan,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
   if(!plan?.quantity||!recipe||!worldRecipeUnlocked(firm,recipe,s.year)||!worldDomesticSiteActive(plant,plant.siteId))
    return total;
@@ -22530,6 +22532,12 @@ function worldGrossInputReserveIndex(s){
   if(!row){
    row=new Map();
    for(const plant of firm.plants??[]){
+    const wire=worldCatalogWireTarget(s,plant);
+    if(wire){
+     const id=WIRE_RECIPE.inputProductId,n=(row.get(id)??0)+wire*WIRE_RECIPE.inputPerUnit;
+     if(!Number.isSafeInteger(n))throw Error('生産用予約数量が上限超過');
+     row.set(id,n);continue;
+    }
     const plan=plant.worldPlan,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
     if(!plan?.quantity||!recipe||!worldRecipeUnlocked(firm,recipe,s.year)||!worldDomesticSiteActive(plant,plant.siteId))continue;
     const seen=new Set();
@@ -23008,13 +23016,32 @@ function worldPhase3MarketPressureIndex(s){
  return {supply,orders,bookValue,groups,key,addOrder,recordReceipt,importOrders,exportOrders,siteKey,siteOrders,cityKey,cityOrders,unlocatedOrders};
 }
 // Gross recipe requirements, not additional orders or settled sales. Each plant is counted once.
+// The original copper-wire pilot can explicitly consume catalog copper.
+ // Keep the legacy copper ledger separate and do not count two plans on one plant.
+function worldCatalogWireTarget(s,plant){
+ if(!plant.siteId||!worldDomesticSiteActive(plant,plant.siteId)||!canPlanWireProduction(plant)
+  ||plant.componentLines?.length||plant.worldPlan?.quantity>0||!(plant.wirePlan>0)
+  ||plant.wireInputStockKey!==WIRE_RECIPE.inputProductId||ym(s.year,s.month)<WIRE_RECIPE.availableFrom)return 0;
+ return Math.max(0,Math.floor(Math.min(plant.wirePlan,plant.capacity)));
+}
 function worldPhase3PlannedInputIndex(s){
- const planned=new Map(),groups=new Map(),byFirm=new Map(),byPlant=new Map(),key=(code,id)=>code+'|'+id,controlled=controlSet(s);
+ const planned=new Map(),groups=new Map(),byFirm=new Map(),byPlant=new Map(),wireByPlant=new Map(),key=(code,id)=>code+'|'+id,controlled=controlSet(s);
  let demandIndex=null;
  const add=(map,k,n)=>{const total=(map.get(k)??0)+n;if(!Number.isSafeInteger(total)||total<0)throw Error('投入計画数量が上限超過');map.set(k,total);};
+ const record=(f,p,id,quantity)=>{
+  const groupKey=f.country+'|'+f.industry+'|'+worldFirmSizeBucket(f);
+  const group=groups.get(groupKey)??new Map();groups.set(groupKey,group);
+  const firmNeeds=byFirm.get(f.id)??new Map();byFirm.set(f.id,firmNeeds);
+  add(planned,key(f.country,id),quantity);add(group,id,quantity);
+  const n=firmNeeds.get(id)??{quantity:0,plants:[],siteQuantities:new Map()};
+  n.quantity+=quantity;if(!Number.isSafeInteger(n.quantity))throw Error('法人投入計画数量が上限超過');
+  n.plants.push(p);add(n.siteQuantities,p.siteId,quantity);firmNeeds.set(id,n);
+ };
  for(const f of s.firms){
   if(!isActiveCorporateFirm(f)||f.distress?.stage>=3)continue;
   for(const p of f.plants??[]){
+   const wire=worldCatalogWireTarget(s,p);
+   if(wire){wireByPlant.set(p.id,wire);record(f,p,WIRE_RECIPE.inputProductId,wire*WIRE_RECIPE.inputPerUnit);continue;}
    const plan=p.worldPlan,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
    if(!plan?.quantity||!recipe||!worldDomesticSiteActive(p,p.siteId)||!canPlanWireProduction(p)
     ||!worldRecipeUnlocked(f,recipe,s.year)||(recipe.plantKind&&recipe.plantKind!==p.kind))continue;
@@ -23028,17 +23055,10 @@ function worldPhase3PlannedInputIndex(s){
    }
    if(!target)continue;
    byPlant.set(p.id,target);
-   const groupKey=f.country+'|'+f.industry+'|'+worldFirmSizeBucket(f);
-   const group=groups.get(groupKey)??new Map();groups.set(groupKey,group);
-   const firmNeeds=byFirm.get(f.id)??new Map();byFirm.set(f.id,firmNeeds);
-   for(const [id,perUnit] of recipe.inputs)if(WORLD_PRODUCT_BY_ID.has(id)){
-    add(planned,key(f.country,id),target*perUnit);add(group,id,target*perUnit);
-    const n=firmNeeds.get(id)??{quantity:0,plants:[],siteQuantities:new Map()};
-    n.quantity+=target*perUnit;n.plants.push(p);add(n.siteQuantities,p.siteId,target*perUnit);firmNeeds.set(id,n);
-   }
+   for(const [id,perUnit] of recipe.inputs)if(WORLD_PRODUCT_BY_ID.has(id))record(f,p,id,target*perUnit);
   }
  }
- return {planned,groups,byFirm,byPlant,key};
+ return {planned,groups,byFirm,byPlant,wireByPlant,key};
 }
 // Service records are not physical inventories. Attribute only explicit providers,
 // and never infer a sale price from loan/deposit principal or mixed accounting receipts.
@@ -25029,13 +25049,15 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
   if(controlled.has(h.ownerCompanyId)||!isActiveCorporateFirm(buyer)||!buyer.auto||buyer.distress?.stage>=3)continue;
   const plant=buyer.plants.find(p=>p.id===h.plantId);
   if(!worldDomesticSiteActive(plant,profile.site)||!canPlanWireProduction(plant))continue;
+  const wire=plans.wireByPlant?.get(plant.id)??0;
   const plan=plant.worldPlan,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
-  if(!plan?.quantity||!recipe||!worldRecipeUnlocked(buyer,recipe,s.year)
-   ||(recipe.plantKind&&recipe.plantKind!==plant.kind))continue;
+  if(!wire&&(!plan?.quantity||!recipe||!worldRecipeUnlocked(buyer,recipe,s.year)
+   ||(recipe.plantKind&&recipe.plantKind!==plant.kind)))continue;
   const byProduct=receivers.get(buyer.id)??new Map();
-  const target=plans.byPlant.get(plant.id)??0;
+  const target=wire||(plans.byPlant.get(plant.id)??0);
   if(!target)continue;
-  for(const [id,perUnit] of recipe.inputs){
+  const inputs=wire?[[WIRE_RECIPE.inputProductId,WIRE_RECIPE.inputPerUnit]]:recipe.inputs;
+  for(const [id,perUnit] of inputs){
    if(!WORLD_PRODUCT_BY_ID.has(id)||worldProductUnitClass(id)!=='mass'
     ||(profile.products&&!profile.products.includes(id)))continue;
    const need=byProduct.get(id)??{quantity:0,warehouses:[],plants:new Set()};

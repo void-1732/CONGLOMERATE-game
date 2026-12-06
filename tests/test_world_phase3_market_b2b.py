@@ -143,6 +143,59 @@ def main():
           return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed,sectorPressure,sectorCleared,currentQuarter,quarterActual,quarterReadOnly,rounding,exactLarge,quarterRestored,catalogPlan,separatePlanOrder,actualService,serviceEntry,observedQuarter,observedMA};
         }""")
         assert all(result.values()), result
+        wire_market = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Catalog copper wire market',era:2020});
+ const buyer=initFirm(s,{name:'Wire buyer',country:'JP',industry:'manufacturing',seedBase:5000000});
+ const seller=initFirm(s,{name:'Copper producer',country:'JP',industry:'manufacturing',seedBase:5000000});
+ const bp=buyer.plants[0],sp=seller.plants[0],id='PRD-M05';
+ for(const f of [buyer,seller]){
+  f.auto=true;post(f,{cash:10000000},{capital:10000000},'検証用資本','financing',s);
+  for(const m of f.models)f.plans[m.id]=0;
+  const p=f.plants[0];p.siteId='JP-TOK';p.siteCountry='JP';p.kind='integrated';p.componentLines=[];p.lastProduced=0;syncPlant(f);
+ }
+ const put=(state,f,product,q,v)=>{post(f,{materials:v},{cash:v},'検証用現物購入','operating',state);f.stock[product]={q,v};};
+ put(s,buyer,id,1,10);put(s,seller,id,5,50);
+ syncWorldIdentities(s);
+ setWireProductionPlan(buyer,bp,4,id);setWireProductionPlan(seller,sp,3,id);
+ const before=JSON.stringify(s),plans=worldPhase3PlannedInputIndex(s),net=worldPhase3NetInputIndex(s,plans),key=plans.key('JP',id);
+ const planned=plans.wireByPlant.get(bp.id)===4&&plans.byFirm.get(buyer.id)?.get(id)?.quantity===4&&plans.byFirm.get(seller.id)?.get(id)?.quantity===3&&plans.planned.get(key)===7;
+ const deficit=net.net.get(key)===3&&net.byCity.get(worldPhase3CityProductKey('JP','JP-TOK',id))===3;
+ const catalog=worldPhase3CatalogMarket(s,'MKT-14').find(q=>q.productId===id);
+ const published=catalog.grossInputPlan===7&&catalog.netInputPlan===3&&catalog.stockQty===6&&JSON.stringify(s)===before;
+ const reserves=worldDomesticPlannedInput(s,seller,id)===3&&worldGrossInputReserveIndex(s).quantity(seller,id)===3;
+ const legacy=structuredClone(s),lb=company(buyer.id,legacy);
+ setWireProductionPlan(lb,lb.plants[0],4,'copper');
+ const legacySeparate=!worldPhase3PlannedInputIndex(legacy).wireByPlant.has(bp.id)&&worldDomesticPlannedInput(legacy,lb,id)===0;
+ const mixed=structuredClone(s),mb=company(buyer.id,mixed);
+ worldPlanSave(mb,mb.plants[0],'PRD-C02',1);
+ const mixedGuard=!worldPhase3PlannedInputIndex(mixed).wireByPlant.has(bp.id);
+ const manual=structuredClone(s);company(buyer.id,manual).auto=false;
+ const manualSafe=!worldPlanSameSitePurchases(manual).some(x=>x.buyerId===buyer.id&&x.productId===id);
+ const routed=structuredClone(s),rb=company(buyer.id,routed),rs=company(seller.id,routed);
+ rb.plants[0].siteId='JP-YOK';rb.plants[0].siteCountry='JP';
+ for(const f of [rb,rs])if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');
+ put(routed,rs,'PRD-E16',1,1200);put(routed,rs,'PRD-E17',1,300);put(routed,rs,'PRD-R04',10,50);put(routed,rb,'PRD-E20',1,120);
+ applyWorldHistory(routed);syncWorldIdentities(routed);
+ worldRegisterDomesticRoute(routed,rs.id,'JP-TOK','JP-YOK',29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
+ worldInstallDomesticWarehouse(routed,rb.id,rb.plants[0].id,'JP-YOKOHAMA-SHINKO');
+ worldPlanDomesticPurchases(routed);
+ const order=routed.worldExpansion.domesticOrders.find(o=>o.buyerId===rb.id&&o.productId===id);
+ const routedOrder=order?.requestedQty===2&&order.status==='OPEN'&&worldPhase3NetInputIndex(routed).net.get(key)===1;
+ if(!routedOrder)throw Error('Wire routed order missing: '+JSON.stringify(order));
+ routed.month++;worldResolveDomesticOrders(routed,[]);
+ const shipment=routed.worldExpansion.domesticShipments.find(x=>x.orderId===order.id);
+ const routedReserve=order.status==='FILLED'&&shipment?.quantity===2&&rs.stock[id].q===3&&worldPhase3NetInputIndex(routed).net.get(key)===1;
+ if(!routedReserve)throw Error('Wire routed dispatch failed: '+JSON.stringify(order));
+ routed.month++;worldReceiveDomesticShipments(routed,[]);
+ const routedReceipt=shipment.status==='DELIVERED'&&rb.stock[id].q===3&&worldPhase3NetInputIndex(routed).net.get(key)===1&&!check(routed).length;
+ const received=worldPlanSameSitePurchases(s).filter(x=>x.buyerId===buyer.id&&x.productId===id);
+ const settlement=received.length===1&&received[0].quantity===2&&buyer.stock[id].q===3&&seller.stock[id].q===3&&received[0].amount>0;
+ const remaining=worldPhase3NetInputIndex(s).net.get(key)===1&&!worldPlanSameSitePurchases(s).some(x=>x.buyerId===buyer.id&&x.productId===id);
+ const restored=parsePayload(savePayload(s)),restore=company(buyer.id,restored).stock[id].q===3&&company(seller.id,restored).stock[id].q===3&&!check(restored).length;
+ return {planned,deficit,published,reserves,legacySeparate,mixedGuard,manualSafe,routedOrder,routedReserve,routedReceipt,settlement,remaining,restore,accounts:!check(s).length&&!consolidate(s).errors.length};
+}""")
+        assert all(wire_market.values()),wire_market
+        print("PASS catalog wire input demand, protected copper and actual procurement:",len(wire_market),flush=True)
         local_nonmass = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Same-site non-mass trade'}),buyer=initFirm(s,{name:'Local equipment maker',country:'JP',industry:'manufacturing',seedBase:5000000}),seller=initFirm(s,{name:'Local parts maker',country:'JP',industry:'manufacturing',seedBase:5000000});
  const bp=buyer.plants[0],sp=seller.plants[0],id='PRD-M33',recipe=WORLD_SUPPLEMENTAL_BY_ID.get('PRD-E06');
