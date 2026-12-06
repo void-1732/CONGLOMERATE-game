@@ -1877,7 +1877,7 @@ function worldRepresentativeOperatingPlans(s){
 }
 // Cut only demonstrably idle production workers, with no reserved organizational
 // or specialist staffing or live construction commitment. Never alter player HR.
-function worldIndependentWorkforceReview(s,f,events,pmi=null){
+function worldIndependentWorkforceReview(s,f,events,pmi=null,reservedCash=0){
  if(!s.worldExpansion||!f.auto||f.player||controller(s,f.id)||!isActiveCorporateFirm(f)
   ||!phase7MAReviewDue(s)||(!pmi&&phase8CrisisFactor(s.world[f.country])>=.7)
   ||(f.monthly?.profit??0)>=0||!['auto','manufacturing'].includes(f.industry))return 0;
@@ -1897,7 +1897,7 @@ function worldIndependentWorkforceReview(s,f,events,pmi=null){
  if(pmi){
   // Provisional one-month wage allowance; country-specific employment law remains open.
   const cost=localFromBase(Math.ceil(Math.max(0,s.world[f.country].wage)*eraCostFactor(s.year)*(1+(f.hr?.payPremium??0))*reduced),f.country,s);
-  if(!Number.isSafeInteger(cost)||cost<=0||phase7AvailableCash(s,f)<cost)return 0;
+  if(!Number.isSafeInteger(cost)||cost<=0||phase7AvailableCash(s,f)-reservedCash<cost)return 0;
   const journal=s.seq;
   post(f,{labor:cost},{cash:cost},'合併後人員再編・退職補償','operating',s);
   if(Array.isArray(pmi.workforceReceipts))pmi.workforceReceipts.push({month,workers:reduced,cost,journal});
@@ -2000,19 +2000,26 @@ function worldSectorDevelopmentIndex(s,code,members,groups=new Map()){
 // For dated service paths use the engine's existing country-specific opening
 // profiles, rather than assuming every represented modern service exists in 1900.
 // These are implemented path availability weights, not historical sector GDP shares.
+// Separate domestic and international warehouse eligibility. A dated
+// international route can predate the first verified domestic warehouse.
+function worldSectorStoragePaths(s,code){
+ const month=ym(s.year,s.month);
+ const domestic=Object.entries(WORLD_DOMESTIC_WAREHOUSE_PROFILES).filter(([,p])=>month>=p.opensAt&&findSite(p.site)?.country===code).map(([id])=>id);
+ const international=Object.entries(WORLD_INTERNATIONAL_CORRIDORS).filter(([key,p])=>{
+  const evidence=worldDomesticProfile(WORLD_INTERNATIONAL_ROUTE_EVIDENCE,key);
+  return !!evidence&&findSite(p.to)?.country===code&&month>=worldInternationalOpeningMonth(p,evidence)
+   &&(evidence.untilMonth==null||month<evidence.untilMonth);
+ }).map(([id])=>id);
+ return {domestic,international};
+}
 function worldSectorServicePathWeight(s,code,id){
  const month=ym(s.year,s.month);
  if(id==='PRD-S01'||id==='PRD-S02')return Number(Object.values(WORLD_PASSENGER_ROUTES).some(p=>p.productId===id&&month>=p.opensAt&&[p.from,p.to].some(site=>findSite(site)?.country===code)));
  // Cargo insurance is executable only on the existing domestic freight path.
  if(id==='PRD-S03'||id==='PRD-S07')return Number(Object.values(WORLD_DOMESTIC_CORRIDORS).some(p=>month>=p.opensAt&&findSite(p.from)?.country===code));
  if(id==='PRD-S04'){
-  const domestic=Object.values(WORLD_DOMESTIC_WAREHOUSE_PROFILES).some(p=>month>=p.opensAt&&findSite(p.site)?.country===code);
-  const international=Object.entries(WORLD_INTERNATIONAL_CORRIDORS).some(([key,p])=>{
-   const evidence=worldDomesticProfile(WORLD_INTERNATIONAL_ROUTE_EVIDENCE,key);
-   return !!evidence&&findSite(p.to)?.country===code&&month>=worldInternationalOpeningMonth(p,evidence)
-    &&(evidence.untilMonth==null||month<evidence.untilMonth);
-  });
-  return Number(domestic||international);
+  const paths=worldSectorStoragePaths(s,code);
+  return Number(paths.domestic.length>0||paths.international.length>0);
  }
  if(id==='PRD-S05'||id==='PRD-S06'){const p=worldBankServiceProfile(code);return Number(!!p&&month>=p.opensAt);}
  if(id==='PRD-S08')return Number(code===WORLD_MEDICAL_PROFILE.country&&month>=WORLD_MEDICAL_PROFILE.opensAt);
@@ -4192,7 +4199,7 @@ function phase8ReviewPostMerger(s,events){
     plant.paused=true;syncPlant(f);if(!review.pausedPlants.includes(id))review.pausedPlants.push(id);
     events.push(f.name+'：合併承継工場を休止（資産保有継続） '+plant.name);break;
    }
-   if(review.inheritedProduction!==undefined)worldIndependentWorkforceReview(s,f,events,review);
+   if(review.inheritedProduction!==undefined)worldIndependentWorkforceReview(s,f,events,review,reopenReserves.get(f.id)??0);
   }
   events.push(f.name+'：承継ブランド方針 '+({retain:'維持',integrate:'統合',retire:'廃止'}[decision]));
  }
@@ -24710,6 +24717,20 @@ function worldProcurementCommitments(s,buyerIds){
  }
  return rows;
 }
+// A single legal-buyer monthly purchasing envelope shared by actual direct
+// input settlement, wholesale replenishment and routed order placement.
+// Never replenish this allowance from a sale during the same clearing pass.
+function worldProcurementBudget(s,buyer,observations){
+ const budgets=observations.budgets??=new Map(),commit=observations.commitments.get(buyer.id);
+ if(!commit)return 0;
+ if(!budgets.has(buyer.id))budgets.set(buyer.id,Math.max(0,Math.min(phase7AvailableCash(s,buyer),Math.floor(acc(buyer,'cash')/10)-commit.commitment)));
+ return Math.max(0,Math.min(budgets.get(buyer.id),phase7AvailableCash(s,buyer)));
+}
+function worldUseProcurementBudget(observations,buyerId,amount){
+ const current=observations.budgets?.get(buyerId);
+ if(!Number.isSafeInteger(amount)||amount<0||!Number.isSafeInteger(current)||amount>current)throw Error('法人調達予算の超過');
+ observations.budgets.set(buyerId,current-amount);
+}
 function worldProcurementObservations(s,buyers){
  const ids=new Set(buyers),controlled=controlSet(s),holds=new Map();
  for(const f of s.firms)if(f.industry==='trade'&&f.auto&&!f.player&&!controlled.has(f.id)&&isActiveCorporateFirm(f)&&!(f.distress?.stage>=3))ids.add(f.id);
@@ -24718,7 +24739,7 @@ function worldProcurementObservations(s,buyers){
   const key=phase8LogisticsOrderPartyAt(s,o,'seller')+'|'+o.productId;
   holds.set(key,(holds.get(key)??0)+(o.requestedQty??o.quantity));
  }
- return {commitments:worldProcurementCommitments(s,ids),receipts:worldPhase3DomesticReceiptIndex(s),pressure:worldPhase3MarketPressureIndex(s),holds,grossReserves:worldGrossInputReserveIndex(s)};
+ return {commitments:worldProcurementCommitments(s,ids),receipts:worldPhase3DomesticReceiptIndex(s),pressure:worldPhase3MarketPressureIndex(s),holds,grossReserves:worldGrossInputReserveIndex(s),budgets:new Map()};
 }
 // Reuse the same observed price and contract snapshot as recipe procurement.
 // Buy only from a non-trading independent firm at the same registered site;
@@ -24735,7 +24756,7 @@ function worldPlanMerchantPurchases(s,events,plans,observations,firms,bySite){
   if(!market||s.worldExpansion.openMarkets[market.id]==null)continue;
   const commitment=commitments.get(buyer.id);
   if(!commitment)continue;
-  const budget=Math.max(0,Math.min(phase7AvailableCash(s,buyer),Math.floor(acc(buyer,'cash')/10)-commitment.commitment));
+  const budget=worldProcurementBudget(s,buyer,observations);
   if(budget<1)continue;
   let best=null;
   for(const bp of buyer.plants??[]){
@@ -24771,6 +24792,7 @@ function worldPlanMerchantPurchases(s,events,plans,observations,firms,bySite){
   if(!best)continue;
   const {seller,sp,bp,id,price,quantity}=best;
   const receipt=worldLocalPhysicalDelivery(s,seller.id,sp.id,buyer.id,bp.id,id,quantity,price);
+  worldUseProcurementBudget(observations,buyer.id,receipt.amount);
   pressure.recordReceipt(receipt);result.push(receipt);prior.add(buyer.id);
   events.push(buyer.name+'：家計向け販売在庫を '+quantity+' 検収 '+WORLD_PRODUCT_BY_ID.get(id).name);
  }
@@ -24797,7 +24819,7 @@ function worldPlanSameSitePurchases(s,events=[],plans=null,observations=null){
   const needs=plans.byFirm.get(buyer.id);
   if(!needs?.size)continue;
   const commitment=commitments.get(buyer.id);
-  let budget=Math.max(0,Math.min(phase7AvailableCash(s,buyer),Math.floor(acc(buyer,'cash')/10)-commitment.commitment));
+  let budget=worldProcurementBudget(s,buyer,observations);
   for(const [id,need] of needs){
    let missing=need.quantity-(buyer.stock[id]?.q??0)-(commitment.ordered.get(id)??0)-(commitment.shipping.get(id)??0);
    if(missing<=0||budget<=0)continue;
@@ -24819,7 +24841,7 @@ function worldPlanSameSitePurchases(s,events=[],plans=null,observations=null){
     if(qty<=0)continue;
     const receipt=worldLocalPhysicalDelivery(s,seller.id,sp.id,buyer.id,bp.id,id,qty,price);
     pressure.recordReceipt(receipt);
-    receipts.push(receipt);budget-=receipt.amount;missing-=qty;
+    receipts.push(receipt);worldUseProcurementBudget(observations,buyer.id,receipt.amount);budget-=receipt.amount;missing-=qty;
     events.push(buyer.name+'：同一拠点で '+WORLD_PRODUCT_BY_ID.get(id).name+' を '+qty+' 検収');
     if(missing<=0||budget<=0)break;
    }
@@ -24861,13 +24883,14 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
  }
  if(!receivers.size)return;
  // Queueing an order does not transfer stock or cash. Update only the order aggregate.
- const {commitments,receipts,pressure,holds,grossReserves=worldGrossInputReserveIndex(s)}=observations??worldProcurementObservations(s,receivers.keys());
+ observations??=worldProcurementObservations(s,receivers.keys());
+ const {commitments,receipts,pressure,holds,grossReserves=worldGrossInputReserveIndex(s)}=observations;
  const held=(seller,id)=>holds.get(seller.id+'|'+id)??0;
  const free=(seller,id)=>Math.max(0,(seller.stock?.[id]?.q??0)-reserve(seller,id)-held(seller,id));
  for(const [buyerId,byProduct] of receivers){
-  const buyer=company(buyerId,s),{commitment,ordered:orderedByProduct,shipping:shippingByProduct}=commitments.get(buyerId);
-  // A provisional 10% budget forecasts the next turn. Actual cash is checked again at dispatch.
-  let budget=Math.max(0,Math.min(phase7AvailableCash(s,buyer),Math.floor(Math.max(0,acc(buyer,'cash'))/10)-commitment));
+  const buyer=company(buyerId,s),commit=commitments.get(buyerId),{ordered:orderedByProduct,shipping:shippingByProduct}=commit;
+  // The same envelope is used for already settled direct purchases and new orders.
+  let budget=worldProcurementBudget(s,buyer,observations);
   for(const [productId,need] of byProduct){
    const ordered=orderedByProduct.get(productId)??0;
    const shipping=shippingByProduct.get(productId)??0;
@@ -24909,6 +24932,8 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
     // Open orders are not sales; conservatively reserve their requested stock for later AI buyers.
     const holdKey=cargo.seller.id+'|'+productId;
     holds.set(holdKey,(holds.get(holdKey)??0)+quote.quantity);
+    worldUseProcurementBudget(observations,buyerId,quote.prepay);
+    commit.commitment+=quote.prepay;orderedByProduct.set(productId,(orderedByProduct.get(productId)??0)+quote.quantity);
     budget-=quote.prepay;missing-=quote.quantity;
     sources.splice(best.index,1);
     events.push('国内B2B '+order.id+' 生産用原料を発注');

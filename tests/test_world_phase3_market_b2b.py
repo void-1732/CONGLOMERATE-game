@@ -225,9 +225,13 @@ def main():
  const observations=worldProcurementObservations(s,plans.byFirm.keys());
  const snapshot=JSON.stringify(s),reserveExact=s.firms.every(f=>WORLD_PRODUCTS.every(p=>observations.grossReserves.quantity(f,p.id)===worldDomesticPlannedInput(s,f,p.id)));
  const reserveProtected=observations.grossReserves.quantity(seller,id)===4&&snapshot===JSON.stringify(s);
+ const initialBudget=worldProcurementBudget(s,buyer,observations);
  const receipt=worldPlanSameSitePurchases(s,[],plans,observations)[0];
+ const budgetAfter=worldProcurementBudget(s,buyer,observations);
+ if(budgetAfter!==initialBudget-receipt.amount)throw Error('Shared actual procurement budget did not debit receipt');
  const after=JSON.stringify(s);
  worldPlanDomesticPurchases(s,[],plans,observations);
+ if(worldProcurementBudget(s,buyer,observations)!==budgetAfter)throw Error('A routed purchase reset the settled procurement budget');
  const market=worldPhase3B2BMarketSnapshot(s,'MKT-14').find(x=>x.productId===id);
  const rebuilt=worldPhase3MarketPressureIndex(s),k=rebuilt.key('JP',id),live=observations.pressure;
  const exact=live.supply.get(k)===rebuilt.supply.get(k)&&live.bookValue.get(k)===rebuilt.bookValue.get(k)
