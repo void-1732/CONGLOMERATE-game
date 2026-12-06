@@ -383,6 +383,15 @@ def main():
           const done=current(),rec=S.worldExpansion.constructionReceipts[0],l=company(pid,S).loans.find(x=>x.id===rec.funding.loanId);
           const debit=company(pid,S),credit=company(bankId,S),g=consolidate(S);
           const grant=done.status==='COMPLETE'&&rec.funding.grant===1000000&&acc(debit,'otherRevenue')<=-1000000;
+          const grantJournal=debit.journals.find(j=>j.id===done.funding.payment.grantJournal);
+          const grantSnapshot=JSON.stringify(S),grantGroups=new Map();
+          const sectorGrant=worldSectorDevelopmentIndex(S,debit.country,[debit],grantGroups).get(debit.industry);
+          const withoutGrant={...debit,journals:debit.journals.filter(j=>j!==grantJournal)};
+          const beforeGrant=worldSectorDevelopmentIndex(S,debit.country,[withoutGrant]).get(debit.industry);
+          const grantEntryFlow=!!grantJournal&&worldBookedDevelopmentFlows(grantJournal).grants===rec.funding.grant
+            &&sectorGrant.grants-beforeGrant.grants===rec.funding.grant
+            &&[...grantGroups.values()].reduce((n,r)=>n+r.grants,0)===sectorGrant.grants
+            &&grantSnapshot===JSON.stringify(S);
           const loan=l.outstanding===1000000&&l.parent===bankId&&l.due===done.finishedAt+36
             &&acc(credit,'loanrec')===1000000&&-acc(debit,'debt')===1000000;
           const lock=reject(()=>worldRetireDomesticAsset(S,pid,'route',rec.assetId))
@@ -435,11 +444,11 @@ def main():
           financeMonthly(trial,[]);
           const recovered=bankRow.allowance===0&&acc(trialBank,'bankLoanAllowance')===0&&bankRow.remaining===after.outstanding-installment
             &&bankRow.lossChanges.at(-1).delta===-provision&&!check(parsePayload(savePayload(trial))).length;
-          return {history,shares,ui,forbidden,reserved,noPremature,grant,loan,lock,clean,bankExposure,concentration,riskRestore,amortized,principalJournal,repaymentClean,
+          return {history,shares,ui,forbidden,reserved,noPremature,grant,grantEntryFlow,loan,lock,clean,bankExposure,concentration,riskRestore,amortized,principalJournal,repaymentClean,
             auditedLoan,oldSavedContract,impaired,lossAudited,recovered};
         }""")
-        assert len(funded)==21 and all(funded.values()),funded
-        print("PASS Phase 6/7 funded infrastructure: 21 checks including loan impairment, recovery and save evidence")
+        assert len(funded)==22 and all(funded.values()),funded
+        print("PASS Phase 6/7 funded infrastructure: 22 checks including real grant entry flow, loan impairment, recovery and save evidence")
         infrastructure_lender=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'Infrastructure lender succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
  const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
  const buyer=add('Infrastructure customer'),seller=add('Infrastructure contractor'),bank=add('Infrastructure lender'),survivor=add('Surviving lender');

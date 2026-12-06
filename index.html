@@ -1940,20 +1940,42 @@ function worldSectorProductEraWeight(year,recipe,adopters=0,firms=0){
  const penetration=clamp(adopters/Math.max(1,firms),0,1);
  return .5+.5*maturity+.25*penetration;
 }
-function worldSectorDevelopmentIndex(s,code,members){
- const month=ym(s.year,s.month),rows=new Map();
+// Shared journal classification for national macro and sector-entry calculations.
+// Cash receipt alone (including financing) is not a realized public construction grant.
+function worldBookedDevelopmentFlows(j){
+ let sales=0,cashOut=0,cashIn=0,ppe=0,research=0,tax=0,equity=0,otherRevenue=0;
+ for(const [a,v] of j.cr){
+  if(a==='sales'||a==='serviceRevenue')sales+=v;
+  else if(a==='cash')cashOut+=v;
+  else if(a==='otherRevenue')otherRevenue+=v;
+ }
+ for(const [a,v] of j.dr){
+  if(a==='ppe'||a==='constructionAssets'||a==='worldConstructionWip')ppe+=v;
+  else if(a==='cash')cashIn+=v;
+  else if(a==='rndExpense')research+=v;
+  else if(a==='taxExpense')tax+=v;
+  else if(a==='investment')equity+=v;
+ }
+ const investment=j.text.startsWith('合併後中古工場取得：')?0:Math.min(cashOut,ppe);
+ const grants=j.text.startsWith('官民事業の竣工補助金 ')?Math.min(cashIn,otherRevenue):0;
+ return {sales,investment,research,tax,grants,equity,cashOut};
+}
+function worldSectorDevelopmentIndex(s,code,members,groups=new Map()){
+ const month=ym(s.year,s.month),rows=new Map(),fields=['investment','research','grants','sales'];
+ groups.clear();
  for(const f of members){
   if(f.country!==code||!isActiveCorporateFirm(f))continue;
-  const r=rows.get(f.industry)??{investment:0,research:0,grants:0,sales:0};rows.set(f.industry,r);
+  const size=worldFirmSizeBucket(f),key=f.industry+'|'+size;
+  const r=groups.get(key)??{industry:f.industry,size,investment:0,research:0,grants:0,sales:0};groups.set(key,r);
   for(let i=f.journals.length-1;i>=0;i--){
    const j=f.journals[i];if(j.when<month-12)break;if(j.when>=month)continue;
-   const debit=keys=>j.dr.reduce((n,[a,v])=>n+(keys.includes(a)?v:0),0);
-   const credit=keys=>j.cr.reduce((n,[a,v])=>n+(keys.includes(a)?v:0),0);
-   if(!j.text.startsWith('合併後中古工場取得：'))r.investment+=Math.min(credit(['cash']),debit(['ppe','constructionAssets','worldConstructionWip']));
-   r.research+=debit(['rndExpense']);
-   r.sales+=credit(['sales','serviceRevenue']);
-   if(j.text.startsWith('官民事業の竣工補助金 '))r.grants+=debit(['cash']);
+   const flow=worldBookedDevelopmentFlows(j);
+   for(const k of fields)r[k]+=flow[k];
   }
+ }
+ for(const g of groups.values()){
+  const r=rows.get(g.industry)??{investment:0,research:0,grants:0,sales:0};rows.set(g.industry,r);
+  for(const k of fields)r[k]+=g[k];
  }
  return rows;
 }
@@ -4258,19 +4280,11 @@ function worldMacroInputs(s,aggregate=worldIndustryAggregate(s),journalGroups=ne
   for(let i=f.journals.length-1;i>=0;i--){
    const j=f.journals[i];if(j.when<month)break;if(j.when!==month)continue;
    const fx=j.fxAtPost??worldReferenceFx(f.country,s);
-   // Scan each posting side once; keep the original per-journal FX rounding.
-   let sales=0,cashOut=0,cashIn=0,ppe=0,research=0,tax=0,equity=0;
-   for(const [a,v] of j.cr){if(a==='sales'||a==='serviceRevenue')sales+=v;else if(a==='cash')cashOut+=v;}
-   for(const [a,v] of j.dr){
-    if(a==='ppe'||a==='constructionAssets'||a==='worldConstructionWip')ppe+=v;
-    else if(a==='cash')cashIn+=v;else if(a==='rndExpense')research+=v;
-    else if(a==='taxExpense')tax+=v;else if(a==='investment')equity+=v;
-   }
+   // Shared classification, preserving per-journal historical FX rounding.
+   const {sales,investment,research,tax,grants,equity,cashOut}=worldBookedDevelopmentFlows(j);
    const value=n=>Math.round(Math.max(0,n)*fx);
-   r.sales+=value(sales);
-   if(!j.text.startsWith('合併後中古工場取得：'))r.investment+=value(Math.min(cashOut,ppe));
-   r.research+=value(research);r.tax+=value(tax);
-   if(j.text.startsWith('官民事業の竣工補助金 '))r.grant+=value(cashIn);
+   r.sales+=value(sales);r.investment+=value(investment);
+   r.research+=value(research);r.tax+=value(tax);r.grant+=value(grants);
    if(equity>0&&cashOut>0)currentJournals.set(j.id,{firm:f,amount:value(Math.min(equity,cashOut))});
   }
  }

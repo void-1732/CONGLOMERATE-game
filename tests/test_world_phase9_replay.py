@@ -286,17 +286,25 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
  const f=s.firms.find(q=>q.country===code&&isActiveCorporateFirm(q)&&q.industry==='manufacturing');
  if(!f)throw Error('missing manufacturing firm');
  post(f,{cash:1000000},{capital:1000000},'検証資本','financing',s);
+ // Shared positive sales keep the bounded factor below saturation so each signal can be tested.
+ post(f,{cash:10000},{sales:10000},'検証売上','operating',s);
  const baseline=structuredClone(s);
  post(f,{ppe:1000},{cash:1000},'検証設備投資','investing',s);
  post(f,{rndExpense:200},{cash:200},'検証研究費','operating',s);
  post(f,{ppe:500},{cash:500},'合併後中古工場取得：fixture','investing',s);
  const current=worldSectorDevelopmentIndex(s,code,s.firms).get(f.industry);
- s.month++;baseline.month++;
- const snap=JSON.stringify(s),actual=worldSectorDevelopmentIndex(s,code,s.firms).get(f.industry),prior=worldSectorDevelopmentIndex(baseline,code,baseline.firms).get(f.industry);
- const a=worldIndependentSectorScores(baseline,code),b=worldIndependentSectorScores(s,code);
+ const grantTrial=structuredClone(s),gf=company(f.id,grantTrial);
+ post(gf,{cash:300},{otherRevenue:300},'官民事業の竣工補助金 fixture','investing',grantTrial);
+ post(gf,{cash:600},{capital:600},'官民事業の竣工補助金 wrong-account-fixture','financing',grantTrial);
+ s.month++;baseline.month++;grantTrial.month++;
+ const groups=new Map(),snap=JSON.stringify(s),actual=worldSectorDevelopmentIndex(s,code,s.firms,groups).get(f.industry),prior=worldSectorDevelopmentIndex(baseline,code,baseline.firms).get(f.industry);
+ const g=worldSectorDevelopmentIndex(grantTrial,code,grantTrial.firms).get(f.industry);
+ const a=worldIndependentSectorScores(baseline,code),b=worldIndependentSectorScores(s,code),c=worldIndependentSectorScores(grantTrial,code);
+ const groupExact=['investment','research','grants','sales'].every(k=>actual[k]===[...groups.values()].filter(x=>x.industry===f.industry).reduce((n,x)=>n+x[k],0));
  return {current:current.investment===0&&current.research===0,
   investment:actual.investment-prior.investment===1000,research:actual.research-prior.research===200,
-  score:b[f.industry]>a[f.industry],others:V09_INDUSTRIES.filter(k=>k!==f.industry).every(k=>a[k]===b[k]),readOnly:snap===JSON.stringify(s)};
+  grant:g.grants-actual.grants===300,grantScore:c[f.industry]>b[f.industry],groupExact,
+  score:b[f.industry]>a[f.industry],others:V09_INDUSTRIES.filter(k=>k!==f.industry).every(k=>a[k]===b[k]&&b[k]===c[k]),readOnly:snap===JSON.stringify(s)};
 }""")
         assert all(sector_development.values()),sector_development
         print("PASS actual prior sector development flows, used asset exclusion and entry feedback:",len(sector_development),flush=True)
