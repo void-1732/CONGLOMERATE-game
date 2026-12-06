@@ -470,6 +470,17 @@ def main():
  other.plants[0].householdOutlet={productId:id,quantity:4};syncPlant(other);syncWorldIdentities(competing);
  const cs=company(seller.id,competing),cb=company(buyer.id,competing);
  const priorCash=new Map([cb,other].map(f=>[f.id,acc(f,'cash')])),beforeSupplier=acc(cs,'cash');
+ const capped=structuredClone(competing),originalPop=capped.world.JP.pop;
+ capped.world.JP.pop=originalPop*.0025;
+ const limit=worldPhase3ConsumerQuoteForEngine(capped,market,id,'JP').cities.find(c=>c.cityId===WORLD_SITE_CITIES['JP-TOK']).quantity;
+ const capReceipts=worldPlanSameSitePurchases(capped).filter(x=>x.sellerId===seller.id&&x.productId===id);
+ const third=initFirm(capped,{name:'Third wholesale buyer',country:'JP',industry:'trade',seedBase:600000});
+ third.plants[0].siteId='JP-TOK';third.auto=true;third.staff.sales=10;third.marketPresence=['JP'];third.plants[0].householdOutlet={productId:id,quantity:4};syncPlant(third);syncWorldIdentities(capped);
+ const repeat=worldPlanSameSitePurchases(capped).filter(x=>x.sellerId===seller.id&&x.productId===id);
+ const cityCap=limit>4&&limit<stock&&capReceipts.length===2&&capReceipts.reduce((n,x)=>n+x.quantity,0)===limit
+  &&repeat.length===0&&company(seller.id,capped).stock[id].q===stock-limit;
+ capped.world.JP.pop=originalPop;
+ const capRestore=!check(parsePayload(savePayload(capped))).length;
  const multi=worldPlanSameSitePurchases(competing).filter(x=>x.sellerId===seller.id&&x.productId===id);
  const totalQty=multi.reduce((n,x)=>n+x.quantity,0),totalAmount=multi.reduce((n,x)=>n+x.amount,0);
  const competition=multi.length===2&&new Set(multi.map(x=>x.buyerId)).size===2&&totalQty===stock&&cs.stock[id].q===stock-totalQty&&acc(cs,'cash')-beforeSupplier===totalAmount
@@ -482,7 +493,7 @@ def main():
  const sold=(s.worldExpansion.householdSales??[]).find(x=>x.sellerId===buyer.id&&x.productId===id);
  const resale=!!sold&&sold.quantity===4&&sold.bookCost===r.amount&&acc(buyer,'cash')-cash===sold.quantity*sold.unitPrice-r.amount;
  const restore=!check(parsePayload(savePayload(s))).length;
- return {protection,autonomous,bought,once,resale,restore,competition};
+ return {protection,autonomous,bought,once,resale,restore,competition,cityCap,capRestore};
 }""")
         assert all(auto_wholesale.values()),auto_wholesale
         print("PASS independent merchant funded same-site wholesale and retail, protection and save:",len(auto_wholesale),flush=True)

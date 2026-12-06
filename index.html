@@ -2075,7 +2075,7 @@ function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s,
  // Provisional real-income, capital intensity and price feedback for the five engine sectors.
  // Product availability above still gates the era-specific catalog; this is not historical GDP calibration.
  const income=Math.sqrt(clamp(w.wealth/COUNTRIES[code].wealth,.25,4)),industrial=Math.sqrt(clamp(w.industrial??1,.2,20)),prices=Math.sqrt(clamp(w.consumerPriceIndex??1,.05,1000));
- weights.resource*=industrial/income;
+ weights.resource*=industrial/income*worldSectorMiningFactor(s,code);
  weights.manufacturing*=industrial;
  weights.trade*=income/prices;
  weights.service*=income;
@@ -3046,6 +3046,23 @@ function competitorEcosystemPanel(){ensureV10(S);const last=S.competition.histor
 // Dated opening sector capacity is based on the actual eligible product
 // generations and service paths. These weights are simulation proxies, not
 // measured historical GDP sector shares.
+// Count distinct commodities with an existing dated local exploration profile.
+// A port import is not a mine; absence of evidence is not zero natural resources.
+function worldSectorLocalMiningProducts(s,code){
+ if(!s.world[code])return new Set();
+ const territory=WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY[code]);
+ if(s.worldExpansion&&(!territory||s.worldExpansion.openMarkets[territory.marketId]==null))return new Set();
+ const ids=new Set();
+ for(const key of Object.keys(WORLD_EXPLORATION_FIELDS)){
+  const f=worldExplorationField(key),site=findSite(f.siteId);
+  if(f.country===code&&site?.country===code&&f.source&&s.year>=f.availableFromYear&&(site.firstYear==null||s.year>=site.firstYear))
+   ids.add(f.productId);
+ }
+ return ids;
+}
+function worldSectorMiningFactor(s,code){
+ return 1+.025*Math.min(8,worldSectorLocalMiningProducts(s,code).size);
+}
 function worldOpeningSectorWeights(s,code){
  const weights={manufacturing:0,resource:0,service:0,trade:0};
  for(const product of WORLD_PRODUCTS){
@@ -3058,7 +3075,7 @@ function worldOpeningSectorWeights(s,code){
   else {weights.manufacturing+=era;if(product.category==='consumer')weights.trade+=era;}
  }
  const w=s.world[code],income=Math.sqrt(clamp(w.wealth/COUNTRIES[code].wealth,.25,4));
- weights.resource/=30*income;weights.manufacturing/=105;
+ weights.resource*=worldSectorMiningFactor(s,code)/(30*income);weights.manufacturing/=105;
  weights.trade*=income/30;weights.service*=income/15;
  return weights;
 }
@@ -3796,7 +3813,7 @@ function groupMergerSize(s,from,to){
 }
 
 /* SPEC-129/135: voluntary minority exchange. Direct 70%-plus parent,
-   ordinary public-share classes and independent same-country corporate holders;
+   ordinary public-share classes and independent corporate holders; restricted existing foreign holders;
    no compulsory squeeze-out or assumed legal approval. Freeze terms and round
    up per public class or legal corporate shareholder. */
 function phase8ValidateFrozenShareRegistry(r){
@@ -3839,7 +3856,7 @@ function phase8ExchangeTerms(buyerRegistry,targetRegistry,buyerId,buyerValue,tar
 function phase8CorporateExchangeBasis(s,buyer,target,tr){
  return tr.owners.filter(o=>o.id!==buyer.id&&o.id!=='PUBLIC').sort((a,b)=>a.id.localeCompare(b.id)).map(o=>{
   const holder=company(o.id,s);
-  if(!isActiveCorporateFirm(holder)||holder.country!==buyer.country||holder.id===target.id
+  if(!isActiveCorporateFirm(holder)||holder.id===target.id
    ||controller(s,holder.id,buyer.id)||controller(s,buyer.id,holder.id)||controller(s,holder.id,target.id)
    ||(s.groupMergerPlans??[]).some(p=>mergerPlanActive(p)&&[p.fromId,p.toId].includes(holder.id)))
    throw Error('法人少数株主の独立性・通貨・承継条件が未対応です');
@@ -3850,8 +3867,21 @@ function phase8CorporateExchangeBasis(s,buyer,target,tr){
   if(lots.some(l=>!Number.isSafeInteger(l.shares)||l.shares<1||!Number.isSafeInteger(l.cost)||l.cost<0)
    ||!Number.isSafeInteger(basis)||basis<1||basis>acc(holder,'investment'))throw Error('法人少数株主の投資簿価が不正です');
   const reserveBps=Math.ceil(corporateSellerDemand(s,buyer,holder,target,o.count/(tr.issued-tr.treasury),'normal').factor*10000-1e-8);
-  return {id:o.id,basis,reserveBps,lots};
+  const foreign=holder.country===buyer.country?null:{country:holder.country,currency:firmCurrency(holder,s),issuerCurrency:firmCurrency(buyer,s)};
+  if(foreign&&(firmCurrency(target,s)!==foreign.issuerCurrency||links.some(l=>l.buyerCurrency!==foreign.currency)))
+   throw Error('外国法人株主の承継通貨が未対応です');
+  return {id:o.id,basis,reserveBps,lots,...(foreign?{foreign}:{})};
  });
+}
+// Foreign holders are restricted to existing non-controlling investors in both
+// domestic issuers. No new foreign market entry, control or statutory clearance.
+function phase8ForeignMinorityAllocationValid(q,row,a){
+ if(!row.foreign)return true;
+ const f=row.foreign,prior=q.buyerRegistry.owners.find(o=>o.id===row.id),active=q.activeShares+q.newShares;
+ return typeof f.country==='string'&&!!f.country&&/^[A-Z]{3}$/.test(f.currency)&&/^[A-Z]{3}$/.test(f.issuerCurrency)
+  &&!!prior&&prior.count>0&&prior.votes===prior.count&&Number.isSafeInteger(active)
+  &&BigInt(prior.count)*10n<BigInt(q.activeShares)*3n
+  &&(BigInt(prior.count)+BigInt(a.newShares))*10n<BigInt(active)*3n;
 }
 function phase8MinorityExchangeQuote(s,buyer,target){
  if(!s.worldExpansion||!buyer||!target||buyer.id===target.id||buyer.country!==target.country||buyer.industry!==target.industry
@@ -3863,7 +3893,10 @@ function phase8MinorityExchangeQuote(s,buyer,target){
  const corporateBasis=phase8CorporateExchangeBasis(s,buyer,target,tr);
  const premiumBps=Math.max(Math.ceil(Math.max(1,...activeBlocks.map(b=>b.reserve))*10000-1e-8),...corporateBasis.map(b=>b.reserveBps));
  const terms=phase8ExchangeTerms(br,tr,buyer.id,bv,tv,premiumBps);
- return {...terms,buyerValue:bv,targetValue:tv,premiumBps,buyerRegistry:br,targetRegistry:tr,...(corporateBasis.length?{corporateBasis}:{})};
+ const quote={...terms,buyerValue:bv,targetValue:tv,premiumBps,buyerRegistry:br,targetRegistry:tr,...(corporateBasis.length?{corporateBasis}:{})};
+ if(corporateBasis.some((row,i)=>!phase8ForeignMinorityAllocationValid(quote,row,quote.corporateAllocations[i])))
+  throw Error('外国法人株主の既存持分・非支配条件を満たしません');
+ return quote;
 }
 function phase8ExchangePlanValid(q,buyerId){
  try{
@@ -3874,7 +3907,7 @@ function phase8ExchangePlanValid(q,buyerId){
   const rows=q.corporateBasis,ids=new Set();
   return Array.isArray(rows)&&rows.length===t.corporateAllocations.length&&rows.every((r,i)=>{
    const a=t.corporateAllocations[i];
-   return r?.id===a.id&&Number.isSafeInteger(r.basis)&&r.basis>0&&Number.isSafeInteger(r.reserveBps)&&r.reserveBps>=10000&&r.reserveBps<=q.premiumBps
+   return r?.id===a.id&&phase8ForeignMinorityAllocationValid(q,r,a)&&Number.isSafeInteger(r.basis)&&r.basis>0&&Number.isSafeInteger(r.reserveBps)&&r.reserveBps>=10000&&r.reserveBps<=q.premiumBps
     &&Array.isArray(r.lots)&&r.lots.length>0&&r.lots.every(l=>{if(!l||typeof l.id!=='string'||ids.has(l.id)||!Number.isSafeInteger(l.shares)||l.shares<1||!Number.isSafeInteger(l.cost)||l.cost<0)return false;ids.add(l.id);return true;})
     &&r.lots.reduce((n,l)=>n+BigInt(l.shares),0n)===BigInt(a.oldShares)&&r.lots.reduce((n,l)=>n+BigInt(l.cost),0n)===BigInt(r.basis);
   });
@@ -3990,7 +4023,10 @@ function validateGroupMergerPlans(s){
       const hj=holder?.journals.find(x=>x.id===rec.journal),old=!hj&&holder?.journals.length===10000&&rec.journal<holder.journals[0].id;
       const hl=(s.equityLinks??[]).find(l=>l.id===rec.linkId),origin=hl?.mergerTransfers?.[0]?.fromId??hl?.parentId;
       const closed=basis.lots.every(row=>{const l=(s.equityLinks??[]).find(l=>l.id===row.id);return l&&l.childId===p.fromId&&l.parentId===a.id&&l.remainingShares===0&&l.remainingRatio===0&&l.remainingConsiderationLocal===0;});
-      if(!holder||!closed||!hl||origin!==a.id||hl.childId!==p.toId||hl.kind!=='merger-minority-replacement'||hl.buyerJournal!==rec.journal||hl.month!==p.finishedMonth||hl.shareQuantity!==rec.newShares||hl.considerationLocal!==rec.basis
+      if(!holder||!b||!closed||!hl||origin!==a.id
+       ||(holder.country!==b.country)!==!!basis.foreign
+       ||(basis.foreign&&(basis.foreign.country!==holder.country||basis.foreign.currency!==hl.buyerCurrency||basis.foreign.issuerCurrency!==hl.targetCurrency))
+       ||hl.childId!==p.toId||hl.kind!=='merger-minority-replacement'||hl.buyerJournal!==rec.journal||hl.month!==p.finishedMonth||hl.shareQuantity!==rec.newShares||hl.considerationLocal!==rec.basis
        ||!(old||hj?.when===p.finishedMonth&&hj.kind==='investing'&&hj.text==='合併株式交換・投資簿価承継：'+p.fromId+'→'+p.toId&&hj.amount===rec.basis&&JSON.stringify(hj.dr)===JSON.stringify([['investment',rec.basis]])&&JSON.stringify(hj.cr)===JSON.stringify([['investment',rec.basis]])))issues.push(p.id+'：法人株式交換仕訳が不正');
       exchangeJournals.add(rec.journal);
       if(hl)exchangeLinkIds.add(hl.id);
@@ -25001,9 +25037,20 @@ function worldPhase3NetInputIndex(s,plans=worldPhase3PlannedInputIndex(s)){
 // no new freight route, synthetic inventory, inter-company subsidy or circular resale.
 function worldPlanMerchantPurchases(s,events,plans,observations,firms,bySite){
  const {commitments,receipts:observed,pressure,holds,grossReserves=worldGrossInputReserveIndex(s)}=observations;
- const month=ym(s.year,s.month),quotes=new Map(),prior=new Set();
+ const month=ym(s.year,s.month),quotes=new Map(),prior=new Set(),wholesaleByCity=new Map(),firmById=new Map(s.firms.map(f=>[f.id,f]));
  let adoption=null;
- for(const r of s.worldExpansion.physicalDeliveries??[])if(r.month===month&&WORLD_PRODUCT_BY_ID.get(r.productId)?.category==='consumer')prior.add(r.buyerId);
+ const cityKey=(code,city,id)=>code+'|'+city+'|'+id;
+ const addWholesale=(code,city,id,q)=>{
+  if(!city)return;
+  const k=cityKey(code,city,id),n=(wholesaleByCity.get(k)??0)+q;
+  if(!Number.isSafeInteger(n)||n<0)throw Error('都市別卸売数量が上限超過');
+  wholesaleByCity.set(k,n);
+ };
+ for(const r of s.worldExpansion.physicalDeliveries??[])if(r.month===month&&WORLD_PRODUCT_BY_ID.get(r.productId)?.category==='consumer'){
+  prior.add(r.buyerId);
+  const f=firmById.get(r.buyerId);
+  if(f?.industry==='trade')addWholesale(f.country,WORLD_SITE_CITIES[r.siteId],r.productId,r.quantity);
+ }
  const result=[];
  for(const buyer of firms){
   if(buyer.industry!=='trade'||prior.has(buyer.id)||!(buyer.staff.sales>0)||!buyer.marketPresence.includes(buyer.country))continue;
@@ -25035,7 +25082,8 @@ function worldPlanMerchantPurchases(s,events,plans,observations,firms,bySite){
      if(stock.q<=reserve)continue;
      const price=worldPhase3RegionalB2BUnitPrice(s,seller,id,bp.siteId,pressure,observed);
      if(price>=city.referencePrice||price>10000000)continue;
-     const quantity=Math.min(missing,stock.q-reserve,Math.max(0,Math.floor(bp.capacity*10)-existing),Math.floor(budget/price));
+     const cityRemaining=Math.max(0,city.quantity-(wholesaleByCity.get(cityKey(buyer.country,cityId,id))??0));
+     const quantity=Math.min(missing,cityRemaining,stock.q-reserve,Math.max(0,Math.floor(bp.capacity*10)-existing),Math.floor(budget/price));
      if(quantity<1)continue;
      // Existing higher-cost layers must not turn the combined retail stock into a loss.
      if((buyer.stock[id]?.v??0)+quantity*price>(existing+quantity)*city.referencePrice)continue;
@@ -25049,6 +25097,7 @@ function worldPlanMerchantPurchases(s,events,plans,observations,firms,bySite){
   const receipt=worldLocalPhysicalDelivery(s,seller.id,sp.id,buyer.id,bp.id,id,quantity,price);
   worldUseProcurementBudget(observations,buyer.id,receipt.amount);
   pressure.recordReceipt(receipt);result.push(receipt);prior.add(buyer.id);
+  addWholesale(buyer.country,WORLD_SITE_CITIES[bp.siteId],id,quantity);
   events.push(buyer.name+'：家計向け販売在庫を '+quantity+' 検収 '+WORLD_PRODUCT_BY_ID.get(id).name);
  }
  return result;

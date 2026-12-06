@@ -209,6 +209,22 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
   readonly:JSON.stringify(early)===before};
 }""")
         assert all(opening_sectors.values()),opening_sectors
+        mining_era=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Dated domestic resource opportunities',era:2020}),before=JSON.stringify(s);
+ const at=(year,code)=>worldSectorLocalMiningProducts({...s,year},code);
+ const early=at(1900,'US'),late=at(2020,'US'),jp=at(1900,'JP'),later=at(2020,'JP');
+ const closed=structuredClone(s),territory=WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY.US);
+ closed.worldExpansion.openMarkets[territory.marketId]=null;
+ const preExpansion={...s,year:1900,worldExpansion:null};
+ return {oil:!early.has('PRD-R05')&&at(1901,'US').has('PRD-R05'),gas:!at(1917,'US').has('PRD-R06')&&at(1918,'US').has('PRD-R06'),
+  lithium:!at(1952,'US').has('PRD-R14')&&at(1953,'US').has('PRD-R14'),rareEarth:!at(1964,'US').has('PRD-R15')&&at(1965,'US').has('PRD-R15'),
+  japan:jp.has('PRD-R02')&&!jp.has('PRD-R17')&&later.has('PRD-R17'),country:!later.has('PRD-R15')&&late.has('PRD-R15'),
+  closed:worldSectorLocalMiningProducts(closed,'US').size===0,opening:JSON.stringify([...worldSectorLocalMiningProducts(preExpansion,'US')])===JSON.stringify([...early]),
+  bounded:worldSectorMiningFactor(s,'US')>worldSectorMiningFactor({...s,year:1900},'US')&&worldSectorMiningFactor(s,'US')<=1.2,
+  readonly:JSON.stringify(s)===before};
+}""")
+        assert len(mining_era)==10 and all(mining_era.values()),mining_era
+        print("PASS dated local geology and opening resource opportunity:",len(mining_era),flush=True)
         print("PASS dated opening sector composition and paid initial capacity:",len(opening_sectors),flush=True)
         sectors=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Sector entry'}),code='JP';
