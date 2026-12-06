@@ -87,12 +87,17 @@ return {local:localRate<base,foreignDelay:recent===base,foreign:foreignRate<base
  const exact=x.firms.every((q,i)=>normalize(idx.evidence(q))===reference[i]);
  const scope=worldWithTechDiffusionIndex(x,()=>x.firms.every((q,i)=>normalize(worldTechDiffusionEvidence(x,q))===reference[i]));
  const unchanged=before===JSON.stringify(x)&&!worldTechDiffusionIndexes.has(x);
+ const defensive=idx.evidence(f);defensive.clear();idx.refresh(f);
+ const independentCopies=normalize(idx.evidence(f))===reference[0];
+ const changed=structuredClone(local);changed.country='US';x.firms[1]=changed;idx.refresh(changed);
+ const relocation=x.firms.every(q=>normalize(idx.evidence(q))===normalize(worldTechDiffusionEvidence(x,q)));
+ x.firms[1]=local;idx.refresh(local);
  local.research.completed=[];idx.refresh(local);
  const evicted=idx.evidence(f).get(n.id)===.08&&normalize(idx.evidence(f))===normalize(worldTechDiffusionEvidence(x,f));
  foreign.research.completed[0].month=month-35;idx.refresh(foreign);
  const delay=!idx.evidence(f).has(n.id);
  let failed=false;try{worldWithTechDiffusionIndex(x,()=>{throw Error('fixture')})}catch{failed=!worldTechDiffusionIndexes.has(x);}
- return {exact,scope,unchanged,evicted,delay,failed};
+ return {exact,scope,unchanged,independentCopies,relocation,evicted,delay,failed};
 }""")
         assert all(research_index.values()),research_index
         print("PASS scoped research aggregation, self exclusion, expiry and cleanup:",len(research_index),flush=True)
@@ -264,6 +269,18 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
 }""")
         assert all(sector_knowledge.values()),sector_knowledge
         print("PASS sector entry responds to actual acquired technology:",len(sector_knowledge),flush=True)
+        era_weights=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Product generation demand',era:2020});
+ const r=[...WORLD_SUPPLEMENTAL_BY_ID.values()].find(q=>q.year>=1950&&q.year<=2000&&WORLD_PRODUCT_BY_ID.get(q.id)?.category==='consumer');
+ if(!r)throw Error('missing dated consumer recipe');
+ const y=Math.max(r.year,TECH_BY_ID[r.tech]?.year??r.year);
+ const snapshot=JSON.stringify(s),early=worldSectorProductEraWeight(y-1,r),start=worldSectorProductEraWeight(y,r),mature=worldSectorProductEraWeight(y+30,r);
+ return {gated:early===0,development:mature>start,adoption:worldSectorProductEraWeight(y+30,r,5,10)>mature,
+  separate:worldSectorProductEraWeight(y+30,null)===1,
+  bounded:worldSectorProductEraWeight(y+100,r,100,1)===1.25,unchanged:JSON.stringify(s)===snapshot};
+}""")
+        assert all(era_weights.values()),era_weights
+        print("PASS dated product demand development, technology adoption and bounded weights:",len(era_weights),flush=True)
         sector_profit=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Sector profit feedback',era:2020}),code='JP';
  const f=s.firms.find(q=>q.country===code&&isActiveCorporateFirm(q));

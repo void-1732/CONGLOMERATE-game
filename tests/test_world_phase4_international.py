@@ -78,6 +78,15 @@ def main(observe_receipts=None):
           const closedTrial=structuredClone(S);worldInternationalActOrder(closedTrial,buyer.id,order.id,'cancel');
           const closedPressure=worldPhase3MarketPressureIndex(closedTrial);
           if(closedPressure.importOrders.has(importKey)||closedPressure.exportOrders.has(exportKey))throw Error('cancelled foreign order remained in demand');
+          const catalogFor=(state,firm)=>{
+            const marketId=WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY[firm.country]).marketId;
+            return worldPhase3CatalogMarket(state,marketId,firm.country).find(row=>row.productId===order.productId);
+          };
+          const importRow=catalogFor(S,buyer),exportRow=catalogFor(S,seller);
+          if(importRow.openImportOrders!==10||exportRow.openExportOrders!==10
+           ||importRow.internationalImportQty!==0||exportRow.internationalExportQty!==0
+           ||catalogFor(closedTrial,buyer).openImportOrders!==0||catalogFor(closedTrial,seller).openExportOrders!==0)
+            throw Error('international catalogue open order segregation');
           const openScore=worldIndependentSectorScores(S,seller.country).resource;
           const closedScore=worldIndependentSectorScores(closedTrial,seller.country).resource;
           if(!(openScore>closedScore))throw Error('international export order not reflected in sector entry');
