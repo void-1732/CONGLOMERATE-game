@@ -3795,9 +3795,10 @@ function groupMergerSize(s,from,to){
  return {label:large?'大規模':medium?'中規模':'小規模',turns:large?12:medium?5:2,workers,plants,assetsYen};
 }
 
-/* SPEC-129/135: voluntary minority exchange. Direct 70%-plus parent and
-   ordinary public-share classes only; no compulsory squeeze-out or assumed
-   legal approval. Freeze terms at application and round up by public class. */
+/* SPEC-129/135: voluntary minority exchange. Direct 70%-plus parent,
+   ordinary public-share classes and independent same-country corporate holders;
+   no compulsory squeeze-out or assumed legal approval. Freeze terms and round
+   up per public class or legal corporate shareholder. */
 function phase8ValidateFrozenShareRegistry(r){
  if(!r||r.version!==1||!Number.isSafeInteger(r.issued)||!Number.isSafeInteger(r.treasury)
   ||r.treasury<0||r.issued<=r.treasury||!Array.isArray(r.owners)||!Array.isArray(r.external))return false;
@@ -3819,18 +3820,38 @@ function phase8ExchangeTerms(buyerRegistry,targetRegistry,buyerId,buyerValue,tar
   throw Error('合併申請時の整数株式台帳が不正です');
  const br=buyerRegistry,tr=targetRegistry,bactive=br.issued-br.treasury,tactive=tr.issued-tr.treasury;
  const direct=tr.owners.find(o=>o.id===buyerId),pub=tr.owners.find(o=>o.id==='PUBLIC');
+ const corporate=tr.owners.filter(o=>o.id!==buyerId&&o.id!=='PUBLIC').sort((a,b)=>a.id.localeCompare(b.id));
  if(!Number.isSafeInteger(bactive)||bactive<1||!Number.isSafeInteger(tactive)||tactive<1||tr.treasury!==0
-  ||!direct||!pub||tr.owners.length!==2||direct.count!==direct.votes||pub.count!==pub.votes
+  ||!direct||direct.count===tactive||tr.owners.some(o=>o.count!==o.votes)
   ||BigInt(direct.votes)*10n<BigInt(tactive)*7n||!Number.isSafeInteger(buyerValue)||buyerValue<1
   ||!Number.isSafeInteger(targetValue)||targetValue<1||!Number.isSafeInteger(premiumBps)||premiumBps<10000||premiumBps>25000
-  ||tr.external.reduce((n,x)=>n+x.count,0)!==pub.count)throw Error('少数株主の株式交換条件が未対応または不正です');
+  ||tr.external.reduce((n,x)=>n+x.count,0)!==(pub?.count??0))throw Error('少数株主の株式交換条件が未対応または不正です');
  const numerator=BigInt(targetValue)*BigInt(bactive)*BigInt(premiumBps),denominator=BigInt(tactive)*BigInt(buyerValue)*10000n;
- const allocations=tr.external.filter(b=>b.count>0).map(b=>({id:b.id,oldShares:b.count,newShares:Number((BigInt(b.count)*numerator+denominator-1n)/denominator)}));
- const newShares=allocations.reduce((n,b)=>n+b.newShares,0),postShares=br.issued+newShares;
- if(!Number.isSafeInteger(newShares)||newShares<1||!Number.isSafeInteger(postShares)||allocations.some(b=>!Number.isSafeInteger(b.newShares)||b.newShares<1))throw Error('合併株式交換の発行株数が上限を超過しました');
+ const allocate=b=>({id:b.id,oldShares:b.count,newShares:Number((BigInt(b.count)*numerator+denominator-1n)/denominator)});
+ const allocations=tr.external.filter(b=>b.count>0).map(allocate),corporateAllocations=corporate.map(allocate);
+ const all=[...allocations,...corporateAllocations],newShares=all.reduce((n,b)=>n+b.newShares,0),postShares=br.issued+newShares;
+ if(!Number.isSafeInteger(newShares)||newShares<1||!Number.isSafeInteger(postShares)||all.some(b=>!Number.isSafeInteger(b.newShares)||b.newShares<1))throw Error('合併株式交換の発行株数が上限を超過しました');
  const costBase=Number((BigInt(newShares)*BigInt(buyerValue)+BigInt(bactive)-1n)/BigInt(bactive));
  if(!Number.isSafeInteger(costBase)||costBase<1)throw Error('合併株式交換の取得原価が不正です');
- return {newShares,postShares,costBase,allocations,minorityShares:pub.count,preShares:br.issued,activeShares:bactive,dilution:newShares/(bactive+newShares)};
+ return {newShares,postShares,costBase,allocations,...(corporateAllocations.length?{corporateAllocations}:{}),minorityShares:tactive-direct.count,preShares:br.issued,activeShares:bactive,dilution:newShares/(bactive+newShares)};
+}
+// Provisional noncash book-basis exchange, not legal or tax clearance.
+function phase8CorporateExchangeBasis(s,buyer,target,tr){
+ return tr.owners.filter(o=>o.id!==buyer.id&&o.id!=='PUBLIC').sort((a,b)=>a.id.localeCompare(b.id)).map(o=>{
+  const holder=company(o.id,s);
+  if(!isActiveCorporateFirm(holder)||holder.country!==buyer.country||holder.id===target.id
+   ||controller(s,holder.id,buyer.id)||controller(s,buyer.id,holder.id)||controller(s,holder.id,target.id)
+   ||(s.groupMergerPlans??[]).some(p=>mergerPlanActive(p)&&[p.fromId,p.toId].includes(holder.id)))
+   throw Error('法人少数株主の独立性・通貨・承継条件が未対応です');
+  const links=(s.equityLinks??[]).filter(l=>l.parentId===holder.id&&l.childId===target.id&&((l.remainingRatio??l.ratio)>0||(l.remainingConsiderationLocal??l.considerationLocal)>0));
+  if(!links.length)throw Error('法人少数株主の取得原価履歴がありません');
+  const counts=phase7LotCounts(links,o.count),lots=links.map((l,i)=>({id:l.id,shares:counts[i],cost:l.remainingConsiderationLocal??l.considerationLocal}));
+  const basis=lots.reduce((n,l)=>n+l.cost,0);
+  if(lots.some(l=>!Number.isSafeInteger(l.shares)||l.shares<1||!Number.isSafeInteger(l.cost)||l.cost<0)
+   ||!Number.isSafeInteger(basis)||basis<1||basis>acc(holder,'investment'))throw Error('法人少数株主の投資簿価が不正です');
+  const reserveBps=Math.ceil(corporateSellerDemand(s,buyer,holder,target,o.count/(tr.issued-tr.treasury),'normal').factor*10000-1e-8);
+  return {id:o.id,basis,reserveBps,lots};
+ });
 }
 function phase8MinorityExchangeQuote(s,buyer,target){
  if(!s.worldExpansion||!buyer||!target||buyer.id===target.id||buyer.country!==target.country||buyer.industry!==target.industry
@@ -3839,15 +3860,24 @@ function phase8MinorityExchangeQuote(s,buyer,target){
  const br=phase7ReadShareRegistry(buyer),tr=phase7ReadShareRegistry(target),bv=maValuation(s,buyer).reference,tv=maValuation(s,target).reference;
  const activeBlocks=target.shareBlocks.filter(b=>tr.external.some(x=>x.id===b.id&&x.count>0));
  if(activeBlocks.some(b=>!Number.isFinite(b.reserve)||b.reserve<0))throw Error('株主の交換承諾条件が不正です');
- const premiumBps=Math.ceil(Math.max(1,...activeBlocks.map(b=>b.reserve))*10000-1e-8);
+ const corporateBasis=phase8CorporateExchangeBasis(s,buyer,target,tr);
+ const premiumBps=Math.max(Math.ceil(Math.max(1,...activeBlocks.map(b=>b.reserve))*10000-1e-8),...corporateBasis.map(b=>b.reserveBps));
  const terms=phase8ExchangeTerms(br,tr,buyer.id,bv,tv,premiumBps);
- return {...terms,buyerValue:bv,targetValue:tv,premiumBps,buyerRegistry:br,targetRegistry:tr};
+ return {...terms,buyerValue:bv,targetValue:tv,premiumBps,buyerRegistry:br,targetRegistry:tr,...(corporateBasis.length?{corporateBasis}:{})};
 }
 function phase8ExchangePlanValid(q,buyerId){
  try{
   if(!q||!q.buyerRegistry||!q.targetRegistry)return false;
   const t=phase8ExchangeTerms(q.buyerRegistry,q.targetRegistry,buyerId,q.buyerValue,q.targetValue,q.premiumBps);
-  return Object.keys(t).every(k=>JSON.stringify(t[k])===JSON.stringify(q[k]));
+  if(!Object.keys(t).every(k=>JSON.stringify(t[k])===JSON.stringify(q[k])))return false;
+  if(!t.corporateAllocations)return q.corporateAllocations===undefined&&q.corporateBasis===undefined;
+  const rows=q.corporateBasis,ids=new Set();
+  return Array.isArray(rows)&&rows.length===t.corporateAllocations.length&&rows.every((r,i)=>{
+   const a=t.corporateAllocations[i];
+   return r?.id===a.id&&Number.isSafeInteger(r.basis)&&r.basis>0&&Number.isSafeInteger(r.reserveBps)&&r.reserveBps>=10000&&r.reserveBps<=q.premiumBps
+    &&Array.isArray(r.lots)&&r.lots.length>0&&r.lots.every(l=>{if(!l||typeof l.id!=='string'||ids.has(l.id)||!Number.isSafeInteger(l.shares)||l.shares<1||!Number.isSafeInteger(l.cost)||l.cost<0)return false;ids.add(l.id);return true;})
+    &&r.lots.reduce((n,l)=>n+BigInt(l.shares),0n)===BigInt(a.oldShares)&&r.lots.reduce((n,l)=>n+BigInt(l.cost),0n)===BigInt(r.basis);
+  });
  }catch(e){return false}
 }
 function phase8ApplyMinorityExchange(s,buyer,target,q){
@@ -3855,22 +3885,42 @@ function phase8ApplyMinorityExchange(s,buyer,target,q){
   ||buyer.industry!==target.industry||JSON.stringify(phase7ReadShareRegistry(buyer))!==JSON.stringify(q.buyerRegistry)
   ||JSON.stringify(phase7ReadShareRegistry(target))!==JSON.stringify(q.targetRegistry))throw Error('申請後に株主名簿・承継条件が変化したため株式交換を保留しました');
  const br=phase7ReadShareRegistry(buyer),tr=phase7ReadShareRegistry(target);
- const lots=phase7RegistryPublicLots(target,tr,q.minorityShares,q.premiumBps/10000);
- if(lots.left||lots.lots.reduce((n,l)=>n+l.quantity,0)!==q.minorityShares)throw Error('少数株主の交換承諾条件が変化しました');
+ const publicShares=tr.owners.find(o=>o.id==='PUBLIC')?.count??0;
+ const lots=phase7RegistryPublicLots(target,tr,publicShares,q.premiumBps/10000);
+ if(lots.left||lots.lots.reduce((n,l)=>n+l.quantity,0)!==publicShares)throw Error('少数株主の交換承諾条件が変化しました');
+ const corporateBasis=phase8CorporateExchangeBasis(s,buyer,target,tr);
+ if(JSON.stringify(corporateBasis.map(({reserveBps,...r})=>r))!==JSON.stringify((q.corporateBasis??[]).map(({reserveBps,...r})=>r))
+  ||corporateBasis.some(r=>r.reserveBps>q.premiumBps))throw Error('法人少数株主の交換承諾・取得原価が変化しました');
  const cost=localFromBase(q.costBase,buyer.country,s);
  if(!Number.isSafeInteger(cost)||cost<1)throw Error('交換対価の会計通貨換算が不正です');
  const lotPlan=phase7PlanShareLots(s,buyer,{...br,issued:q.postShares});
- phase7RegistryTakePublic(tr,lots.lots,buyer.id,q.minorityShares);phase7CommitShareRegistry(target,tr);
+ if(publicShares)phase7RegistryTakePublic(tr,lots.lots,buyer.id,publicShares);
+ for(const a of q.corporateAllocations??[])phase7RegistryTransfer(tr,a.id,buyer.id,a.oldShares);
+ phase7CommitShareRegistry(target,tr);
  const journal=s.seq;
  post(buyer,{investment:cost},{capital:cost},'合併対価・少数株主株式交換：'+target.name,'financing',s);
  registerEquityLink(s,{parentId:buyer.id,childId:target.id,ratio:q.minorityShares/(tr.issued-tr.treasury),shareQuantity:q.minorityShares,
   kind:'merger-exchange',considerationLocal:cost,buyerJournal:journal,bookEquityBase:baseFromLocal(netWorth(target),target.country,s),cashAcquiredBase:0,controlEstablished:false});
- br.issued=q.postShares;let pub=br.owners.find(o=>o.id==='PUBLIC');
- if(!pub){pub={id:'PUBLIC',count:0,votes:0};br.owners.push(pub)}pub.count+=q.newShares;pub.votes+=q.newShares;
+ br.issued=q.postShares;
+ const addOwner=(id,count)=>{let o=br.owners.find(x=>x.id===id);if(!o){o={id,count:0,votes:0};br.owners.push(o)}o.count+=count;o.votes+=count;};
+ const publicNew=q.allocations.reduce((n,a)=>n+a.newShares,0);
+ if(publicNew)addOwner('PUBLIC',publicNew);
  for(const a of q.allocations){let b=br.external.find(x=>x.id===a.id);if(!b){b={id:a.id,count:0};br.external.push(b)}b.count+=a.newShares;}
+ for(const a of q.corporateAllocations??[])addOwner(a.id,a.newShares);
  phase7ApplyShareLotPlan(lotPlan);phase7CommitShareRegistry(buyer,br);
+ const corporateReceipts=[];
+ for(const [i,a] of (q.corporateAllocations??[]).entries()){
+  const holder=company(a.id,s),basis=corporateBasis[i];
+  for(const row of basis.lots){const l=s.equityLinks.find(l=>l.id===row.id);l.originalRatio??=l.ratio;l.originalConsiderationLocal??=l.considerationLocal;l.remainingShares=0;l.remainingRatio=0;l.remainingConsiderationLocal=0;}
+  const holderJournal=s.seq;
+  post(holder,{investment:basis.basis},{investment:basis.basis},'合併株式交換・投資簿価承継：'+target.id+'→'+buyer.id,'investing',s);
+  registerEquityLink(s,{parentId:holder.id,childId:buyer.id,ratio:a.newShares/(br.issued-br.treasury),shareQuantity:a.newShares,
+   kind:'merger-minority-replacement',considerationLocal:basis.basis,buyerJournal:holderJournal,bookEquityBase:baseFromLocal(netWorth(buyer),buyer.country,s),cashAcquiredBase:0,controlEstablished:false});
+  if(controller(s,buyer.id,holder.id))throw Error('法人少数株主への交換で存続法人の支配権が変動します');
+  corporateReceipts.push({id:a.id,oldShares:a.oldShares,newShares:a.newShares,basis:basis.basis,journal:holderJournal,linkId:s.equityLinks.at(-1).id});
+ }
  phase7ValidateShareLots(s,buyer);phase7ValidateShareLots(s,target);
- return {newShares:q.newShares,minorityShares:q.minorityShares,considerationLocal:cost,journal};
+ return {newShares:q.newShares,minorityShares:q.minorityShares,considerationLocal:cost,journal,...(corporateReceipts.length?{corporateReceipts}:{})};
 }
 
 function startGroupMerger(s,parentId,fromId,toId,actor='player'){
@@ -3929,6 +3979,19 @@ function validateGroupMergerPlans(s){
       &&j.dr[0][0]==='investment'&&j.dr[0][1]===r.considerationLocal&&j.cr[0][0]==='capital'&&j.cr[0][1]===r.considerationLocal);
      if(exchangeJournals.has(r.journal)||!validLink||!validJournal)issues.push(p.id+'：株式交換仕訳が不正');
      exchangeJournals.add(r.journal);
+     const allocations=p.exchange.corporateAllocations??[],receipts=r.corporateReceipts??[];
+     if(!Array.isArray(receipts)||receipts.length!==allocations.length||allocations.length&&!Array.isArray(p.exchange.corporateBasis))issues.push(p.id+'：法人株式交換証憑が不正');
+     else for(const [i,a] of allocations.entries()){
+      const basis=p.exchange.corporateBasis[i],rec=receipts[i],holder=company(a.id,s);
+      if(!basis||!rec||rec.id!==a.id||rec.oldShares!==a.oldShares||rec.newShares!==a.newShares||rec.basis!==basis.basis
+       ||!Number.isSafeInteger(rec.journal)||rec.journal<=r.journal||rec.journal>=s.seq||exchangeJournals.has(rec.journal)){issues.push(p.id+'：法人株式交換証憑が不正');continue;}
+      const hj=holder?.journals.find(x=>x.id===rec.journal),old=!hj&&holder?.journals.length===10000&&rec.journal<holder.journals[0].id;
+      const hl=(s.equityLinks??[]).find(l=>l.id===rec.linkId),origin=hl?.mergerTransfers?.[0]?.fromId??hl?.parentId;
+      const closed=basis.lots.every(row=>{const l=(s.equityLinks??[]).find(l=>l.id===row.id);return l&&l.childId===p.fromId&&l.parentId===a.id&&l.remainingShares===0&&l.remainingRatio===0&&l.remainingConsiderationLocal===0;});
+      if(!holder||!closed||!hl||origin!==a.id||hl.childId!==p.toId||hl.kind!=='merger-minority-replacement'||hl.buyerJournal!==rec.journal||hl.month!==p.finishedMonth||hl.shareQuantity!==rec.newShares||hl.considerationLocal!==rec.basis
+       ||!(old||hj?.when===p.finishedMonth&&hj.kind==='investing'&&hj.text==='合併株式交換・投資簿価承継：'+p.fromId+'→'+p.toId&&hj.amount===rec.basis&&JSON.stringify(hj.dr)===JSON.stringify([['investment',rec.basis]])&&JSON.stringify(hj.cr)===JSON.stringify([['investment',rec.basis]])))issues.push(p.id+'：法人株式交換仕訳が不正');
+      exchangeJournals.add(rec.journal);
+     }
     }
    }else if(p.exchangeReceipt!==undefined)issues.push(p.id+'：未完了の株式交換証憑が不正');
   }

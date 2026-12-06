@@ -671,6 +671,52 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
         assert len(minority)==22 and all(minority.values()),minority
         print("Phase 8 minority exchange: 22/22 passed")
 
+        corporate_minority=page.evaluate("""()=>{
+ const initial=newWorldGame({country:'JP',name:'Corporate minority exchange',era:2020});
+ const b=initFirm(initial,{name:'Survivor',country:'JP',industry:'service',seedBase:2000000});
+ const t=initFirm(initial,{name:'Target',country:'JP',industry:'service',seedBase:2000000});
+ const h=initFirm(initial,{name:'Independent holder',country:'JP',industry:'manufacturing',seedBase:2000000});
+ for(const f of [b,h])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',initial);
+ syncWorldIdentities(initial);ensureMAState(initial);b.monthly.profit=20000;
+ const run=allCorporate=>{
+  const s=structuredClone(initial),buyer=company(b.id,s),target=company(t.id,s),holder=company(h.id,s);
+  executeMADeal(s,holder.id,buyer.id,10,2.5,'ai');
+  executeMADeal(s,holder.id,target.id,10,2.5,'ai');
+  if(allCorporate)executeMADeal(s,holder.id,target.id,20,2.5,'ai');
+  executeMADeal(s,buyer.id,target.id,70,2.5,'ai');
+  const q=phase8MinorityExchangeQuote(s,buyer,target),a=q.corporateAllocations[0],basis=q.corporateBasis[0];
+  const prior=phase7ReadShareRegistry(buyer).owners.find(o=>o.id===holder.id).count;
+  const cash=acc(holder,'cash'),inv=acc(holder,'investment'),totalCash=acc(buyer,'cash')+acc(target,'cash'),before=JSON.stringify(s);
+  const plan=startGroupMerger(s,buyer.id,target.id,buyer.id,'ai');
+  const readonly=JSON.stringify(s.firms)===JSON.stringify(JSON.parse(before).firms);
+  const advance=state=>{for(let n=0;n<plan.duration;n++){const m=ym(state.year,state.month)+1;state.year=Math.floor(m/12);state.month=m%12+1;state.monthCommitted=m-1;applyWorldHistory(state);processGroupMergers(state,[]);}};
+  const blocked=structuredClone(s),bh=company(holder.id,blocked);bh.lifecycle??={};bh.lifecycle.phase='withdrawn';
+  const snapshot=state=>JSON.stringify([buyer.id,target.id,holder.id].map(id=>{const f=company(id,state);return [f.owners,f.shareRegistry,f.ledger]}).concat([state.equityLinks]));
+  const frozen=snapshot(blocked);advance(blocked);
+  const refusal=blocked.groupMergerPlans.find(p=>p.id===plan.id).status==='blocked'&&snapshot(blocked)===frozen;
+  const saved=parsePayload(savePayload(s));advance(saved);
+  const p=saved.groupMergerPlans.find(p=>p.id===plan.id),nb=company(buyer.id,saved),nt=company(target.id,saved),nh=company(holder.id,saved);
+  if(p.status!=='completed')throw Error('Corporate exchange blocked: '+p.issue);
+  const rec=p.exchangeReceipt.corporateReceipts[0],replacement=saved.equityLinks.find(l=>l.id===rec.linkId);
+  const reject=mutate=>{const x=structuredClone(saved),px=x.groupMergerPlans.find(p=>p.id===plan.id);mutate(x,px);try{parsePayload(savePayload(x));return false}catch(e){return true}};
+  return {quote:phase8ExchangePlanValid(q,buyer.id)&&a.oldShares===(allCorporate?300000:100000)&&q.minorityShares===300000,
+   allocation:a.newShares===Number((BigInt(a.oldShares)*BigInt(q.targetValue)*BigInt(q.activeShares)*BigInt(q.premiumBps)+BigInt(q.targetRegistry.issued)*BigInt(q.buyerValue)*10000n-1n)/(BigInt(q.targetRegistry.issued)*BigInt(q.buyerValue)*10000n)),
+   publicCount:q.allocations.reduce((n,a)=>n+a.oldShares,0)===(allCorporate?0:200000),readonly,refusal,
+   issued:nb.sharesOutstanding===q.postShares&&nb.shareRegistry.owners.find(o=>o.id===holder.id).count===prior+a.newShares,
+   retired:basis.lots.every(r=>saved.equityLinks.find(l=>l.id===r.id).remainingShares===0&&saved.equityLinks.find(l=>l.id===r.id).remainingConsiderationLocal===0),
+   basis:replacement.considerationLocal===basis.basis&&replacement.shareQuantity===a.newShares&&acc(nh,'investment')===inv,
+   cash:acc(nh,'cash')===cash&&acc(nb,'cash')===totalCash,archive:nt.reorgStatus==='integrated'&&nt.owners[0].id===nb.id,
+   audit:!check(saved).length&&!consolidate(saved,nb.id).errors.length&&!consolidate(saved,nh.id).errors.length,
+   restore:!check(parsePayload(savePayload(saved))).length,
+   tamperReceipt:reject((x,p)=>p.exchangeReceipt.corporateReceipts[0].basis++),
+   tamperJournal:reject((x,p)=>company(h.id,x).journals.find(j=>j.id===p.exchangeReceipt.corporateReceipts[0].journal).cr[0][0]='capital'),
+   tamperLink:reject((x,p)=>x.equityLinks.find(l=>l.id===p.exchangeReceipt.corporateReceipts[0].linkId).buyerJournal++)};
+ };
+ return Object.fromEntries([false,true].flatMap(all=>Object.entries(run(all)).map(([k,v])=>[(all?'corporate_':'mixed_')+k,v])));
+}""")
+        assert all(corporate_minority.values()),corporate_minority
+        print("PASS corporate and mixed minority exchange, basis succession and atomic refusal:",len(corporate_minority),flush=True)
+
         staff_succession=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Staff succession'}),root=company(s.playerId,s);
  const make=name=>initFirm(s,{name,country:'JP',industry:'manufacturing',seedBase:650000,publicOwnership:true});
