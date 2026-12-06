@@ -199,7 +199,9 @@ def main():
  const noDuplicate=worldPlanSameSitePurchases(open).length===0;
  const plans=worldPhase3PlannedInputIndex(s),cash=acc(buyer,'cash');
  const observations=worldProcurementObservations(s,plans.byFirm.keys());
- const snapshot=JSON.stringify(s),receipt=worldPlanSameSitePurchases(s,[],plans,observations)[0];
+ const snapshot=JSON.stringify(s),reserveExact=s.firms.every(f=>WORLD_PRODUCTS.every(p=>observations.grossReserves.quantity(f,p.id)===worldDomesticPlannedInput(s,f,p.id)));
+ const reserveProtected=observations.grossReserves.quantity(seller,id)===4&&snapshot===JSON.stringify(s);
+ const receipt=worldPlanSameSitePurchases(s,[],plans,observations)[0];
  const after=JSON.stringify(s);
  worldPlanDomesticPurchases(s,[],plans,observations);
  const market=worldPhase3B2BMarketSnapshot(s,'MKT-14').find(x=>x.productId===id);
@@ -210,7 +212,7 @@ def main():
  const groupKey=seller.country+'|'+seller.industry+'|'+worldFirmSizeBucket(seller);
  const value=live.bookValue.get(k)===111-receipt.bookCost+receipt.amount
   &&live.groups.get(groupKey).bookValue.get(id)===rebuilt.groups.get(groupKey).bookValue.get(id);
- return {differentSite,noDuplicate,exact,value,readOnly:snapshot!==after&&after===JSON.stringify(s),actual:receipt?.sellerId===seller.id&&receipt?.buyerId===buyer.id&&receipt.quantity===6
+ return {differentSite,noDuplicate,exact,value,reserveExact,reserveProtected,readOnly:snapshot!==after&&after===JSON.stringify(s),actual:receipt?.sellerId===seller.id&&receipt?.buyerId===buyer.id&&receipt.quantity===6
   &&buyer.stock[id]?.q===6&&seller.stock[id]?.q===4&&cash-acc(buyer,'cash')===receipt.amount,
   booked:market?.deliveredQty===6&&market.deliveredAmount===receipt?.amount&&!check(parsePayload(savePayload(s))).length,
   noFreight:!s.worldExpansion.domesticShipments.length&&!s.worldExpansion.domesticOrders.length};
@@ -229,6 +231,8 @@ def main():
  const before=index.supply.get(key)===directSupply&&directSupply===15&&JSON.stringify(s)===snapshot;
  const order={status:'OPEN',buyerId:buyer.id,productId:id,requestedQty:20};
  s.worldExpansion.domesticOrders.push(order);index.addOrder(order);
+ const inactive={status:'OPEN',buyerId:peer.id,productId:id,requestedQty:100};
+ s.worldExpansion.domesticOrders.push(inactive);index.addOrder(inactive);
  const rebuilt=worldPhase3MarketPressureIndex(s);
  const prices=worldPhase3RegionalB2BUnitPrice(s,f,id,'JP-YOK',index)===worldPhase3RegionalB2BUnitPrice(s,f,id,'JP-YOK');
  const unchanged=index.supply.get(key)===15&&index.orders.get(key)===20&&rebuilt.orders.get(key)===20;

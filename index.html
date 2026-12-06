@@ -1940,6 +1940,23 @@ function worldSectorProductEraWeight(year,recipe,adopters=0,firms=0){
  const penetration=clamp(adopters/Math.max(1,firms),0,1);
  return .5+.5*maturity+.25*penetration;
 }
+function worldSectorDevelopmentIndex(s,code,members){
+ const month=ym(s.year,s.month),rows=new Map();
+ for(const f of members){
+  if(f.country!==code||!isActiveCorporateFirm(f))continue;
+  const r=rows.get(f.industry)??{investment:0,research:0,grants:0,sales:0};rows.set(f.industry,r);
+  for(let i=f.journals.length-1;i>=0;i--){
+   const j=f.journals[i];if(j.when<month-12)break;if(j.when>=month)continue;
+   const debit=keys=>j.dr.reduce((n,[a,v])=>n+(keys.includes(a)?v:0),0);
+   const credit=keys=>j.cr.reduce((n,[a,v])=>n+(keys.includes(a)?v:0),0);
+   if(!j.text.startsWith('合併後中古工場取得：'))r.investment+=Math.min(credit(['cash']),debit(['ppe','constructionAssets','worldConstructionWip']));
+   r.research+=debit(['rndExpense']);
+   r.sales+=credit(['sales','serviceRevenue']);
+   if(j.text.startsWith('官民事業の竣工補助金 '))r.grants+=debit(['cash']);
+  }
+ }
+ return rows;
+}
 function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s,true),pressure=worldPhase3MarketPressureIndex(s),planned=worldPhase3PlannedInputIndex(s),foreign=worldPhase3InternationalProductIndex(s,ym(s.year,s.month)-1,ym(s.year,s.month)-12),service=null){
  const w=s.world[code],local=aggregate[code];
  const weights={auto:0,manufacturing:0,trade:0,resource:0,service:0};
@@ -1947,7 +1964,7 @@ function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s,
  const to=ym(s.year,s.month)-1,retail=worldHouseholdMarketIndex(s,to,to-11).get(code);
  service??=worldPhase3ServiceMarketIndex(s,to,to-11);
  let serviceDemand=0;
- const diffusion=new Map(),techFirms=new Map();
+ const diffusion=new Map(),techFirms=new Map(),development=worldSectorDevelopmentIndex(s,code,local.members??s.firms);
  // The entry review can reuse its transient active-country membership rather than rescan every firm.
  for(const f of local.members??s.firms){
   if(f.country!==code||!isActiveCorporateFirm(f))continue;
@@ -2009,7 +2026,8 @@ function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s,
   const revenue=(group?.small.revenue??0)+(group?.large.revenue??0);
   const profit=(group?.small.profit??0)+(group?.large.profit??0);
   const profitability=revenue>0?1+.10*clamp(profit/revenue,-1,1):1;
-  scores[industry]=weights[industry]*pressureFactors[industry]*worldSectorKnowledgeFactor(group)*profitability*(1+.10*readiness/Math.max(1,types))/(1+supply);
+  const flow=development.get(industry),developmentFactor=flow?1+.10*clamp((flow.investment+flow.research+flow.grants)/Math.max(1,flow.sales+flow.investment+flow.research+flow.grants),0,1):1;
+  scores[industry]=weights[industry]*pressureFactors[industry]*worldSectorKnowledgeFactor(group)*profitability*developmentFactor*(1+.10*readiness/Math.max(1,types))/(1+supply);
  }
  return scores;
 }
@@ -2347,7 +2365,7 @@ function initFirm(s,{name,country,industry='auto',player=false,strategy='growth'
  if(industry==='auto'||industry==='manufacturing'){
  const modelId='M'+s.seq++;f.models.push({id:modelId,name:industry==='auto'?'ツーリング 01':'標準製品',priceBase:Math.round(7500*eraCostFactor(s.year)),performance:58,quality:61,segment:'標準',status:'active',months:0});f.goods[modelId]={q:0,v:0};f.plans[modelId]=Math.round(f.plant.capacity*0.86);const steel= Math.round(95*size),rubber=Math.round(95*size),initialMat=eraCostFactor(s.year),val=localFromBase((steel*COUNTRIES[country].steel+rubber*COUNTRIES[country].rubber)*initialMat,country,s);post(f,{materials:val},{cash:val},'創業時の実材料仕入','operating',s);f.stock.steel={q:steel,v:localFromBase(steel*COUNTRIES[country].steel*initialMat,country,s)};f.stock.rubber={q:rubber,v:val-f.stock.steel.v};
  }else if(industry==='trade'){f.goods.TRADE={q:60,v:localFromBase(60*900*eraCostFactor(s.year),country,s)};post(f,{goods:f.goods.TRADE.v},{cash:f.goods.TRADE.v},'開業時の仕入商品','operating',s)}else if(industry==='resource'){const rights=localFromBase(80000*eraCostFactor(s.year),country,s);post(f,{resourceRights:rights},{cash:rights},'採取権取得','investing',s)}
- ensureFirmGameplay(f,s);if(s.partEconomy)ensureV27Firm(f);return f;
+ ensureFirmGameplay(f,s);if(s.worldExpansion)ensureMAFirmState(f,s);if(s.partEconomy)ensureV27Firm(f);return f;
 }
 function seedEngineMarket(code,year){
  const p=COUNTRIES[code];
@@ -3894,7 +3912,7 @@ function phase8PostMergerPlantCandidate(s,f,p,paused=false){
  const other=f.plants.filter(q=>q.id!==p.id&&!q.paused&&phase8PostMergerLegacyPlant(q));
  const remaining=other.reduce((n,q)=>n+phase8PostMergerCapacity(q),0);
  const local=other.filter(q=>q.siteId===p.siteId).reduce((n,q)=>n+phase8PostMergerCapacity(q),0);
- const planned=Object.values(f.plans??{}).reduce((n,q)=>n+Math.max(0,q),0);
+ const {planned}=phase8PostMergerBuyerDemand(f);
  // Keep local replacement capacity for the inherited site without assuming inter-site logistics.
  const displaced=Math.min(planned,phase8PostMergerCapacity(p));
  return local>=Math.max(1,displaced)&&remaining>=Math.max(1,Math.ceil(planned*1.25));
@@ -9620,12 +9638,10 @@ function consolidateExternalShareClasses(f){
  }
  f.shareBlocks=[...consolidated.values()];
 }
-function ensureMAState(s){
- s.maDeals??=[];s.maPlans??=[];s.maAIHistory??=[];s.equityTransfers??=[];
- for(const f of s.firms||[]){
+function ensureMAFirmState(f,s){
   ensureGameplayV07(f);
   // Preserve the six-digit external share total exactly on migration from v0.17.
-  if(!f.maShareClassesV18){
+  if(!f.maShareClassesV18&&!f.shareRegistry){
    const inst=f.shareBlocks.find(b=>b.id==='institutional'),float=f.shareBlocks.find(b=>b.id==='freefloat');
    if(inst&&!f.shareBlocks.some(b=>b.id==='bank')){
     const bank=roundShare(inst.holding*.42);inst.holding=roundShare(inst.holding-bank);
@@ -9636,11 +9652,14 @@ function ensureMAState(s){
     f.shareBlocks.push({id:'government',name:'政府・公的機関',weight:.05,reserve:1.25,holding:publicOrg});
    }
    // Existing freefloat is retained with its original ID, so all old saves remain readable.
-   f.maShareClassesV18=true;
   }
+  f.maShareClassesV18=true;
   if(!s.worldExpansion||!f.shareRegistry)consolidateExternalShareClasses(f);
   f.maCooldown??=-200;f.maReputation??=50;
- }
+}
+function ensureMAState(s){
+ s.maDeals??=[];s.maPlans??=[];s.maAIHistory??=[];s.equityTransfers??=[];
+ for(const f of s.firms||[])ensureMAFirmState(f,s);
 }
 function maMoney(n){return baseMoney(cents(n));}
 function maPct(r){return new Intl.NumberFormat('ja-JP',{maximumFractionDigits:2}).format(Math.round((r||0)*10000)/100)+'%';}
@@ -22249,6 +22268,30 @@ function worldDomesticPlannedInput(s,firm,productId){
   return total+(input?Math.min(plan.quantity,plant.capacity)*input[1]:0);
  },0);
 }
+// Transient per-firm gross recipe reservation, deliberately identical to
+// worldDomesticPlannedInput, including explicit manual plans. Rebuild per pass.
+function worldGrossInputReserveIndex(s){
+ const rows=new Map();
+ return {quantity(firm,productId){
+  let row=rows.get(firm.id);
+  if(!row){
+   row=new Map();
+   for(const plant of firm.plants??[]){
+    const plan=plant.worldPlan,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(plan?.productId);
+    if(!plan?.quantity||!recipe||!worldRecipeUnlocked(firm,recipe,s.year)||!worldDomesticSiteActive(plant,plant.siteId))continue;
+    const seen=new Set();
+    for(const [id,perUnit] of recipe.inputs){
+     if(seen.has(id))continue;seen.add(id);
+     const n=(row.get(id)??0)+Math.min(plan.quantity,plant.capacity)*perUnit;
+     if(!Number.isSafeInteger(n)||n<0)throw Error('生産用予約数量が上限超過');
+     row.set(id,n);
+    }
+   }
+   rows.set(firm.id,row);
+  }
+  return row.get(productId)??0;
+ }};
+}
 function worldDomesticOrderEligible(o,month){
  return o.status==='OPEN'&&(o.settlementVersion===1?o.placedAt<=month:o.paymentTerms?o.paymentTerms.dueMonth<=month:o.placedAt<month);
 }
@@ -22377,7 +22420,7 @@ function worldHouseholdSaleMemo(row){
 function worldClearHouseholdMarkets(s,events=[]){
  const month=ym(s.year,s.month),w=s.worldExpansion,sales=w.householdSales??[];
  if(sales.at(-1)?.month>=month)return;
- const controlled=controlSet(s),outlets=new Map(),holds=new Map(),markets=new Map(),quotes=new Map(),reserves=new Map();
+ const controlled=controlSet(s),outlets=new Map(),holds=new Map(),markets=new Map(),quotes=new Map(),reserves=worldGrossInputReserveIndex(s);
  const key=(id,productId)=>id+'|'+productId;
  // Share reservations and country/product quotes across configured and automatic outlets.
  for(const orders of [w.domesticOrders??[],w.internationalOrders??[]])for(const o of orders){
@@ -22387,8 +22430,7 @@ function worldClearHouseholdMarkets(s,events=[]){
  }
  const offered=(f,id)=>{
   const k=key(f.id,id);
-  if(!reserves.has(k))reserves.set(k,worldDomesticPlannedInput(s,f,id));
-  return Math.max(0,(f.stock[id]?.q??0)-(holds.get(k)??0)-reserves.get(k));
+  return Math.max(0,(f.stock[id]?.q??0)-(holds.get(k)??0)-reserves.quantity(f,id));
  };
  const quoteFor=(f,market,id)=>{
   const k=key(f.country,id);
@@ -22646,7 +22688,7 @@ function worldPhase3MarketPressureIndex(s){
  const addOrder=o=>{
   if(o.status!=='OPEN')return;
   const buyer=firms.get(phase8LogisticsOrderPartyAt(s,o,'buyer'));
-  if(buyer){add(group(buyer).orders,o.productId,o.requestedQty);add(orders,key(buyer.country,o.productId),o.requestedQty);}
+  if(isActiveCorporateFirm(buyer)){add(group(buyer).orders,o.productId,o.requestedQty);add(orders,key(buyer.country,o.productId),o.requestedQty);}
  };
  for(const o of s.worldExpansion.domesticOrders??[])addOrder(o);
  return {supply,orders,bookValue,groups,key,addOrder,recordReceipt,importOrders,exportOrders};
@@ -24467,13 +24509,13 @@ function worldProcurementObservations(s,buyers){
   const key=phase8LogisticsOrderPartyAt(s,o,'seller')+'|'+o.productId;
   holds.set(key,(holds.get(key)??0)+(o.requestedQty??o.quantity));
  }
- return {commitments:worldProcurementCommitments(s,ids),receipts:worldPhase3DomesticReceiptIndex(s),pressure:worldPhase3MarketPressureIndex(s),holds};
+ return {commitments:worldProcurementCommitments(s,ids),receipts:worldPhase3DomesticReceiptIndex(s),pressure:worldPhase3MarketPressureIndex(s),holds,grossReserves:worldGrossInputReserveIndex(s)};
 }
 // Reuse the same observed price and contract snapshot as recipe procurement.
 // Buy only from a non-trading independent firm at the same registered site;
 // no new freight route, synthetic inventory, inter-company subsidy or circular resale.
 function worldPlanMerchantPurchases(s,events,plans,observations,firms,bySite){
- const {commitments,receipts:observed,pressure,holds}=observations;
+ const {commitments,receipts:observed,pressure,holds,grossReserves=worldGrossInputReserveIndex(s)}=observations;
  const month=ym(s.year,s.month),quotes=new Map(),prior=new Set();
  for(const r of s.worldExpansion.physicalDeliveries??[])if(r.month===month&&WORLD_PRODUCT_BY_ID.get(r.productId)?.category==='consumer')prior.add(r.buyerId);
  const result=[];
@@ -24503,7 +24545,7 @@ function worldPlanMerchantPurchases(s,events,plans,observations,firms,bySite){
      const existing=buyer.stock[id]?.q??0;
      const missing=target-existing-(commitment.ordered.get(id)??0)-(commitment.shipping.get(id)??0);
      if(missing<1)continue;
-     const reserve=Math.max(plans.byFirm.get(seller.id)?.get(id)?.quantity??0,worldDomesticPlannedInput(s,seller,id))+(holds.get(seller.id+'|'+id)??0);
+     const reserve=Math.max(plans.byFirm.get(seller.id)?.get(id)?.quantity??0,grossReserves.quantity(seller,id))+(holds.get(seller.id+'|'+id)??0);
      if(stock.q<=reserve)continue;
      const price=worldPhase3RegionalB2BUnitPrice(s,seller,id,bp.siteId,pressure,observed);
      if(price>=city.referencePrice||price>10000000)continue;
@@ -24540,7 +24582,7 @@ function worldPlanSameSitePurchases(s,events=[],plans=null,observations=null){
   bySite.set(key,rows);
  }
  observations??=worldProcurementObservations(s,plans.byFirm.keys());
- const {commitments,receipts:receiptsByProduct,pressure,holds}=observations;
+ const {commitments,receipts:receiptsByProduct,pressure,holds,grossReserves=worldGrossInputReserveIndex(s)}=observations;
  for(const buyer of firms){
   const needs=plans.byFirm.get(buyer.id);
   if(!needs?.size)continue;
@@ -24555,7 +24597,7 @@ function worldPlanSameSitePurchases(s,events=[],plans=null,observations=null){
     if(seller===buyer||!stock||!Number.isSafeInteger(stock.q)||stock.q<=0||!Number.isSafeInteger(stock.v)||stock.v<=0)continue;
     // Bulk inventory keeps the same conservative reserve as routed dispatch.
     const planned=plans.byFirm.get(seller.id)?.get(id)?.quantity??0;
-    const reserve=(worldProductUnitClass(id)==='mass'?Math.max(planned,worldDomesticPlannedInput(s,seller,id)):planned)+(holds.get(seller.id+'|'+id)??0);
+    const reserve=Math.max(planned,grossReserves.quantity(seller,id))+(holds.get(seller.id+'|'+id)??0);
     if(stock.q<=reserve)continue;
     const price=worldPhase3RegionalB2BUnitPrice(s,seller,id,bp.siteId,pressure,receiptsByProduct);
     if(price<=10000000)offers.push({seller,sp,bp,price,reserve});
@@ -24584,12 +24626,7 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
  const controlled=controlSet(s),receivers=new Map();
  plans??=worldPhase3PlannedInputIndex(s);
  // Match the same per-plant production target used in the catalog and same-site procurement.
- const reserves=new Map(),reserve=(seller,id)=>{
-  if(controlled.has(seller.id)||!seller.auto)return 0; // a manual seller explicitly approves its own stock use
-  const k=seller.id+'|'+id;
-  if(!reserves.has(k))reserves.set(k,worldDomesticPlannedInput(s,seller,id));
-  return reserves.get(k);
- };
+ const reserve=(seller,id)=>controlled.has(seller.id)||!seller.auto?0:grossReserves.quantity(seller,id);
  for(const h of warehouses){
   const buyer=company(h.ownerCompanyId,s),profile=WORLD_DOMESTIC_WAREHOUSE_PROFILES[h.profileId];
   if(controlled.has(h.ownerCompanyId)||!isActiveCorporateFirm(buyer)||!buyer.auto||buyer.distress?.stage>=3)continue;
@@ -24614,7 +24651,7 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
  }
  if(!receivers.size)return;
  // Queueing an order does not transfer stock or cash. Update only the order aggregate.
- const {commitments,receipts,pressure,holds}=observations??worldProcurementObservations(s,receivers.keys());
+ const {commitments,receipts,pressure,holds,grossReserves=worldGrossInputReserveIndex(s)}=observations??worldProcurementObservations(s,receivers.keys());
  const held=(seller,id)=>holds.get(seller.id+'|'+id)??0;
  const free=(seller,id)=>Math.max(0,(seller.stock?.[id]?.q??0)-reserve(seller,id)-held(seller,id));
  for(const [buyerId,byProduct] of receivers){

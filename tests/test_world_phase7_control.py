@@ -402,14 +402,25 @@ try{
         print("PASS Phase 7 SPEC-128: ten reservation, settlement, release and integrity checks")
         shareholder_premium=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Individual shareholder thresholds'}),buyer=company(s.playerId,s);
- const target=s.firms.find(f=>f.id!==buyer.id&&f.country==='JP'&&f.owners.every(o=>o.id==='PUBLIC')&&f.shareBlocks?.length===3);
- if(!target)throw Error('missing public holder fixture');
+ const target=s.firms.find(f=>f.id!==buyer.id&&f.country==='JP'&&f.owners.every(o=>o.id==='PUBLIC')&&f.shareBlocks?.length===5);
+ if(!target)throw Error('missing current five-class public holder fixture');
+ const fresh=initFirm(s,{name:'Fresh public holder fixture',country:'JP',industry:'trade',seedBase:2000000});
+ const freshRegistry=phase7ReadShareRegistry(fresh);
+ const newClasses=fresh.shareBlocks.length===5&&freshRegistry.external.reduce((n,h)=>n+h.count,0)===freshRegistry.issued
+  &&new Set(fresh.shareBlocks.map(h=>h.id)).size===5;
+ syncWorldIdentities(s);
  post(buyer,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
  const holders=[...target.shareBlocks].sort((a,b)=>a.reserve-b.reserve),registry=phase7ReadShareRegistry(target);
  const counts=new Map(registry.external.map(h=>[h.id,h.count])),cash=acc(buyer,'cash');
  const low=maQuote(s,buyer,target,40,holders[0].reserve),mid=maQuote(s,buyer,target,40,holders[1].reserve);
- const distinct=holders[0].reserve<holders[1].reserve&&holders[1].reserve<holders[2].reserve;
- const limited=!low.consent&&low.lots.every(l=>l.id===holders[0].id);
+ const distinct=holders.length===5&&holders.every((h,i)=>i===0||h.reserve>holders[i-1].reserve);
+ const limited=!low.consent&&low.lots.length===1&&low.lots.every(l=>l.id===holders[0].id)
+  &&low.lots[0].quantity===counts.get(holders[0].id);
+ const boundaries=holders.every(h=>{
+  const q=maQuote(s,buyer,target,100,h.reserve);
+  return q.lots.every(l=>l.reserve<=h.reserve)&&q.lots.reduce((n,l)=>n+l.quantity,0)===
+   holders.filter(b=>b.reserve<=h.reserve).reduce((n,b)=>n+(counts.get(b.id)??0),0);
+ });
  const eligible=mid.accepted&&mid.lots.length===2&&mid.lots.every(l=>l.reserve<=holders[1].reserve)
   &&mid.lots.reduce((n,l)=>n+l.quantity,0)===400000;
  const quoted=JSON.stringify(target.shareRegistry),proposal=phase7ProposeMA(s,buyer.id,target.id,40,holders[1].reserve);
@@ -417,9 +428,9 @@ try{
  phase7SettleMA(s,buyer.id,proposal.id);
  const remaining=new Map(phase7ReadShareRegistry(target).external.map(h=>[h.id,h.count]));
  const exact=mid.lots.every(l=>(counts.get(l.id)??0)-(remaining.get(l.id)??0)===l.quantity)
-  &&remaining.get(holders[2].id)===counts.get(holders[2].id);
+  &&holders.slice(2).every(h=>remaining.get(h.id)===counts.get(h.id));
  const restored=parsePayload(savePayload(s)),rt=company(target.id,restored);
- return {distinct,limited,eligible,reservedOnly,exact,paid:cash-acc(buyer,'cash')===proposal.amountLocal,
+ return {newClasses,distinct,limited,boundaries,eligible,reservedOnly,exact,paid:cash-acc(buyer,'cash')===proposal.amountLocal,
   restored:JSON.stringify(phase7ReadShareRegistry(rt))===JSON.stringify(phase7ReadShareRegistry(target))&&!check(restored).length};
 }""")
         assert all(shareholder_premium.values()),shareholder_premium
