@@ -22945,9 +22945,9 @@ function worldClearHouseholdMarkets(s,events=[]){
 function worldValidateHouseholdSales(s){
  const sales=s.worldExpansion.householdSales??[];
  if(!Array.isArray(sales))throw Error('家計向け販売台帳が不正です');
- const retailers=s.firms.filter(f=>f.householdRetailFirstJournal!==undefined);
+ const retailers=s.firms.filter(f=>f.householdRetailFirstJournal!==undefined||f.journals.some(j=>typeof j.text==='string'&&j.text.startsWith('家計向け現物販売：')));
  if(!sales.length&&!retailers.length)return;
- const firms=new Map(retailers.map(f=>[f.id,f])),journals=new Map(),cities=new Map(),seen=new Set(),posted=new Set(),first=new Map();
+ const firms=new Map(retailers.map(f=>[f.id,f])),journals=new Map(),cities=new Map(),seen=new Set(),posted=new Map(),first=new Map();
  let prior=0,priorMonth=WORLD_START_MONTH;
  for(const r of sales){
   const firm=firms.get(r?.sellerId),site=findSite(r?.siteId);
@@ -22959,7 +22959,7 @@ function worldValidateHouseholdSales(s){
    ||!Number.isSafeInteger(r.unitPrice)||r.unitPrice<1||!Number.isSafeInteger(r.bookCost)||r.bookCost<0||r.bookCost>amount
    ||!Number.isSafeInteger(amount+r.bookCost))throw Error('家計向け販売記録が不正です');
   prior=r.journal;priorMonth=r.month;
-  posted.add(r.journal);
+  posted.set(r.journal,r.sellerId);
   if(!first.has(firm.id))first.set(firm.id,r.journal);
   const cityKey=[r.month,r.code,r.cityId,r.productId].join('|'),sellerKey=[cityKey,r.sellerId,r.siteId].join('|');
   const city=cities.get(cityKey)??{quantity:0,demand:r.demand,price:r.unitPrice};
@@ -22974,7 +22974,7 @@ function worldValidateHouseholdSales(s){
  }
  for(const f of retailers){
   if(first.get(f.id)!==f.householdRetailFirstJournal
-   ||f.journals.some(j=>j.text.startsWith('家計向け現物販売：')&&!posted.has(j.id)))throw Error('家計向け販売の証憑が欠落しています');
+   ||f.journals.some(j=>typeof j.text==='string'&&j.text.startsWith('家計向け現物販売：')&&posted.get(j.id)!==f.id))throw Error('家計向け販売の証憑が欠落しています');
  }
 }
 function worldHouseholdMarketIndex(s,month=ym(s.year,s.month)-1,from=month){

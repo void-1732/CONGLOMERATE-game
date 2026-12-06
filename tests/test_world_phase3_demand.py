@@ -347,7 +347,20 @@ def main():
  let rejected=false;try{parsePayload(savePayload(forged))}catch(e){rejected=e.message.includes('家計向け販売');}
  const missing=structuredClone(saved);delete missing.worldExpansion.householdSales;
  let rejectedDeletion=false;try{parsePayload(savePayload(missing))}catch(e){rejectedDeletion=e.message.includes('家計向け販売の証憑');}
- return {protects,zeroDemand,normalEntry,conserved,accounted,macro,excluded,once,quarter,restored,sectorResponse,rejected,rejectedDeletion};
+ // Reverse provenance must survive simultaneous deletion of the receipt and the seller marker.
+ const rejectEvidence=x=>{try{parsePayload(savePayload(x));return false}catch(e){return e.message.includes('家計向け販売の証憑')}};
+ const all=structuredClone(saved);delete all.worldExpansion.householdSales;
+ for(const f of all.firms)delete f.householdRetailFirstJournal;
+ const rejectedBoth=rejectEvidence(all);
+ const one=structuredClone(saved),victim=sales[0].sellerId;
+ one.worldExpansion.householdSales=one.worldExpansion.householdSales.filter(r=>r.sellerId!==victim);
+ delete company(victim,one).householdRetailFirstJournal;
+ const rejectedOne=rejectEvidence(one);
+ const duplicate=structuredClone(saved),journal=company(victim,duplicate).journals.find(j=>j.id===sales[0].journal);
+ company(manual.id,duplicate).journals.push(structuredClone(journal));
+ let rejectedWrongOwner=false;
+ try{worldValidateHouseholdSales(duplicate)}catch(e){rejectedWrongOwner=e.message.includes('家計向け販売の証憑')}
+ return {protects,zeroDemand,normalEntry,conserved,accounted,macro,excluded,once,quarter,restored,sectorResponse,rejected,rejectedDeletion,rejectedBoth,rejectedOne,rejectedWrongOwner};
 }""")
         assert all(retail.values()),retail
         print("PASS actual household retail, city conservation, B2B hold, real close, books and save:",len(retail),flush=True)
