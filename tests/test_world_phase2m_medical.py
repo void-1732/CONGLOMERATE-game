@@ -191,6 +191,37 @@ def main():
 }""")
         assert len(reserved_service)==4 and all(all(row["checks"].values()) for row in reserved_service),reserved_service
         print("PASS medical: 4 reserved cash boundaries, power metering, atomic refusal and JSON restore")
+        fixed_medical=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Fixed medical upkeep'}),parent=company(s.playerId,s);
+ const capital=60000000,payer=s.seq;
+ post(parent,{investment:capital},{cash:capital},'検証用の設立','investing',s);
+ const f=initFirm(s,{name:'Medical operator',country:'JP',industry:'service',seedBase:600000,publicOwnership:false});
+ f.owners=[{id:parent.id,econ:1,vote:1}];
+ registerEquityLink(s,{parentId:parent.id,childId:f.id,ratio:1,kind:'foundation',considerationLocal:capital,buyerJournal:payer,childJournal:f.journals.find(j=>j.text==='創業資本').id,bookEquityBase:baseFromLocal(capital,'JP'),cashAcquiredBase:baseFromLocal(acc(f,'cash'),'JP')});
+ const a=f.plants[0];a.siteId='JP-TOK';a.condition=100;
+ const b={...structuredClone(a),id:'P-MED-UPKEEP',name:'Second clinic',siteId:'JP-TOK'};
+ f.plants.push(b);syncPlant(f);f.staff.sales=Math.max(4,f.staff.sales);
+ f.research.tree.done=[...new Set([...f.research.tree.done,'production-1','electronics-1'])];
+ s.year=1950;s.month=1;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);syncWorldIdentities(s);
+ post(f,{materials:2800},{cash:2800},'医療検証の有償現物','operating',s);f.stock['PRD-E27']={q:2,v:2800};
+ const x=worldInstallMedicalClinic(s,f.id,a.id,1),y=worldInstallMedicalClinic(s,f.id,b.id,2);y.condition=25;
+ const expected=localFromBase(WORLD_MEDICAL_PROFILE.patientsPerDevice,'JP',s);
+ const charges=(asset,m)=>f.journals.filter(j=>j.when===m&&j.text==='医療インフラの固定維持費 '+asset.id);
+ const m=ym(s.year,s.month),before=acc(f,'maintenance'),cash=acc(f,'cash');
+ worldDepreciateInfrastructure(s);
+ const fixed=expected>0&&acc(f,'maintenance')-before===2*expected&&cash-acc(f,'cash')===2*expected;
+ const booked=[x,y].every(t=>charges(t,m).length===1&&journalAccountFlow(charges(t,m)[0],'maintenance')===expected);
+ const idle=worldMedicalOpenSlots(s,x)===0&&worldMedicalOpenSlots(s,y)===0&&(s.worldExpansion.medicalTreatments?.length??0)===0&&acc(f,'serviceRevenue')===0;
+ const once=JSON.stringify(s);worldDepreciateInfrastructure(s);const idempotent=once===JSON.stringify(s);
+ const restore=!check(parsePayload(savePayload(s))).length&&!consolidate(s).errors.length;
+ worldRetireDomesticAsset(s,f.id,'medical',y.id);
+ s.month++;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);worldDepreciateInfrastructure(s);
+ const next=ym(s.year,s.month),retired=charges(y,next).length===0&&charges(x,next).length===1;
+ const finalClean=!check(s).length&&!consolidate(s).errors.length&&!check(parsePayload(savePayload(s))).length;
+ return {fixed,booked,idle,idempotent,restore,retired,finalClean};
+}""")
+        assert len(fixed_medical)==7 and all(fixed_medical.values()),fixed_medical
+        print("PASS medical fixed infrastructure upkeep: 7/7")
         assert not errors,errors
         browser.close()
     print("PASS Phase 2-M S08 E27, real worker allocation, delivery-only revenue, capacity, "

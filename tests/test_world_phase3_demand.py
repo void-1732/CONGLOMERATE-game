@@ -476,6 +476,18 @@ def main():
  const protection=blocked(manual)&&blocked(stop)&&blocked(reserve)&&blocked(expensive);
  const automatic=clone();delete company(buyer.id,automatic).plants[0].householdOutlet;
  const autonomous=worldPlanSameSitePurchases(automatic).some(r=>r.buyerId===buyer.id&&r.productId===id&&r.quantity>0);
+ // Reserved consumer stock cannot be sold; another viable product must remain procurable.
+ const heldLine=clone(),hb=company(buyer.id,heldLine),hs=company(seller.id,heldLine),otherId='PRD-C01';
+ delete hb.plants[0].householdOutlet;
+ post(hb,{materials:4},{cash:4},'検証用予約在庫','operating',heldLine);hb.stock[otherId]={q:4,v:4};
+ heldLine.worldExpansion.internationalOrders.push({id:'IO-'+heldLine.seq++,sellerId:hb.id,buyerId:heldLine.playerId,productId:otherId,quantity:4,status:'OPEN'});
+ const heldCash=acc(hb,'cash'),heldReceipts=worldPlanSameSitePurchases(heldLine).filter(r=>r.buyerId===hb.id);
+ const reservedLine=heldReceipts.length===1&&heldReceipts[0].productId===id&&hb.stock[otherId].q===4
+  &&heldCash-acc(hb,'cash')===heldReceipts[0].amount&&hs.stock[id].q===stock-heldReceipts[0].quantity;
+ const freeLine=clone(),fb=company(buyer.id,freeLine);
+ delete fb.plants[0].householdOutlet;
+ post(fb,{materials:4},{cash:4},'検証用販売在庫','operating',freeLine);fb.stock[otherId]={q:4,v:4};
+ const freeFirst=worldPlanSameSitePurchases(freeLine).every(r=>r.buyerId!==fb.id);
  // A separate competing-buyer case must reconcile the full set of real receipts,
  // rather than attribute every supplier movement to the focal merchant.
  const competing=clone(),other=initFirm(competing,{name:'Second wholesale buyer',country:'JP',industry:'trade',seedBase:600000});
@@ -506,7 +518,7 @@ def main():
  const sold=(s.worldExpansion.householdSales??[]).find(x=>x.sellerId===buyer.id&&x.productId===id);
  const resale=!!sold&&sold.quantity===4&&sold.bookCost===r.amount&&acc(buyer,'cash')-cash===sold.quantity*sold.unitPrice-r.amount;
  const restore=!check(parsePayload(savePayload(s))).length;
- return {protection,autonomous,bought,once,resale,restore,competition,cityCap,capRestore};
+ return {protection,autonomous,bought,once,resale,restore,competition,cityCap,capRestore,reservedLine,freeFirst};
 }""")
         assert all(auto_wholesale.values()),auto_wholesale
         print("PASS independent merchant funded same-site wholesale and retail, protection and save:",len(auto_wholesale),flush=True)

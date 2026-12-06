@@ -20155,6 +20155,13 @@ function worldTelephoneInfrastructureMaintenance(s,asset,owner){
  if(!asset.id?.startsWith('WTX-'))return 0;
  return Math.max(1,localFromBase(WORLD_TELEPHONE_PROFILE.callsPerMonth,owner.country,s));
 }
+// SPEC-090: one base unit per nominal monthly diagnostic device slot.
+ // Each clinic capitalizes exactly one E27; staffing, treatment and condition
+ // constrain actual throughput, not the fixed equipment charge.
+function worldMedicalInfrastructureMaintenance(s,asset,owner){
+ if(!asset.id?.startsWith('WMC-'))return 0;
+ return Math.max(1,localFromBase(WORLD_MEDICAL_PROFILE.patientsPerDevice,owner.country,s));
+}
 function worldDepreciateAsset(s,asset,owner,month,desc){
  worldValidateEnergyAsset(asset,s);
  if(asset.retiredAt!=null||asset.lastDepreciatedAt===month
@@ -20167,6 +20174,7 @@ function worldDepreciateAsset(s,asset,owner,month,desc){
  const powerUpkeep=worldPowerInfrastructureMaintenance(s,asset,owner);
  if(powerUpkeep)spendExpense(owner,'maintenance',powerUpkeep,'電力インフラの固定維持費 '+asset.id,'operating',s);
  else if(asset.id?.startsWith('WTX-'))spendExpense(owner,'maintenance',worldTelephoneInfrastructureMaintenance(s,asset,owner),'通信インフラの固定維持費 '+asset.id,'operating',s);
+ else if(asset.id?.startsWith('WMC-'))spendExpense(owner,'maintenance',worldMedicalInfrastructureMaintenance(s,asset,owner),'医療インフラの固定維持費 '+asset.id,'operating',s);
  else if(asset.constructionReceiptId)spendExpense(owner,'maintenance',asset.constructionMaintenance,'請負建設インフラの固定維持費 '+asset.id,'operating',s);
  else {const upkeep=worldDirectFreightMaintenance(s,asset,owner);if(upkeep)spendExpense(owner,'maintenance',upkeep,'直接取得物流設備の固定維持費 '+asset.id,'operating',s);}
  asset.accumulatedDepreciation=old+expense;
@@ -25269,8 +25277,11 @@ function worldPlanMerchantPurchases(s,events,plans,observations,firms,bySite){
   for(const bp of buyer.plants??[]){
    const cityId=WORLD_SITE_CITIES[bp.siteId],plan=bp.householdOutlet;
    if(!cityId||!worldDomesticSiteActive(bp,bp.siteId)||findSite(bp.siteId)?.country!==buyer.country||plan?.quantity===0)continue;
-   // An unconfigured merchant sells existing consumer stock before seeking another line.
-   if(!plan&&Object.entries(buyer.stock??{}).some(([id,stock])=>WORLD_PRODUCT_BY_ID.get(id)?.category==='consumer'&&stock?.q>0))continue;
+   // Only free, saleable stock delays an autonomous new line. Fully reserved
+   // consumer stock is not available for retail and must not block other goods.
+   if(!plan&&Object.entries(buyer.stock??{}).some(([id,stock])=>
+    WORLD_PRODUCT_BY_ID.get(id)?.category==='consumer'&&
+    (stock?.q??0)>grossReserves.quantity(buyer,id)+(holds.get(buyer.id+'|'+id)??0)))continue;
    for(const {f:seller,p:sp} of bySite.get(buyer.country+'|'+bp.siteId)??[]){
     if(seller===buyer||seller.industry==='trade')continue;
     for(const [id,stock] of Object.entries(seller.stock??{})){
