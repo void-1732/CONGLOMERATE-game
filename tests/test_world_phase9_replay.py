@@ -299,7 +299,15 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
  const split=idx.quantity(peer,2,active)===direct(peer,2)&&idx.stats().evaluations===2;
  const cash=idx.quantity(peer,.5,active)===direct(peer,.5)&&idx.stats().evaluations===3;
  const player=company(s.playerId,s),fallback=idx.quantity(player,2,active)===direct(player,2)&&idx.stats().evaluations===3;
- return {same,unchanged,split,cash,fallback,legal:f.id!==peer.id&&f.goods!==peer.goods&&f.journals!==peer.journals};
+ const payroll=worldRepresentativePayroll(s),salary=1234,expected=q=>worldPayrollFromInputs(worldPayrollInputs(s,q,salary));
+ const wageOne=payroll.amounts(f,salary),wageTwo=payroll.amounts(peer,salary),wageStats=payroll.stats();
+ const wageExact=JSON.stringify(wageOne)===JSON.stringify(expected(f))&&JSON.stringify(wageTwo)===JSON.stringify(expected(peer))
+  &&wageStats.evaluations===1&&wageStats.hits===1;
+ wageOne.baseWagesProd=-1;
+ const isolated=payroll.amounts(f,salary).baseWagesProd===expected(f).baseWagesProd;
+ peer.staff.sales++;
+ const wageSplit=JSON.stringify(payroll.amounts(peer,salary))===JSON.stringify(expected(peer))&&payroll.stats().evaluations===2;
+ return {same,unchanged,split,cash,fallback,wageExact,isolated,wageSplit,legal:f.id!==peer.id&&f.goods!==peer.goods&&f.journals!==peer.journals};
 }""")
         assert all(representative.values()),representative
         print("PASS exact small firm representative operating plans and legal isolation:",len(representative),flush=True)

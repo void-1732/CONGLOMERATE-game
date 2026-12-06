@@ -137,6 +137,37 @@ def main():
 }""")
         assert all(dated_demand.values()),dated_demand
         print("PASS actual dated household demand and observed technology adoption:",len(dated_demand),flush=True)
+        independent_catalog=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Autonomous catalog output',era:2020}),code='JP';
+ const make=(name,kind)=>{const f=initFirm(s,{name,country:code,industry:'manufacturing',seedBase:5000000}),p=f.plants[0];
+  p.siteId='JP-TOK';p.kind=kind;p.lastProduced=0;p.componentLines=[];
+  f.staff.production=40;f.staff.sales=10;f.marketPresence=[code];
+  for(const id of ['production-1','materials-1'])if(!f.research.tree.done.includes(id))f.research.tree.done.push(id);
+  syncPlant(f);return f;};
+ const a=make('Auto retail producer','assembly'),b=make('Auto material producer','integrated'),buyer=make('Existing input buyer','assembly'),
+  manual=make('Manual zero plan','assembly'),disabled=make('Disabled AI','assembly');
+ const stock=(f,id,q)=>{post(f,{materials:q},{cash:q},'検証用実原料','operating',s);f.stock[id]={q,v:q};};
+ stock(a,'PRD-R23',6);stock(b,'PRD-R20',8);stock(manual,'PRD-R23',6);stock(disabled,'PRD-R23',6);
+ worldPlanSave(buyer,buyer.plants[0],'PRD-C09',2);worldPlanSave(manual,manual.plants[0],'PRD-C02',0);disabled.auto=false;
+ syncWorldIdentities(s);
+ const player=company(s.playerId,s),playerPlan=JSON.stringify(player.plants.map(p=>p.worldPlan)),aCash=acc(a,'cash'),bCash=acc(b,'cash');
+ const plans=worldPlanIndependentCatalogOutput(s,[]),retail=plans.find(r=>r.firmId===a.id),material=plans.find(r=>r.firmId===b.id);
+ const planned=retail?.productId==='PRD-C02'&&retail.quantity===3&&material?.productId==='PRD-M36'&&material.quantity===4;
+ const protectedPlans=manual.plants[0].worldPlan.quantity===0&&!disabled.plants[0].worldPlan&&JSON.stringify(player.plants.map(p=>p.worldPlan))===playerPlan
+  &&buyer.plants[0].worldPlan.productId==='PRD-C09'&&buyer.plants[0].worldPlan.quantity===2;
+ const noSynthetic=acc(a,'cash')===aCash&&acc(b,'cash')===bCash&&!a.stock['PRD-C02']&&!b.stock['PRD-M36'];
+ const repeat=worldPlanIndependentCatalogOutput(s,[]).every(r=>r.firmId!==a.id&&r.firmId!==b.id);
+ produceWorldSupplemental(s,[]);
+ const made=a.stock['PRD-C02']?.q===3&&b.stock['PRD-M36']?.q===4&&a.stock['PRD-R23'].q===0&&b.stock['PRD-R20'].q===0;
+ const receipts=worldPlanSameSitePurchases(s,[]),receipt=receipts.find(r=>r.sellerId===b.id&&r.buyerId===buyer.id&&r.productId==='PRD-M36');
+ const b2b=receipt?.quantity===4&&buyer.stock['PRD-M36']?.q===4&&b.stock['PRD-M36']?.q===0;
+ worldClearHouseholdMarkets(s,[]);
+ const sale=s.worldExpansion.householdSales.find(r=>r.sellerId===a.id&&r.productId==='PRD-C02');
+ const settled=sale?.quantity===3&&a.stock['PRD-C02'].q===0&&acc(a,'cash')>aCash;
+ return {planned,protectedPlans,noSynthetic,repeat,made,b2b,settled,restore:!check(parsePayload(savePayload(s))).length};
+}""")
+        assert all(independent_catalog.values()),independent_catalog
+        print("PASS autonomous idle catalog production, exact same-site input sale and household settlement:",len(independent_catalog),flush=True)
         retail=page.evaluate("""async()=>{
  const s=newWorldGame({country:'JP',name:'Household retail'}),id='PRD-C02',cityId=WORLD_SITE_CITIES['JP-TOK'];
  const player=company(s.playerId,s),quote=()=>worldPhase3ConsumerQuote(s,'MKT-14',id);
