@@ -2015,8 +2015,17 @@ function worldSectorStoragePaths(s,code){
 function worldSectorServicePathWeight(s,code,id){
  const month=ym(s.year,s.month);
  if(id==='PRD-S01'||id==='PRD-S02')return Number(Object.values(WORLD_PASSENGER_ROUTES).some(p=>p.productId===id&&month>=p.opensAt&&[p.from,p.to].some(site=>findSite(site)?.country===code)));
- // Cargo insurance is executable only on the existing domestic freight path.
- if(id==='PRD-S03'||id==='PRD-S07')return Number(Object.values(WORLD_DOMESTIC_CORRIDORS).some(p=>month>=p.opensAt&&findSite(p.from)?.country===code));
+ // Insurance remains domestic-only. Freight also has dated international
+ // origin corridors; an importer alone is not a freight provider.
+ if(id==='PRD-S03'||id==='PRD-S07'){
+  const domestic=Object.values(WORLD_DOMESTIC_CORRIDORS).some(p=>month>=p.opensAt&&findSite(p.from)?.country===code);
+  if(domestic||id==='PRD-S07')return Number(domestic);
+  return Number(Object.entries(WORLD_INTERNATIONAL_CORRIDORS).some(([key,p])=>{
+   const e=worldDomesticProfile(WORLD_INTERNATIONAL_ROUTE_EVIDENCE,key);
+   return !!e&&findSite(p.from)?.country===code&&!!s.world?.[findSite(p.to)?.country]
+    &&month>=worldInternationalOpeningMonth(p,e)&&(e.untilMonth==null||month<e.untilMonth);
+  }));
+ }
  if(id==='PRD-S04'){
   const paths=worldSectorStoragePaths(s,code);
   return Number(paths.domestic.length>0||paths.international.length>0);
@@ -18933,8 +18942,16 @@ function worldServiceActivity(s,productId){
  if(productId==='PRD-S01'||productId==='PRD-S02')return (w.passengerTrips??[])
   .filter(t=>t.status==='ARRIVED'&&WORLD_PASSENGER_ROUTES[t.routeId]?.productId===productId)
   .map(t=>({ref:t.id,providerId:null,customerId:t.firmId,month:t.month,quantity:t.passengers,amount:t.fare}));
- if(productId==='PRD-S03')return (w.domesticShipments??[]).filter(t=>WORLD_DOMESTIC_CORRIDORS[w.domesticRoutes?.[t.routeId]?.profileId])
-  .flatMap(t=>worldDomesticReceiptLots(s,t).map(lot=>({ref:lot.id,providerId:lot.sellerId,customerId:lot.buyerId,month:lot.receivedAt,quantity:lot.quantity,amount:lot.freightCost})));
+ if(productId==='PRD-S03'){
+  const domestic=(w.domesticShipments??[]).filter(t=>WORLD_DOMESTIC_CORRIDORS[w.domesticRoutes?.[t.routeId]?.profileId])
+   .flatMap(t=>worldDomesticReceiptLots(s,t).map(lot=>({ref:lot.id,providerId:lot.sellerId,customerId:lot.buyerId,month:lot.receivedAt,quantity:lot.quantity,amount:lot.freightCost})));
+  // Count physical accepted kilograms, not volume-adjusted load, dispatch,
+  // advances, refunded residuals or each leg of a single transshipment.
+  // Legacy international receipts reimburse fuel instead of a freight tariff.
+  const international=(w.internationalShipments??[]).filter(t=>WORLD_INTERNATIONAL_CORRIDORS[w.internationalRoutes?.[t.routeId]?.profileId])
+   .flatMap(t=>worldInternationalReceiptLots(s,t).map(lot=>({ref:lot.id,providerId:lot.sellerId,customerId:lot.buyerId,month:lot.receivedAt,quantity:lot.quantity,amount:lot.freightSeller??lot.fuelCost})));
+  return [...domestic,...international];
+ }
  if(productId==='PRD-S04')return (w.storageServices??[]).filter(t=>t.closedAt!==null).map(t=>({
   ref:t.id,providerId:phase8StorageProviderAt(s,t,t.closeJournal),customerId:phase8StorageClientAt(s,t,t.closeJournal),month:t.closedAt,quantity:t.quantity*t.months,
   amount:t.quantity*t.months*t.unitFee

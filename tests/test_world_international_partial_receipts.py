@@ -35,7 +35,7 @@ def main():
  const route=worldInternationalRegisterRoute(S,seller.id,'FR-UK-CHANNEL-1994');
  const warehouse=worldInternationalInstallWarehouse(S,buyer.id,bp.id,'FR-UK-CHANNEL-1994');
  const order=worldInternationalPlaceOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R19',
-  quantity:8,cargoLitres:8,unitPriceSeller:101,maxPaymentBuyer:100000000,paymentDays:kind==='credit-delivery'?90:0,orderDay:15});
+  quantity:8,cargoLitres:32,unitPriceSeller:101,maxPaymentBuyer:100000000,paymentDays:kind==='credit-delivery'?90:0,orderDay:15});
  const reserveTrial=quantity=>{
   const state=structuredClone(S),exporter=company(seller.id,state),o=state.worldExpansion.internationalOrders[0];
   const plant=exporter.plants[0];plant.kind='integrated';plant.componentLines=[];
@@ -71,6 +71,9 @@ def main():
  const productIndex=()=>worldPhase3InternationalProductIndex(S,ym(S.year,S.month),ym(1900,1));
  const productRows=(idx,code)=>idx.rows.get(idx.key(code,'PRD-R19'));
  out.noTradeBeforeReceipt=trade().length===0&&productIndex().rows.size===0;
+ const freightRows=()=>worldServiceActivity(S,'PRD-S03');
+ const freightIndex=()=>worldPhase3ServiceMarketIndex(S,ym(S.year,S.month),ym(1900,1));
+ out.freightBeforeReceipt=freightRows().length===0&&freightIndex().rows.size===0;
  const dispatchedCommitment=worldProcurementCommitments(S,[buyer.id]).get(buyer.id);
  out.importCommitments=openCommitment.ordered.get(order.productId)===order.quantity&&openCommitment.commitment===order.maxPaymentBuyer
   &&!dispatchedCommitment.ordered.size&&dispatchedCommitment.shipping.get(order.productId)===t.quantity;
@@ -122,6 +125,16 @@ def main():
  const lots=worldInternationalReceiptLots(S,t),first=lots[0];
  out.receipt=lots.length===1&&first.id.startsWith('IPR-')&&first.quantity===qty&&first.totalBuyer===lot.totalBuyer
   &&f(buyer.id).stock[t.productId].internationalCostLayers?.[first.id]===worldInternationalMargin(lot);
+ const freight=freightRows(),fi=freightIndex(),fr=fi.rows.get(fi.key('FR','PRD-S03'));
+ const freightShare=worldPhase3ServiceQuarterShares(quarterState,frMarket,'FR').find(r=>r.productId==='PRD-S03');
+ out.freightReceipt=freight.length===1&&freight[0].ref===first.id&&freight[0].providerId===seller.id
+  &&freight[0].customerId===buyer.id&&freight[0].quantity===qty&&freight[0].amount===lot.freightSeller&&freight[0].month===first.receivedAt
+  &&original.loadKg>original.quantity;
+ out.freightMarket=fr?.quantity===qty&&fr.records===1&&fr.providers.get(seller.id)===qty
+  &&!fi.rows.has(fi.key('UK','PRD-S03'))
+  &&worldPhase3CatalogMarket(S,frMarket,'FR',{services:fi}).find(r=>r.productId==='PRD-S03')?.serviceObservedQuantity===qty;
+ out.freightQuarter=freightShare?.totalQuantity===qty&&freightShare.sellers.length===1
+  &&freightShare.sellers[0].sellerId===seller.id&&freightShare.sellers[0].shareBps===10000;
  const bad=structuredClone(S);bad.worldExpansion.internationalShipments[0].acceptances[0].quantity++;
  const missing=structuredClone(S);delete missing.worldExpansion.internationalShipments[0].acceptances;
  out.tamper=reject(()=>parsePayload(savePayload(bad)))&&reject(()=>parsePayload(savePayload(missing)));
@@ -154,6 +167,11 @@ def main():
  const finalCommitment=worldProcurementCommitments(S,[buyer.id]).get(buyer.id);
  out.importTerminal=!finalCommitment.shipping.size&&!finalCommitment.ordered.size;
  out.finalProductMarket=productRows(finalIndex,'FR')?.exportQty===expectedQty&&productRows(finalIndex,'UK')?.importQty===expectedQty&&productRows(finalIndex,'FR')?.exportBase===expectedTrade;
+ const finalFreight=freightRows(),expectedFreight=kind.endsWith('refund')?lot.freightSeller:original.freightSeller;
+ out.freightTerminal=finalFreight.reduce((n,r)=>n+r.quantity,0)===expectedQty
+  &&finalFreight.reduce((n,r)=>n+r.amount,0)===expectedFreight
+  &&new Set(finalFreight.map(r=>r.ref)).size===finalFreight.length
+  &&finalFreight.every(r=>r.providerId===seller.id&&r.customerId===buyer.id);
  out.closed=acc(f(seller.id),'worldShipmentStock')===0&&acc(f(buyer.id),'worldSupplierAdvances')===0
   &&acc(f(seller.id),'worldCustomerAdvances')===0&&acc(f(buyer.id),'worldImportDutyPrepaid')===0
   &&acc(f(buyer.id),'worldInternationalReceivable')===0&&acc(f(seller.id),'worldInternationalPayable')===0
