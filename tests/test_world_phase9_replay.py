@@ -202,6 +202,9 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
  return {manufacturing:b.manufacturing>a.manufacturing,trade:b.trade>a.trade,
   service:b.service>=a.service,finite:[...Object.values(a),...Object.values(b)].every(x=>Number.isFinite(x)&&x>=0),
   actual:early.firms.length===58&&late.firms.length===58,
+  diversity:new Set(early.firms.filter(f=>f.name.includes(' 初期')).map(f=>f.industry)).size>=2
+   &&new Set(late.firms.filter(f=>f.name.includes(' 初期')).map(f=>f.industry)).size>=3,
+  paid:early.firms.concat(late.firms).every(f=>acc(f,'cash')>=0),
   capital:plan.every(x=>x.seedBase>0&&x.size>=.35&&x.size<=1.25&&worldOpeningSectorWeights(early,x.country)[x.industry]>0),
   readonly:JSON.stringify(early)===before};
 }""")

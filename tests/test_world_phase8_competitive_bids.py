@@ -761,6 +761,17 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
         }""")
         assert len(registry_cases)==11 and all(registry_cases),registry_cases
         print("Phase 8 frozen exchange registry integrity: 11/11 passed")
+        exchange_arithmetic=page.evaluate("""()=>{
+ const b={version:1,issued:101,treasury:1,owners:[{id:'PUBLIC',count:100,votes:100}],external:[{id:'x',count:100}]};
+ const t={version:1,issued:100,treasury:0,owners:[{id:'A',count:70,votes:70},{id:'PUBLIC',count:30,votes:30}],external:[{id:'x',count:13},{id:'y',count:17}]};
+ const q=phase8ExchangeTerms(b,t,'A',1200,503,11500),numerator=503n*100n*11500n,denominator=100n*1200n*10000n;
+ return {roundUp:q.allocations.every(a=>BigInt(a.newShares)*denominator>=BigInt(a.oldShares)*numerator&&(BigInt(a.newShares)-1n)*denominator<BigInt(a.oldShares)*numerator),
+  dilution:q.dilution===q.newShares/(100+q.newShares),issued:q.postShares===101+q.newShares,
+  total:q.newShares===q.allocations.reduce((n,a)=>n+a.newShares,0),
+  basis:q.costBase===Number((BigInt(q.newShares)*1200n+99n)/100n)};
+}""")
+        assert all(exchange_arithmetic.values()),exchange_arithmetic
+        print("PASS exchange value ratio, exact lot rounding and dilution:",len(exchange_arithmetic),flush=True)
 
         macro_integrity=page.evaluate("""()=>{
  const checks={},reject=fn=>{try{fn();return false}catch(e){return true}};

@@ -2030,6 +2030,7 @@ function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s,
  const w=s.world[code],local=aggregate[code];
  const weights={auto:0,manufacturing:0,trade:0,resource:0,service:0};
  const unmet={auto:0,manufacturing:0,trade:0,resource:0,service:0},plannedUnmet={...unmet},exportDemand={...unmet},retailDemand={...unmet};
+ const netInput=worldPhase3NetInputIndex(s,planned);
  const to=ym(s.year,s.month)-1,retail=worldHouseholdMarketIndex(s,to,to-11).get(code);
  service??=worldPhase3ServiceMarketIndex(s,to,to-11);
  let serviceDemand=0;
@@ -2050,7 +2051,7 @@ function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s,
   const key=pressure.key(code,product.id),orders=(pressure.orders.get(key)??0)+(pressure.importOrders?.get(key)??0),supply=pressure.supply.get(key)??0;
   // Dimensionless pressure per product: never add tonnes, litres and pieces together.
   const shortage=orders>0?orders/(orders+Math.max(0,supply)):0;
-  const gross=planned.planned.get(key)??0,plannedShortage=gross>0?gross/(gross+Math.max(0,supply)):0;
+  const residual=netInput.net.get(key)??0,plannedShortage=residual>0?residual/(residual+Math.max(0,supply)):0;
   // Use the larger of realized exports and pending foreign demand rather than
   // adding overlapping time windows into a fictitious realized sales figure.
   const exported=Math.max(foreign.rows.get(foreign.key(code,product.id))?.exportQty??0,pressure.exportOrders?.get(key)??0);
@@ -3079,13 +3080,23 @@ function worldOpeningFirmPlan(s){
  for(const f of s.firms)if(!f.player&&sectorCounts.has(f.country)){
   const row=sectorCounts.get(f.country);row[f.industry]=(row[f.industry]??0)+1;
  }
+ // Preserve the national GDP allocation, but distribute its additional slots
+ // against worldwide sector coverage as well as local existing competitors.
+ const globalSectorCounts={manufacturing:0,resource:0,service:0,trade:0},globalSectorWeight={manufacturing:0,resource:0,service:0,trade:0};
+ for(const f of s.firms)if(!f.player&&Object.hasOwn(globalSectorCounts,f.industry))globalSectorCounts[f.industry]++;
+ for(const code of codes){
+  const sector=sectorWeights.get(code),total=Object.values(sector).reduce((n,x)=>n+x,0);
+  if(total>0)for(const k of Object.keys(globalSectorWeight))globalSectorWeight[k]+=weights.get(code)*sector[k]/total;
+ }
+ const globalTotal=Object.values(globalSectorWeight).reduce((n,x)=>n+x,0);
  const append=code=>{
   const w=s.world[code],n=counts.get(code),weight=weights.get(code);
   const industrial=clamp(w.wealth,.4,2)*Math.sqrt(Math.max(.1,w.demand)/Math.max(1,w.pop));
   const sector=sectorWeights.get(code),existing=sectorCounts.get(code);
-  const score=k=>sector[k]/(1+(existing[k]??0))*(k==='manufacturing'?industrial:1);
+  const score=k=>sector[k]/(1+(existing[k]??0))*(k==='manufacturing'?clamp(industrial,.75,1.5):1)
+   *Math.max(0,globalSectorWeight[k]/Math.max(1,globalTotal))/(1+globalSectorCounts[k]);
   const industry=Object.keys(sector).sort((a,b)=>score(b)-score(a)||a.localeCompare(b))[0];
-  existing[industry]=(existing[industry]??0)+1;
+  existing[industry]=(existing[industry]??0)+1;globalSectorCounts[industry]++;
   const maturity=clamp(sector[industry],.1,1.5);
   const size=Math.round(clamp((.30+.22*Math.sqrt(weight/median)+.12*industrial)*(.85+.15*maturity),.35,1.25)*100)/100;
   const sectorCapital=industry==='manufacturing'?2350000:850000;
@@ -17265,7 +17276,7 @@ function worldPhase3PreviewForEngine(s,market,code,indexes=null){
   .map(p=>worldPhase3ConsumerQuoteForEngine(s,market,p.id,code,adoption));
  const catalog=worldPhase3CatalogMarket(s,market.id,code,indexes,quotes);
  const activeRows=catalog.filter(q=>q.stockQty>0||q.grossInputPlan>0||q.openOrders>0||q.openImportOrders>0||q.openExportOrders>0);
- const catalogRows=activeRows.slice(0,12).map(q=>`<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)}</td><td>${esc(q.unit??'—')}</td><td class="num">${nfmt(q.stockQty)}</td><td class="num">${nfmt(q.grossInputPlan)}</td><td class="num">${nfmt(q.openOrders)}</td><td class="num">${nfmt(q.openImportOrders)}</td><td class="num">${nfmt(q.openExportOrders)}</td></tr>`).join('');
+ const catalogRows=activeRows.slice(0,12).map(q=>`<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)}</td><td>${esc(q.unit??'—')}</td><td class="num">${nfmt(q.stockQty)}</td><td class="num">${nfmt(q.grossInputPlan)}</td><td class="num">${nfmt(q.netInputPlan)}</td><td class="num">${nfmt(q.openOrders)}</td><td class="num">${nfmt(q.openImportOrders)}</td><td class="num">${nfmt(q.openExportOrders)}</td></tr>`).join('');
  const foreignRows=catalog.filter(q=>q.internationalImportQty>0||q.internationalExportQty>0).map(q=>`<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)}</td><td>${esc(q.unit)}</td><td class="num">${nfmt(q.internationalImportQty)}</td><td class="num">${nfmt(q.internationalExportQty)}</td><td class="num">${baseMoney(q.internationalImportBase)}</td><td class="num">${baseMoney(q.internationalExportBase)}</td></tr>`).join('');
  const importQuarter=worldPhase3ImportQuarterShares(s,market.id,code,indexes?.importQuarter);
  const importRows=importQuarter.flatMap(q=>q.sellers.map(x=>`<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)}</td><td>${esc(company(x.sellerId,s)?.name??x.sellerId)}</td><td class="num">${nfmt(x.quantity)} / ${nfmt(q.totalQuantity)} ${esc(worldProductUnit(q.productId))}</td><td class="num">${(x.shareBps/100).toFixed(2)}%</td></tr>`)).join('');
@@ -17309,8 +17320,8 @@ function worldPhase3PreviewForEngine(s,market,code,indexes=null){
   ${legacyShareRows?`<h4>${referenceArea}直近確定四半期・既存完成車／商品販売シェア</h4><div class="scroll"><table data-legacy-quarter><thead><tr><th>市場商品</th><th>販売企業</th><th>販売数量 / 実績計</th><th>シェア</th></tr></thead><tbody>${legacyShareRows}</tbody></table></div>`:''}
   ${householdShareRows?`<h4>${referenceArea}直近確定四半期・家計向け販売数量シェア</h4><div class="scroll"><table data-household-quarter><thead><tr><th>商品</th><th>販売企業</th><th>販売数量 / 家計向け計</th><th>シェア</th></tr></thead><tbody>${householdShareRows}</tbody></table></div>`:''}
   <h4>${referenceArea}商品市場・全${catalog.length}品目の集計</h4>
-  <p class="hint">実在庫・投入計画・未処理受注のある${activeRows.length}品目（先頭12件）。投入計画と受注は重複し得るため合算しません。国際注文は未検収の需要であり売上・貿易実績ではありません。未実装サービスの取引量は未算定。</p>
-  <div class="scroll"><table><thead><tr><th>商品</th><th>単位</th><th>実在庫</th><th>総投入計画</th><th>国内未処理受注</th><th>輸入未処理注文</th><th>輸出未処理受注</th></tr></thead><tbody>${catalogRows}</tbody></table></div>
+  <p class="hint">実在庫・投入計画・未処理受注のある${activeRows.length}品目（先頭12件）。投入計画と受注は重複し得るため合算しません。不足は法人共通在庫と配送先別の未着注文・輸送中貨物を一度だけ控除した数量です。国際注文は未検収の需要であり売上・貿易実績ではありません。未実装サービスの取引量は未算定。</p>
+  <div class="scroll"><table><thead><tr><th>商品</th><th>単位</th><th>実在庫</th><th>総投入計画</th><th>在庫・発注控除後不足</th><th>国内未処理受注</th><th>輸入未処理注文</th><th>輸出未処理受注</th></tr></thead><tbody>${catalogRows}</tbody></table></div>
   <h4>${referenceArea}前月の商品別国際貨物検収</h4>
   <p class="hint">経済地域別・現物検収数量と商品代金の円相当。出荷・未検収・関税・運賃・カタログ外完成車は含みません。</p>
   ${foreignRows?`<div class="scroll"><table><thead><tr><th>商品</th><th>単位</th><th>輸入数量</th><th>輸出数量</th><th>輸入商品代金</th><th>輸出商品代金</th></tr></thead><tbody>${foreignRows}</tbody></table></div>`:'<p class="hint">前月の商品別国際貨物検収はありません。</p>'}
@@ -17980,6 +17991,7 @@ function worldMarketPanel(s){
   household:worldHouseholdMarketIndex(s),householdQuarter:worldHouseholdMarketIndex(s,end-1,end-3),
   legacyQuarter:worldPhase3LegacyMarketIndex(s,end-1,end-3),
   international:worldPhase3InternationalProductIndex(s),importQuarter:worldPhase3InternationalProductIndex(s,end-1,end-3,true)};
+ indexes.netInput=worldPhase3NetInputIndex(s,indexes.planned);
  const rows=WORLD_MARKETS.map(m=>{
   const active=s.worldExpansion.openMarkets[m.id]!==null;
   const codes=active?worldMarketEngineCodes(s,m):[];
@@ -23108,6 +23120,7 @@ function worldPhase3CatalogMarket(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketI
  const market=WORLD_MARKET_BY_ID.get(marketId);
  if(!market||s.worldExpansion?.openMarkets[marketId]==null||!worldMarketEngineCodes(s,market).includes(code))throw Error('商品市場が未開放');
  const pressure=indexes?.pressure??worldPhase3MarketPressureIndex(s),planned=indexes?.planned??worldPhase3PlannedInputIndex(s);
+ const netInput=indexes?.netInput??worldPhase3NetInputIndex(s,planned);
  const quotes=new Map((consumerQuotes??[]).map(q=>[q.productId,q]));
  let adoption=null;
  const services=indexes?.services??worldPhase3ServiceMarketIndex(s),international=indexes?.international??worldPhase3InternationalProductIndex(s);
@@ -23121,7 +23134,7 @@ function worldPhase3CatalogMarket(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketI
   return {productId:id,category:product.category,unit:worldProductUnit(id),implementation:worldProductImplementation(id).implementation,
    householdForecast:household?.nationalQuantity??null,householdReferencePrice:household?.referencePrice??null,
    householdSoldQty:household?(householdMarket?.get(id)?.quantity??0):null,
-   grossInputPlan:physical?(planned.planned.get(k)??0):null,openOrders:physical?(pressure.orders.get(k)??0):null,
+   grossInputPlan:physical?(planned.planned.get(k)??0):null,netInputPlan:physical?(netInput.net.get(k)??0):null,openOrders:physical?(pressure.orders.get(k)??0):null,
    openImportOrders:physical?(pressure.importOrders?.get(k)??0):null,openExportOrders:physical?(pressure.exportOrders?.get(k)??0):null,
    stockQty,stockBookUnitCost:stockQty>0&&book>0?book/stockQty:null,
    domesticReceiptQty:physical?(receipt?.quantity??0):null,
@@ -24874,6 +24887,22 @@ function worldProcurementObservations(s,buyers){
   holds.set(key,(holds.get(key)??0)+(o.requestedQty??o.quantity));
  }
  return {commitments:worldProcurementCommitments(s,ids),receipts:worldPhase3DomesticReceiptIndex(s),pressure:worldPhase3MarketPressureIndex(s),holds,grossReserves:worldGrossInputReserveIndex(s),budgets:new Map(),siteNeeds:new Map()};
+}
+// Product-specific unmet requirements after allocated pooled inventory and
+// destination-specific open/in-transit commitments. This is a read-only
+// observation, not a purchase, additional order, or sale.
+function worldPhase3NetInputIndex(s,plans=worldPhase3PlannedInputIndex(s)){
+ const net=new Map(),byCity=new Map(),key=plans.key,cityKey=worldPhase3CityProductKey;
+ const observations={commitments:worldProcurementCommitments(s,plans.byFirm.keys()),siteNeeds:new Map()};
+ const firms=new Map(s.firms.map(f=>[f.id,f]));
+ const add=(map,k,q)=>{const n=(map.get(k)??0)+q;if(!Number.isSafeInteger(n)||n<0)throw Error('不足投入需要の集計が上限超過');if(n)map.set(k,n);};
+ for(const [firmId,products] of plans.byFirm){
+  const f=firms.get(firmId);if(!isActiveCorporateFirm(f))continue;
+  for(const [id,need] of products)for(const [site,q] of worldProcurementSiteNeeds(f,id,need,observations)){
+   if(q>0){add(net,key(f.country,id),q);add(byCity,cityKey(f.country,site,id),q);}
+  }
+ }
+ return {net,byCity,key,cityKey};
 }
 // Reuse the same observed price and contract snapshot as recipe procurement.
 // Buy only from a non-trading independent firm at the same registered site;

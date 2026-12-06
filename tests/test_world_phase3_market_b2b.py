@@ -59,11 +59,12 @@ def main():
           const beforeCatalogState=JSON.stringify(S),beforeCatalog=worldPhase3CatalogMarket(S,'MKT-14');
           const initialRice=beforeCatalog.find(q=>q.productId==='PRD-R23');
           const planIndex=worldPhase3PlannedInputIndex(S),groupKey=buyer.country+'|'+buyer.industry+'|'+worldFirmSizeBucket(buyer);
-          const catalogPlan=initialRice.grossInputPlan===4&&initialRice.stockQty===8&&initialRice.openOrders===0
+          const catalogPlan=initialRice.grossInputPlan===4&&initialRice.netInputPlan===4&&initialRice.stockQty===8&&initialRice.openOrders===0
             &&planIndex.groups.get(groupKey)?.get('PRD-R23')===4&&planIndex.byPlant.get(bp.id)===2&&planIndex.byFirm.get(buyer.id)?.get('PRD-R23')?.quantity===4&&beforeCatalogState===JSON.stringify(S);
           worldPlanDomesticPurchases(S,[],planIndex);
           const afterRice=worldPhase3CatalogMarket(S,'MKT-14').find(q=>q.productId==='PRD-R23');
-          const separatePlanOrder=afterRice.grossInputPlan===4&&afterRice.openOrders===4&&afterRice.stockQty===8;
+          const separatePlanOrder=afterRice.grossInputPlan===4&&afterRice.netInputPlan===0&&afterRice.openOrders===4&&afterRice.stockQty===8
+            &&!worldPhase3NetInputIndex(S).byCity.get(worldPhase3CityProductKey('JP','JP-YOK','PRD-R23'));
           const sectorOrdered=worldIndependentSectorScores(S,'JP');
           const sectorPressure=sectorOrdered.resource>sectorBefore.resource&&['auto','manufacturing','trade','service'].every(k=>sectorOrdered[k]===sectorBefore[k]);
           const order=S.worldExpansion.domesticOrders[0];
@@ -289,6 +290,7 @@ def main():
         common_city=page.evaluate("""()=>{
  const s=newWorldGame({country:'FR',name:'Common city market',era:2020}),seller=company(s.playerId,s);
  const buyer=initFirm(s,{name:'Paris buyer',country:'FR',industry:'manufacturing',seedBase:2000000});
+ const capital=Math.max(0,1000000-acc(buyer,'cash'));if(capital)post(buyer,{cash:capital},{capital},'検証用資本','financing',s);
  const id='PRD-R23',site='FR-PAR',alias='FR-LE-BOURGET',other='FR-LYO';
  seller.plants[0].siteId=site;buyer.plants[0].siteId=site;syncPlant(seller);syncPlant(buyer);syncWorldIdentities(s);
  post(seller,{materials:100000},{cash:100000},'検証用在庫','operating',s);seller.stock[id]={q:100,v:100000};
