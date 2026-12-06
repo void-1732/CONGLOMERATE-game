@@ -3940,7 +3940,7 @@ function startGroupMerger(s,parentId,fromId,toId,actor='player'){
 }
 function validateGroupMergerPlans(s){
  const arr=s.groupMergerPlans===undefined?[]:s.groupMergerPlans;if(!Array.isArray(arr))return ['合併手続き台帳の形式が不正です'];
- const issues=[],ids=new Set(),locked=new Set(),exchangeJournals=new Set();
+ const issues=[],ids=new Set(),locked=new Set(),exchangeJournals=new Set(),exchangeLinkIds=new Set(),exchangeJournalOwners=new Map();
  for(const p of arr){
   if(!p||typeof p!=='object'||typeof p.id!=='string'||ids.has(p.id)){issues.push('合併計画ID重複・形式不正');continue}
   ids.add(p.id);
@@ -3979,6 +3979,8 @@ function validateGroupMergerPlans(s){
       &&j.dr[0][0]==='investment'&&j.dr[0][1]===r.considerationLocal&&j.cr[0][0]==='capital'&&j.cr[0][1]===r.considerationLocal);
      if(exchangeJournals.has(r.journal)||!validLink||!validJournal)issues.push(p.id+'：株式交換仕訳が不正');
      exchangeJournals.add(r.journal);
+     if(validLink)exchangeLinkIds.add(l.id);
+     exchangeJournalOwners.set(r.journal,p.parentId);
      const allocations=p.exchange.corporateAllocations??[],receipts=r.corporateReceipts??[];
      if(!Array.isArray(receipts)||receipts.length!==allocations.length||allocations.length&&!Array.isArray(p.exchange.corporateBasis))issues.push(p.id+'：法人株式交換証憑が不正');
      else for(const [i,a] of allocations.entries()){
@@ -3991,10 +3993,12 @@ function validateGroupMergerPlans(s){
       if(!holder||!closed||!hl||origin!==a.id||hl.childId!==p.toId||hl.kind!=='merger-minority-replacement'||hl.buyerJournal!==rec.journal||hl.month!==p.finishedMonth||hl.shareQuantity!==rec.newShares||hl.considerationLocal!==rec.basis
        ||!(old||hj?.when===p.finishedMonth&&hj.kind==='investing'&&hj.text==='合併株式交換・投資簿価承継：'+p.fromId+'→'+p.toId&&hj.amount===rec.basis&&JSON.stringify(hj.dr)===JSON.stringify([['investment',rec.basis]])&&JSON.stringify(hj.cr)===JSON.stringify([['investment',rec.basis]])))issues.push(p.id+'：法人株式交換仕訳が不正');
       exchangeJournals.add(rec.journal);
+      if(hl)exchangeLinkIds.add(hl.id);
+      exchangeJournalOwners.set(rec.journal,a.id);
      }
     }
    }else if(p.exchangeReceipt!==undefined)issues.push(p.id+'：未完了の株式交換証憑が不正');
-  }
+  }else if(p.exchangeReceipt!==undefined)issues.push(p.id+'：株式交換計画のない完了証憑が不正');
   if(p.succession!==undefined){try{phase8ValidateSuccession(s,p);}catch(e){issues.push(p.id+'：'+e.message)}}
   if(mergerPlanActive(p))for(const id of [p.fromId,p.toId]){if(locked.has(id))issues.push('同じ法人に複数の進行中合併があります');locked.add(id);}
  }
@@ -4009,7 +4013,10 @@ function validateGroupMergerPlans(s){
   const archiveCutoff=s.worldExpansion.mergerAccountArchiveFromSeq??s.seq;
   if(!Number.isSafeInteger(archiveCutoff)||archiveCutoff<1||archiveCutoff>s.seq)issues.push('会計承継の繰越証憑の適用開始が不正');
   const receipts=new Map(),sources=new Map();for(const p of arr){if(!p?.succession)continue;const id=p.succession.targetJournal;if(receipts.has(id)||sources.has(p.succession.sourceJournal))issues.push('合併承継仕訳が重複');receipts.set(id,p);sources.set(p.succession.sourceJournal,p);}
-  for(const l of s.equityLinks??[]){const steps=l.mergerTransfers;if(steps===undefined)continue;
+  // Reverse provenance: prevent coordinated deletion of exchange plans and receipts.
+  for(const l of s.equityLinks??[]){
+   if(['merger-exchange','merger-minority-replacement'].includes(l.kind)&&!exchangeLinkIds.has(l.id))issues.push('株式交換計画に対応しない取得原価履歴：'+l.id);
+   const steps=l.mergerTransfers;if(steps===undefined)continue;
    if(!Array.isArray(steps)){issues.push('株式承継の履歴形式が不正：'+l.id);continue;}
    if(!steps.some(x=>x?.sourceJournal!==undefined))continue;
    let id=steps[0]?.fromId,prior=l.month,seq=l.buyerJournal;const seen=new Set([id]);
@@ -4036,6 +4043,8 @@ function validateGroupMergerPlans(s){
   for(const f of s.firms)for(const j of f.journals)if(j.mergerStaff!==undefined){const p=receipts.get(j.id)??sources.get(j.id);if(!p||(j.id===p.succession.targetJournal?p.toId:p.fromId)!==f.id||!p.succession.staffMove)issues.push('人員承継の仕訳証憑が不正：'+f.id);}
   for(const f of s.firms)for(const j of f.journals)if(j.mergerDepositFunding!==undefined&&receipts.get(j.id)?.toId!==f.id&&sources.get(j.id)?.fromId!==f.id)issues.push('預金承継の資金証憑が不正：'+f.id);
   for(const f of s.firms)for(const j of f.journals){
+   if(typeof j.text==='string'&&(j.text.startsWith('合併対価・少数株主株式交換：')||j.text.startsWith('合併株式交換・投資簿価承継：'))&&exchangeJournalOwners.get(j.id)!==f.id)
+    issues.push('株式交換計画に対応しない仕訳：'+f.id);
    if(j.mergerRestrictedCash!==undefined||(j.id>=cutoff&&j.text==='完全子会社間吸収統合・資産負債承継')){
     const p=receipts.get(j.id);if(!p||p.toId!==f.id||j.text!=='完全子会社間吸収統合・資産負債承継'||j.mergerRestrictedCash!==p.succession.restricted)issues.push('合併承継の資金証憑が不正：'+f.id);
    }
