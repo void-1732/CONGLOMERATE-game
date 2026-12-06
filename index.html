@@ -5646,6 +5646,7 @@ async function runMonth(){
     const observations=plans.byFirm.size||hasMerchant?worldProcurementObservations(trial,plans.byFirm.keys()):null;
     worldPlanSameSitePurchases(trial,events,plans,observations);
     worldPlanDomesticPurchases(trial,events,plans,observations);
+    worldPlanInternationalPurchases(trial,events,plans,observations);
    }
   });
   step('INTERNATIONAL_PAYMENTS',()=>{worldSettleDomesticCredit(trial,events);worldInternationalSettleCredit(trial,events)});
@@ -23874,14 +23875,15 @@ function worldInternationalBuyerRefundAccounts(t,pending){
  if(retained)debits.otherExpense=retained;
  return debits;
 }
-function worldInternationalPlaceOrder(s,buyerId,{routeId,warehouseId,productId,quantity,unitPriceSeller,maxPaymentBuyer,paymentDays=0,cargoLitres=0,bankId,orderDay}){
+function worldInternationalPlaceOrder(s,buyerId,{routeId,warehouseId,productId,quantity,unitPriceSeller,maxPaymentBuyer,paymentDays=0,cargoLitres=0,bankId,orderDay},automatic=false){
  const w=s.worldExpansion,route=w?.internationalRoutes?.[routeId],
   warehouse=w?.internationalWarehouses?.[warehouseId],
   profile=WORLD_INTERNATIONAL_CORRIDORS[route?.profileId],
   seller=company(route?.ownerCompanyId,s),buyer=company(buyerId,s);
  if(!route||route.retiredAt!=null||!warehouse||warehouse.retiredAt!=null
   ||warehouse.profileId!==route.profileId||warehouse.ownerCompanyId!==buyerId
-  ||!buyer||!seller||!controller(s,buyerId)||buyer.country===seller.country
+  ||!buyer||!seller||(!automatic&&!controller(s,buyerId))||buyer.country===seller.country
+  ||(automatic&&(!buyer.auto||buyer.player||!seller.auto||seller.player||controlSet(s).has(buyerId)||controlSet(s).has(seller.id)||buyer.distress?.stage>=3||seller.distress?.stage>=3||paymentDays!==0))
   ||!isActiveCorporateFirm(buyer)||!isActiveCorporateFirm(seller)
   ||!worldDomesticSiteActive(seller.plants.find(p=>p.id===route.plantId),profile.from)
   ||!worldDomesticSiteActive(buyer.plants.find(p=>p.id===warehouse.plantId),profile.to)
@@ -25306,6 +25308,84 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
    }
   }
  }
+}
+// Independent AI imports use the same legal-buyer budget, residual recipe
+// site demand and reserved seller stock as direct and domestic purchases.
+function worldPlanInternationalPurchases(s,events=[],plans=null,observations=null){
+ const w=s.worldExpansion;
+ if(!w)return [];
+ const routes=Object.values(w.internationalRoutes??{}).filter(r=>r.retiredAt==null);
+ const warehouses=Object.values(w.internationalWarehouses??{}).filter(h=>h.retiredAt==null);
+ if(!routes.length||!warehouses.length)return [];
+ plans??=worldPhase3PlannedInputIndex(s);
+ if(!plans.byFirm.size)return [];
+ observations??=worldProcurementObservations(s,plans.byFirm.keys());
+ const {commitments,pressure,receipts,holds,grossReserves=worldGrossInputReserveIndex(s)}=observations;
+ const controlled=controlSet(s),eligible=f=>isActiveCorporateFirm(f)&&f.auto&&!f.player&&!controlled.has(f.id)&&!(f.distress?.stage>=3);
+ const free=(f,id)=>Math.max(0,(f.stock?.[id]?.q??0)-Math.max(plans.byFirm.get(f.id)?.get(id)?.quantity??0,grossReserves.quantity(f,id))-(holds.get(f.id+'|'+id)??0));
+ const routeGroups=new Map(),receiverGroups=new Map(),routeHeld=new Map(),warehouseHeld=new Map(),transferHeld=new Map(),result=[];
+ const add=(map,key,q)=>map.set(key,(map.get(key)??0)+q);
+ const reservePath=(route,h,q)=>{
+  add(routeHeld,route.id,q);add(warehouseHeld,h.id,q);
+  if(route.transferWarehouseId)add(transferHeld,route.transferWarehouseId,q);
+ };
+ for(const o of w.internationalOrders??[])if(o.status==='OPEN'){
+  const r=w.internationalRoutes[o.routeId],h=w.internationalWarehouses[o.warehouseId];
+  if(r&&h)reservePath(r,h,worldInternationalLoad(WORLD_INTERNATIONAL_CORRIDORS[r.profileId],o.quantity,o.cargoLitres??0).loadKg);
+ }
+ for(const r of routes){
+  const f=company(r.ownerCompanyId,s),p=WORLD_INTERNATIONAL_CORRIDORS[r.profileId];
+  if(!p||!eligible(f)||!worldInternationalRouteAvailable(s,r.profileId)||!worldDomesticSiteActive(f.plants.find(x=>x.id===r.plantId),p.from))continue;
+  const rows=routeGroups.get(r.profileId)??[];rows.push({r,f,p});routeGroups.set(r.profileId,rows);
+ }
+ for(const h of warehouses){
+  const f=company(h.ownerCompanyId,s),p=WORLD_INTERNATIONAL_CORRIDORS[h.profileId];
+  if(!p||!eligible(f)||!routeGroups.has(h.profileId)||!worldDomesticSiteActive(f.plants.find(x=>x.id===h.plantId),p.to))continue;
+  const rows=receiverGroups.get(f.id)??[];rows.push(h);receiverGroups.set(f.id,rows);
+ }
+ for(const [buyerId,products] of [...plans.byFirm].sort(([a],[b])=>a.localeCompare(b))){
+  const buyer=company(buyerId,s),hs=receiverGroups.get(buyerId),commit=commitments.get(buyerId);
+  if(!hs||!commit||!eligible(buyer))continue;
+  for(const [id,need] of products){
+   const sites=worldProcurementSiteNeeds(buyer,id,need,observations);
+   for(;;){
+    const budget=worldProcurementBudget(s,buyer,observations);
+    if(budget<1)break;
+    let best=null;
+    for(const h of hs)for(const {r,f,p} of routeGroups.get(h.profileId)??[]){
+     if(f.country===buyer.country||!worldInternationalCargoAllowed(id,r.profileId))continue;
+     const missing=sites.get(p.to)??0;
+     if(!missing||!free(f,id))continue;
+     const transfer=p.transfer?worldInternationalTransferWarehouse(s,f,p,r.transferWarehouseId):null;
+     if(p.transfer&&!transfer)continue;
+     const transferRoom=transfer?worldWarehouseEffectiveCapacity(transfer,WORLD_DOMESTIC_WAREHOUSE_PROFILES[transfer.profileId].capacity)-worldDomesticWarehouseReservations(w,transfer.id)-(transferHeld.get(transfer.id)??0):Infinity;
+     const room=worldWarehouseEffectiveCapacity(h,p.warehouseCapacityKg)-worldInternationalWarehouseReservations(w,h.id)-(warehouseHeld.get(h.id)??0);
+     const capacity=Math.floor(r.capacityKg*(r.condition??100)/100)-(routeHeld.get(r.id)??0);
+     const max=Math.min(missing,free(f,id),room,capacity,transferRoom,100000);
+     if(max<1)continue;
+     const price=worldPhase3RegionalB2BUnitPrice(s,f,id,p.from,pressure,receipts);
+     if(price>10000000)continue;
+     for(let q=max;q>=1;q--){
+      const quote=worldInternationalQuote(s,r,id,q,price,buyerId);
+      if(quote.problem||quote.totalBuyer>budget||quote.totalBuyer>1000000000||quote.goodsSeller<quote.bookCost||free(f,p.fuel)<quote.fuelRequired+(p.fuel===id?q:0))continue;
+      const tie=r.id+'|'+h.id;
+      if(!best||BigInt(quote.totalBuyer)*BigInt(best.quote.quantity)<BigInt(best.quote.totalBuyer)*BigInt(q)||(BigInt(quote.totalBuyer)*BigInt(best.quote.quantity)===BigInt(best.quote.totalBuyer)*BigInt(q)&&tie<best.tie))best={r,h,f,p,quote,tie};
+      break;
+     }
+    }
+    if(!best)break;
+    const {r,h,f,p,quote}=best,q=quote.quantity;
+    const order=worldInternationalPlaceOrder(s,buyerId,{routeId:r.id,warehouseId:h.id,productId:id,quantity:q,unitPriceSeller:quote.unitPriceSeller,maxPaymentBuyer:quote.totalBuyer},true);
+    reservePath(r,h,q);add(holds,f.id+'|'+id,q);add(holds,f.id+'|'+p.fuel,quote.fuelRequired);
+    worldUseProcurementBudget(observations,buyerId,quote.totalBuyer);
+    worldUseProcurementSiteNeed(sites,p.to,q);
+    commit.commitment+=quote.totalBuyer;add(commit.ordered,id,q);worldRecordProcurementDestination(commit,id,p.to,q);
+    add(pressure.importOrders,pressure.key(buyer.country,id),q);add(pressure.exportOrders,pressure.key(f.country,id),q);
+    result.push(order);events.push('国際B2B '+order.id+' 生産用原料を発注');
+   }
+  }
+ }
+ return result;
 }
 function worldBuyCargoInsurance(s,clientId,providerId,shipmentId,coverage,premium){
  const w=s.worldExpansion,client=company(clientId,s),provider=company(providerId,s),month=ym(s.year,s.month);

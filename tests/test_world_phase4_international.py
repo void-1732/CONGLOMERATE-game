@@ -17,6 +17,38 @@ def main(observe_receipts=None):
         page.wait_for_function("STORAGE_READY")
         if observe_receipts is not None:
             observe_receipts(page)
+        auto_import=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Independent import test'}),root=s.playerId;
+ const b=initFirm(s,{country:'UK',name:'UK input buyer',industry:'manufacturing',seedBase:1900000});
+ const f=initFirm(s,{country:'FR',name:'France input seller',industry:'manufacturing',seedBase:1900000});
+ s.year=2000;s.month=1;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);syncWorldIdentities(s);
+ const bp=b.plants[0],sp=f.plants[0];bp.siteId='UK-LON';sp.siteId='FR-PAR';bp.kind='integrated';
+ for(const x of [b,f]){x.auto=true;x.research.tree.done=[...new Set([...x.research.tree.done,'production-1','materials-1'])];}
+ const put=(x,id,q,v)=>{post(x,{materials:v},{cash:v},'検証用現物取得','operating',s);x.stock[id]={q,v};};
+ put(f,'PRD-E15',1,2500);put(f,'PRD-M16',100,1000);put(f,'PRD-R19',50,2500);put(b,'PRD-E20',1,200);
+ s.playerId=f.id;const r=worldInternationalRegisterRoute(s,f.id,'FR-UK-CHANNEL-1994');
+ s.playerId=b.id;const h=worldInternationalInstallWarehouse(s,b.id,bp.id,'FR-UK-CHANNEL-1994');s.playerId=root;
+ bp.worldPlan={productId:'PRD-M12',quantity:10};b.staff.production=Math.max(20,b.staff.production);
+ const plans=worldPhase3PlannedInputIndex(s),need=plans.byFirm.get(b.id)?.get('PRD-R19');
+ if(!need?.quantity)throw Error('fixture missing input plan');
+ const obs=worldProcurementObservations(s,plans.byFirm.keys()),cash=acc(b,'cash'),stock=f.stock['PRD-R19'].q,seq=s.seq;
+ const orders=worldPlanInternationalPurchases(s,[],plans,obs),o=orders[0];
+ if(!o)throw Error('no import order '+JSON.stringify({need:need.quantity,budget:worldProcurementBudget(s,b,obs),quote:worldInternationalQuote(s,r,'PRD-R19',1,100,b.id),eligible:[b.auto,f.auto,b.distress,f.distress],sites:[...need.siteQuantities]}));
+ const queued=orders.length===1&&o.status==='OPEN'&&o.quantity===Math.min(need.quantity,8)&&o.sellerId===f.id&&o.buyerId===b.id;
+ const noPrematureSale=acc(b,'cash')===cash&&f.stock['PRD-R19'].q===stock&&s.seq===seq+1;
+ const indexed=obs.pressure.importOrders.get('UK|PRD-R19')===o.quantity&&obs.pressure.exportOrders.get('FR|PRD-R19')===o.quantity;
+ const noDuplicate=worldPlanInternationalPurchases(s,[],plans,obs).length===0&&worldPlanInternationalPurchases(s,[],plans).length===0;
+ const saved=parsePayload(savePayload(s)),restored=saved.worldExpansion.internationalOrders.some(x=>x.id===o.id);
+ const blocked=structuredClone(s);company(b.id,blocked).auto=false;
+ const refusal=worldPlanInternationalPurchases(blocked,[]).length===0;
+ s.month++;worldInternationalResolveOrders(s);
+ const shipment=s.worldExpansion.internationalShipments.find(t=>t.orderId===o.id);
+ const dispatched=!!shipment&&o.status==='FILLED'&&shipment.quantity===o.quantity&&f.stock['PRD-R19'].q===stock-o.quantity;
+ const clean=!check(s).length&&!consolidate(s).errors.length&&!check(parsePayload(savePayload(s))).length;
+ return {queued,noPrematureSale,indexed,noDuplicate,restored,refusal,dispatched,clean};
+}""")
+        assert len(auto_import)==8 and all(auto_import.values()),auto_import
+        print("PASS independent international recipe procurement: 8/8")
         result=page.evaluate("""() => {
           S=newWorldGame({country:'UK',name:'Phase 4 Channel freight'});
           // Historical exact-amount fixture; new tariff is covered by the monthly freight audit.
