@@ -25990,19 +25990,46 @@ function worldValidateRefineryBatches(s){
  }
  for(const firm of s.firms)if(firm.refineryFirstJournal!==first.get(firm.id))throw Error('共同精製の履歴開始仕訳が不正です：'+firm.id);
 }
+function worldCatalogPaidPowerQuote(s,p,recipe){
+ const w=s.worldExpansion,limit=worldManufacturingPowerLimit(s,p),perUnit=recipe.powerKwh||(limit!==Infinity?1:0);
+ if(!perUnit)return {capacity:Infinity,unitCost:0};
+ const b=w.powerAllocations?.[p.id];
+ if(!b||!['FUEL_GENERATED','FUEL_TRANSFERRED'].includes(b.source))return {capacity:0,unitCost:0};
+ const capacity=Math.floor(Math.min(limit,worldPowerAvailable(s,p.id))/perUnit);
+ if(capacity<1)return {capacity:0,unitCost:0};
+ const receipt=b.source==='FUEL_GENERATED'?w.energyReceipts?.find(r=>r.id===b.receiptId):w.powerTransfers?.find(r=>r.id===b.receiptId);
+ if(!receipt)return {capacity:0,unitCost:0};
+ const pool=b.source==='FUEL_GENERATED'?receipt.fuelBookCost:(receipt.amount??receipt.fuelBookCost);
+ if(!Number.isSafeInteger(pool)||pool<0||!Number.isSafeInteger(b.capacityKwh)||b.capacityKwh<1)return {capacity:0,unitCost:0};
+ // Conservative upper unit cost; the execution path still takes exact cumulative lot cost.
+ return {capacity,unitCost:Math.ceil(pool/b.capacityKwh*perUnit)};
+}
 // Independent manufacturers can use genuinely idle, unconfigured ordinary plants
 // for catalog goods. Existing explicit plans (even zero) and player group are protected.
 // Only already stocked inputs and confirmed available technology/equipment are used;
-// registered power and complex process decisions remain explicit for now.
+// metered power must be backed by a real receipt; complex co-production stays explicit.
 function worldPlanIndependentCatalogOutput(s,events=[]){
  if(!s.worldExpansion)return [];
  const controlled=controlSet(s),eligible=f=>f.auto&&!f.player&&!controlled.has(f.id)&&isActiveCorporateFirm(f)&&!(f.distress?.stage>=3);
  const firms=s.firms.filter(f=>eligible(f)&&f.industry==='manufacturing'&&!f.plants.some(p=>p.worldPlan?.quantity>0)
   &&Object.entries(f.stock??{}).some(([id,v])=>WORLD_PRODUCT_BY_ID.has(id)&&v?.q>0)).sort((a,b)=>a.id.localeCompare(b.id));
  if(!firms.length)return [];
- const needs=worldPhase3PlannedInputIndex(s),commitments=worldProcurementCommitments(s,needs.byFirm.keys()),pressure=worldPhase3MarketPressureIndex(s);
+ const needs=worldPhase3PlannedInputIndex(s),observations=worldProcurementObservations(s,needs.byFirm.keys());
+ const {commitments,holds,grossReserves}=observations;
  const adoption=worldConsumerDemandAdoptionIndex(s),quotes=new Map(),plannedOutput=new Map(),result=[];
- const key=(code,id)=>code+'|'+id;
+ const key=(code,id)=>code+'|'+id,siteKey=(code,site,id)=>code+'|'+site+'|'+id;
+ // Stock at an unrelated site is not an offer to the local buyer.
+ // Count each firm once per reachable site; no stock is moved or pledged here.
+ const localSupply=new Map();
+ for(const f of s.firms)if(eligible(f)){
+  const sites=new Set(f.plants.filter(p=>worldDomesticSiteActive(p,p.siteId)&&findSite(p.siteId)?.country===f.country).map(p=>p.siteId));
+  for(const [id,stock] of Object.entries(f.stock??{})){
+   if(!WORLD_PRODUCT_BY_ID.has(id)||!Number.isSafeInteger(stock?.q)||stock.q<1||!Number.isSafeInteger(stock.v)||stock.v<1)continue;
+   const reserved=Math.max(needs.byFirm.get(f.id)?.get(id)?.quantity??0,grossReserves.quantity(f,id))+(holds.get(f.id+'|'+id)??0);
+   const free=Math.max(0,stock.q-reserved);
+   for(const site of sites){const k=siteKey(f.country,site,id);localSupply.set(k,(localSupply.get(k)??0)+free);}
+  }
+ }
  // Demand is based on exact existing independent buyer recipes and net unmet
  // input requirements. Existing orders and transit are not additional demand.
  const demand=new Map(),buyers=new Map(s.firms.map(f=>[f.id,f]));
@@ -26020,7 +26047,7 @@ function worldPlanIndependentCatalogOutput(s,events=[]){
  }
  for(const f of s.firms)if(isActiveCorporateFirm(f))for(const p of f.plants??[]){
   if(!p.worldPlan?.quantity||!worldDomesticSiteActive(p,p.siteId))continue;
-  const k=key(f.country,p.worldPlan.productId);plannedOutput.set(k,(plannedOutput.get(k)??0)+Math.min(p.capacity,p.worldPlan.quantity));
+  const k=siteKey(f.country,p.siteId,p.worldPlan.productId);plannedOutput.set(k,(plannedOutput.get(k)??0)+Math.min(p.capacity,p.worldPlan.quantity));
  }
  for(const f of firms){
   const market=WORLD_MARKET_BY_ID.get(WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY[f.country])?.marketId);
@@ -26029,17 +26056,21 @@ function worldPlanIndependentCatalogOutput(s,events=[]){
   let best=null;
   for(const p of f.plants){
    if(p.worldPlan!=null||p.wirePlan>0||p.lastProduced>0||p.componentLines?.length||!canPlanWireProduction(p)
-    ||!worldDomesticSiteActive(p,p.siteId)||findSite(p.siteId)?.country!==f.country||worldManufacturingPowerLimit(s,p)!==Infinity)continue;
+    ||!worldDomesticSiteActive(p,p.siteId)||findSite(p.siteId)?.country!==f.country)continue;
    const cityId=WORLD_SITE_CITIES[p.siteId];
    if(!cityId)continue;
    const cap=staffedProductionCapacity(f,Math.floor(p.capacity*p.condition/100),labor[p.id]?.assigned??0);
    if(cap<1)continue;
    for(const recipe of WORLD_SUPPLEMENTAL_RECIPES){
-    if(recipe.equipment||recipe.powerKwh||!recipe.inputs.length||!recipe.inputs.every(([id])=>WORLD_PRODUCT_BY_ID.has(id))
+    if(!recipe.inputs.length||!recipe.inputs.every(([id])=>WORLD_PRODUCT_BY_ID.has(id))
      ||!worldRecipeUnlocked(f,recipe,s.year)||(recipe.plantKind&&recipe.plantKind!==p.kind))continue;
-    const id=recipe.id,category=WORLD_PRODUCT_BY_ID.get(id)?.category,k=key(f.country,id);
+    const tool=recipe.equipment?worldManufacturingTool(s,f.id,p.id,recipe.equipment):null;
+    if(recipe.equipment&&!tool)continue;
+    const power=worldCatalogPaidPowerQuote(s,p,recipe);
+    const id=recipe.id,category=WORLD_PRODUCT_BY_ID.get(id)?.category,k=key(f.country,id),localKey=siteKey(f.country,p.siteId,id);
     const conversion=Math.max(1,localFromBase(recipe.cost*eraCostFactor(s.year),f.country,s));
-    let q=Math.min(cap,Math.floor(phase7AvailableCash(s,f)/conversion)),unitCost=conversion;
+    const effective=staffedProductionCapacity(f,Math.floor(p.capacity*Math.min(p.condition,tool?.condition??100)/100),labor[p.id]?.assigned??0);
+    let q=Math.min(cap,effective,power.capacity,Math.floor(phase7AvailableCash(s,f)/conversion)),unitCost=conversion+power.unitCost;
     for(const [input,n] of recipe.inputs){
      const st=f.stock[input];if(!st||!Number.isSafeInteger(st.q)||st.q<n||!Number.isSafeInteger(st.v)||st.v<0){q=0;break;}
      q=Math.min(q,Math.floor(st.q/n));unitCost+=Math.ceil(st.v/st.q*n);
@@ -26053,16 +26084,16 @@ function worldPlanIndependentCatalogOutput(s,events=[]){
      price=city?.referencePrice??0;
      q=Math.min(q,Math.max(0,(city?.quantity??0)-(f.stock[id]?.q??0)));
     }else if(category==='material'||category==='equipment'){
-     // Conservative target: account for existing national stock and planned
-     // output before supplying the reachable buyer's exact remaining need.
+     // Conservative local target: existing reachable, unreserved inventory and
+     // other planned production compete before new output is selected.
      price=Math.ceil(unitCost*1.05);
-     const rows=demand.get(f.country+'|'+p.siteId+'|'+id)??[];
+     const rows=demand.get(localKey)??[];
      const wanted=rows.filter(r=>r.buyerId!==f.id).reduce((n,r)=>n+Math.min(r.missing,Math.floor(r.budget/Math.max(1,Math.ceil(price*1.10)))),0);
-     q=Math.min(q,Math.max(0,wanted-(pressure.supply.get(k)??0)-(plannedOutput.get(k)??0)));
+     q=Math.min(q,Math.max(0,wanted-(localSupply.get(localKey)??0)-(plannedOutput.get(localKey)??0)));
     }else continue;
     if(q<1||price<=unitCost||price>10000000)continue;
     const margin=BigInt(q)*BigInt(price-unitCost),tie=id+'|'+p.id;
-    if(!best||margin>best.margin||(margin===best.margin&&tie<best.tie))best={p,id,q,margin,tie,k};
+    if(!best||margin>best.margin||(margin===best.margin&&tie<best.tie))best={p,id,q,margin,tie,k:localKey};
    }
   }
   if(!best)continue;

@@ -139,6 +139,9 @@ def main():
         print("PASS actual dated household demand and observed technology adoption:",len(dated_demand),flush=True)
         independent_catalog=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Autonomous catalog output',era:2020}),code='JP';
+ // This fixture verifies direct household settlement. Separate existing merchant
+ // fixtures verify wholesale/retail chains; unrelated AI must not buy this lot.
+ for(const f of s.firms)if(!f.player)f.auto=false;
  const make=(name,kind)=>{const f=initFirm(s,{name,country:code,industry:'manufacturing',seedBase:5000000}),p=f.plants[0];
   p.siteId='JP-TOK';p.kind=kind;p.lastProduced=0;p.componentLines=[];
   f.staff.production=40;f.staff.sales=10;f.marketPresence=[code];
@@ -159,15 +162,42 @@ def main():
  const repeat=worldPlanIndependentCatalogOutput(s,[]).every(r=>r.firmId!==a.id&&r.firmId!==b.id);
  produceWorldSupplemental(s,[]);
  const made=a.stock['PRD-C02']?.q===3&&b.stock['PRD-M36']?.q===4&&a.stock['PRD-R23'].q===0&&b.stock['PRD-R20'].q===0;
+ const beforeSeller=acc(b,'cash'),beforeBuyer=acc(buyer,'cash'),beforeBuyerMaterials=acc(buyer,'materials'),beforeSellerCost=b.stock['PRD-M36'].v;
  const receipts=worldPlanSameSitePurchases(s,[]),receipt=receipts.find(r=>r.sellerId===b.id&&r.buyerId===buyer.id&&r.productId==='PRD-M36');
- const b2b=receipt?.quantity===4&&buyer.stock['PRD-M36']?.q===4&&b.stock['PRD-M36']?.q===0;
+ const b2b=receipt?.quantity===4&&buyer.stock['PRD-M36']?.q===4&&b.stock['PRD-M36']?.q===0
+  &&receipt.bookCost===beforeSellerCost&&acc(buyer,'cash')===beforeBuyer-receipt.amount
+  &&acc(buyer,'materials')===beforeBuyerMaterials+receipt.amount
+  &&acc(b,'cash')===beforeSeller+receipt.amount-receipts.filter(r=>r.buyerId===b.id).reduce((n,r)=>n+r.amount,0);
+ const beforeSale={cash:acc(a,'cash'),materials:acc(a,'materials'),sales:acc(a,'sales'),cogs:acc(a,'cogs'),q:a.stock['PRD-C02'].q,v:a.stock['PRD-C02'].v};
  worldClearHouseholdMarkets(s,[]);
- const sale=s.worldExpansion.householdSales.find(r=>r.sellerId===a.id&&r.productId==='PRD-C02');
- const settled=sale?.quantity===3&&a.stock['PRD-C02'].q===0&&acc(a,'cash')>aCash;
+ const sale=(s.worldExpansion.householdSales??[]).find(r=>r.sellerId===a.id&&r.productId==='PRD-C02');
+ const settled=sale?.quantity===3&&beforeSale.q===3&&a.stock['PRD-C02'].q===0&&a.stock['PRD-C02'].v===0
+  &&sale.bookCost===beforeSale.v&&acc(a,'cash')===beforeSale.cash+sale.quantity*sale.unitPrice
+  &&acc(a,'sales')===beforeSale.sales-sale.quantity*sale.unitPrice
+  &&acc(a,'materials')===beforeSale.materials-sale.bookCost&&acc(a,'cogs')===beforeSale.cogs+sale.bookCost;
  return {planned,protectedPlans,noSynthetic,repeat,made,b2b,settled,restore:!check(parsePayload(savePayload(s))).length};
 }""")
         assert all(independent_catalog.values()),independent_catalog
         print("PASS autonomous idle catalog production, exact same-site input sale and household settlement:",len(independent_catalog),flush=True)
+        paid_power_quote=page.evaluate("""()=>{
+ const s=newWorldGame({era:2020,country:'JP',name:'Paid catalog power quote'}),f=company(s.playerId,s),p=f.plants[0];
+ p.kind='integrated';p.lastProduced=0;p.componentLines=[];syncPlant(f);
+ if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');
+ const put=(id,q,v)=>{post(f,{materials:v},{cash:v},'検証用実物仕入','operating',s);const st=f.stock[id]??={q:0,v:0};st.q+=q;st.v+=v;};
+ put('PRD-E04',1,300);worldInstallGenerator(s,f.id,p.id);
+ const recipe=WORLD_SUPPLEMENTAL_RECIPES.find(r=>r.powerKwh>0);
+ const stopped=worldCatalogPaidPowerQuote(s,p,recipe).capacity===0;
+ put('PRD-R04',10,100);worldGeneratePower(s,f.id,p.id,10);
+ const b=s.worldExpansion.powerAllocations[p.id],snap=JSON.stringify(s),q=worldCatalogPaidPowerQuote(s,p,recipe);
+ const expected=Math.floor(worldPowerAvailable(s,p.id)/recipe.powerKwh);
+ const conservative=q.unitCost>=0&&q.unitCost*expected>=worldFuelCostForDraw(b,100,expected*recipe.powerKwh);
+ const readOnly=JSON.stringify(s)===snap;
+ const clone=structuredClone(s);clone.worldExpansion.powerAllocations[p.id].source='TEST_FIXTURE';
+ const fixtureExcluded=worldCatalogPaidPowerQuote(clone,p,recipe).capacity===0;
+ return {stopped,available:q.capacity===expected&&expected>0,conservative,readOnly,fixtureExcluded,restore:!check(parsePayload(savePayload(s))).length};
+}""")
+        assert all(paid_power_quote.values()),paid_power_quote
+        print("PASS catalog planning actual paid electricity, outage and fixture exclusion:",len(paid_power_quote),flush=True)
         retail=page.evaluate("""async()=>{
  const s=newWorldGame({country:'JP',name:'Household retail'}),id='PRD-C02',cityId=WORLD_SITE_CITIES['JP-TOK'];
  const player=company(s.playerId,s),quote=()=>worldPhase3ConsumerQuote(s,'MKT-14',id);

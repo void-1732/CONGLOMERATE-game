@@ -311,6 +311,22 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
 }""")
         assert all(representative.values()),representative
         print("PASS exact small firm representative operating plans and legal isolation:",len(representative),flush=True)
+        payroll_close=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Representative actual wage journals',era:2020});
+ const a=initFirm(s,{name:'Wage A',country:'JP',industry:'service',seedBase:2000000,size:.5}),b=initFirm(s,{name:'Wage B',country:'JP',industry:'service',seedBase:2000000,size:.5});
+ syncWorldIdentities(s);
+ const direct=structuredClone(s),grouped=structuredClone(s),e1=[],e2=[],idx=worldRepresentativePayroll(grouped);
+ worldWithTechDiffusionIndex(direct,()=>laborAndPlant(direct,e1,'service'));
+ worldWithTechDiffusionIndex(grouped,()=>laborAndPlant(grouped,e2,'service',idx));
+ const journals=q=>[a.id,b.id].map(id=>company(id,q).journals.filter(j=>j.when===ym(q.year,q.month)&&j.text==='月次給与・製造労務原価'));
+ const one=journals(direct),two=journals(grouped);
+ return {paid:one.every(v=>v.length===1),journals:JSON.stringify(one)===JSON.stringify(two),
+  ledgers:[a.id,b.id].every(id=>JSON.stringify(company(id,direct).ledger)===JSON.stringify(company(id,grouped).ledger)),
+  entireState:JSON.stringify(direct)===JSON.stringify(grouped),events:JSON.stringify(e1)===JSON.stringify(e2),
+  reused:idx.stats().hits>0};
+}""")
+        assert all(payroll_close.values()),payroll_close
+        print("PASS representative payroll actual monthly wage journals and entire-state equivalence:",len(payroll_close),flush=True)
         sector_development=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Sector development flows',era:2020}),code='JP';
  const f=s.firms.find(q=>q.country===code&&isActiveCorporateFirm(q)&&q.industry==='manufacturing');
