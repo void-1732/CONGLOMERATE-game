@@ -258,9 +258,14 @@ def main():
           forged.worldExpansion.constructionReceipts.find(r=>r.contractId===id).assetId='GEN-other';
           const saved=restored.worldExpansion.powerGenerators[bp].constructionReceiptId===receipt.id
             &&!check(restored).length&&!consolidate(restored).errors.length&&reject(()=>parsePayload(savePayload(forged)));
-          return {gated,partial,delivered,accounted,operating,saved};
+          const g=w.powerGenerators[bp],f=company(bid,S),upkeep=worldPowerInfrastructureMaintenance(S,g,f);
+          const booked=f.journals.filter(j=>j.when===S.monthCommitted&&j.text==='電力インフラの固定維持費 '+g.id);
+          const fixedUpkeep=booked.length===1&&journalAccountFlow(booked[0],'maintenance')===upkeep
+            &&!f.journals.some(j=>j.when===S.monthCommitted&&j.text==='請負建設インフラの固定維持費 '+g.id)
+            &&g.constructionMaintenance===asset.constructionMaintenance;
+          return {gated,partial,delivered,accounted,operating,saved,fixedUpkeep};
         }""",ids)
-        assert len(power)==6 and all(power.values()),power
+        assert len(power)==7 and all(power.values()),power
         print("PASS Phase 6 contracted power generation: UI order, physical construction, settlement, fuel and restore")
         regions=page.evaluate("""({sid})=>{
           const f=company(sid,S),site=findSite('DE-BER');

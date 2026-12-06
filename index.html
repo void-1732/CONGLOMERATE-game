@@ -19640,7 +19640,7 @@ function worldAiPowerSupplyQuote(s,c){
  while(lo<hi){const mid=lo+Math.floor((hi-lo)/2);if(worldGeneratorNetOutput(g,mid)>=needed)hi=mid;else lo=mid+1;}
  const fuelQty=lo,delivered=requested-Math.ceil(requested*terms.lossBps/10000);
  // Conservative stand-alone margin: no assumed revenue from existing commitments.
- const gross=delivered*c.unitPrice,fuelCost=worldStockBookPortion(fuel,fuelQty),maintenance=g.constructionMaintenance??0;
+ const gross=delivered*c.unitPrice,fuelCost=worldStockBookPortion(fuel,fuelQty),maintenance=worldPowerInfrastructureMaintenance(s,g,seller);
  if(!Number.isSafeInteger(gross)||!Number.isSafeInteger(fuelCost)||gross<1||fuelCost<1
   ||gross<Math.ceil((fuelCost+maintenance)*1.1))return null;
  return {fuelQty,delivered,gross,fuelCost,maintenance,net:gross-fuelCost-maintenance};
@@ -19892,7 +19892,7 @@ function worldAiPublicPowerQuote(s,f,p,budget){
   while(sent>=2&&sent-Math.ceil(sent*t.lossBps/10000)>limit)sent--;
   if(sent<2)continue;
   const delivered=sent-Math.ceil(sent*t.lossBps/10000),gross=delivered*price,cost=worldStockBookPortion(fuel,n);
-  const maintenance=g?.constructionReceiptId?(g.constructionMaintenance??0):0,net=gross-cost-maintenance;
+  const maintenance=worldPowerScaleMaintenance(s,f,p.capacity*10)+worldPowerScaleMaintenance(s,f,t.capacityKwh),net=gross-cost-maintenance;
   const capital=generatorCost+lineCost,months=net>0?Math.ceil(capital/net):Infinity;
   if(months<=120&&(!best||months<best.months||(months===best.months&&net>best.net)))
    best={firmId:f.id,plantId:p.id,siteId:p.siteId,cityId:region.city.id,generationKind:kind,fuelQty:n,capital,gross,cost,maintenance,net,months};
@@ -19922,7 +19922,7 @@ function worldPlanAiPublicPower(s,events=[]){
     let sent=Math.min(worldGeneratorNetOutput(g,n),capacity);
     while(sent>=2&&sent-Math.ceil(sent*l.lossBps/10000)>limit)sent--;
     if(sent<2)continue;
-    const gain=(sent-Math.ceil(sent*l.lossBps/10000))*price-worldStockBookPortion(fuel,n)-(g.constructionMaintenance??0);
+    const gain=(sent-Math.ceil(sent*l.lossBps/10000))*price-worldStockBookPortion(fuel,n)-worldPowerInfrastructureMaintenance(s,g,f)-worldPowerInfrastructureMaintenance(s,l,f);
     if(gain>profit){profit=gain;qty=n;}
    }
    g.monthlyFuelQty=qty;
@@ -20100,6 +20100,24 @@ function worldDirectFreightMaintenance(s,asset,owner){
  if(!terms||!Number.isSafeInteger(terms.capacity)||terms.capacity<1)throw Error('物流設備の固定維持費規模が不正');
  return Math.max(1,localFromBase(terms.maintenanceBase,owner.country,s));
 }
+// SPEC-090: provisional power upkeep is one base unit per 100 nominal
+// kWh/month. A generator has 10 nominal kWh per plant capacity unit.
+// Do not use condition, dispatched energy or fuel availability. The existing
+// constructionMaintenance field remains an immutable construction quote/audit
+// record, not a second recurring charge for constructed generators.
+function worldPowerScaleMaintenance(s,owner,nominalKwh){
+ if(!Number.isSafeInteger(nominalKwh)||nominalKwh<1)throw Error('電力インフラの固定維持費規模が不正');
+ return Math.max(1,localFromBase(nominalKwh/100,owner.country,s));
+}
+function worldPowerInfrastructureMaintenance(s,asset,owner){
+ if(asset.id?.startsWith('GEN-')){
+  const plant=owner.plants.find(p=>p.id===asset.plantId);
+  if(!plant)throw Error('発電設備の固定維持費対象工場が不正');
+  return worldPowerScaleMaintenance(s,owner,plant.capacity*10);
+ }
+ if(/^(LINE|PPL)-/.test(asset.id??''))return worldPowerScaleMaintenance(s,owner,asset.capacityKwh);
+ return 0;
+}
 function worldDepreciateAsset(s,asset,owner,month,desc){
  worldValidateEnergyAsset(asset,s);
  if(asset.retiredAt!=null||asset.lastDepreciatedAt===month
@@ -20109,7 +20127,9 @@ function worldDepreciateAsset(s,asset,owner,month,desc){
  if(expense)post(owner,{depreciation:expense},{accdep:expense},desc,'operating',s);
  worldMoveCostLayers(asset,null,expense,asset.assetValue-old);
  if(asset.constructionReceiptId||/^(CM|PPL)-/.test(asset.id??'')||(/^WMT-/.test(asset.id??'')&&asset.internationalBasisVersion===1))worldMoveInternationalLayers(asset,null,expense,asset.assetValue-old);
- if(asset.constructionReceiptId)spendExpense(owner,'maintenance',asset.constructionMaintenance,'請負建設インフラの固定維持費 '+asset.id,'operating',s);
+ const powerUpkeep=worldPowerInfrastructureMaintenance(s,asset,owner);
+ if(powerUpkeep)spendExpense(owner,'maintenance',powerUpkeep,'電力インフラの固定維持費 '+asset.id,'operating',s);
+ else if(asset.constructionReceiptId)spendExpense(owner,'maintenance',asset.constructionMaintenance,'請負建設インフラの固定維持費 '+asset.id,'operating',s);
  else {const upkeep=worldDirectFreightMaintenance(s,asset,owner);if(upkeep)spendExpense(owner,'maintenance',upkeep,'直接取得物流設備の固定維持費 '+asset.id,'operating',s);}
  asset.accumulatedDepreciation=old+expense;
  asset.lastDepreciatedAt=month;asset.condition=Math.max(10,(asset.condition??100)-1);

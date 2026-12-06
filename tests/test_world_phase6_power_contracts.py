@@ -215,6 +215,41 @@ return {ui:panel.includes(sid+'|'+g.id+'|'+pid),pending,unauthorized,installed,l
         }""")
         assert all(large_basis[key] for key in ("generation", "clean", "localExact", "transferExact", "sent", "remainder", "total", "legacy")),large_basis
         print("PASS: consumption and physical transfers share exact fuel basis across a mid-month restore")
+        fixed_upkeep=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Fixed power upkeep'});s.year=1950;s.month=1;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);
+ const f=company(s.playerId,s),a=f.plants[0];a.siteId='JP-TOK';a.condition=100;
+ const b={...structuredClone(a),id:'P-GRID-UPKEEP',name:'Large plant',siteId:'JP-NGO',capacity:a.capacity*2};
+ f.plants.push(b);syncPlant(f);syncWorldIdentities(s);
+ if(!f.research.tree.done.includes('energy-1'))f.research.tree.done.push('energy-1');
+ for(const [id,q,v] of [['PRD-E04',2,600],['PRD-M06',8,160],['PRD-E29',1,150]]){
+  post(f,{materials:v},{cash:v},'検証用現物購入','operating',s);f.stock[id]={q,v};
+ }
+ const ga=worldInstallGenerator(s,f.id,a.id),gb=worldInstallGenerator(s,f.id,b.id);
+ const regional=worldInstallPowerLine(s,f.id,a.id,b.id),pub=worldInstallPublicPowerLine(s,f.id,a.id,'JP-TOK');
+ const assets=[ga,gb,regional,pub],month=ym(s.year,s.month);
+ const amounts=assets.map(x=>worldPowerInfrastructureMaintenance(s,x,f));
+ const nominal=amounts[1]===2*amounts[0]&&amounts[2]===3*amounts[3]&&amounts.every(x=>x>0);
+ const fixed=assets.every((x,i)=>worldPowerInfrastructureMaintenance(s,{...x,condition:1},f)===amounts[i]);
+ const legacy=worldPowerInfrastructureMaintenance(s,{...ga,constructionReceiptId:'ICR-legacy',constructionMaintenance:100000},f)===amounts[0];
+ const before=acc(f,'maintenance');worldDepreciateInfrastructure(s);
+ const exact=acc(f,'maintenance')-before===amounts.reduce((n,x)=>n+x,0);
+ const count=x=>f.journals.filter(j=>j.text==='電力インフラの固定維持費 '+x.id&&j.when===month);
+ const booked=assets.every((x,i)=>count(x).length===1&&journalAccountFlow(count(x)[0],'maintenance')===amounts[i]);
+ const once=JSON.stringify(s);worldDepreciateInfrastructure(s);
+ const idempotent=once===JSON.stringify(s);
+ const clean=!check(s).length&&!consolidate(s).errors.length;
+ const restored=parsePayload(savePayload(s)),restoredFirm=company(f.id,restored);
+ const restore=!check(restored).length&&acc(restoredFirm,'maintenance')===acc(f,'maintenance');
+ worldRetireEnergyAsset(s,f.id,b.id,'line');
+ worldRetireEnergyAsset(s,f.id,b.id,'generator');
+ s.month++;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);worldDepreciateInfrastructure(s);
+ const next=ym(s.year,s.month),paid=x=>f.journals.filter(j=>j.text==='電力インフラの固定維持費 '+x.id&&j.when===next).length;
+ const retirement=paid(regional)===0&&paid(gb)===0&&paid(ga)===1&&paid(pub)===1;
+ const finalClean=!check(s).length&&!consolidate(s).errors.length&&!check(parsePayload(savePayload(s))).length;
+ return {nominal,fixed,legacy,exact,booked,idempotent,clean,restore,retirement,finalClean};
+}""")
+        assert len(fixed_upkeep)==10 and all(fixed_upkeep.values()),fixed_upkeep
+        print("PASS Phase 6 nominal power infrastructure fixed upkeep: 10/10")
         assert not errors,errors
         print("PASS Phase 6 private and public power: 20 checks; 11 hospital, public, lower-priority, actual treatment, metering and save checks")
         browser.close()
