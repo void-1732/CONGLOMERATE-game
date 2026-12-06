@@ -71,6 +71,16 @@ def main(observe_receipts=None):
             &&acc(buyer,'cash')===beforeBuyer&&acc(seller,'cash')===beforeSeller
             &&!S.worldExpansion.internationalShipments.length;
           const savedOrder=parsePayload(savePayload(S)).worldExpansion.internationalOrders[0].id===order.id;
+          const pressureBefore=JSON.stringify(S),pendingPressure=worldPhase3MarketPressureIndex(S);
+          const importKey=pendingPressure.key(buyer.country,order.productId),exportKey=pendingPressure.key(seller.country,order.productId);
+          if(pendingPressure.importOrders.get(importKey)!==10||pendingPressure.exportOrders.get(exportKey)!==10
+           ||pendingPressure.orders.has(importKey)||JSON.stringify(S)!==pressureBefore)throw Error('international open demand index');
+          const closedTrial=structuredClone(S);worldInternationalActOrder(closedTrial,buyer.id,order.id,'cancel');
+          const closedPressure=worldPhase3MarketPressureIndex(closedTrial);
+          if(closedPressure.importOrders.has(importKey)||closedPressure.exportOrders.has(exportKey))throw Error('cancelled foreign order remained in demand');
+          const openScore=worldIndependentSectorScores(S,seller.country).resource;
+          const closedScore=worldIndependentSectorScores(closedTrial,seller.country).resource;
+          if(!(openScore>closedScore))throw Error('international export order not reflected in sector entry');
           const denied=action=>{try{action();return false;}catch{return true;}};
           const retirementBlockedByOrder=denied(()=>worldRetireInternationalAsset(S,seller.id,route.id))
             &&denied(()=>worldRetireInternationalAsset(S,buyer.id,warehouse.id));
@@ -78,6 +88,9 @@ def main(observe_receipts=None):
           S.month++;
           worldInternationalResolveOrders(S);
           const cargo=S.worldExpansion.internationalShipments[0];
+          const dispatchedPressure=worldPhase3MarketPressureIndex(S);
+          if(dispatchedPressure.importOrders.has(importKey)||dispatchedPressure.exportOrders.has(exportKey))throw Error('dispatched foreign order remained in demand');
+          console.log('PASS international open order index, cancellation, dispatch and sector feedback');
           const dispatched=order.status==='PARTIAL'&&order.acceptedQty===8
             &&order.result==='REMAINDER_UNFILLED'
             &&cargo?.status==='IN_TRANSIT'&&cargo.quantity===8

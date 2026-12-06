@@ -360,6 +360,24 @@ def main():
 }""")
         assert all(raw_reservations.values()),raw_reservations
         print("PASS shared raw commitment index, reserved inventory, cancellation and actual sale:",len(raw_reservations),flush=True)
+        legacy_index=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Shared market membership',era:2020}),foreign=Object.keys(s.world).find(c=>c!=='JP');
+ const a=initFirm(s,{name:'Multi-market merchant',country:'JP',industry:'trade',seedBase:2000000});
+ for(const f of s.firms){f.marketThisMonth={};if(f!==a)f.marketPresence=f.marketPresence.filter(c=>c!=='JP'&&c!==foreign);}
+ a.marketPresence=['JP',foreign];a._salesNow=0;a._unitsNow=0;syncPlant(a);syncWorldIdentities(s);
+ s.world.JP.demand=40;s.world[foreign].demand=400;
+ const baseline=structuredClone(s),index=worldLegacyGoodsMarketIndex(s),holds=worldLegacyRawCommitments(s),opening=a.goods.TRADE.q;
+ const membership=index.get('JP').firms.length===1&&index.get(foreign).firms[0]===a;
+ const first=worldClearLegacyGoodsMarket(s,'JP',[],holds,index);
+ const snapshot=JSON.stringify(s),repeat=worldClearLegacyGoodsMarket(s,'JP',[],holds,index).length===0&&snapshot===JSON.stringify(s);
+ const second=worldClearLegacyGoodsMarket(s,foreign,[],holds,index);
+ worldClearLegacyGoodsMarket(baseline,'JP',[]);worldClearLegacyGoodsMarket(baseline,foreign,[]);
+ return {membership,repeat,equivalence:JSON.stringify(s)===JSON.stringify(baseline),
+  physical:first.reduce((n,r)=>n+r.quantity,0)===10&&second.reduce((n,r)=>n+r.quantity,0)===opening-10&&a.goods.TRADE.q===0,
+  accounting:!check(s).length};
+}""")
+        assert all(legacy_index.values()),legacy_index
+        print("PASS indexed multi-country legacy clearing, live stock and exact direct equivalence:",len(legacy_index),flush=True)
         legacy_quarter=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Legacy quarterly share audit',era:2020});
  const firms=s.firms.filter(f=>f.models?.length>=1).slice(0,2),[a,b]=firms;

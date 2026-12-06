@@ -306,6 +306,11 @@ def main():
  const pressure=phase8PostMergerBuyerPressure(b)>phase8PostMergerBuyerPressure(lower)
   &&phase8PostMergerBuyerPressure(b)>phase8PostMergerBuyerPressure(rival)
   &&phase8PostMergerSaleBuyer(s,f,rival,p,basis.price)&&phase7AvailableCash(s,rival)>phase7AvailableCash(s,b);
+ const specialist=structuredClone(b);
+ for(const plant of specialist.plants)plant.worldPlan={productId:'PRD-C02',quantity:1};
+ const incompatible=!phase8PostMergerSaleBuyer(s,f,specialist,p,basis.price)&&phase8PostMergerBuyerPressure(specialist)===0;
+ const used=structuredClone(b);for(const plant of used.plants)plant.lastProduced=plant.capacity;
+ const observed=phase8PostMergerBuyerDemand(used).actual>0&&phase8PostMergerBuyerDemand(used).effective>0;
  const receipt=phase8SellPostMergerPlant(s,f,p,review,[]);
  if(!receipt)throw Error('No paid sale');
  const plan={toId:f.id,finishedMonth:receipt.month-3},valid=phase8PostMergerSaleReceiptValid(s,plan,review,receipt);
@@ -315,7 +320,7 @@ def main():
  const rollover=phase8PostMergerSaleReceiptValid(archived,plan,review,receipt);
  delete sf.phase7FundingArchive.pmiJournals[receipt.sellerJournal];
  const missing=!phase8PostMergerSaleReceiptValid(archived,plan,review,receipt);
- return {blocked,pressure,receipt:receipt.buyerId===b.id,valid,tamper:!phase8PostMergerSaleReceiptValid(s,plan,review,corrupt),rollover,missing,once:phase8SellPostMergerPlant(s,f,p,review,[])===null,
+ return {blocked,pressure,incompatible,observed,receipt:receipt.buyerId===b.id,valid,tamper:!phase8PostMergerSaleReceiptValid(s,plan,review,corrupt),rollover,missing,once:phase8SellPostMergerPlant(s,f,p,review,[])===null,
   cash:acc(f,'cash')-cash===basis.price&&buyerCash-acc(b,'cash')===basis.price,
   ppe:ppe-acc(f,'ppe')===basis.gross&&acc(b,'ppe')-buyerPpe===basis.price,
   physical:!f.plants.some(q=>q.id===p.id)&&b.plants.some(q=>q.id===p.id&&!q.paused),
