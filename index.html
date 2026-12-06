@@ -3882,15 +3882,17 @@ function phase8CorporateExchangeBasis(s,buyer,target,tr){
   return {id:o.id,basis,reserveBps,lots,...(foreign?{foreign}:{})};
  });
 }
-// Foreign holders are restricted to existing non-controlling investors in both
-// domestic issuers. No new foreign market entry, control or statutory clearance.
+// A foreign holder may receive shares of the surviving issuer in the same
+// jurisdiction as its original target. Keep both pre- and post-exchange holdings
+// below the 30% participation threshold; no cross-issuer-jurisdiction merger or
+// statutory clearance is inferred.
 function phase8ForeignMinorityAllocationValid(q,row,a){
  if(!row.foreign)return true;
  const f=row.foreign,prior=q.buyerRegistry.owners.find(o=>o.id===row.id),active=q.activeShares+q.newShares;
  return typeof f.country==='string'&&!!f.country&&/^[A-Z]{3}$/.test(f.currency)&&/^[A-Z]{3}$/.test(f.issuerCurrency)
-  &&!!prior&&prior.count>0&&prior.votes===prior.count&&Number.isSafeInteger(active)
-  &&BigInt(prior.count)*10n<BigInt(q.activeShares)*3n
-  &&(BigInt(prior.count)+BigInt(a.newShares))*10n<BigInt(active)*3n;
+  &&(!prior||prior.votes===prior.count)&&Number.isSafeInteger(active)
+  &&BigInt(prior?.count??0)*10n<BigInt(q.activeShares)*3n
+  &&(BigInt(prior?.count??0)+BigInt(a.newShares))*10n<BigInt(active)*3n;
 }
 function phase8MinorityExchangeQuote(s,buyer,target){
  if(!s.worldExpansion||!buyer||!target||buyer.id===target.id||buyer.country!==target.country||buyer.industry!==target.industry
@@ -3904,7 +3906,7 @@ function phase8MinorityExchangeQuote(s,buyer,target){
  const terms=phase8ExchangeTerms(br,tr,buyer.id,bv,tv,premiumBps);
  const quote={...terms,buyerValue:bv,targetValue:tv,premiumBps,buyerRegistry:br,targetRegistry:tr,...(corporateBasis.length?{corporateBasis}:{})};
  if(corporateBasis.some((row,i)=>!phase8ForeignMinorityAllocationValid(quote,row,quote.corporateAllocations[i])))
-  throw Error('外国法人株主の既存持分・非支配条件を満たしません');
+  throw Error('外国法人株主の非支配条件を満たしません');
  return quote;
 }
 function phase8ExchangePlanValid(q,buyerId){

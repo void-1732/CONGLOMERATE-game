@@ -725,17 +725,14 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
  const h=initFirm(initial,{name:'Independent holder',country:'US',industry:'manufacturing',seedBase:2000000});
  for(const f of [b,h])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',initial);
  syncWorldIdentities(initial);ensureMAState(initial);b.monthly.profit=20000;
- const unheld=structuredClone(initial);
- executeMADeal(unheld,h.id,t.id,10,2.5,'ai');executeMADeal(unheld,b.id,t.id,70,2.5,'ai');
- let newForeignBlocked=false;try{phase8MinorityExchangeQuote(unheld,company(b.id,unheld),company(t.id,unheld))}catch(e){newForeignBlocked=e.message.includes('既存持分')}
- const run=allCorporate=>{
+ const run=(allCorporate,newHolder=false)=>{
   const s=structuredClone(initial),buyer=company(b.id,s),target=company(t.id,s),holder=company(h.id,s);
-  executeMADeal(s,holder.id,buyer.id,10,2.5,'ai');
+  if(!newHolder)executeMADeal(s,holder.id,buyer.id,10,2.5,'ai');
   executeMADeal(s,holder.id,target.id,10,2.5,'ai');
   if(allCorporate)executeMADeal(s,holder.id,target.id,20,2.5,'ai');
   executeMADeal(s,buyer.id,target.id,70,2.5,'ai');
   const q=phase8MinorityExchangeQuote(s,buyer,target),a=q.corporateAllocations[0],basis=q.corporateBasis[0];
-  const prior=phase7ReadShareRegistry(buyer).owners.find(o=>o.id===holder.id).count;
+  const prior=phase7ReadShareRegistry(buyer).owners.find(o=>o.id===holder.id)?.count??0;
   const cash=acc(holder,'cash'),inv=acc(holder,'investment'),totalCash=acc(buyer,'cash')+acc(target,'cash'),before=JSON.stringify(s);
   const plan=startGroupMerger(s,buyer.id,target.id,buyer.id,'ai');
   const readonly=JSON.stringify(s.firms)===JSON.stringify(JSON.parse(before).firms);
@@ -754,7 +751,7 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
    publicCount:q.allocations.reduce((n,a)=>n+a.oldShares,0)===(allCorporate?0:200000),readonly,refusal,
    issued:nb.sharesOutstanding===q.postShares&&nb.shareRegistry.owners.find(o=>o.id===holder.id).count===prior+a.newShares,
    retired:basis.lots.every(r=>saved.equityLinks.find(l=>l.id===r.id).remainingShares===0&&saved.equityLinks.find(l=>l.id===r.id).remainingConsiderationLocal===0),
-   foreignPolicy:newForeignBlocked&&!phase8ForeignMinorityAllocationValid({...q,newShares:q.activeShares},basis,{...a,newShares:q.activeShares}),
+   foreignPolicy:(newHolder?prior===0:prior>0)&&phase8ForeignMinorityAllocationValid(q,basis,a)&&!phase8ForeignMinorityAllocationValid({...q,newShares:q.activeShares},basis,{...a,newShares:q.activeShares}),
    currency:replacement.buyerCurrency===basis.foreign.currency&&replacement.targetCurrency===basis.foreign.issuerCurrency
     &&basis.foreign.country==='US'&&replacement.buyerCurrency!==replacement.targetCurrency,
    currencyTamper:reject((x,p)=>delete p.exchange.corporateBasis[0].foreign),
@@ -769,10 +766,10 @@ return {...receiptChecks,quote:phase8ExchangePlanValid(q,buyer.id)&&q.minoritySh
    tamperJournal:reject((x,p)=>company(h.id,x).journals.find(j=>j.id===p.exchangeReceipt.corporateReceipts[0].journal).cr[0][0]='capital'),
    tamperLink:reject((x,p)=>x.equityLinks.find(l=>l.id===p.exchangeReceipt.corporateReceipts[0].linkId).buyerJournal++)};
  };
- return Object.fromEntries([false,true].flatMap(all=>Object.entries(run(all)).map(([k,v])=>[(all?'corporate_':'mixed_')+k,v])));
+ return Object.fromEntries([[false,false,'mixed_'],[true,false,'corporate_'],[false,true,'new_foreign_']].flatMap(([all,fresh,prefix])=>Object.entries(run(all,fresh)).map(([k,v])=>[prefix+k,v])));
 }""")
-        assert len(foreign_minority)==42 and all(foreign_minority.values()),foreign_minority
-        print("PASS restricted foreign corporate minority exchange and original-currency basis:",len(foreign_minority),flush=True)
+        assert len(foreign_minority)==63 and all(foreign_minority.values()),foreign_minority
+        print("PASS foreign corporate minority exchange, first surviving-issuer holding and original-currency basis:",len(foreign_minority),flush=True)
         print("PASS corporate and mixed minority exchange, basis succession and atomic refusal:",len(corporate_minority),flush=True)
 
         treasury_exchange=page.evaluate("""()=>{
