@@ -378,6 +378,18 @@ def main():
  tf.plans['retired-fixture']=1000000;
  tf.models.push({id:'retired-fixture',status:'legacy'});
  const inactivePlanIgnored=phase8PostMergerPlantCandidate(trial,tf,tp,true);
+ // Earlier PMI reviews may have reserved actual cash for a factory restart.
+ const reserved=structuredClone(s),rs=company(f.id,reserved),rb=company(b.id,reserved),rr=company(rival.id,reserved),rp=rs.plants.find(x=>x.id===p.id);
+ const reserve=phase7AvailableCash(reserved,rb)-basis.price+1;
+ const reserveCheck=!phase8PostMergerSaleBuyer(reserved,rs,rb,rp,basis.price,reserve)
+  &&phase8PostMergerSaleBuyer(reserved,rs,rb,rp,basis.price,reserve-1);
+ const reserveReview={pausedPlants:[rp.id],soldPlants:[]},rbCash=acc(rb,'cash'),rrCash=acc(rr,'cash'),rsCash=acc(rs,'cash');
+ const alternative=phase8SellPostMergerPlant(reserved,rs,rp,reserveReview,[],new Map([[rb.id,reserve]]));
+ const reservedAlternative=alternative?.buyerId===rr.id&&acc(rb,'cash')===rbCash&&rrCash-acc(rr,'cash')===basis.price&&acc(rs,'cash')-rsCash===basis.price
+  &&rr.plants.some(q=>q.id===rp.id)&&!check(reserved).length;
+ const none=structuredClone(s),ns=company(f.id,none),np=ns.plants.find(x=>x.id===p.id),nr={pausedPlants:[np.id],soldPlants:[]};
+ const noCash=new Map([b.id,rival.id].map(id=>[id,phase7AvailableCash(none,company(id,none))]));
+ const noSnapshot=JSON.stringify(none),allReserved=phase8SellPostMergerPlant(none,ns,np,nr,[],noCash)===null&&JSON.stringify(none)===noSnapshot&&!nr.soldPlants.length;
  const receipt=phase8SellPostMergerPlant(s,f,p,review,[]);
  if(!receipt)throw Error('No paid sale');
  const plan={toId:f.id,finishedMonth:receipt.month-3},valid=phase8PostMergerSaleReceiptValid(s,plan,review,receipt);
@@ -387,7 +399,7 @@ def main():
  const rollover=phase8PostMergerSaleReceiptValid(archived,plan,review,receipt);
  delete sf.phase7FundingArchive.pmiJournals[receipt.sellerJournal];
  const missing=!phase8PostMergerSaleReceiptValid(archived,plan,review,receipt);
- return {blocked,pressure,incompatible,observed,rankedIdle,rankedReopen,avoided,localSavings,inactivePlanIgnored,receipt:receipt.buyerId===b.id,valid,tamper:!phase8PostMergerSaleReceiptValid(s,plan,review,corrupt),rollover,missing,once:phase8SellPostMergerPlant(s,f,p,review,[])===null,
+ return {blocked,pressure,incompatible,observed,rankedIdle,rankedReopen,avoided,localSavings,inactivePlanIgnored,reserveCheck,reservedAlternative,allReserved,receipt:receipt.buyerId===b.id,valid,tamper:!phase8PostMergerSaleReceiptValid(s,plan,review,corrupt),rollover,missing,once:phase8SellPostMergerPlant(s,f,p,review,[])===null,
   cash:acc(f,'cash')-cash===basis.price&&buyerCash-acc(b,'cash')===basis.price,
   ppe:ppe-acc(f,'ppe')===basis.gross&&acc(b,'ppe')-buyerPpe===basis.price,
   physical:!f.plants.some(q=>q.id===p.id)&&b.plants.some(q=>q.id===p.id&&!q.paused),

@@ -239,6 +239,37 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
   opening:open&&!worldIndependentEntryAllowed(s,code)};
 }""")
         assert all(sectors.values()),sectors
+        domestic_sector=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Observed B2B sector activity'}),code='JP';
+ const a=initFirm(s,{name:'Catalog supplier',country:code,industry:'manufacturing',seedBase:2000000});
+ const b=initFirm(s,{name:'Catalog buyer',country:code,industry:'trade',seedBase:2000000});
+ for(const f of [a,b]){f.plants[0].siteId='JP-TOK';syncPlant(f);}
+ syncWorldIdentities(s);
+ const ids=['PRD-R04','PRD-M05','PRD-C02'],sectors=['resource','manufacturing','trade'];
+ for(const id of ids){post(a,{materials:20},{cash:20},'検証用市場在庫','operating',s);a.stock[id]={q:10,v:20};
+  worldLocalPhysicalDelivery(s,a.id,a.plants[0].id,b.id,b.plants[0].id,id,5,3);}
+ const current=worldIndependentSectorScores(s,code);
+ const emptyCurrent=worldIndependentSectorScores(s,code,undefined,undefined,undefined,undefined,undefined,{rows:new Map(),key:(c,id)=>c+'|'+id});
+ const priorOnly=V09_INDUSTRIES.every(k=>current[k]===emptyCurrent[k]);
+ s.month=2;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);syncWorldIdentities(s);
+ const end=ym(s.year,s.month)-1,actual=worldPhase3DomesticReceiptIndex(s,end,end-11),empty={rows:new Map(),key:actual.key};
+ const snap=JSON.stringify(s),base=worldIndependentSectorScores(s,code,undefined,undefined,undefined,undefined,undefined,empty);
+ const observed=worldIndependentSectorScores(s,code);
+ const exact=ids.every(id=>actual.rows.get(actual.key(code,id))?.quantity===5);
+ const specific=ids.every((id,i)=>{
+  const key=actual.key(code,id),single={rows:new Map([[key,actual.rows.get(key)]]),key:actual.key};
+  const score=worldIndependentSectorScores(s,code,undefined,undefined,undefined,undefined,undefined,single);
+  const affected=i===2?['trade','manufacturing']:[sectors[i]];
+  return affected.every(k=>score[k]>base[k])&&V09_INDUSTRIES.filter(k=>!affected.includes(k)).every(k=>score[k]===base[k]);
+ });
+ const response=sectors.every(k=>observed[k]>base[k])&&observed.auto===base.auto&&observed.service===base.service;
+ const repeat=JSON.stringify(observed)===JSON.stringify(worldIndependentSectorScores(s,code));
+ const readonly=JSON.stringify(s)===snap;
+ const restored=parsePayload(savePayload(s)),restore=JSON.stringify(worldIndependentSectorScores(restored,code))===JSON.stringify(observed)&&!check(restored).length;
+ return {priorOnly,exact,specific,response,repeat,readonly,restore};
+}""")
+        assert len(domestic_sector)==7 and all(domestic_sector.values()),domestic_sector
+        print("PASS actual domestic B2B receipts influence dated sector entry: 7/7",flush=True)
         sector_feedback = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Sector income and industry feedback'}),code='JP',base=worldIndependentSectorScores(s,code);
  const income=structuredClone(s),capital=structuredClone(s),price=structuredClone(s);

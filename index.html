@@ -2035,13 +2035,14 @@ function worldSectorServicePathWeight(s,code,id){
  if(id==='PRD-S10')return Number(findSite(WORLD_TELEPHONE_PROFILE.from)?.country===code&&month>=WORLD_TELEPHONE_PROFILE.opensAt);
  return 1;
 }
-function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s,true),pressure=worldPhase3MarketPressureIndex(s),planned=worldPhase3PlannedInputIndex(s),foreign=worldPhase3InternationalProductIndex(s,ym(s.year,s.month)-1,ym(s.year,s.month)-12),service=null){
+function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s,true),pressure=worldPhase3MarketPressureIndex(s),planned=worldPhase3PlannedInputIndex(s),foreign=worldPhase3InternationalProductIndex(s,ym(s.year,s.month)-1,ym(s.year,s.month)-12),service=null,domestic=null){
  const w=s.world[code],local=aggregate[code];
  const weights={auto:0,manufacturing:0,trade:0,resource:0,service:0};
- const unmet={auto:0,manufacturing:0,trade:0,resource:0,service:0},plannedUnmet={...unmet},exportDemand={...unmet},retailDemand={...unmet};
+ const unmet={auto:0,manufacturing:0,trade:0,resource:0,service:0},plannedUnmet={...unmet},exportDemand={...unmet},retailDemand={...unmet},domesticDemand={...unmet};
  const netInput=worldPhase3NetInputIndex(s,planned);
  const to=ym(s.year,s.month)-1,retail=worldHouseholdMarketIndex(s,to,to-11).get(code);
  service??=worldPhase3ServiceMarketIndex(s,to,to-11);
+ domestic??=worldPhase3DomesticReceiptIndex(s,to,to-11);
  let serviceDemand=0;
  const diffusion=new Map(),techFirms=new Map(),development=worldSectorDevelopmentIndex(s,code,local.members??s.firms);
  // The entry review can reuse its transient active-country membership rather than rescan every firm.
@@ -2067,6 +2068,10 @@ function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s,
   const exportSignal=exported>0?exported/(exported+Math.max(0,supply)):0;
   const sold=retail?.get(product.id)?.quantity??0;
   const retailSignal=sold>0?sold/(sold+Math.max(0,supply)):0;
+  // Real completed domestic B2B activity complements planned shortages, retail
+  // and foreign demand. Normalize within each product; no invented sale or mixed units.
+  const received=domestic.rows.get(domestic.key(code,product.id))?.quantity??0;
+  const domesticSignal=received>0?received/(received+Math.max(0,supply)):0;
   // Provider-attributed observed activity per service, not unlike physical
   // quantities or loan principal. Bounded repeat-activity signal.
   if(product.category==='service'){
@@ -2077,10 +2082,11 @@ function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s,
    const eraWeight=worldSectorProductEraWeight(s.year,recipe,diffusion.get(sector+'|'+recipe?.tech)??0,techFirms.get(sector)??0);
    weights[sector]+=eraWeight;unmet[sector]+=shortage*eraWeight;plannedUnmet[sector]+=plannedShortage*eraWeight;
    exportDemand[sector]+=exportSignal*eraWeight;retailDemand[sector]+=retailSignal*eraWeight;
+   domesticDemand[sector]+=domesticSignal*eraWeight;
   }
  }
  // Separate normalized signals; gross plans and orders can overlap and must not be summed as quantities.
- const pressureFactors=Object.fromEntries(Object.keys(weights).map(k=>[k,1+(.25*unmet[k]+.10*plannedUnmet[k]+.05*exportDemand[k]+.05*retailDemand[k]+(k==='service'?.05*serviceDemand:0))/Math.max(1,weights[k])]));
+ const pressureFactors=Object.fromEntries(Object.keys(weights).map(k=>[k,1+(.25*unmet[k]+.10*plannedUnmet[k]+.05*exportDemand[k]+.05*retailDemand[k]+.05*domesticDemand[k]+(k==='service'?.05*serviceDemand:0))/Math.max(1,weights[k])]));
  // Provisional real-income, capital intensity and price feedback for the five engine sectors.
  // Product availability above still gates the era-specific catalog; this is not historical GDP calibration.
  const income=Math.sqrt(clamp(w.wealth/COUNTRIES[code].wealth,.25,4)),industrial=Math.sqrt(clamp(w.industrial??1,.2,20)),prices=Math.sqrt(clamp(w.consumerPriceIndex??1,.05,1000));
@@ -4241,7 +4247,7 @@ function phase8PostMergerBuyerPressure(f){
  const d=phase8PostMergerBuyerDemand(f);
  return d.effective>0?Math.max(d.planned,d.actual)/d.effective:0;
 }
-function phase8PostMergerSaleBuyer(s,seller,buyer,p,price){
+function phase8PostMergerSaleBuyer(s,seller,buyer,p,price,reservedCash=0){
  if(!buyer||buyer===seller||buyer.player||controller(s,buyer.id)||!buyer.auto||!isActiveCorporateFirm(buyer)
   ||buyer.country!==seller.country||buyer.industry!==seller.industry||(buyer.monthly?.profit??0)<=0
   ||Object.keys(buyer.factoryOps?.staffAssignments??{}).length||(buyer.step4OrgV1?.departments??[]).length
@@ -4250,14 +4256,17 @@ function phase8PostMergerSaleBuyer(s,seller,buyer,p,price){
  const capacity=buyer.plant.capacity,d=phase8PostMergerBuyerDemand(buyer);
  const goods=(buyer.models??[]).reduce((n,m)=>n+Math.max(0,buyer.goods?.[m.id]?.q??0),0);
  if(capacity<=0||d.effective<=0||d.planned<d.nominal*.8||goods>d.nominal||buyer.staff.production<Math.ceil((capacity+p.capacity)*40/54))return false;
- return phase7AvailableCash(s,buyer)>=price&&capitalBudgetAvailable(s,buyer,Math.ceil(baseFromLocal(price,buyer.country,s)/100));
+ return Number.isSafeInteger(reservedCash)&&reservedCash>=0&&phase7AvailableCash(s,buyer)-reservedCash>=price
+  &&capitalBudgetAvailable(s,buyer,Math.ceil(baseFromLocal(price,buyer.country,s)/100));
 }
-function phase8SellPostMergerPlant(s,seller,p,review,events){
+function phase8SellPostMergerPlant(s,seller,p,review,events,reopenReserves=new Map()){
  if(!p||!seller.plants.includes(p)||!review.pausedPlants.includes(p.id)||(review.soldPlants??[]).some(q=>q.id===p.id))return null;
  const basis=phase8PostMergerSaleBasis(s,seller,p);
  if(!basis)return null;
  // Among already cash-funded and staffed buyers, prefer greater actual planned capacity pressure.
- const buyer=s.firms.filter(f=>phase8PostMergerSaleBuyer(s,seller,f,p,basis.price)).sort((a,b)=>phase8PostMergerBuyerPressure(b)-phase8PostMergerBuyerPressure(a)||phase7AvailableCash(s,b)-phase7AvailableCash(s,a)||a.id.localeCompare(b.id))[0];
+ const available=f=>phase7AvailableCash(s,f)-(reopenReserves.get(f.id)??0);
+ const buyer=s.firms.filter(f=>phase8PostMergerSaleBuyer(s,seller,f,p,basis.price,reopenReserves.get(f.id)??0))
+  .sort((a,b)=>phase8PostMergerBuyerPressure(b)-phase8PostMergerBuyerPressure(a)||available(b)-available(a)||a.id.localeCompare(b.id))[0];
  if(!buyer)return null;
  const {gross,dep,net,price}=basis,gain=price-net;
  const sellerJournal=s.seq;
@@ -4358,7 +4367,7 @@ function phase8ReviewPostMerger(s,events){
    // Only previously paused plants may sell; at most one real transaction per review.
    const unsold=ids=>ids.filter(id=>!(review.soldPlants??[]).some(r=>r.id===id));
    for(const plant of phase8PostMergerIdleCandidates(s,f,unsold(review.pausedPlants),true)){
-    if(phase8SellPostMergerPlant(s,f,plant,review,events))break;
+    if(phase8SellPostMergerPlant(s,f,plant,review,events,reopenReserves))break;
    }
    for(const plant of phase8PostMergerIdleCandidates(s,f,unsold(review.plantIds),false)){
     const id=plant.id;
