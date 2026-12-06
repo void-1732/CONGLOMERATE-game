@@ -286,6 +286,30 @@ def main():
 }""")
         assert all(destination_pressure.values()),destination_pressure
         print("PASS destination-specific open-order price pressure and cancellation:",len(destination_pressure),flush=True)
+        common_city=page.evaluate("""()=>{
+ const s=newWorldGame({country:'FR',name:'Common city market',era:2020}),seller=company(s.playerId,s);
+ const buyer=initFirm(s,{name:'Paris buyer',country:'FR',industry:'manufacturing',seedBase:2000000});
+ const id='PRD-R23',site='FR-PAR',alias='FR-LE-BOURGET',other='FR-LYO';
+ seller.plants[0].siteId=site;buyer.plants[0].siteId=site;syncPlant(seller);syncPlant(buyer);syncWorldIdentities(s);
+ post(seller,{materials:100000},{cash:100000},'検証用在庫','operating',s);seller.stock[id]={q:100,v:100000};
+ const receipt=worldLocalPhysicalDelivery(s,seller.id,seller.plants[0].id,buyer.id,buyer.plants[0].id,id,1,10000);
+ s.month=2;s.monthCommitted=ym(s.year,s.month)-1;
+ const receipts=worldPhase3DomesticReceiptIndex(s),p=worldPhase3MarketPressureIndex(s);
+ const price=(site,index,actual=null)=>worldPhase3RegionalB2BUnitPrice(s,seller,id,site,index,actual);
+ const receiptShared=price(alias,p,receipts)===price(site,p,receipts)&&price(alias,p,receipts)>price(alias,p);
+ const receiptIsolated=price(other,p,receipts)===price(other,p);
+ const r=receipts.byCity.get(receipts.cityKey('FR',alias,id));
+ const exact=r?.quantity===1&&r.amount===receipt.amount&&receipts.bySite.get(receipts.siteKey('FR',site,id))?.quantity===1;
+ const baseline=price(alias,p),otherBefore=price(other,p);
+ s.worldExpansion.domesticRoutes['CITY-FIXTURE']={toSiteId:site};
+ const order={status:'OPEN',buyerId:buyer.id,routeId:'CITY-FIXTURE',productId:id,requestedQty:500};
+ s.worldExpansion.domesticOrders.push(order);p.addOrder(order);
+ const shared=price(alias,p)===price(site,p)&&price(alias,p)>baseline&&price(other,p)===otherBefore;
+ const built=worldPhase3MarketPressureIndex(s),key=built.cityKey('FR',alias,id);
+ return {receiptShared,receiptIsolated,exact,shared,incremental:built.cityOrders.get(key)===500&&p.cityOrders.get(key)===500&&price(alias,built)===price(alias,p)};
+}""")
+        assert all(common_city.values()),common_city
+        print("PASS common city actual receipt and open-order price signals:",len(common_city),flush=True)
         hierarchy = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Hierarchical real market audit'}),f=company(s.playerId,s);
  const a=initFirm(s,{name:'Small stock firm',country:'JP',industry:'manufacturing',size:.5,seedBase:2000000});

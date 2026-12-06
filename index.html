@@ -3082,11 +3082,11 @@ function worldOpeningFirmPlan(s){
  const append=code=>{
   const w=s.world[code],n=counts.get(code),weight=weights.get(code);
   const industrial=clamp(w.wealth,.4,2)*Math.sqrt(Math.max(.1,w.demand)/Math.max(1,w.pop));
-  const weights=sectorWeights.get(code),existing=sectorCounts.get(code);
-  const score=k=>weights[k]/(1+(existing[k]??0))*(k==='manufacturing'?industrial:1);
-  const industry=Object.keys(weights).sort((a,b)=>score(b)-score(a)||a.localeCompare(b))[0];
+  const sector=sectorWeights.get(code),existing=sectorCounts.get(code);
+  const score=k=>sector[k]/(1+(existing[k]??0))*(k==='manufacturing'?industrial:1);
+  const industry=Object.keys(sector).sort((a,b)=>score(b)-score(a)||a.localeCompare(b))[0];
   existing[industry]=(existing[industry]??0)+1;
-  const maturity=clamp(weights[industry],.1,1.5);
+  const maturity=clamp(sector[industry],.1,1.5);
   const size=Math.round(clamp((.30+.22*Math.sqrt(weight/median)+.12*industrial)*(.85+.15*maturity),.35,1.25)*100)/100;
   const sectorCapital=industry==='manufacturing'?2350000:850000;
   plan.push({country:code,name:NAMES[code]+' 初期'+({manufacturing:'製造',resource:'資源',service:'サービス',trade:'商業'}[industry])+'法人 '+(n+1),
@@ -3994,6 +3994,16 @@ function phase8PostMergerLegacyPlant(p){
 function phase8PostMergerCapacity(p){
  return Math.floor(p.capacity*p.condition/100);
 }
+function phase8PostMergerProtectedPlant(s,f,p){
+ const w=s.worldExpansion;
+ if(!w)return false;
+ const generator=w.powerGenerators?.[p.id],line=w.powerLines?.[p.id];
+ if((generator&&generator.retiredAt==null)||(line&&line.retiredAt==null))return true;
+ if(Object.values(w.manufacturingTools??{}).some(t=>t.ownerCompanyId===f.id&&t.plantId===p.id&&t.retiredAt==null))return true;
+ if((w.domesticOrders??[]).some(o=>o.status==='OPEN'&&
+  ((phase8LogisticsOrderPartyAt(s,o,'buyer')===f.id&&o.buyerPlantId===p.id)||(phase8LogisticsOrderPartyAt(s,o,'seller')===f.id&&o.sellerPlantId===p.id))))return true;
+ return worldDomesticBlocksReorganization(s,f.id,p);
+}
 function phase8PostMergerPlantCandidate(s,f,p,paused=false){
  if(!['auto','manufacturing'].includes(f.industry)||!phase8PostMergerLegacyPlant(p)||!!p.paused!==paused
   ||p.lastUtilization!==0||p.lastProduced!==0
@@ -4002,7 +4012,7 @@ function phase8PostMergerPlantCandidate(s,f,p,paused=false){
   ||(f.interplant?.siteComponents?.[p.id]??0)>0
   ||Object.values(f.factoryOps?.siteModules?.[p.id]??{}).some(q=>q>0)
   ||Object.entries(f.factoryOps?.routes??{}).some(([id,q])=>q.enabled&&(id===p.id||q.to===p.id))
-  ||lineSiteJobs(s,p).length||bomPlantInUse(s,f,p.id)||worldDomesticBlocksReorganization(s,f.id,p))return false;
+  ||lineSiteJobs(s,p).length||bomPlantInUse(s,f,p.id)||phase8PostMergerProtectedPlant(s,f,p))return false;
  // Capacity reserved for other products is not spare replacement capacity.
  const other=f.plants.filter(q=>q.id!==p.id&&!q.paused&&phase8PostMergerLegacyPlant(q));
  const remaining=other.reduce((n,q)=>n+phase8PostMergerCapacity(q),0);
@@ -9861,7 +9871,7 @@ function phase8AcquisitionPriceReference(s,buyer,target,fraction,standalone,exte
  if(!group.has(target.id)&&required>0&&requested>=required&&phase8MergerBusinessCase(s,buyer,target)){
   const buyerDemand=phase8PostMergerBuyerDemand(buyer),targetDemand=phase8PostMergerBuyerDemand(target);
   for(const p of target.plants??[]){
-   if(p.paused||!phase8PostMergerLegacyPlant(p)||p.lastProduced>0||p.lastUtilization>0||worldDomesticBlocksReorganization(s,target.id,p))continue;
+   if(p.paused||!phase8PostMergerLegacyPlant(p)||p.lastProduced>0||p.lastUtilization>0||phase8PostMergerProtectedPlant(s,target,p))continue;
    const local=buyer.plants.filter(q=>!q.paused&&q.siteId===p.siteId&&phase8PostMergerLegacyPlant(q)).reduce((n,q)=>n+phase8PostMergerCapacity(q),0);
    const cap=phase8PostMergerCapacity(p);
    const requiredCapacity=Math.max(buyerDemand.actual,buyerDemand.planned)+Math.max(targetDemand.actual,targetDemand.planned);
@@ -17142,10 +17152,16 @@ function worldPhase3ConsumerQuoteForEngine(s,market,productId,code,adoption=null
   unit:worldProductUnit(productId),available,referencePrice:price,gdpOutputIndex,relativePrice,developmentWeight,
   nationalQuantity:quantity,cities,status:'PROVISIONAL'};
 }
+// Different registered sites in the same mapped city participate in one price
+// observation. Unmapped sites keep their own key; never invent a city assignment.
+function worldPhase3CityProductKey(code,site,id){
+ return code+'|'+(WORLD_SITE_CITIES[site]??site)+'|'+id;
+}
 // Same-site physical receipts and domestic cargo acceptance lots are disjoint ledgers.
 // Keep actual historical counterparties; do not attribute prior sales to a later merger owner.
 function worldPhase3DomesticReceiptIndex(s,to=ym(s.year,s.month)-1,from=to){
- const rows=new Map(),bySite=new Map(),firms=new Map(s.firms.map(f=>[f.id,f])),key=(code,id)=>code+'|'+id,siteKey=(code,site,id)=>code+'|'+site+'|'+id;
+ const rows=new Map(),bySite=new Map(),byCity=new Map(),firms=new Map(s.firms.map(f=>[f.id,f])),key=(code,id)=>code+'|'+id,siteKey=(code,site,id)=>code+'|'+site+'|'+id;
+ const cityKey=worldPhase3CityProductKey;
  const add=(productId,sellerId,buyerId,quantity,amount,month,siteId)=>{
   if(month<from||month>to)return;
   const code=firms.get(sellerId)?.country,product=WORLD_PRODUCT_BY_ID.get(productId);
@@ -17162,6 +17178,10 @@ function worldPhase3DomesticReceiptIndex(s,to=ym(s.year,s.month)-1,from=to){
    local.quantity+=quantity;local.amount+=amount;
    if(!Number.isSafeInteger(local.quantity)||!Number.isSafeInteger(local.amount))throw Error('地域実取引集計が上限超過');
    bySite.set(sk,local);
+   const ck=cityKey(code,siteId,productId),city=byCity.get(ck)??{quantity:0,amount:0};
+   city.quantity+=quantity;city.amount+=amount;
+   if(!Number.isSafeInteger(city.quantity)||!Number.isSafeInteger(city.amount))throw Error('都市実取引集計が上限超過');
+   byCity.set(ck,city);
   }
  };
  for(const x of s.worldExpansion.physicalDeliveries??[])add(x.productId,x.sellerId,x.buyerId,x.quantity,x.amount,x.month,x.siteId);
@@ -17170,7 +17190,7 @@ function worldPhase3DomesticReceiptIndex(s,to=ym(s.year,s.month)-1,from=to){
   if(t.acceptances?!t.acceptances.some(r=>r.month>=from&&r.month<=to):t.status!=='DELIVERED'||t.receivedAt<from||t.receivedAt>to)continue;
   for(const lot of worldDomesticReceiptLots(s,t))add(t.productId,lot.sellerId,lot.buyerId,lot.quantity,lot.amount,lot.receivedAt,t.toSiteId);
  }
- return {rows,key,bySite,siteKey};
+ return {rows,key,bySite,siteKey,byCity,cityKey};
 }
 // Actual domestic B2B evidence, never a synthetic market clearing or sale.
 function worldPhase3B2BMarketSnapshot(s,marketId,month=ym(s.year,s.month),code=WORLD_ENGINE_BY_MARKET[marketId],receipts=null){
@@ -22910,8 +22930,8 @@ function worldPhase3ObservedFirmQuarterShares(s){
 // A transient market index: aggregate quantities, never company inventory ownership.
 function worldPhase3MarketPressureIndex(s){
  const supply=new Map(),orders=new Map(),bookValue=new Map(),groups=new Map(),firms=new Map(s.firms.map(f=>[f.id,f]));
- const importOrders=new Map(),exportOrders=new Map(),siteOrders=new Map(),unlocatedOrders=new Map();
- const siteKey=(code,site,id)=>code+'|'+site+'|'+id;
+ const importOrders=new Map(),exportOrders=new Map(),siteOrders=new Map(),cityOrders=new Map(),unlocatedOrders=new Map();
+ const siteKey=(code,site,id)=>code+'|'+site+'|'+id,cityKey=worldPhase3CityProductKey;
  // International open orders are separate from domestic price formation and settled trade.
  for(const o of s.worldExpansion.internationalOrders??[]){
   if(o.status!=='OPEN')continue;
@@ -22966,12 +22986,14 @@ function worldPhase3MarketPressureIndex(s){
   if(isActiveCorporateFirm(buyer)){
    add(group(buyer).orders,o.productId,o.requestedQty);add(orders,key(buyer.country,o.productId),o.requestedQty);
    const site=s.worldExpansion.domesticRoutes?.[o.routeId]?.toSiteId;
-   if(site&&findSite(site)?.country===buyer.country)add(siteOrders,siteKey(buyer.country,site,o.productId),o.requestedQty);
-   else add(unlocatedOrders,key(buyer.country,o.productId),o.requestedQty);
+   if(site&&findSite(site)?.country===buyer.country){
+    add(siteOrders,siteKey(buyer.country,site,o.productId),o.requestedQty);
+    add(cityOrders,cityKey(buyer.country,site,o.productId),o.requestedQty);
+   }else add(unlocatedOrders,key(buyer.country,o.productId),o.requestedQty);
   }
  };
  for(const o of s.worldExpansion.domesticOrders??[])addOrder(o);
- return {supply,orders,bookValue,groups,key,addOrder,recordReceipt,importOrders,exportOrders,siteKey,siteOrders,unlocatedOrders};
+ return {supply,orders,bookValue,groups,key,addOrder,recordReceipt,importOrders,exportOrders,siteKey,siteOrders,cityKey,cityOrders,unlocatedOrders};
 }
 // Gross recipe requirements, not additional orders or settled sales. Each plant is counted once.
 function worldPhase3PlannedInputIndex(s){
@@ -23126,9 +23148,9 @@ function worldPhase3RegionalB2BUnitPrice(s,seller,productId,receivingSiteId,inde
  // Inventory remains a legal-firm pool, not invented plant inventory. Only
  // destination-attributed orders affect that destination's price; old orders
  // without a validated route retain the national fallback.
- const orders=pressure.siteOrders?
-  (pressure.siteOrders.get(pressure.siteKey(seller.country,receivingSiteId,productId))??0)+(pressure.unlocatedOrders.get(key)??0):
-  (pressure.orders.get(key)??0);
+ const localOrders=pressure.cityOrders?.get(pressure.cityKey(seller.country,receivingSiteId,productId))
+  ??(!pressure.cityOrders?pressure.siteOrders?.get(pressure.siteKey(seller.country,receivingSiteId,productId)):0)??0;
+ const orders=pressure.siteOrders?localOrders+(pressure.unlocatedOrders.get(key)??0):(pressure.orders.get(key)??0);
  const supply=pressure.supply.get(key)??0;
  // PROVISIONAL multipliers; actual acquired stock value stays the price floor.
  const premium=1.05+clamp((w.inflation??0)-.02,-.04,.2)*.4
@@ -23138,7 +23160,8 @@ function worldPhase3RegionalB2BUnitPrice(s,seller,productId,receivingSiteId,inde
  const floor=cost*1.05*scarcity,quoted=cost*Math.max(1.05,premium)*scarcity;
  // Only completed receipts at the actual destination inform the local
  // historical adjustment. Do not leak another city's price into this quote.
- const actual=receipts?.bySite?.get(receipts.siteKey(seller.country,receivingSiteId,productId));
+ const actual=receipts?.byCity?receipts.byCity.get(receipts.cityKey(seller.country,receivingSiteId,productId)):
+  receipts?.bySite?.get(receipts.siteKey(seller.country,receivingSiteId,productId));
  // Bound the prior-month price adjustment to 5% before currency rounding.
  const adjusted=actual?.quantity?clamp(actual.amount/actual.quantity,quoted*.95,quoted*1.05):quoted;
  return Math.max(1,Math.ceil(Math.max(floor,adjusted)));

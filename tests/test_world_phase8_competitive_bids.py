@@ -109,11 +109,14 @@ def main():
  const separate=structuredClone(s),sb=company(b.id,separate),st=company(t.id,separate);
  st.plants[0].siteId='JP-NGO';
  const geographicallyBlocked=phase8AcquisitionPriceReference(separate,sb,st,.7,maValuation(separate,st)).synergyBase===0;
+ const protectedState=structuredClone(s),pb=company(b.id,protectedState),pt=company(t.id,protectedState);
+ protectedState.worldExpansion.manufacturingTools['PMI-PROTECTED']={ownerCompanyId:pt.id,plantId:pt.plants[0].id,retiredAt:null};
+ const specialistProtected=phase8PostMergerProtectedPlant(protectedState,pt,pt.plants[0])&&phase8AcquisitionPriceReference(protectedState,pb,pt,.7,maValuation(protectedState,pt)).synergyBase===0;
  executeMADeal(s,b.id,t.id,30,2.5,'ai');
  const below=maQuote(s,b,t,39,2.5),control=maQuote(s,b,t,40,2.5);
  const basis=maValuation(s,t).reference,cash=acc(b,'cash'),deal=executeMADeal(s,b.id,t.id,40,2.5,'ai');
  const restored=parsePayload(savePayload(s));
- return {positive,readonly,geographicallyBlocked,below:below.synergyBase===0,
+ return {positive,readonly,geographicallyBlocked,specialistProtected,below:below.synergyBase===0,
   staged:control.synergyBase>0&&control.reference===basis+control.synergyBase,
   paid:deal.priceBase===control.total&&cash-acc(b,'cash')===localFromBase(control.total,b.country,s),
   control:controller(s,t.id,b.id),noRepeat:phase8AcquisitionPriceReference(s,b,t,.1,maValuation(s,t)).synergyBase===0,
