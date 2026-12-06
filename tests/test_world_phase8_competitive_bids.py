@@ -91,6 +91,36 @@ def main():
 }""")
         assert all(valuation.values()),valuation
         print("PASS actual prior market consideration in acquisition pricing and related-party isolation:",len(valuation),flush=True)
+        synergy=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Staged control synergy',era:2020});
+ const b=initFirm(s,{name:'Synergy buyer',country:'JP',industry:'manufacturing',seedBase:2000000});
+ const t=initFirm(s,{name:'Synergy target',country:'JP',industry:'manufacturing',seedBase:2000000});
+ post(b,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ for(const f of [b,t]){
+  f.plans=Object.fromEntries(Object.keys(f.plans).map(id=>[id,0]));
+  for(const p of f.plants){p.kind='integrated';p.focus='all';p.lastProduced=0;p.lastUtilization=0;p.paused=false;p.worldPlan=null;p.wirePlan=0;p.componentLines=[];}
+  syncPlant(f);
+ }
+ b.monthly.profit=20000;syncWorldIdentities(s);ensureMAState(s);
+ const v=maValuation(s,t),before=JSON.stringify(s),first=maQuote(s,b,t,70,2.5);
+ const expected=Math.min(Math.round(v.reference*.1),12*phase8PostMergerAvoidableCost(s,t,t.plants[0],false));
+ const positive=expected>0&&first.synergyBase===expected&&first.reference===v.reference+expected;
+ const readonly=JSON.stringify(s)===before;
+ const separate=structuredClone(s),sb=company(b.id,separate),st=company(t.id,separate);
+ st.plants[0].siteId='JP-NGO';
+ const geographicallyBlocked=phase8AcquisitionPriceReference(separate,sb,st,.7,maValuation(separate,st)).synergyBase===0;
+ executeMADeal(s,b.id,t.id,30,2.5,'ai');
+ const below=maQuote(s,b,t,39,2.5),control=maQuote(s,b,t,40,2.5);
+ const basis=maValuation(s,t).reference,cash=acc(b,'cash'),deal=executeMADeal(s,b.id,t.id,40,2.5,'ai');
+ const restored=parsePayload(savePayload(s));
+ return {positive,readonly,geographicallyBlocked,below:below.synergyBase===0,
+  staged:control.synergyBase>0&&control.reference===basis+control.synergyBase,
+  paid:deal.priceBase===control.total&&cash-acc(b,'cash')===localFromBase(control.total,b.country,s),
+  control:controller(s,t.id,b.id),noRepeat:phase8AcquisitionPriceReference(s,b,t,.1,maValuation(s,t)).synergyBase===0,
+  restore:controller(restored,t.id,b.id)&&!check(restored).length};
+}""")
+        assert all(synergy.values()),synergy
+        print("PASS positive acquisition synergy, staged voting control, actual cash and restore:",len(synergy),flush=True)
         # Exact additional voting shares, including group ownership and treasury.
         control_cases = [[100,0,[["PUBLIC",100,100]],["A"],70],[100,0,[["A",30,30],["PUBLIC",70,70]],["A"],40],[100,0,[["A",20,20],["B",25,25],["PUBLIC",55,55]],["A","B"],25],[100,10,[["A",20,20],["PUBLIC",70,70]],["A"],43],[100,0,[["A",30,40],["PUBLIC",70,60]],["A"],35],[100,0,[["A",30,30],["B",40,40],["PUBLIC",30,30]],["A"],0],[100,0,[["A",70,70],["PUBLIC",30,30]],["A"],0],[3,0,[["A",1,1],["PUBLIC",2,2]],["A"],2]]
         for issued, treasury, owners, group, expected in control_cases:

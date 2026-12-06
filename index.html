@@ -3042,6 +3042,25 @@ function hrManagementPanel(f,edit){ensureV09Firm(f,S);const h=f.hr;return `<sect
 function groupSynergyPanel(f){const g=enterpriseSynergy(S,f);const members=controlled();return `<section class="panel span12"><h2>グループ共同経営・相乗効果（v0.9）</h2><div class="grid">${card('共同購買の仕入値引',nfmt(g.resourceDiscount*100)+'%','資源系の支配下会社による外部仕入交渉','span3')}${card('工程支援',nfmt(g.productionBoost*100)+'%','製造子会社の工程ノウハウ共有','span3')}${card('販路協力・輸送値引',nfmt(g.distributionBoost*100)+'%','商社子会社が販路を補完・物流費'+nfmt(g.logisticsDiscount*100)+'%減','span3')}${card('研究協力',nfmt(g.researchBoost*100)+'%','技術志向サービス子会社による研究支援','span3')}</div><p class="hint">適用中：${g.source.map(esc).join('、')||'対象子会社なし'}。統治・調整の外部費用は親会社が月次に負担します（傘下1社あたり800円相当・仮）。共同購買値引きは実際の外部請求単価を下げます。グループ内の商品・資金移転を無記録で発生させるものではありません。</p><div class="scroll"><table><thead><tr><th>支配下会社</th><th>事業分野</th><th>共同経営での役割</th><th>状態</th></tr></thead><tbody>${members.filter(x=>x.id!==S.playerId).map(x=>`<tr><td>${esc(x.name)}</td><td>${industryName(x.industry)}</td><td>${esc({resource:'共同仕入価格',manufacturing:'工程・設備ノウハウ',trade:'販路・物流支援',service:'研究・技術協力',auto:'製品事業' }[x.industry]||'グループ事業')}</td><td>${x.reorgStatus==='integrated'?'事業統合済':x.lifecycle?.phase==='withdrawn'?'撤退':'稼働'}</td></tr>`).join('')||'<tr><td colspan="4">支配下会社なし</td></tr>'}</tbody></table></div></section>`}
 function competitorEcosystemPanel(){ensureV10(S);const last=S.competition.history.slice(-8).reverse();const firms=S.firms;const active=firms.filter(f=>f.lifecycle?.phase!=='withdrawn');return `<section class="panel span12"><h2>競合企業の創業・成長・市場退出（v0.9）</h2><div class="grid">${card('全法人',nfmt(firms.length)+'社','買収済み・撤退法人を含む','span3')}${card('市場参加中',nfmt(active.length)+'社','現役の独立企業・子会社','span3')}${card('市場撤退',nfmt(firms.length-active.length)+'社','会計台帳と株主情報は保持','span3')}${card('新規参入',nfmt(S.competition.entryCount||0)+'社','開始後の参入実績','span3')}</div><div class="scroll"><table><thead><tr><th>企業</th><th>国</th><th>業種</th><th>戦略</th><th>経営状態</th><th class="num">月次損益</th></tr></thead><tbody>${firms.map(f=>`<tr><td>${esc(f.name)}</td><td>${NAMES[f.country]}</td><td>${industryName(f.industry)}</td><td>${strategyName(f.strategy)}</td><td>${f.lifecycle?.phase==='withdrawn'?tag('市場退出','warn'):f.distress.stage>=2?tag('資金難','warn'):tag('稼働','good')}</td><td class="num">${fnum(f,f.monthly.profit)}</td></tr>`).join('')}</tbody></table></div>${last.length?`<h3>直近の企業動向</h3>${last.map(x=>`<div class="notice">${esc(x.text)}</div>`).join('')}`:''}<p class="hint">独立企業は業績・資金状態に応じ設備へ再投資し、毎年の参入候補が市場に参加します。深刻な資金難が続く企業は市場退出しますが、法人や債務は削除しません。競合の倒産法制・精緻な資本再建は未実装です。</p></section>${rivalStrategyPanel()}`;}
 
+// Dated opening sector capacity is based on the actual eligible product
+// generations and service paths. These weights are simulation proxies, not
+// measured historical GDP sector shares.
+function worldOpeningSectorWeights(s,code){
+ const weights={manufacturing:0,resource:0,service:0,trade:0};
+ for(const product of WORLD_PRODUCTS){
+  const recipe=WORLD_SUPPLEMENTAL_BY_ID.get(product.id);
+  if(product.category==='service'){
+   weights.service+=worldSectorServicePathWeight(s,code,product.id);continue;
+  }
+  const era=worldSectorProductEraWeight(s.year,recipe);
+  if(product.category==='resource')weights.resource+=era;
+  else {weights.manufacturing+=era;if(product.category==='consumer')weights.trade+=era;}
+ }
+ const w=s.world[code],income=Math.sqrt(clamp(w.wealth/COUNTRIES[code].wealth,.25,4));
+ weights.resource/=30*income;weights.manufacturing/=105;
+ weights.trade*=income/30;weights.service*=income/15;
+ return weights;
+}
 // SPEC-150/151: preserve rival identities; fill opening markets with paid firms.
 // GDP uses existing PPP observations, with a calibrated proxy for missing data.
 function worldOpeningFirmPlan(s){
@@ -3056,13 +3075,19 @@ function worldOpeningFirmPlan(s){
  }));
  const sorted=[...weights.values()].sort((a,b)=>a-b),median=sorted[Math.floor(sorted.length/2)]??1;
  const counts=new Map(codes.map(code=>[code,s.firms.filter(f=>!f.player&&f.country===code).length]));
- const plan=[],limit=58;
+ const plan=[],limit=58,sectorWeights=new Map(codes.map(code=>[code,worldOpeningSectorWeights(s,code)])),sectorCounts=new Map(codes.map(code=>[code,{}]));
+ for(const f of s.firms)if(!f.player&&sectorCounts.has(f.country)){
+  const row=sectorCounts.get(f.country);row[f.industry]=(row[f.industry]??0)+1;
+ }
  const append=code=>{
   const w=s.world[code],n=counts.get(code),weight=weights.get(code);
   const industrial=clamp(w.wealth,.4,2)*Math.sqrt(Math.max(.1,w.demand)/Math.max(1,w.pop));
-  const industry=n===0?(weight>=median&&industrial>=.85?'manufacturing':'trade'):
-   ['manufacturing','resource','service','trade'][n%4];
-  const size=Math.round(clamp(.30+.22*Math.sqrt(weight/median)+.12*industrial,.35,1.25)*100)/100;
+  const weights=sectorWeights.get(code),existing=sectorCounts.get(code);
+  const score=k=>weights[k]/(1+(existing[k]??0))*(k==='manufacturing'?industrial:1);
+  const industry=Object.keys(weights).sort((a,b)=>score(b)-score(a)||a.localeCompare(b))[0];
+  existing[industry]=(existing[industry]??0)+1;
+  const maturity=clamp(weights[industry],.1,1.5);
+  const size=Math.round(clamp((.30+.22*Math.sqrt(weight/median)+.12*industrial)*(.85+.15*maturity),.35,1.25)*100)/100;
   const sectorCapital=industry==='manufacturing'?2350000:850000;
   plan.push({country:code,name:NAMES[code]+' 初期'+({manufacturing:'製造',resource:'資源',service:'サービス',trade:'商業'}[industry])+'法人 '+(n+1),
    industry,size,seedBase:Math.round(sectorCapital*size*eraCostFactor(s.year)),strategy:['balanced','growth','profit','tech'][n%4]});
@@ -3982,10 +4007,11 @@ function phase8PostMergerPlantCandidate(s,f,p,paused=false){
  const other=f.plants.filter(q=>q.id!==p.id&&!q.paused&&phase8PostMergerLegacyPlant(q));
  const remaining=other.reduce((n,q)=>n+phase8PostMergerCapacity(q),0);
  const local=other.filter(q=>q.siteId===p.siteId).reduce((n,q)=>n+phase8PostMergerCapacity(q),0);
- const {planned}=phase8PostMergerBuyerDemand(f);
- // Keep local replacement capacity for the inherited site without assuming inter-site logistics.
- const displaced=Math.min(planned,phase8PostMergerCapacity(p));
- return local>=Math.max(1,displaced)&&remaining>=Math.max(1,Math.ceil(planned*1.25));
+ const demand=phase8PostMergerBuyerDemand(f),required=Math.max(demand.planned,demand.actual);
+ // An observed production run cannot be discarded merely by lowering a plan.
+ // Keep local replacement capacity without assuming inter-site logistics.
+ const displaced=Math.min(required,phase8PostMergerCapacity(p));
+ return local>=Math.max(1,displaced)&&remaining>=Math.max(1,Math.ceil(required*1.25));
 }
 // Audited PMI postings survive the ordinary 10,000-journal retention window.
 function phase8PMIJournal(f,id){
@@ -9829,13 +9855,17 @@ function phase8AcquisitionPriceReference(s,buyer,target,fraction,standalone,exte
  const marketReference=quantity?Math.round(consideration*100/quantity):null;
  const marketAdjusted=marketReference===null?fundamental:Math.round(fundamental*.8+clamp(marketReference,fundamental*.5,fundamental*1.5)*.2);
  let synergyBase=0;
- if(fraction>=.7&&!controller(s,target.id,buyer.id)&&phase8MergerBusinessCase(s,buyer,target)){
+ const registry=phase7ReadShareRegistry(target),group=controlSet(s,buyer.id);
+ const required=phase8ControlPurchaseQuantity(registry,group);
+ const requested=Math.round(fraction*(registry.issued-registry.treasury));
+ if(!group.has(target.id)&&required>0&&requested>=required&&phase8MergerBusinessCase(s,buyer,target)){
   const buyerDemand=phase8PostMergerBuyerDemand(buyer),targetDemand=phase8PostMergerBuyerDemand(target);
   for(const p of target.plants??[]){
    if(p.paused||!phase8PostMergerLegacyPlant(p)||p.lastProduced>0||p.lastUtilization>0||worldDomesticBlocksReorganization(s,target.id,p))continue;
    const local=buyer.plants.filter(q=>!q.paused&&q.siteId===p.siteId&&phase8PostMergerLegacyPlant(q)).reduce((n,q)=>n+phase8PostMergerCapacity(q),0);
    const cap=phase8PostMergerCapacity(p);
-   if(cap<1||local<cap||buyerDemand.effective+targetDemand.effective-cap<buyerDemand.planned+targetDemand.planned)continue;
+   const requiredCapacity=Math.max(buyerDemand.actual,buyerDemand.planned)+Math.max(targetDemand.actual,targetDemand.planned);
+   if(cap<1||local<cap||buyerDemand.effective+targetDemand.effective-cap<requiredCapacity)continue;
    synergyBase=Math.max(synergyBase,12*phase8PostMergerAvoidableCost(s,target,p,false));
   }
  }
@@ -22880,7 +22910,8 @@ function worldPhase3ObservedFirmQuarterShares(s){
 // A transient market index: aggregate quantities, never company inventory ownership.
 function worldPhase3MarketPressureIndex(s){
  const supply=new Map(),orders=new Map(),bookValue=new Map(),groups=new Map(),firms=new Map(s.firms.map(f=>[f.id,f]));
- const importOrders=new Map(),exportOrders=new Map();
+ const importOrders=new Map(),exportOrders=new Map(),siteOrders=new Map(),unlocatedOrders=new Map();
+ const siteKey=(code,site,id)=>code+'|'+site+'|'+id;
  // International open orders are separate from domestic price formation and settled trade.
  for(const o of s.worldExpansion.internationalOrders??[]){
   if(o.status!=='OPEN')continue;
@@ -22932,10 +22963,15 @@ function worldPhase3MarketPressureIndex(s){
  const addOrder=o=>{
   if(o.status!=='OPEN')return;
   const buyer=firms.get(phase8LogisticsOrderPartyAt(s,o,'buyer'));
-  if(isActiveCorporateFirm(buyer)){add(group(buyer).orders,o.productId,o.requestedQty);add(orders,key(buyer.country,o.productId),o.requestedQty);}
+  if(isActiveCorporateFirm(buyer)){
+   add(group(buyer).orders,o.productId,o.requestedQty);add(orders,key(buyer.country,o.productId),o.requestedQty);
+   const site=s.worldExpansion.domesticRoutes?.[o.routeId]?.toSiteId;
+   if(site&&findSite(site)?.country===buyer.country)add(siteOrders,siteKey(buyer.country,site,o.productId),o.requestedQty);
+   else add(unlocatedOrders,key(buyer.country,o.productId),o.requestedQty);
+  }
  };
  for(const o of s.worldExpansion.domesticOrders??[])addOrder(o);
- return {supply,orders,bookValue,groups,key,addOrder,recordReceipt,importOrders,exportOrders};
+ return {supply,orders,bookValue,groups,key,addOrder,recordReceipt,importOrders,exportOrders,siteKey,siteOrders,unlocatedOrders};
 }
 // Gross recipe requirements, not additional orders or settled sales. Each plant is counted once.
 function worldPhase3PlannedInputIndex(s){
@@ -23087,7 +23123,13 @@ function worldPhase3RegionalB2BUnitPrice(s,seller,productId,receivingSiteId,inde
  const city=worldPhase3CityShares(area).find(c=>c.cityId===cityId);
  const cityPressure=((city?.shareBps??0)-Math.floor(10000/area.cities.length))/10000;
  const pressure=index??worldPhase3MarketPressureIndex(s),key=pressure.key(seller.country,productId);
- const orders=pressure.orders.get(key)??0,supply=pressure.supply.get(key)??0;
+ // Inventory remains a legal-firm pool, not invented plant inventory. Only
+ // destination-attributed orders affect that destination's price; old orders
+ // without a validated route retain the national fallback.
+ const orders=pressure.siteOrders?
+  (pressure.siteOrders.get(pressure.siteKey(seller.country,receivingSiteId,productId))??0)+(pressure.unlocatedOrders.get(key)??0):
+  (pressure.orders.get(key)??0);
+ const supply=pressure.supply.get(key)??0;
  // PROVISIONAL multipliers; actual acquired stock value stays the price floor.
  const premium=1.05+clamp((w.inflation??0)-.02,-.04,.2)*.4
   +clamp(w.cycle??0,-.3,.3)*.08+cityPressure*.03

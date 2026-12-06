@@ -267,6 +267,25 @@ def main():
  return {before,prices,unchanged,identity:s.firms.includes(peer)&&peer.stock[id].q===100};
 }""")
         assert all(pressure.values()), pressure
+        destination_pressure=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Destination order price',era:2020}),seller=company(s.playerId,s);
+ const buyer=initFirm(s,{name:'Regional buyer',country:'JP',industry:'manufacturing',seedBase:2000000});
+ const id='PRD-R23';post(seller,{materials:100000},{cash:100000},'検証用在庫','operating',s);seller.stock[id]={q:100,v:100000};
+ const idx=worldPhase3MarketPressureIndex(s),price=(site,p)=>worldPhase3RegionalB2BUnitPrice(s,seller,id,site,p);
+ const y=price('JP-YOK',idx),n=price('JP-NGO',idx);
+ const route={id:'PRESSURE-FIXTURE',toSiteId:'JP-YOK'};
+ s.worldExpansion.domesticRoutes[route.id]=route;
+ const order={status:'OPEN',buyerId:buyer.id,routeId:route.id,productId:id,requestedQty:400};
+ s.worldExpansion.domesticOrders.push(order);idx.addOrder(order);
+ const built=worldPhase3MarketPressureIndex(s);
+ const isolated=price('JP-YOK',built)>y&&price('JP-NGO',built)===n;
+ const incremental=price('JP-YOK',idx)===price('JP-YOK',built)&&price('JP-NGO',idx)===price('JP-NGO',built);
+ const exact=built.orders.get(built.key('JP',id))===400&&built.siteOrders.get(built.siteKey('JP','JP-YOK',id))===400;
+ order.status='CANCELLED';const closed=worldPhase3MarketPressureIndex(s);
+ return {isolated,incremental,exact,release:price('JP-YOK',closed)===y&&price('JP-NGO',closed)===n};
+}""")
+        assert all(destination_pressure.values()),destination_pressure
+        print("PASS destination-specific open-order price pressure and cancellation:",len(destination_pressure),flush=True)
         hierarchy = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Hierarchical real market audit'}),f=company(s.playerId,s);
  const a=initFirm(s,{name:'Small stock firm',country:'JP',industry:'manufacturing',size:.5,seedBase:2000000});

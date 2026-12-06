@@ -195,6 +195,18 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
 }""")
         assert all(price_learning.values()),price_learning
         print("PASS independent quarterly realized-history price learning:",len(price_learning),flush=True)
+        opening_sectors=page.evaluate("""()=>{
+ const early=newWorldGame({country:'JP',name:'Opening era 1900',era:1900}),late=newWorldGame({country:'JP',name:'Opening era 2020',era:2020});
+ const before=JSON.stringify(early),a=worldOpeningSectorWeights(early,'JP'),b=worldOpeningSectorWeights(late,'JP');
+ const plan=worldOpeningFirmPlan({...early,firms:[]});
+ return {manufacturing:b.manufacturing>a.manufacturing,trade:b.trade>a.trade,
+  service:b.service>=a.service,finite:[...Object.values(a),...Object.values(b)].every(x=>Number.isFinite(x)&&x>=0),
+  actual:early.firms.length===58&&late.firms.length===58,
+  capital:plan.every(x=>x.seedBase>0&&x.size>=.35&&x.size<=1.25&&worldOpeningSectorWeights(early,x.country)[x.industry]>0),
+  readonly:JSON.stringify(early)===before};
+}""")
+        assert all(opening_sectors.values()),opening_sectors
+        print("PASS dated opening sector composition and paid initial capacity:",len(opening_sectors),flush=True)
         sectors=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Sector entry'}),code='JP';
  s.world[code].cycle=0;s.world[code].unemployment=.03;s.world[code].rate=.02;s.world[code].war=false;
