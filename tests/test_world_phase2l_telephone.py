@@ -134,6 +134,39 @@ def main():
 }""")
         assert len(reserved_service)==4 and all(all(row["checks"].values()) for row in reserved_service),reserved_service
         print("PASS telephone: 4 reserved cash boundaries, power metering, atomic refusal and JSON restore")
+        fixed_upkeep=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Fixed communications upkeep'}),parent=company(s.playerId,s);
+ const capital=60000000,payer=s.seq;
+ post(parent,{investment:capital},{cash:capital},'検証用の設立','investing',s);
+ const f=initFirm(s,{name:'Fixed telephone operator',country:'JP',industry:'service',seedBase:600000,publicOwnership:false});
+ f.owners=[{id:parent.id,econ:1,vote:1}];
+ registerEquityLink(s,{parentId:parent.id,childId:f.id,ratio:1,kind:'foundation',
+  considerationLocal:capital,buyerJournal:payer,childJournal:f.journals.find(j=>j.text==='創業資本').id,
+  bookEquityBase:baseFromLocal(capital,'JP'),cashAcquiredBase:baseFromLocal(acc(f,'cash'),'JP')});
+ const a=f.plants[0];a.siteId='JP-TOK';a.condition=100;
+ const b={...structuredClone(a),id:'P-TEL-UPKEEP',name:'Second exchange',siteId:'JP-TOK'};
+ f.plants.push(b);syncPlant(f);
+ f.research.tree.done=[...new Set([...f.research.tree.done,'electronics-1','energy-1'])];
+ s.year=1985;s.month=4;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);syncWorldIdentities(s);
+ post(f,{materials:2800},{cash:2800},'通信検証の有償現物','operating',s);f.stock['PRD-E23']={q:2,v:2800};
+ const x=worldInstallTelephone(s,f.id,a.id),y=worldInstallTelephone(s,f.id,b.id);
+ y.condition=25;
+ const expected=localFromBase(WORLD_TELEPHONE_PROFILE.callsPerMonth,'JP',s);
+ const charges=(asset,m)=>f.journals.filter(j=>j.when===m&&j.text==='通信インフラの固定維持費 '+asset.id);
+ const m=ym(s.year,s.month),before=acc(f,'maintenance');worldDepreciateInfrastructure(s);
+ const nominal=expected>0&&worldTelephoneInfrastructureMaintenance(s,x,f)===expected&&worldTelephoneInfrastructureMaintenance(s,y,f)===expected;
+ const fixed=acc(f,'maintenance')-before===2*expected&&(s.worldExpansion.telephoneCalls?.length??0)===0;
+ const booked=[x,y].every(t=>charges(t,m).length===1&&journalAccountFlow(charges(t,m)[0],'maintenance')===expected);
+ const once=JSON.stringify(s);worldDepreciateInfrastructure(s);const idempotent=once===JSON.stringify(s);
+ const restore=!check(parsePayload(savePayload(s))).length&&!consolidate(s).errors.length;
+ worldRetireDomesticAsset(s,f.id,'telephone',y.id);
+ s.month++;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);worldDepreciateInfrastructure(s);
+ const next=ym(s.year,s.month),retired=charges(y,next).length===0&&charges(x,next).length===1;
+ const finalClean=!check(s).length&&!consolidate(s).errors.length&&!check(parsePayload(savePayload(s))).length;
+ return {nominal,fixed,booked,idempotent,restore,retired,finalClean};
+}""")
+        assert len(fixed_upkeep)==7 and all(fixed_upkeep.values()),fixed_upkeep
+        print("PASS telephone fixed infrastructure upkeep: 7/7")
         assert not errors, errors
         browser.close()
     print("PASS Phase 2-L telephone exchange, real kWh/capacity, billed delivery, depreciation, consolidation and save")

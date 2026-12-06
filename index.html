@@ -20135,6 +20135,12 @@ function worldPowerInfrastructureMaintenance(s,asset,owner){
  if(/^(LINE|PPL)-/.test(asset.id??''))return worldPowerScaleMaintenance(s,owner,asset.capacityKwh);
  return 0;
 }
+// SPEC-090: provisional one base unit per nominal monthly telephone call slot.
+ // Fixed infrastructure cost is independent of traffic and condition.
+function worldTelephoneInfrastructureMaintenance(s,asset,owner){
+ if(!asset.id?.startsWith('WTX-'))return 0;
+ return Math.max(1,localFromBase(WORLD_TELEPHONE_PROFILE.callsPerMonth,owner.country,s));
+}
 function worldDepreciateAsset(s,asset,owner,month,desc){
  worldValidateEnergyAsset(asset,s);
  if(asset.retiredAt!=null||asset.lastDepreciatedAt===month
@@ -20146,6 +20152,7 @@ function worldDepreciateAsset(s,asset,owner,month,desc){
  if(asset.constructionReceiptId||/^(CM|PPL)-/.test(asset.id??'')||(/^WMT-/.test(asset.id??'')&&asset.internationalBasisVersion===1))worldMoveInternationalLayers(asset,null,expense,asset.assetValue-old);
  const powerUpkeep=worldPowerInfrastructureMaintenance(s,asset,owner);
  if(powerUpkeep)spendExpense(owner,'maintenance',powerUpkeep,'電力インフラの固定維持費 '+asset.id,'operating',s);
+ else if(asset.id?.startsWith('WTX-'))spendExpense(owner,'maintenance',worldTelephoneInfrastructureMaintenance(s,asset,owner),'通信インフラの固定維持費 '+asset.id,'operating',s);
  else if(asset.constructionReceiptId)spendExpense(owner,'maintenance',asset.constructionMaintenance,'請負建設インフラの固定維持費 '+asset.id,'operating',s);
  else {const upkeep=worldDirectFreightMaintenance(s,asset,owner);if(upkeep)spendExpense(owner,'maintenance',upkeep,'直接取得物流設備の固定維持費 '+asset.id,'operating',s);}
  asset.accumulatedDepreciation=old+expense;
