@@ -510,6 +510,38 @@ def main():
 }""")
         assert all(auto_wholesale.values()),auto_wholesale
         print("PASS independent merchant funded same-site wholesale and retail, protection and save:",len(auto_wholesale),flush=True)
+        configured_wholesale=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Multi-product wholesale'});
+ for(const f of s.firms)f.auto=false;
+ const b=initFirm(s,{name:'Retail outlets',country:'JP',industry:'trade',seedBase:600000});
+ const a=initFirm(s,{name:'First supplier',country:'JP',industry:'manufacturing',seedBase:600000});
+ const c=initFirm(s,{name:'Second supplier',country:'JP',industry:'manufacturing',seedBase:600000});
+ const d=initFirm(s,{name:'Other city supplier',country:'JP',industry:'manufacturing',seedBase:600000});
+ const ids=['PRD-C02','PRD-C01'];
+ for(const f of [b,a,c,d]){f.auto=true;f.staff.sales=10;f.marketPresence=['JP'];f.plants[0].siteId=f===d?'JP-NGO':'JP-TOK';}
+ const p=b.plants[0];p.householdOutlet={productId:ids[0],quantity:4};
+ b.plants.push({...structuredClone(p),id:'P-MERCHANT-OTHER-PRODUCT',householdOutlet:{productId:ids[1],quantity:3}});
+ b.plants.push({...structuredClone(p),id:'P-MERCHANT-OTHER-CITY',siteId:'JP-NGO',householdOutlet:{productId:ids[0],quantity:3}});
+ const put=(f,id,q)=>{post(f,{materials:q},{cash:q},'検証用卸売在庫','operating',s);f.stock[id]={q,v:q};};
+ put(a,ids[0],2);put(c,ids[0],2);put(a,ids[1],3);put(d,ids[0],3);
+ for(const f of [b,a,c,d])syncPlant(f);syncWorldIdentities(s);
+ const before=acc(b,'cash'),rs=worldPlanSameSitePurchases(s).filter(r=>r.buyerId===b.id);
+ const counts=(id,site)=>rs.filter(r=>r.productId===id&&r.siteId===site).reduce((n,r)=>n+r.quantity,0);
+ const byProduct=counts(ids[0],'JP-TOK')===4&&counts(ids[1],'JP-TOK')===3;
+ const byCity=counts(ids[0],'JP-NGO')===3;
+ const split=rs.filter(r=>r.productId===ids[0]&&r.siteId==='JP-TOK').length===2;
+ const cost=rs.reduce((n,r)=>n+r.amount,0),funded=before-acc(b,'cash')===cost&&b.stock[ids[0]].q===7&&b.stock[ids[1]].q===3;
+ const once=worldPlanSameSitePurchases(s).every(r=>r.buyerId!==b.id);
+ const restore=!check(parsePayload(savePayload(s))).length;
+ worldClearHouseholdMarkets(s,[]);
+ const sold=(s.worldExpansion.householdSales??[]).filter(r=>r.sellerId===b.id);
+ const retail=sold.reduce((n,r)=>n+r.quantity,0)===10&&sold.reduce((n,r)=>n+r.bookCost,0)===cost;
+ const afterClose=worldPlanSameSitePurchases(s).every(r=>r.buyerId!==b.id);
+ const clean=!check(s).length&&!consolidate(s).errors.length&&!check(parsePayload(savePayload(s))).length;
+ return {byProduct,byCity,split,funded,once,restore,retail,afterClose,clean};
+}""")
+        assert len(configured_wholesale)==9 and all(configured_wholesale.values()),configured_wholesale
+        print("PASS multi-product, multi-site configured wholesale: 9/9",flush=True)
         legacy_clearing=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Legacy shared goods demand',era:2020});
  const a=initFirm(s,{name:'Trade A',country:'JP',industry:'trade',seedBase:2000000}),b=initFirm(s,{name:'Trade B',country:'JP',industry:'trade',seedBase:2000000});
