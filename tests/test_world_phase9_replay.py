@@ -292,6 +292,7 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
   independent:at(2020,1,'JP','PRD-S02')===0&&at(2020,1,'US','PRD-S10')===0,
   freight:at(1911,12,'JP','PRD-S03')===0&&at(1912,1,'JP','PRD-S03')===1&&at(2020,1,'US','PRD-S03')===0,
   storage:at(1900,1,'JP','PRD-S04')===0&&at(1912,1,'JP','PRD-S04')===1,
+  cargoInsurance:at(1911,12,'JP','PRD-S07')===0&&at(1912,1,'JP','PRD-S07')===1&&at(2020,1,'US','PRD-S07')===0,
   other:at(1900,1,'JP','PRD-S12')===1,
   scores:Object.values(worldIndependentSectorScores(s,'JP')).every(Number.isFinite)};
 }""")

@@ -227,6 +227,22 @@ def main():
 }""")
         assert all(independent_catalog.values()),independent_catalog
         print("PASS autonomous idle catalog production, exact same-site input sale and household settlement:",len(independent_catalog),flush=True)
+        funded_offer_pool=page.evaluate("""()=>{
+ const make=(id,sellerId,cityKey,price,availableStock,target)=>({id,firmKey:sellerId+'|product',sellerId,cityKey,price,availableStock,cityDemand:4,target});
+ const offers=[make('a','A','one',10,4,4),make('b','B','two',10,4,4)];
+ const demand=new Map([['one',[{buyerId:'buyer',missing:4,budget:50}]],['two',[{buyerId:'buyer',missing:4,budget:50}]]]);
+ const before=JSON.stringify([...demand]),fund=()=>worldFundCatalogOfferAllocation(offers,demand,worldAllocateHouseholdOffers(offers));
+ const result=fund(),repeated=fund();
+ const multi=([...result.values()].reduce((n,q)=>n+q,0)===5),atomic=before===JSON.stringify([...demand]);
+ const separate=new Map([['one',[{buyerId:'X',missing:4,budget:40}]],['two',[{buyerId:'Y',missing:4,budget:40}]]]);
+ const full=worldFundCatalogOfferAllocation(offers,separate,worldAllocateHouseholdOffers(offers));
+ const own=new Map([['one',[{buyerId:'A',missing:4,budget:40}]]]);
+ const self=worldFundCatalogOfferAllocation([offers[0]],own,worldAllocateHouseholdOffers([offers[0]]));
+ return {multi,atomic,deterministic:JSON.stringify([...result])===JSON.stringify([...repeated]),
+  full:full.get('one')===4&&full.get('two')===4,self:self.size===0};
+}""")
+        assert all(funded_offer_pool.values()),funded_offer_pool
+        print("PASS shared legal buyer budget and self-trade exclusion across multiple offers:",len(funded_offer_pool),flush=True)
         household_flow=page.evaluate("""()=>{
  const make=(id,f,c,target,availableStock,cityDemand)=>({id,firmKey:f,cityKey:c,target,availableStock,cityDemand});
  // A can sell in both cities; B can sell only in X. The first proportional

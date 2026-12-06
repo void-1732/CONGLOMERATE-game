@@ -414,6 +414,8 @@ def main():
  const cashPoor=acc(poorFirm,'cash');if(cashPoor>0)post(poorFirm,{otherExpense:cashPoor},{cash:cashPoor},'検証用資金不足','operating',poor);
  const unfundedSnapshot=JSON.stringify(poor);
  const unfundedReopen=!phase8ReopenPostMergerPlant(poor,poorFirm,poorReview,[])&&JSON.stringify(poor)===unfundedSnapshot;
+ const reservedSnapshot=JSON.stringify(recovery);
+ const reservedReopen=!phase8ReopenPostMergerPlant(recovery,rf,recoveryReview,[],new Map([[rf.id,phase7AvailableCash(recovery,rf)]]))&&JSON.stringify(recovery)===reservedSnapshot;
  phase8ReviewPostMerger(recovery,[]);
  const reopened=!rp.paused&&rf.plant.capacity===activeCapacity+rp.capacity&&recoveryReview.reopenedPlants.length===1
   &&recoveryReview.reopenedPlants[0].id===pid&&!recoveryReview.soldPlants.length&&acc(rf,'ppe')===recoveryPpe
@@ -434,7 +436,7 @@ def main():
  let reject=false;try{parsePayload(savePayload(forged))}catch(e){reject=e.message.includes('人員再編仕訳')}
  const forgedSale=structuredClone(saved);groupMergerPlans(forgedSale).find(p=>p.id===id).postMerger.soldPlants[0].price++;
  let rejectSale=false;try{parsePayload(savePayload(forgedSale))}catch(e){rejectSale=e.message.includes('工場売却仕訳')}
- return {reacquiredExcluded,unfundedReopen,completed,protectedReplacement,protectedLocalCapacity,adequateLocalCapacity,paused,firstReceipt,reopened,rejectReopen,sold,workforce,cash,ownership,once,restore,reject,rejectSale};
+ return {reacquiredExcluded,unfundedReopen,reservedReopen,completed,protectedReplacement,protectedLocalCapacity,adequateLocalCapacity,paused,firstReceipt,reopened,rejectReopen,sold,workforce,cash,ownership,once,restore,reject,rejectSale};
 }""")
         assert all(integrated_pmi.values()),integrated_pmi
         brand_receipts=page.evaluate("""()=>{

@@ -2003,7 +2003,8 @@ function worldSectorDevelopmentIndex(s,code,members,groups=new Map()){
 function worldSectorServicePathWeight(s,code,id){
  const month=ym(s.year,s.month);
  if(id==='PRD-S01'||id==='PRD-S02')return Number(Object.values(WORLD_PASSENGER_ROUTES).some(p=>p.productId===id&&month>=p.opensAt&&[p.from,p.to].some(site=>findSite(site)?.country===code)));
- if(id==='PRD-S03')return Number(Object.values(WORLD_DOMESTIC_CORRIDORS).some(p=>month>=p.opensAt&&findSite(p.from)?.country===code));
+ // Cargo insurance is executable only on the existing domestic freight path.
+ if(id==='PRD-S03'||id==='PRD-S07')return Number(Object.values(WORLD_DOMESTIC_CORRIDORS).some(p=>month>=p.opensAt&&findSite(p.from)?.country===code));
  if(id==='PRD-S04'){
   const domestic=Object.values(WORLD_DOMESTIC_WAREHOUSE_PROFILES).some(p=>month>=p.opensAt&&findSite(p.site)?.country===code);
   const international=Object.entries(WORLD_INTERNATIONAL_CORRIDORS).some(([key,p])=>{
@@ -4107,7 +4108,7 @@ function phase8PostMergerReopenCandidates(s,f,review){
   &&worldDomesticSiteActive({...p,paused:false},p.siteId)&&phase8PostMergerCapacity(p)>0)
   .sort((a,b)=>phase8PostMergerCapacity(b)-phase8PostMergerCapacity(a)||b.condition-a.condition||a.id.localeCompare(b.id));
 }
-function phase8ReopenPostMergerPlant(s,f,review,events){
+function phase8ReopenPostMergerPlant(s,f,review,events,reopenReserves=new Map()){
  if(!['auto','manufacturing'].includes(f.industry))return false;
  const {planned,effective:capacity}=phase8PostMergerBuyerDemand(f);
  if(planned<=capacity||Math.floor(f.staff.production*54/40)<=capacity)return false;
@@ -4115,12 +4116,13 @@ function phase8ReopenPostMergerPlant(s,f,review,events){
  const candidates=phase8PostMergerReopenCandidates(s,f,review).map(p=>({
   p,usable:Math.min(headroom,phase8PostMergerCapacity(p)),
   cost:phase8PostMergerAvoidableLocalCost(s,f,p,false)
- })).filter(row=>row.usable>0&&phase7AvailableCash(s,f)>=row.cost);
+ })).filter(row=>row.usable>0&&phase7AvailableCash(s,f)-(reopenReserves.get(f.id)??0)>=row.cost);
  // Reopening should buy useful incremental production capacity, not merely
  // maximize nameplate size while ignoring idle capacity and recurring costs.
  candidates.sort((a,b)=>a.cost/a.usable-b.cost/b.usable||b.usable-a.usable||a.p.id.localeCompare(b.p.id));
- const plant=candidates[0]?.p;
+ const chosen=candidates[0],plant=chosen?.p;
  if(!plant)return false;
+ reopenReserves.set(f.id,(reopenReserves.get(f.id)??0)+chosen.cost);
  plant.paused=false;
  syncPlant(f);
  (review.reopenedPlants??=[]).push({id:plant.id,month:ym(s.year,s.month)});
@@ -4158,14 +4160,14 @@ function phase8PostMergerIdleCandidates(s,f,ids,paused){
 }
 function phase8ReviewPostMerger(s,events){
  if(!s.worldExpansion||!phase7MAReviewDue(s))return;
- const month=ym(s.year,s.month);
+ const month=ym(s.year,s.month),reopenReserves=new Map();
  for(const p of s.groupMergerPlans??[]){
   const review=p.postMerger,f=company(p.toId,s);
   if(p.status!=='completed'||p.actor!=='ai'||!review||month<p.finishedMonth+3
    ||review.lastReview===month||!isActiveCorporateFirm(f)||!f.auto||controller(s,f.id))continue;
   const cost=localFromBase(Math.round(1200*eraCostFactor(s.year)),f.country,s);
   const sales=review.modelIds.reduce((n,id)=>n+Math.max(0,f.modelEconomics?.[id]?.sales??0),0);
-  const affordable=phase7AvailableCash(s,f)>=cost&&capitalBudgetAvailable(s,f,Math.round(1200*eraCostFactor(s.year)));
+  const affordable=phase7AvailableCash(s,f)-(reopenReserves.get(f.id)??0)>=cost&&capitalBudgetAvailable(s,f,Math.round(1200*eraCostFactor(s.year)));
   const decision=phase8BrandDecision(review.recognition,sales,cost,affordable);
   let journal=null;
   if(decision==='retain'){
@@ -4178,7 +4180,7 @@ function phase8ReviewPostMerger(s,events){
   for(const id of review.modelIds){
    const m=f.models.find(x=>x.id===id);if(m)m.mergerBrandRecognition=decision==='retain'?review.recognition:null;
   }
-  const reopened=phase8ReopenPostMergerPlant(s,f,review,events);
+  const reopened=phase8ReopenPostMergerPlant(s,f,review,events,reopenReserves);
   if(!reopened&&(f.monthly?.profit??0)<0){
    // Only previously paused plants may sell; at most one real transaction per review.
    const unsold=ids=>ids.filter(id=>!(review.soldPlants??[]).some(r=>r.id===id));
@@ -26132,6 +26134,35 @@ function worldCatalogPaidPowerQuote(s,p,recipe){
 // unmet requirements, rather than counting the full balance at every site.
 // This is a forecast only; actual procurement still uses its own cash and
 // physical receipt checks. No new site inventory or synthetic order is created.
+// Match the physical allocation to legal buyers with one scratch cash balance
+// per buyer across ALL sites, products and competing sellers. Preserve the
+// balanced physical allocation when affordable, then reuse residual stock.
+// This is a feasible forecast, not a guarantee of maximum-value clearing.
+function worldFundCatalogOfferAllocation(offers,demand,assigned){
+ const budgets=new Map(),rows=new Map(),stock=new Map(),used=new Map(),localSupply=new Map();
+ for(const [key,list] of demand){
+  const copy=list.map(r=>({...r})).sort((a,b)=>a.buyerId.localeCompare(b.buyerId));
+  rows.set(key,copy);
+  for(const r of copy)budgets.set(r.buyerId,Math.min(budgets.get(r.buyerId)??r.budget,r.budget));
+ }
+ for(const o of offers)stock.set(o.firmKey,Math.min(stock.get(o.firmKey)??o.availableStock,o.availableStock));
+ const sorted=[...offers].sort((a,b)=>a.price-b.price||a.id.localeCompare(b.id));
+ const fill=(o,requested)=>{
+  let q=0;
+  for(const r of rows.get(o.cityKey)??[]){
+   if(r.buyerId===o.sellerId)continue;
+   const n=Math.min(requested-q,r.missing,stock.get(o.firmKey),Math.floor(budgets.get(r.buyerId)/o.price));
+   if(n<=0)continue;
+   r.missing-=n;budgets.set(r.buyerId,budgets.get(r.buyerId)-n*o.price);
+   stock.set(o.firmKey,stock.get(o.firmKey)-n);q+=n;
+   if(q===requested)break;
+  }
+  if(q){used.set(o.id,(used.get(o.id)??0)+q);localSupply.set(o.cityKey,(localSupply.get(o.cityKey)??0)+q);}
+ };
+ for(const o of sorted)fill(o,assigned.get(o.id)??0);
+ for(const o of sorted)fill(o,o.target-(used.get(o.id)??0));
+ return localSupply;
+}
 function worldCatalogReachableSupply(s,eligible,needs,holds,grossReserves,demand,observations){
  const demandTotals=new Map(),offers=[];
  for(const [k,rows] of demand){
@@ -26153,13 +26184,12 @@ function worldCatalogReachableSupply(s,eligible,needs,holds,grossReserves,demand
     if(!Number.isSafeInteger(price)||price<1||price>10000000)continue;
     const affordable=(demand.get(cityKey)??[]).filter(row=>row.buyerId!==f.id)
      .reduce((n,row)=>n+Math.min(row.missing,Math.floor(row.budget/price)),0);
-    if(affordable)offers.push({id:firmKey+'|'+site,firmKey,cityKey,availableStock:free,cityDemand,target:Math.min(free,cityDemand,affordable)});
+    if(affordable)offers.push({id:firmKey+'|'+site,firmKey,cityKey,sellerId:f.id,price,availableStock:free,cityDemand,target:Math.min(free,cityDemand,affordable)});
    }
   }
  }
- const assigned=worldAllocateHouseholdOffers(offers),localSupply=new Map();
- for(const o of offers){const q=assigned.get(o.id)??0;if(q)localSupply.set(o.cityKey,(localSupply.get(o.cityKey)??0)+q);}
- return localSupply;
+ const assigned=worldAllocateHouseholdOffers(offers);
+ return worldFundCatalogOfferAllocation(offers,demand,assigned);
 }
 function worldPlanIndependentCatalogOutput(s,events=[]){
  if(!s.worldExpansion)return [];
