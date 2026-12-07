@@ -473,30 +473,38 @@ try{
  ensureV10Delegation(f);const d=f.delegate;d.mode='delegated';d.minCashBase=0;d.automation={price:true,procurement:false,marketing:false,maintenance:false,limitBase:100000};
  ensureAiCenter(f).modes.price='budget';
  const m=f.models.find(x=>x.status==='active');if(!m)throw Error('vehicle fixture missing');
- m.priceBase=100;const start=m.priceBase,quarter=worldVehiclePriceReviewQuarter(s);
- autoOperations(s,f);const first=m.priceBase,firstReview=m.worldPriceReviewQuarter===quarter&&first>start;
+ m.priceBase=100;const quarter=worldVehiclePriceReviewQuarter(s),firstCost=productCostQuote(f,m.design||DESIGN_DEFAULT,s).unitCost;
+ autoOperations(s,f);const first=m.priceBase,firstReview=m.worldPriceReviewQuarter===quarter&&first===Math.floor((firstCost*105+99)/100)&&m.worldPriceReviewBasis.cost===firstCost;
+ worldSetCatalogMarkup(s,f,2300);
  autoOperations(s,f);const sameMonth=m.priceBase===first;
  s.month=2;s.monthCommitted=ym(s.year,2)-1;applyWorldHistory(s);
  autoOperations(s,f);const sameQuarter=m.priceBase===first;
  const saved=parsePayload(savePayload(s)),restored=company(f.id,saved),rm=restored.models.find(x=>x.id===m.id);
  autoOperations(saved,restored);const restore=rm.priceBase===first&&rm.worldPriceReviewQuarter===quarter;
  s.month=4;s.monthCommitted=ym(s.year,4)-1;applyWorldHistory(s);
- autoOperations(s,f);const next=m.worldPriceReviewQuarter===quarter+3&&m.priceBase>first;
+ const nextCost=productCostQuote(f,m.design||DESIGN_DEFAULT,s).unitCost;
+ autoOperations(s,f);const next=m.worldPriceReviewQuarter===quarter+3&&m.priceBase===Math.floor((nextCost*123+99)/100)&&m.worldPriceReviewBasis.marginBps===2300;
  const tamper=structuredClone(s);company(f.id,tamper).models.find(x=>x.id===m.id).worldPriceReviewQuarter=quarter+6;
  let rejected=false;try{worldValidateCatalogDesiredPrices(tamper)}catch(e){rejected=e.message.includes('四半期見直し台帳')}
  const independent=s.firms.find(x=>x.id!==f.id&&!controller(s,x.id)&&x.auto&&x.models.some(m=>m.status==='active'));
  if(!independent)throw Error('rival fixture missing');
  const im=independent.models.find(x=>x.status==='active');
  independent.competitive.lastPriceMonth=quarter-3;independent.rivalV20={lastDecision:quarter-3,launches:0,priceChanges:0};
+ const rivalCost=productCostQuote(independent,im.design||DESIGN_DEFAULT,s).unitCost;
  rivalMonthlyStrategy(s,independent,[]);const rivalPrice=im.priceBase;
- const rival=im.worldPriceReviewQuarter===quarter+3&&independent.rivalV20.priceChanges===0;
+ const rival=im.worldPriceReviewQuarter===quarter+3&&independent.rivalV20.priceChanges===0&&rivalPrice===Math.floor((rivalCost*105+99)/100);
+ const secondary=structuredClone(s),sf=company(independent.id,secondary),sm=sf.models.find(x=>x.id===im.id);delete sm.worldPriceReviewQuarter;delete sm.worldPriceReviewBasis;sf.competitive.lastPriceMonth=quarter+3;sf.rivalV20.lastDecision=quarter;
+ const sc=productCostQuote(sf,sm.design||DESIGN_DEFAULT,secondary).unitCost;rivalMonthlyStrategy(secondary,sf,[]);
+ const secondPath=sm.priceBase===Math.floor((sc*105+99)/100)&&sm.worldPriceReviewBasis.cost===sc;
+ const corrupt=structuredClone(s);company(f.id,corrupt).models.find(x=>x.id===m.id).worldPriceReviewBasis.price++;
+ let invalidBasis=false;try{worldValidateCatalogDesiredPrices(corrupt)}catch(e){invalidBasis=e.message.includes('車種希望価格')}
  s.month=5;s.monthCommitted=ym(s.year,5)-1;applyWorldHistory(s);
  rivalMonthlyStrategy(s,independent,[]);const rivalFrozen=im.priceBase===rivalPrice;
  const legacy={...s,worldExpansion:null};const nonWorld=worldVehicleCanReviewPrice(legacy,m);
- return {firstReview,sameMonth,sameQuarter,restore,next,rejected,rival,rivalFrozen,nonWorld,books:!check(s).length&&!consolidate(s).errors.length};
+ return {firstReview,sameMonth,sameQuarter,restore,next,rejected,rival,rivalFrozen,nonWorld,secondPath,invalidBasis,books:!check(s).length&&!consolidate(s).errors.length};
 }""")
-        assert len(vehicle_quarter)==10 and all(vehicle_quarter.values()),vehicle_quarter
-        print("PASS shared calendar-quarter vehicle price review, delegated/independent and restore: 10/10")
+        assert len(vehicle_quarter)==12 and all(vehicle_quarter.values()),vehicle_quarter
+        print("PASS shared cost-plus calendar-quarter vehicle price review, delegated/independent and restore: 12/12")
         manual_legacy=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Manual legacy seven'}),f=company(s.playerId,s);
  ensureNetwork(f,s);ensureSupplyNetwork(s);produceNpcV033(s,[]);
