@@ -489,6 +489,39 @@ try{
 }""")
         assert len(manual_legacy)==10 and all(manual_legacy.values()),manual_legacy
         print("PASS SPEC-096 legacy seven manual purchasing and no automatic replenishment: 10/10")
+        delayed_manual=page.evaluate("""()=>{
+ S=newWorldGame({country:'JP',name:'Delayed manual group procurement'});
+ VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';PAGE='corporateSubsidiaries';render();
+ document.querySelector('#subName').value='Delayed resource seller';
+ document.querySelector('#subCountry').value='JP';document.querySelector('#subIndustry').value='resource';document.querySelector('#subCapital').value='650000';
+ createSub();syncWorldIdentities(S);ensureV20(S);ensureSupplyNetwork(S);
+ const buyer=company(S.playerId,S),seller=S.firms.find(f=>f.name==='Delayed resource seller');
+ if(!seller)throw Error('missing seller');
+ const bin=rawBinV032(seller,'steel');
+ if(bin.v)post(seller,{otherExpense:bin.v},{goods:bin.v},'検証用旧在庫払出','operating',S);
+ bin.q=0;bin.v=0;post(seller,{goods:400},{cash:400},'検証用現物棚卸','operating',S);bin.q=4;bin.v=400;
+ post(buyer,{cash:1000000000},{otherRevenue:1000000000},'検証用営業収入','operating',S);
+ const node='CORP:'+seller.id+':steel',month=ym(S.year,S.month),q0=buyer.stock.steel.q,v0=buyer.stock.steel.v,c0=acc(buyer,'cash'),p0=acc(seller,'cash');
+ buyer.supply.contracts.steel.supplierId=node;
+ S.supplyRisk.active[node]={delay:2,capacityFactor:1,remaining:2,start:month,type:'steel',country:'JP',supplierName:seller.name,reason:'輸送障害',pricePct:0};
+ const cost=worldLegacyManualPurchase(S,buyer,'steel',3,'primary'),order=buyer.supply.inbound.at(-1),out={};
+ out.reserved=cost===300&&order.manualGroup===true&&order.due===month+2&&order.qty===3&&bin.q===4&&buyer.stock.steel.q===q0&&acc(buyer,'cash')===c0;
+ try{worldLegacyManualPurchase(S,buyer,'steel',2,'primary');out.overbook=false}catch{out.overbook=buyer.supply.inbound.filter(x=>x.id===order.id).length===1}
+ deliverMaterials(S,buyer,[]);out.early=buyer.stock.steel.q===q0&&buyer.supply.inbound.some(x=>x.id===order.id);
+ const restored=parsePayload(savePayload(S));out.restore=company(buyer.id,restored).supply.inbound.some(x=>x.id===order.id&&x.manualGroup===true&&x.qty===3);
+ const lost=structuredClone(S),lb=company(buyer.id,lost),ls=company(seller.id,lost);
+ lb.supply.inbound.find(x=>x.id===order.id).due=month;
+ lost.supplyNetwork.nodes=lost.supplyNetwork.nodes.filter(x=>x.id!==node);
+ const ev=[];deliverMaterials(lost,lb,ev);
+ out.cancelled=lb.stock.steel.q===q0&&acc(lb,'cash')===c0&&rawBinV032(ls,'steel').q===4&&lb.payables.length===buyer.payables.length&&!lb.supply.inbound.some(x=>x.id===order.id)&&ev.some(x=>x.includes(order.id));
+ order.due=month;deliverMaterials(S,buyer,[]);
+ out.delivered=buyer.stock.steel.q===q0+3&&buyer.stock.steel.v===v0+300&&bin.q===1&&bin.v===100&&acc(buyer,'cash')===c0-300&&acc(seller,'cash')===p0+300&&!buyer.supply.inbound.some(x=>x.id===order.id);
+ deliverMaterials(S,buyer,[]);out.once=buyer.stock.steel.q===q0+3;
+ delete S.supplyRisk.active[node];out.clean=!check(S).length&&!check(parsePayload(savePayload(S))).length;
+ return out;
+}""")
+        assert len(delayed_manual)==8 and all(delayed_manual.values()),delayed_manual
+        print("PASS SPEC-096/100 delayed domestic group procurement and cancellation: 8/8")
         shareholder_premium=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Individual shareholder thresholds'}),buyer=company(s.playerId,s);
  const target=s.firms.find(f=>f.id!==buyer.id&&f.country==='JP'&&f.owners.every(o=>o.id==='PUBLIC')&&f.shareBlocks?.length===5);

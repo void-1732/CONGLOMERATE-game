@@ -2683,6 +2683,7 @@ function supplyContractsPage(){const f=current();ensureNetwork(f);ensureSupplyNe
  </div>`}
 function saveSupply(){try{const f=current();if(!canEdit(f))throw Error('権限がありません');ensureNetwork(f);ensureSupplyNetwork(S);for(const t of SUPPLY_TYPES){const id=inputValue('supplier_'+t),node=S.supplyNetwork.nodes.find(x=>x.id===id&&x.type===t&&x.firmId&&x.firmId!==f.id);if(!node)throw Error('仕入先が不正です');const back=inputValue('backup_'+t);if(back&&!S.supplyNetwork.nodes.some(x=>x.id===back&&x.type===t&&x.firmId!==f.id&&back!==id))throw Error('代替仕入先が不正です');f.supply.contracts[t]={supplierId:id,backupId:back||'',buffer:Number(inputValue('buffer_'+t))||1}}render();toast('資材の仕入先・安全在庫方針を更新しました。')}catch(e){toast(e.message)}}
 function deliverMaterials(s,f,events){const month=ym(s.year,s.month),arrivals=f.supply.inbound.filter(x=>x.due<=month);f.supply.inbound=f.supply.inbound.filter(x=>x.due>month);for(const shipment of arrivals){const node=s.supplyNetwork.nodes.find(n=>n.id===shipment.supplierId),seller=node?.firmId?company(node.firmId,s):null;
+ if(shipment.manualGroup===true&&(!s.worldExpansion||!seller||seller.id===f.id||seller.country!==f.country||shipment.origin!==f.country||!controller(s,f.id)||!controller(s,seller.id)||seller.reorgStatus==='integrated'||seller.lifecycle?.phase==='withdrawn')){events.push('手動グループ調達取消：'+shipment.id);continue;}
  if(seller&&seller.id!==f.id&&seller.country===f.country&&controller(s,f.id)&&controller(s,seller.id)){
    ensureRawV032(seller);const src=shipment.type==='components'?seller.stock.components:rawBinV032(seller,shipment.type);
    const available=shipment.type==='components'?Math.min(src?.q||0,interplantUnassigned(seller)):src?.q||0;
@@ -2712,7 +2713,9 @@ function worldLegacyManualPurchase(s,f,type,qty,source){
  const node=s.supplyNetwork.nodes.find(n=>n.id===id&&n.type===type&&n.country===f.country);
  if(!node)throw Error('国内の有効な仕入先を指定してください');
  const risk=s.supplyRisk?.active?.[node.id];
- if((risk?.delay||0)>0)throw Error('納期延長中の仕入先は即時手動購入できません');
+ const lead=risk?.delay||0;
+ if(!Number.isSafeInteger(lead)||lead<0)throw Error('納期が不正です');
+ if(node.npc&&lead)throw Error('地域市場の遅延購入は未対応です');
  let amount,market=null,seller=null,bin=null;
  if(node.npc){
   market=npcMarketV033(s,f.country,type);
@@ -2731,6 +2734,7 @@ function worldLegacyManualPurchase(s,f,type,qty,source){
  if(!Number.isSafeInteger(amount)||amount<0||amount>phase7AvailableCash(s,f))throw Error('利用可能な現金不足または金額不正');
  const stock=f.stock[type];
  if(!stock||!Number.isSafeInteger(stock.v+amount)||!Number.isFinite(stock.q+qty))throw Error('材料在庫の上限超過');
+ if(seller&&lead){f.supply.inbound.push({id:'SHIP'+s.seq++,type,origin:f.country,supplierId:node.id,qty,totalBase:baseFromLocal(amount,f.country,s)/100,due:month+lead,manualGroup:true});return amount;}
  if(market){
   post(f,{materials:amount},{cash:amount},'手動通常調達：'+SUPPLY_LABELS[type],'operating',s);
   market.stock-=qty;market.dispatchedTotal+=qty;market.lastShipped+=qty;market.lastRequested+=qty;
@@ -13714,8 +13718,8 @@ function resourceOrderPanelV026(f){
  const urgent=SUPPLY_TYPES.filter(t=>t!=='components').map(t=>`<option value="${t}">${esc(SUPPLY_LABELS[t])}</option>`).join('');
  const npc=ensureNpcV033(S).markets[f.country]||{};
  const npcRows=SUPPLY_TYPES.map(t=>{const m=npc[t];return `<tr><td>${esc(SUPPLY_LABELS[t])}</td><td>${nfmt(m?.capacity||0)}</td><td>${nfmt(m?.stock||0)}</td><td>${nfmt(m?.lastProduced||0)}</td><td>${nfmt(m?.lastRequested||0)}</td><td>${nfmt(m?.lastShipped||0)}</td><td>${nfmt(Math.round((m?.priceIndex||1)*100))}%</td></tr>`}).join('');
- const marketView=`<section class="panel span12"><h2>地域NPC原材料市場（有限供給）</h2><p class="hint">企業ごとの発注順ではなく月初の同時注文を公平配分。市場への注文時に実在庫を減らし、月次で供給増強・価格変動を計算します。通常調達は主契約先の不足分を自動補充します。</p><div class="resource-v026-table"><table><thead><tr><th>原材料</th><th>月産能力</th><th>残存在庫</th><th>当月生産</th><th>当月注文</th><th>出荷</th><th>価格指数</th></tr></thead><tbody>${npcRows}</tbody></table></div></section>`;
- const manual=worldLegacyManualOnly(S,f)?`<section class="panel span12"><h2>7資材の通常手動購入</h2><p class="hint">世界モードでは自動補充しません。国内地域市場は通常価格、国内グループ仕入先は既存簿価方式で即時購入します。遅延中の仕入先や予約済み在庫は利用できません。</p><div class="formgrid"><label class="field">資材<select id="worldLegacyManualType">${SUPPLY_TYPES.map(t=>`<option value="${t}">${esc(SUPPLY_LABELS[t])}</option>`).join('')}</select></label><label class="field">仕入先<select id="worldLegacyManualSource"><option value="market">国内地域市場</option><option value="primary">保存済み主仕入先</option><option value="backup">保存済み代替仕入先</option></select></label><label class="field">数量<input id="worldLegacyManualQty" type="number" min="1" step="1" value="1"></label></div><button class="btn primary" data-action="worldLegacyManualPurchase" ${canEdit(f)?'':'disabled'}>通常手動購入（即時）</button></section>`:'';
+ const marketView=`<section class="panel span12"><h2>地域NPC原材料市場（有限供給）</h2><p class="hint">企業ごとの発注順ではなく月初の同時注文を公平配分。市場への注文時に実在庫を減らし、月次で供給増強・価格変動を計算します。独立AI企業は不足分を自動補充します。世界モードのプレイヤー支配法人は手動発注のみです。</p><div class="resource-v026-table"><table><thead><tr><th>原材料</th><th>月産能力</th><th>残存在庫</th><th>当月生産</th><th>当月注文</th><th>出荷</th><th>価格指数</th></tr></thead><tbody>${npcRows}</tbody></table></div></section>`;
+ const manual=worldLegacyManualOnly(S,f)?`<section class="panel span12"><h2>7資材の通常手動購入</h2><p class="hint">世界モードでは自動補充しません。国内地域市場は通常価格、国内グループ仕入先は既存簿価方式で購入します。納期遅延中の国内グループ注文は在庫を予約し、検収時に現金決済します。予約済み在庫は購入できません。</p><div class="formgrid"><label class="field">資材<select id="worldLegacyManualType">${SUPPLY_TYPES.map(t=>`<option value="${t}">${esc(SUPPLY_LABELS[t])}</option>`).join('')}</select></label><label class="field">仕入先<select id="worldLegacyManualSource"><option value="market">国内地域市場</option><option value="primary">保存済み主仕入先</option><option value="backup">保存済み代替仕入先</option></select></label><label class="field">数量<input id="worldLegacyManualQty" type="number" min="1" step="1" value="1"></label></div><button class="btn primary" data-action="worldLegacyManualPurchase" ${canEdit(f)?'':'disabled'}>通常手動発注</button></section>`:'';
  return manual+marketView+`<section class="panel span12 resource-v026-dashboard"><div class="row between"><div><h2>入荷・消費・不足の見える化</h2><p class="hint">安全在庫は月間消費量の0.25〜2か月分で設定します。調達目標には仕入納期中の消費を別途加算し、未着注文を到着予定月で管理します。</p></div>${tag(shortage?shortage+'資材で供給制限':'仕入・入荷確認','good')}</div>
  <div class="resource-v026-table"><table><thead><tr><th>材料</th><th>月間需要</th><th>目標在庫</th><th>現在庫</th><th>輸送中</th><th>前月入荷</th><th>前月使用</th><th>前月発注</th><th>発注不足</th><th>状態</th></tr></thead><tbody>${rows}</tbody></table></div>
  <div class="resource-v026-actions"><div><strong>契約調達で足りない場合</strong><p class="hint">取引先の能力・供給障害・海外配送によって購入できない場合があります。緊急購入は市場上限内・割増単価で即時在庫に計上します。</p></div><label class="field"><span>資材</span><select id="spotResourceV026">${urgent}</select></label><label class="field"><span>数量（最大30単位）</span><input id="spotQtyV026" type="number" min="1" max="30" value="10"></label><button type="button" class="btn primary" data-action="buySpotV026" ${canEdit(f)?'':'disabled'}>緊急調達（即時）</button></div>
@@ -13724,8 +13728,8 @@ function resourceOrderPanelV026(f){
 function worldLegacyManualPurchaseUI(){let snap=null;try{
  if(MONTH_RUNNING)throw Error('月次処理中です');const f=current();if(!canEdit(f)||!worldLegacyManualOnly(S,f))throw Error('手動調達権限がありません');
  const type=inputValue('worldLegacyManualType'),source=inputValue('worldLegacyManualSource'),qty=Number(inputValue('worldLegacyManualQty'));
- if(!confirm('選択した資材を '+qty+' 単位、通常価格またはグループ簿価で購入しますか？'))return;
- snap=structuredClone(S);ensureNetwork(f,S);ensureSupplyNetwork(S);const amount=worldLegacyManualPurchase(S,f,type,qty,source);const bad=check(S);if(bad.length)throw Error('検算失敗：'+bad.slice(0,3).join(' / '));render();toast('手動購入完了：'+qty+'単位 / '+fnum(f,amount));
+ if(!confirm('選択した資材を '+qty+' 単位、通常価格またはグループ簿価で発注しますか？（遅延中の国内グループ注文は検収時決済）'))return;
+ snap=structuredClone(S);ensureNetwork(f,S);ensureSupplyNetwork(S);const count=f.supply.inbound.length,amount=worldLegacyManualPurchase(S,f,type,qty,source);const bad=check(S);if(bad.length)throw Error('検算失敗：'+bad.slice(0,3).join(' / '));const queued=f.supply.inbound.length>count;render();toast(queued?'手動発注受付：'+qty+'単位 / 見込 '+fnum(f,amount)+'（検収時決済）':'手動購入完了：'+qty+'単位 / '+fnum(f,amount));
  }catch(e){if(snap)S=snap;render();toast(e.message)}}
 function buySpotV026(){let snap=null;try{
  const f=current();if(!canEdit(f))throw Error('取引権限がありません');ensureNetwork(f);ensureSupplyNetwork(S);
