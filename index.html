@@ -23373,9 +23373,11 @@ function worldCatalogDesiredPrice(costValue,costQuantity,marginBps){
  return price;
 }
 function worldRefreshCatalogDesiredPrices(s){
- const month=ym(s.year,s.month),quarter=Math.floor(month/3)*3,controlled=controlSet(s);
+ // Record cost-based reference prices for every operating legal firm, even
+ // when the player or a controlled firm determines actual sale terms manually.
+ const month=ym(s.year,s.month),quarter=Math.floor(month/3)*3;
  for(const f of s.firms){
-  if(!isActiveCorporateFirm(f)||!f.auto||f.player||controlled.has(f.id)||f.distress?.stage>=3)continue;
+  if(!isActiveCorporateFirm(f)||f.distress?.stage>=3)continue;
   const currency=firmCurrency(f,s);
   for(const [id,stock] of Object.entries(f.stock??{})){
    const product=WORLD_PRODUCT_BY_ID.get(id);
@@ -23390,6 +23392,13 @@ function worldRefreshCatalogDesiredPrices(s){
 function worldCatalogCurrentDesiredPrice(s,f,id){
  const r=f.catalogDesiredPrices?.[id],quarter=Math.floor(ym(s.year,s.month)/3)*3;
  return r?.quarter===quarter&&r.currency===firmCurrency(f,s)?r.price:null;
+}
+// Only autonomous independent firms may apply the quarterly reference as
+// an executable quote input. Ownership or auto-policy changes take effect
+// immediately without erasing the firm's quarterly reference ledger.
+function worldCatalogAutonomousDesiredPrice(s,f,id){
+ const price=worldCatalogCurrentDesiredPrice(s,f,id);
+ return price!==null&&isActiveCorporateFirm(f)&&f.auto&&!f.player&&!(f.distress?.stage>=3)&&!controlSet(s).has(f.id)?price:null;
 }
 function worldValidateCatalogDesiredPrices(s){
  const month=ym(s.year,s.month);
@@ -23431,7 +23440,7 @@ function worldPhase3RegionalB2BUnitPrice(s,seller,productId,receivingSiteId,inde
   +clamp(w.cycle??0,-.3,.3)*.08+cityPressure*.03
   +Math.min(.08,orders/Math.max(1,supply)*.025);
  const cost=stock.v/stock.q,scarcity=1+worldResourceScarcityBps(s,seller.country,productId)/10000;
- const floor=cost*1.05*scarcity,desired=worldCatalogCurrentDesiredPrice(s,seller,productId);
+ const floor=cost*1.05*scarcity,desired=worldCatalogAutonomousDesiredPrice(s,seller,productId);
  const quoted=desired===null?cost*Math.max(1.05,premium)*scarcity:Math.max(floor,desired*Math.max(1,premium/1.05)*scarcity);
  // Only completed receipts at the actual destination inform the local
  // historical adjustment. Do not leak another city's price into this quote.
