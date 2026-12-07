@@ -339,7 +339,23 @@ def main():
           bad.worldExpansion.storageServices[0].unitFee++;
           let rejectsSpoof=false;
           try{worldValidateDomesticLogistics(bad);}catch(e){rejectsSpoof=e.message.includes('精算仕訳');}
-          return {hasCustody,capacity,noEarly,custodySettled,actualSales,realTraining,realResearch,realConstruction,realLoan,noEarlyPremium,noClaim,lossClaim,coverageComplete,persisted,rejectsSpoof};
+          function inspectService(s,id){
+ const records=worldServiceActivity(s,id),dates=records.map(r=>r.month);
+ if(!records.length)return false;
+ const min=Math.min(...dates),max=Math.max(...dates),before=JSON.stringify(s);
+ const a=worldPhase3ServiceMarketIndex(s,max,min),all=[...a.rows.entries()].filter(([k])=>k.endsWith('|'+id)),users=[...a.usage.entries()].filter(([k])=>k.endsWith('|'+id)),external=[...a.external.entries()].filter(([k])=>k.endsWith('|'+id)),fees=[...a.fees.entries()].filter(([k])=>k.endsWith('|'+id));
+ const sum=xs=>xs.reduce((n,[,r])=>n+r.quantity,0),known=x=>s.firms.some(f=>f.id===x);
+ const expectedProvider=records.filter(r=>known(r.providerId)).reduce((n,r)=>n+r.quantity,0),expectedUsers=records.filter(r=>known(r.customerId)).reduce((n,r)=>n+r.quantity,0),expectedExternal=records.filter(r=>r.providerId===null&&known(r.customerId)).reduce((n,r)=>n+r.quantity,0);
+ const priceExcluded=['PRD-S01','PRD-S02','PRD-S03','PRD-S05','PRD-S06','PRD-S09','PRD-S15'].includes(id);
+ return sum(all)===expectedProvider&&sum(users)===expectedUsers&&sum(external)===expectedExternal
+  &&(priceExcluded?fees.length===0:fees.every(([,r])=>r.feeUnitPrice===Math.round(r.amount/r.quantity)&&r.amount>0))
+  &&JSON.stringify(s)===before&&[...worldPhase3ServiceMarketIndex(s,min-1,min-1).rows.keys()].every(k=>!k.endsWith('|'+id));
+}
+          const observed=['PRD-S03','PRD-S04','PRD-S06','PRD-S07','PRD-S09','PRD-S11','PRD-S13','PRD-S15'].every(id=>inspectService(stored,id));
+          const idx=worldPhase3ServiceMarketIndex(stored,ym(stored.year,stored.month),ym(1970,1));
+          const fees=idx.fees.get('JP|PRD-S04')?.feeUnitPrice===12&&idx.fees.get('JP|PRD-S13')?.feeUnitPrice===Math.round(retail.amount/retail.quantity)&&idx.fees.get('JP|PRD-S07')?.amount===7;
+          const external=idx.external.get('JP|PRD-S06')?.quantity===1&&idx.external.get('JP|PRD-S09')?.quantity>0&&!idx.rows.has('JP|PRD-S06');
+          return {hasCustody,capacity,noEarly,custodySettled,actualSales,realTraining,realResearch,realConstruction,realLoan,noEarlyPremium,noClaim,lossClaim,coverageComplete,persisted,rejectsSpoof,observed,fees,external};
         }""")
         assert all(result.values()), result
         assert not errors, errors

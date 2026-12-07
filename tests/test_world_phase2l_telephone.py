@@ -117,6 +117,18 @@ def main():
         }""")
         assert all(results.values()), results
         reserved_service=page.evaluate("""() => {
+ function inspectService(s,id){
+ const records=worldServiceActivity(s,id),dates=records.map(r=>r.month);
+ if(!records.length)return false;
+ const min=Math.min(...dates),max=Math.max(...dates),before=JSON.stringify(s);
+ const a=worldPhase3ServiceMarketIndex(s,max,min),all=[...a.rows.entries()].filter(([k])=>k.endsWith('|'+id)),users=[...a.usage.entries()].filter(([k])=>k.endsWith('|'+id)),external=[...a.external.entries()].filter(([k])=>k.endsWith('|'+id)),fees=[...a.fees.entries()].filter(([k])=>k.endsWith('|'+id));
+ const sum=xs=>xs.reduce((n,[,r])=>n+r.quantity,0),known=x=>s.firms.some(f=>f.id===x);
+ const expectedProvider=records.filter(r=>known(r.providerId)).reduce((n,r)=>n+r.quantity,0),expectedUsers=records.filter(r=>known(r.customerId)).reduce((n,r)=>n+r.quantity,0),expectedExternal=records.filter(r=>r.providerId===null&&known(r.customerId)).reduce((n,r)=>n+r.quantity,0);
+ const priceExcluded=['PRD-S01','PRD-S02','PRD-S03','PRD-S05','PRD-S06','PRD-S09','PRD-S15'].includes(id);
+ return sum(all)===expectedProvider&&sum(users)===expectedUsers&&sum(external)===expectedExternal
+  &&(priceExcluded?fees.length===0:fees.every(([,r])=>r.feeUnitPrice===Math.round(r.amount/r.quantity)&&r.amount>0))
+  &&JSON.stringify(s)===before&&[...worldPhase3ServiceMarketIndex(s,min-1,min-1).rows.keys()].every(k=>!k.endsWith('|'+id));
+}
  const result=[],kind='telephone';
  for(const boundary of [-1,0,1,2]){
   S=newWorldGame({country:'JP',name:'Reserved service cash'});VIEW_FIRM=S.playerId;const parent=current(),source=parent.plants[0];
@@ -139,7 +151,7 @@ def main():
   let error=null;try{execute()}catch(e){error=e.message}
   const expected=available>=fee,units=kind==='telephone'?1:2,receipts=kind==='telephone'?S.worldExpansion.telephoneCalls:S.worldExpansion.medicalTreatments;
   const checks={refusal:expected?!error:!!error,unchanged:expected||before===JSON.stringify(S),power:budget.usedKwh===used+(expected?units:0),cash:cash-acc(parent,'cash')===(expected?fee:0)&&acc(provider,'cash')-pCash===(expected?fee:0),receipt:(receipts?.length??0)===(expected?1:0),reserve:reserve===JSON.stringify(S.worldExpansion.maReservations),request:kind==='telephone'||req.performedQuantity===(expected?2:0),accounting:!check(S).length&&!consolidate(S).errors.length};
-  let restored=false;try{const saved=parsePayload(savePayload(S));restored=!check(saved).length&&JSON.stringify(saved.worldExpansion.maReservations)===reserve&&saved.worldExpansion.powerAllocations[plant.id].usedKwh===budget.usedKwh}catch{}checks.restored=restored;
+  let restored=false;try{const saved=parsePayload(savePayload(S));restored=!check(saved).length&&JSON.stringify(saved.worldExpansion.maReservations)===reserve&&saved.worldExpansion.powerAllocations[plant.id].usedKwh===budget.usedKwh}catch{}checks.restored=restored;checks.market=expected?inspectService(S,'PRD-S10')&&worldPhase3ServiceMarketIndex(S,ym(S.year,S.month)).fees.get('JP|PRD-S10')?.quantity===units:!worldServiceActivity(S,'PRD-S10').length;
   result.push({kind,boundary,fee,error,checks});
  }
  return result;

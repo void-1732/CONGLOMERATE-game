@@ -374,6 +374,65 @@ def main():
 }""")
         assert len(full_physical_trade)==8 and all(full_physical_trade.values()),full_physical_trade
         print("PASS all 135 physical products, actual same-site trades from funded fixture inventory, stock, cash, books, quarterly shares and restore:",len(full_physical_trade),flush=True)
+        service_market=page.evaluate("""()=>{
+ function inspectService(s,id){
+ const records=worldServiceActivity(s,id),dates=records.map(r=>r.month);
+ if(!records.length)return false;
+ const min=Math.min(...dates),max=Math.max(...dates),before=JSON.stringify(s);
+ const a=worldPhase3ServiceMarketIndex(s,max,min),all=[...a.rows.entries()].filter(([k])=>k.endsWith('|'+id)),users=[...a.usage.entries()].filter(([k])=>k.endsWith('|'+id)),external=[...a.external.entries()].filter(([k])=>k.endsWith('|'+id)),fees=[...a.fees.entries()].filter(([k])=>k.endsWith('|'+id));
+ const sum=xs=>xs.reduce((n,[,r])=>n+r.quantity,0),known=x=>s.firms.some(f=>f.id===x);
+ const expectedProvider=records.filter(r=>known(r.providerId)).reduce((n,r)=>n+r.quantity,0),expectedUsers=records.filter(r=>known(r.customerId)).reduce((n,r)=>n+r.quantity,0),expectedExternal=records.filter(r=>r.providerId===null&&known(r.customerId)).reduce((n,r)=>n+r.quantity,0);
+ const priceExcluded=['PRD-S01','PRD-S02','PRD-S03','PRD-S05','PRD-S06','PRD-S09','PRD-S15'].includes(id);
+ return sum(all)===expectedProvider&&sum(users)===expectedUsers&&sum(external)===expectedExternal
+  &&(priceExcluded?fees.length===0:fees.every(([,r])=>r.feeUnitPrice===Math.round(r.amount/r.quantity)&&r.amount>0))
+  &&JSON.stringify(s)===before&&[...worldPhase3ServiceMarketIndex(s,min-1,min-1).rows.keys()].every(k=>!k.endsWith('|'+id));
+}
+ const results={};
+ function subsidiary(s,name){
+  const parent=company(s.playerId,s),capital=60000000,payer=s.seq;
+  post(parent,{investment:capital},{cash:capital},'検証用の設立','investing',s);
+  const f=initFirm(s,{name,country:parent.country,industry:'service',seedBase:600000,publicOwnership:false});
+  f.owners=[{id:parent.id,econ:1,vote:1}];
+  registerEquityLink(s,{parentId:parent.id,childId:f.id,ratio:1,kind:'foundation',considerationLocal:capital,buyerJournal:payer,childJournal:f.journals.find(j=>j.text==='創業資本').id,bookEquityBase:baseFromLocal(capital,parent.country,s),cashAcquiredBase:baseFromLocal(acc(f,'cash'),f.country,s)});
+  syncWorldIdentities(s);return f;
+ }
+ const s=newWorldGame({country:'JP',name:'Service actual receipt matrix'}),parent=company(s.playerId,s),provider=subsidiary(s,'Property and bank');
+ const bankReceipt=worldOpenBankDeposit(s,parent.id,provider.id,10000);
+ results.deposit=inspectService(s,'PRD-S05')&&bankReceipt.principal===10000&&!worldPhase3ServiceMarketIndex(s,ym(s.year,s.month)).fees.size;
+ const plant=provider.plants[0];provider.staff.sales=Math.max(provider.staff.sales,5);
+ for(const [id,q,fee] of [['PRD-S12',1,23000],['PRD-S14',2,1800]]){
+  const t=worldOfferPropertyService(s,parent.id,provider.id,plant.id,id,q,fee);
+  worldActOnPropertyService(s,provider.id,t.id,'accept');
+ }
+ worldSettlePropertyServices(s,[]);
+ results.rent=inspectService(s,'PRD-S12');results.hotel=inspectService(s,'PRD-S14');
+ const m=ym(s.year,s.month),idx=worldPhase3ServiceMarketIndex(s,m);
+ results.rates=idx.fees.get('JP|PRD-S12').feeUnitPrice===23000&&idx.fees.get('JP|PRD-S14').feeUnitPrice===1800;
+ s.month=2;s.monthCommitted=m;applyWorldHistory(s);
+ results.propertyRestore=!check(parsePayload(savePayload(s))).length;
+ s.month=4;s.monthCommitted=ym(s.year,4)-1;applyWorldHistory(s);
+ const rows=worldPhase3CatalogMarket(s,'MKT-14'),rent=rows.find(r=>r.productId==='PRD-S12');
+ results.quarter=rent.serviceQuarterFeeUnitPrice===23000&&rent.serviceObservedQuantity===null;
+ const prev=JSON.stringify(s),html=worldPhase3PreviewForEngine(s,WORLD_MARKET_BY_ID.get('MKT-14'),'JP');
+ results.render=html.includes('data-service-market')&&JSON.stringify(s)===prev;
+ for(const [country,routeId,year,month,id] of [['JP','RAIL-JP-TOK-NGO',1970,1,'PRD-S01'],['UK','RAIL-UK-LON-FR-PAR',2000,1,'PRD-S02']]){
+  const game=newWorldGame({country,name:'Real passenger services'}),f=company(game.playerId,game),route=WORLD_PASSENGER_ROUTES[routeId],p=f.plants[0];
+  game.year=year;game.month=month;game.monthCommitted=ym(year,month)-1;applyWorldHistory(game);
+  p.siteId=route.from;const dest={...structuredClone(p),id:'P-SERVICE-PASSENGER-DEST',siteId:route.to,name:'検証用到着拠点'};
+  f.plants.push(dest);f.staff.sales=Math.max(f.staff.sales,4);syncPlant(f);syncWorldIdentities(game);
+  const a=worldBookPassengerTrip(game,f.id,routeId,p.id,dest.id,1),cancel=worldBookPassengerTrip(game,f.id,routeId,p.id,dest.id,1);
+  worldCancelPassengerTrip(game,f.id,cancel.id);
+  const empty=!worldServiceActivity(game,id).length;
+  worldFinishPassengerTrips(game,[]);
+  const w=worldPhase3ServiceMarketIndex(game,ym(year,month));
+  results[id]=empty&&a.status==='ARRIVED'&&cancel.status==='REFUNDED'&&inspectService(game,id)&&w.external.get(country+'|'+id)?.quantity===1&&!w.rows.has(country+'|'+id);
+  game.month=2;game.monthCommitted=ym(year,1);applyWorldHistory(game);
+  try{results[id+'Restore']=!check(parsePayload(savePayload(game))).length}catch(e){results[id+'Restore']=e.message;}
+ }
+ return results;
+}""")
+        assert len(service_market)==11 and all(value is True for value in service_market.values()),service_market
+        print("PASS five actual service pathways, independent utilization, fees, quarter and restore:",len(service_market),flush=True)
         regional_receipts = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Regional actual price feedback'}),id='PRD-M33';
  const make=(name,site)=>{const f=initFirm(s,{name,country:'JP',industry:'manufacturing',seedBase:5000000});

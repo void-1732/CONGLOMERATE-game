@@ -2075,8 +2075,9 @@ function worldIndependentSectorScores(s,code,aggregate=worldIndustryAggregate(s,
   // Provider-attributed observed activity per service, not unlike physical
   // quantities or loan principal. Bounded repeat-activity signal.
   if(product.category==='service'){
-   const activity=service.rows.get(service.key(code,product.id));
-   if(activity?.records>0)serviceDemand+=activity.records/(activity.records+Math.max(1,activity.providers.size));
+   const k=service.key(code,product.id),activity=service.rows.get(k),users=service.usage?.get(k);
+   const signal=r=>r?.records>0?r.records/(r.records+Math.max(1,(r.parties??r.providers).size)):0;
+   serviceDemand+=Math.max(signal(activity),signal(users));
   }
   for(const sector of sectors){
    const eraWeight=worldSectorProductEraWeight(s.year,recipe,diffusion.get(sector+'|'+recipe?.tech)??0,techFirms.get(sector)??0);
@@ -17479,8 +17480,8 @@ function worldPhase3Preview(s,market,playable,indexes=null){
 function worldPhase3FullCatalogTable(catalog){
  const value=v=>v==null?'—':nfmt(v);
  const categories={resource:'資源',material:'素材・中間財',equipment:'機械・設備',consumer:'消費財',service:'サービス'};
- const rows=catalog.map(q=>'<tr data-catalog-product="'+esc(q.productId)+'"><td>'+esc(q.productId)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)+'</td><td>'+esc(categories[q.category]??q.category)+'</td><td>'+esc(q.unit??q.serviceUnit??'—')+'</td><td>'+esc(q.implementation)+'</td>'+[q.stockQty,q.householdForecast,q.grossInputPlan,q.netInputPlan,q.openOrders,q.openImportOrders,q.openExportOrders,q.domesticReceiptQty,q.domesticRealizedUnitPrice,q.householdSoldQty,q.internationalImportQty,q.internationalExportQty,q.serviceObservedQuantity,q.serviceQuarterFeeUnitPrice,q.serviceQuarterMeteredReference,q.standardVariableCost].map(v=>'<td class="num">'+value(v)+'</td>').join('')+'<td>'+esc(q.standardMissing===null?'—':q.standardMissing.join('、')||'なし')+'</td></tr>').join('');
- return '<details><summary>全'+catalog.length+'品目の市場明細（未観測・未実装を含む）</summary><p class="hint">前月実績と当月の推計・在庫・未処理注文を区別。単位の異なる品目は合算しません。—は対象外または未観測。標準変動原価は前月国内検収単価・旧資材の現在NPC参考価格と加工費から算出し、電力・保守・運賃・副産物配賦は含みません。未観測の投入品を代替しません。</p><div class="scroll"><table data-full-catalog-market><thead><tr>'+['ID','商品','分類','単位','実装経路','在庫','家計需要推計','総投入計画','純不足','国内注文','輸入注文','輸出注文','国内検収','国内検収単価','家計実売','輸入検収','輸出検収','サービス実績','前確定四半期サービス実績単価（円・対象2品目）','実電力原価＋5%参考（円・全原価ではない）','標準変動原価（材料＋加工）','未観測投入品'].map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div></details>';
+ const rows=catalog.map(q=>'<tr data-catalog-product="'+esc(q.productId)+'"><td>'+esc(q.productId)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)+'</td><td>'+esc(categories[q.category]??q.category)+'</td><td>'+esc(q.unit??q.serviceUnit??'—')+'</td><td>'+esc(q.implementation)+'</td>'+[q.stockQty,q.householdForecast,q.grossInputPlan,q.netInputPlan,q.openOrders,q.openImportOrders,q.openExportOrders,q.domesticReceiptQty,q.domesticRealizedUnitPrice,q.householdSoldQty,q.internationalImportQty,q.internationalExportQty,q.serviceObservedQuantity,q.serviceCustomerQuantity,q.serviceExternalQuantity,q.serviceQuarterFeeUnitPrice,q.serviceQuarterMeteredReference,q.standardVariableCost].map(v=>'<td class="num">'+value(v)+'</td>').join('')+'<td>'+esc(q.standardMissing===null?'—':q.standardMissing.join('、')||'なし')+'</td></tr>').join('');
+ return '<details><summary>全'+catalog.length+'品目の市場明細（未観測・未実装を含む）</summary><p class="hint">前月実績と当月の推計・在庫・未処理注文を区別。単位の異なる品目は合算しません。—は対象外または未観測。標準変動原価は前月国内検収単価・旧資材の現在NPC参考価格と加工費から算出し、電力・保守・運賃・副産物配賦は含みません。未観測の投入品を代替しません。</p><div class="scroll"><table data-full-catalog-market><thead><tr>'+['ID','商品','分類','単位','実装経路','在庫','家計需要推計','総投入計画','純不足','国内注文','輸入注文','輸出注文','国内検収','国内検収単価','家計実売','輸入検収','輸出検収','サービス提供数量','サービス利用数量','外部提供の利用数量','前確定四半期の実請求単価（提供者の現地通貨最小単位）','実電力原価＋5%参考（円・全原価ではない）','標準変動原価（材料＋加工）','未観測投入品'].map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div></details>';
 }
 function worldPhase3PreviewForEngine(s,market,code,indexes=null){
  const adoption=worldConsumerDemandAdoptionIndex(s);
@@ -17499,8 +17500,9 @@ function worldPhase3PreviewForEngine(s,market,code,indexes=null){
   `<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(r.productId).name)}</td><td>${esc(company(x.sellerId,s)?.name??x.sellerId)}</td><td class="num">${nfmt(x.quantity)} / ${nfmt(r.totalQuantity)} ${esc(worldProductUnit(r.productId))}</td><td class="num">${(x.shareBps/100).toFixed(2)}%</td></tr>`)).join('');
  const legacyShares=worldPhase3LegacyQuarterShares(s,code,indexes?.legacyQuarter);
  const legacyShareRows=legacyShares.flatMap(r=>r.sellers.map(x=>`<tr><td>${esc(r.productId==='LEGACY-VEHICLE'?'完成車':r.productId.slice(7))}</td><td>${esc(company(x.sellerId,s)?.name??x.sellerId)}</td><td class="num">${nfmt(x.quantity)} / ${nfmt(r.totalQuantity)}</td><td class="num">${(x.shareBps/100).toFixed(2)}%</td></tr>`)).join('');
- const services=catalog.filter(q=>q.serviceObservedQuantity!==null);
- const serviceRows=services.map(q=>`<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)}</td><td class="num">${nfmt(q.serviceObservedQuantity)} ${esc(q.serviceUnit??'件')}</td></tr>`).join('');
+ const services=catalog.filter(q=>q.category==='service');
+ const serviceValue=v=>v===null?'—':nfmt(v);
+ const serviceRows=services.map(q=>`<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)}</td><td>${esc(q.serviceUnit??'件')}</td><td class="num">${serviceValue(q.serviceObservedQuantity)}</td><td class="num">${serviceValue(q.serviceCustomerQuantity)}</td><td class="num">${serviceValue(q.serviceExternalQuantity)}</td><td class="num">${serviceValue(q.serviceQuarterFeeUnitPrice)}</td></tr>`).join('');
  const sample=quotes.filter(q=>q.available).slice(0,4);
  const rows=sample.map(q=>{
   const p=WORLD_PRODUCT_BY_ID.get(q.productId);
@@ -17539,8 +17541,9 @@ function worldPhase3PreviewForEngine(s,market,code,indexes=null){
   <p class="hint">経済地域別・現物検収数量と商品代金の円相当。出荷・未検収・関税・運賃・カタログ外完成車は含みません。</p>
   ${foreignRows?`<div class="scroll"><table><thead><tr><th>商品</th><th>単位</th><th>輸入数量</th><th>輸出数量</th><th>輸入商品代金</th><th>輸出商品代金</th></tr></thead><tbody>${foreignRows}</tbody></table></div>`:'<p class="hint">前月の商品別国際貨物検収はありません。</p>'}
   ${importRows?`<h4>${referenceArea}直近確定四半期・輸入検収数量シェア</h4><div class="scroll"><table data-import-quarter-shares><thead><tr><th>商品</th><th>検収時の販売企業</th><th>検収数量 / 輸入計</th><th>シェア</th></tr></thead><tbody>${importRows}</tbody></table></div>`:''}
-  <h4>${referenceArea}前月のサービス実績（提供企業判明分）</h4>
-  ${services.length?`<div class="scroll"><table><thead><tr><th>サービス</th><th>実績数量</th></tr></thead><tbody>${serviceRows}</tbody></table></div>`:'<p class="hint">提供企業を特定できる前月実績はありません。</p>'}
+  <h4>${referenceArea}サービス市場・全15品目</h4>
+  <p class="hint">前月の提供側と利用側は別集計（合算不可）。外部提供者の利用は利用側の内数。実請求単価は前確定四半期、提供者判明・請求確定分のみ。貸付・預金元本、費用分担、運賃立替、外部費用は価格・売上に含めません。—は未観測または対象外。</p>
+  <div class="scroll"><table data-service-market><thead><tr><th>サービス</th><th>単位</th><th>提供数量</th><th>利用数量</th><th>外部利用（内数）</th><th>前四半期実請求単価（現地通貨最小単位）</th></tr></thead><tbody>${serviceRows}</tbody></table></div>
   <h4>${referenceArea}直近確定四半期・サービス提供数量シェア</h4>
   <p class="hint">提供企業判明分のみ。異なるサービス単位を合算せず、預金・貸付元本を売上としません。</p>
   ${serviceQuarterRows?`<div class="scroll"><table><thead><tr><th>サービス</th><th>提供企業</th><th>実績数量 / 判明分計</th><th>シェア</th></tr></thead><tbody>${serviceQuarterRows}</tbody></table></div>`:'<p class="hint">対象四半期の提供企業判明分はありません。</p>'}
@@ -22496,7 +22499,7 @@ function worldBookPassengerTrip(s,firmId,routeId,fromPlantId,toPlantId,passenger
  if(!Number.isSafeInteger(passengers)||passengers<1||passengers>worldPassengerAvailability(w,firm,routeId,month))
   throw Error('営業・管理部門の出張可能人数または予約枠を超えています');
  const fare=passengers*worldPassengerFare(route,s.year,firm.country,s),journal=s.seq;
- if(!Number.isSafeInteger(fare)||acc(firm,'cash')<fare)throw Error('運賃を支払う現金が不足しています');
+ if(!Number.isSafeInteger(fare)||phase7AvailableCash(s,firm)<fare)throw Error('運賃を支払う利用可能な現金が不足しています');
  post(firm,{worldTravelAdvance:fare},{cash:fare},'営業・管理部門の鉄道出張前払','operating',s);
  const trip={id:'WTR-'+s.seq++,firmId,routeId,fromPlantId,toPlantId,passengers,fare,month,
   status:'BOOKED',journal,finishJournal:null};
@@ -23357,20 +23360,38 @@ function worldPhase3PlannedInputIndex(s){
 }
 // Service records are not physical inventories. Attribute only explicit providers,
 // and never infer a sale price from loan/deposit principal or mixed accounting receipts.
+// Independent supplier and user denominators; external providers have no fictional
+// firm, inventory or revenue. Principal, reimbursements and cost sharing are not fees.
+const WORLD_SERVICE_BILLED_IDS=new Set(['PRD-S04','PRD-S07','PRD-S08','PRD-S10','PRD-S11','PRD-S12','PRD-S13','PRD-S14']);
 function worldPhase3ServiceMarketIndex(s,month=ym(s.year,s.month)-1,from=month){
- const firms=new Map(s.firms.map(f=>[f.id,f])),rows=new Map(),key=(code,id)=>code+'|'+id;
+ const firms=new Map(s.firms.map(f=>[f.id,f])),rows=new Map(),usage=new Map(),external=new Map(),fees=new Map(),key=(code,id)=>code+'|'+id;
+ const add=(map,k,q,party)=>{
+  const r=map.get(k)??{quantity:0,records:0,parties:new Map()};
+  r.quantity+=q;r.records++;r.parties.set(party,(r.parties.get(party)??0)+q);
+  if(!Number.isSafeInteger(r.quantity)||!Number.isSafeInteger(r.records))throw Error('サービス実績が上限超過');
+  map.set(k,r);return r;
+ };
  for(const id of WORLD_PRODUCT_SERVICE_IDS){
   for(const record of worldServiceActivity(s,id)){
-   const country=firms.get(record.providerId)?.country;
-   if(!Number.isSafeInteger(record.month)||record.month<from||record.month>month||!country||!Number.isSafeInteger(record.quantity)||record.quantity<1)continue;
-   const k=key(country,id),row=rows.get(k)??{quantity:0,records:0,providers:new Map()};
-   row.quantity+=record.quantity;row.records++;
-   row.providers.set(record.providerId,(row.providers.get(record.providerId)??0)+record.quantity);
-   if(!Number.isSafeInteger(row.quantity))throw Error('サービス実績が上限超過');
-   rows.set(k,row);
+   if(!Number.isSafeInteger(record.month)||record.month<from||record.month>month||!Number.isSafeInteger(record.quantity)||record.quantity<1)continue;
+   const provider=firms.get(record.providerId),client=firms.get(record.customerId),q=record.quantity;
+   if(client){
+    add(usage,key(client.country,id),q,client.id);
+    if(record.providerId===null)add(external,key(client.country,id),q,client.id);
+   }
+   if(!provider)continue;
+   const k=key(provider.country,id),r=add(rows,k,q,provider.id);r.providers=r.parties;
+   // Older non-Japanese saves may have redenominated the nominal ledger.
+   if(!WORLD_SERVICE_BILLED_IDS.has(id)||!(provider.country==='JP'||s.worldExpansion?.modernCurrencyVersion===1)
+     ||!Number.isSafeInteger(record.amount)||record.amount<1)continue;
+   const currency=firmCurrency(provider,s),fee=fees.get(k)??{quantity:0,amount:0,currency,feeUnitPrice:null};
+   if(fee.currency!==currency)throw Error('サービス単価の通貨不一致');
+   fee.quantity+=q;fee.amount+=record.amount;
+   if(!Number.isSafeInteger(fee.quantity)||!Number.isSafeInteger(fee.amount))throw Error('サービス請求集計が上限超過');
+   fee.feeUnitPrice=Math.round(fee.amount/fee.quantity);fees.set(k,fee);
   }
  }
- return {rows,key};
+ return {rows,usage,external,fees,key};
 }
 // Prior completed quarter only: Japanese medical and telephone receipts carry
 // explicit metered electricity cost and actual billed fees. This is a partial
@@ -23498,6 +23519,8 @@ function worldPhase3CatalogMarket(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketI
  const quotes=new Map((consumerQuotes??[]).map(q=>[q.productId,q]));
  let adoption=null;
  const services=indexes?.services??worldPhase3ServiceMarketIndex(s),international=indexes?.international??worldPhase3InternationalProductIndex(s);
+ const quarterEnd=Math.floor(ym(s.year,s.month)/3)*3;
+ const serviceQuarter=indexes?.serviceQuarter??worldPhase3ServiceMarketIndex(s,quarterEnd-1,quarterEnd-3);
  const domestic=indexes?.domestic??worldPhase3DomesticReceiptIndex(s);
  const metered=indexes?.meteredServiceQuarter??worldMeteredServiceQuarterPrices(s);
  const householdMarket=(indexes?.household??worldHouseholdMarketIndex(s)).get(code);
@@ -23517,7 +23540,9 @@ function worldPhase3CatalogMarket(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketI
    internationalImportQty:physical?(foreign?.importQty??0):null,internationalExportQty:physical?(foreign?.exportQty??0):null,
    internationalImportBase:physical?(foreign?.importBase??0):null,internationalExportBase:physical?(foreign?.exportBase??0):null,
    serviceUnit:physical?null:worldServiceTerms(id).unit,serviceObservedQuantity:physical?null:(services.rows.get(k)?.quantity??null),
-   serviceQuarterFeeUnitPrice:metered.rows.get(k)?.feeUnitPrice??null,serviceQuarterMeteredReference:metered.rows.get(k)?.meteredCostReference??null};
+   serviceCustomerQuantity:physical?null:(services.usage?.get(k)?.quantity??null),serviceExternalQuantity:physical?null:(services.external?.get(k)?.quantity??null),
+   serviceQuarterFeeUnitPrice:s.monthCommitted>=quarterEnd-1?(serviceQuarter.fees?.get(k)?.feeUnitPrice??null):null,
+   serviceQuarterMeteredReference:metered.rows.get(k)?.meteredCostReference??null};
  });
 }
 // SPEC-052/089: a nominal corporate asking-price schedule is separate from
