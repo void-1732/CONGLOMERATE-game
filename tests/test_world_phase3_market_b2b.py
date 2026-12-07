@@ -965,6 +965,163 @@ def main():
         }""")
         assert len(ordered) == 15 and all(ordered.values()), ordered
         print("PASS domestic B2B FIFO, historical pending and direct freight fuel reconciliation: 15/15")
+        cross_quarter_fuel=page.evaluate("""()=>{
+          S=newWorldGame({country:'JP',name:'Chronological domestic purchase orders'});
+          const year=1970,product='PRD-R23';
+          const date=month=>{
+            S.year=year;S.month=month;S.monthCommitted=ym(year,month)-1;
+            applyWorldHistory(S);syncWorldIdentities(S);
+          };
+          date(2);
+          const seller=company(S.playerId,S),origin=seller.plants[0];
+          const put=(firm,id,q,v)=>{
+            post(firm,{materials:v},{cash:v},'検証用現物購入','operating',S);
+            firm.stock[id]={q,v};
+          };
+          const capital=localFromBase(5000000,'JP',S);
+          post(seller,{cash:capital*2},{capital:capital*2},'検証用の払込資本','financing',S);
+          const buyers=['First buyer','Second buyer'].map(name=>{
+            post(seller,{investment:capital},{cash:capital},'検証用子会社の設立','investing',S);
+            const buyerJournal=seller.journals.at(-1).id;
+            const {seedBase}=worldFoundationCapital(S,seller,'JP',capital);
+            const firm=initFirm(S,{name,country:'JP',industry:'manufacturing',seedBase,
+              size:.7,strategy:'balanced',publicOwnership:false});
+            firm.owners=[{id:seller.id,econ:1,vote:1}];
+            registerEquityLink(S,{parentId:seller.id,childId:firm.id,ratio:1,kind:'foundation',
+              considerationLocal:capital,buyerJournal,childJournal:firm.journals.find(j=>j.text==='創業資本').id,
+              bookEquityBase:baseFromLocal(capital,'JP',S),cashAcquiredBase:baseFromLocal(acc(firm,'cash'),'JP',S)});
+            firm.plants[0].siteId='JP-YOK';
+            if(!firm.research.tree.done.includes('production-1'))firm.research.tree.done.push('production-1');
+            put(firm,'PRD-E20',1,240);syncPlant(firm);
+            return firm;
+          });
+          origin.siteId='JP-TOK';syncPlant(seller);syncWorldIdentities(S);
+          if(!seller.research.tree.done.includes('production-1'))seller.research.tree.done.push('production-1');
+          for(const [id,q,v] of [['PRD-E16',1,1200],['PRD-E17',1,300],['PRD-R04',10,100],[product,3,30]])
+            put(seller,id,q,v);
+          const route=worldRegisterDomesticRoute(S,seller.id,'JP-TOK','JP-YOK',29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
+          const orders=buyers.map((buyer,i)=>{
+            const warehouse=worldInstallDomesticWarehouse(S,buyer.id,buyer.plants[0].id,'JP-YOKOHAMA-SHINKO');
+            return worldPlaceDomesticOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,
+              productId:product,quantity:i===0?5:3,unitPrice:i===0?31:62,maxFreight:100000});
+          });
+          const booked=ym(year,2),closed=ym(year,3);
+          const row=(state,month)=>worldPhase3B2BMarketSnapshot(state,'MKT-14',month).find(x=>x.productId===product);
+          const noFutureOrders=row(S,booked-1)===undefined;
+          const initial=row(S,booked),pending=initial?.requestedQty===8&&initial.pendingQty===8;
+          const balances=buyers.map(buyer=>acc(buyer,'cash'));
+          const sellerCash=acc(seller,'cash');
+          for(const order of [...orders].reverse())worldActOnDomesticOrder(S,seller.id,order.id,'approve');
+          date(3);worldResolveDomesticOrders(S);
+          const [first,second]=orders,cargo=S.worldExpansion.domesticShipments[0];
+          if(!cargo){
+            const trial=worldDomesticCargo(S,route.id,seller.id,origin.id,buyers[0].id,buyers[0].plants[0].id,product);
+            throw Error(JSON.stringify({orders,problem:trial.problem,
+              capacity:trial.problem?null:worldDomesticRemainingCapacity(trial),
+              cash:acc(buyers[0],'cash'),materials:acc(seller,'materials'),
+              stock:seller.stock[product],coal:seller.stock['PRD-R04'],
+              fuel:trial.profile?.fuel,freight:worldFreightCharge(trial.profile,3,seller.country,S),
+              quote:trial.problem?null:worldDomesticQuote(trial,3,31,S)}));
+          }
+          const fifo=first.status==='PARTIAL'&&first.acceptedQty===3&&second.status==='REJECTED'
+            &&second.acceptedQty===0&&second.result==='NO_ALLOCATION'&&cargo?.orderId===first.id;
+          const remainder=first.requestedQty-first.acceptedQty===2&&first.result==='REMAINDER_UNFILLED';
+          const physical=seller.stock[product].q===0&&cargo.quantity===3
+            &&acc(seller,'worldShipmentStock')===30&&acc(seller,'cash')-sellerCash===cargo.prepaid
+            &&balances[0]-acc(buyers[0],'cash')===cargo.prepaid&&balances[1]===acc(buyers[1],'cash');
+          const closedRow=row(S,closed);
+          const history=JSON.stringify(row(S,booked))===JSON.stringify(initial)
+            &&closedRow?.acceptedQty===3&&closedRow.pendingQty===0&&closedRow.deliveredQty===0;
+          const after=JSON.stringify(S);worldResolveDomesticOrders(S);
+          const noReplay=JSON.stringify(S)===after;
+          const local=initFirm(S,{name:'Local independent buyer',country:'JP',seedBase:5000000});
+          local.plants[0].siteId='JP-TOK';syncPlant(local);syncWorldIdentities(S);
+          put(seller,product,1,10);
+          worldLocalPhysicalDelivery(S,seller.id,origin.id,local.id,local.plants[0].id,product,1,100);
+          date(4);
+          const pre=worldQuarterCatalogOperatingCosts(S).get(seller.id);
+          const deferred=pre?.freightTiming?.closing===cargo.fuelBookCost&&pre.freightTiming.opening===0&&pre.overhead===pre.freightTiming.bookedOverhead-cargo.fuelBookCost;
+          worldRefreshCatalogDesiredPrices(S);
+          const firstSaved=parsePayload(savePayload(S));
+          const firstRestored=JSON.stringify(company(seller.id,firstSaved).catalogOperatingPrices)===JSON.stringify(pre);
+          worldReceiveDomesticShipments(S);
+          const saved=parsePayload(savePayload(S)),buyer=company(buyers[0].id,saved);
+          const delivered=cargo.status==='DELIVERED'&&buyer.stock[product].q===3&&buyer.stock[product].v===cargo.prepaid
+            &&acc(buyer,'worldSupplierAdvances')===0&&row(saved,cargo.dueAt)?.deliveredAmount===93;
+          const restored=JSON.stringify(row(saved,booked))===JSON.stringify(initial)
+            &&!check(saved).length&&!consolidate(saved).errors.length;
+          date(7);
+          const op=worldQuarterCatalogOperatingCosts(S).get(seller.id),rowS=op?.rows['PRD-S03'];
+          const recognized=rowS?.directOperatingCost===cargo.fuelBookCost&&op.freightTiming.opening===cargo.fuelBookCost&&op.freightTiming.closing===0;
+          const conservation=op&&pre&&op.overhead+pre.overhead===op.freightTiming.bookedOverhead+pre.freightTiming.bookedOverhead;
+          const exactAllocation=op&&Object.values(op.rows).reduce((n,x)=>n+x.cost,0)===op.cogs+op.overhead;
+          worldRefreshCatalogDesiredPrices(S);
+          const priceSaved=parsePayload(savePayload(S)),fuelRestored=!check(priceSaved).length&&JSON.stringify(company(seller.id,priceSaved).catalogOperatingPrices)===JSON.stringify(op);
+          const reject=structuredClone(priceSaved);company(seller.id,reject).catalogOperatingPrices.freightTiming.opening++;
+          let tamper=false;try{parsePayload(savePayload(reject))}catch(e){tamper=true;}
+          const old=structuredClone(S);delete old.worldExpansion.catalogFreightAccrualFrom;
+          delete company(seller.id,old).catalogOperatingPrices;
+          const noRetro=worldQuarterCatalogOperatingCosts(old).get(seller.id)?.rows['PRD-S03']?.directOperatingCost===0;
+          return {fifo,physical,delivered,restored,deferred,firstRestored,recognized,conservation,exactAllocation,fuelRestored,tamper,noRetro};
+        }""")
+        assert len(cross_quarter_fuel)==12 and all(cross_quarter_fuel.values()),cross_quarter_fuel
+        print("PASS domestic freight quarter bridge: 12/12",flush=True)
+        international_quarter_fuel=page.evaluate("""()=>{const kind='delivery';
+ S=newWorldGame({country:'UK',name:'International partial receipts'});saveAuto=async()=>true;VIEW_FIRM=S.playerId;
+ const buyer=company(S.playerId),bp=buyer.plants[0],capital=300000,parentJournal=S.seq;
+ post(buyer,{investment:capital},{cash:capital},'検証用海外法人の正式設立','investing',S);
+ const seller=initFirm(S,{name:'France exporter',country:'FR',seedBase:570000,publicOwnership:false});
+ seller.owners=[{id:buyer.id,econ:1,vote:1}];
+ registerEquityLink(S,{parentId:buyer.id,childId:seller.id,ratio:1,kind:'foundation',considerationLocal:capital,
+  buyerJournal:parentJournal,childJournal:seller.journals.find(j=>j.text==='創業資本').id,
+  bookEquityBase:baseFromLocal(capital,'UK'),cashAcquiredBase:baseFromLocal(acc(seller,'cash'),'FR')});
+ bp.siteId='UK-LON';seller.plants[0].siteId='FR-PAR';buyer.auto=false;seller.auto=false;
+ for(const f of [buyer,seller]){f.delegate.mode='manual';if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');for(const m of f.models)f.plans[m.id]=0;}
+ const put=(f,id,q,v)=>{post(f,{materials:v},{cash:v},'検証用現物取得','operating',S);f.stock[id]={q,v};};
+ put(seller,'PRD-E15',1,2500);put(seller,'PRD-M16',100,1200);put(seller,'PRD-R19',20,1003);put(buyer,'PRD-E20',1,200);
+ const date=(y,m)=>{S.year=y;S.month=m;S.monthCommitted=ym(y,m)-1;applyWorldHistory(S);syncWorldIdentities(S);};
+ const advance=()=>date(S.month===12?S.year+1:S.year,S.month===12?1:S.month+1);
+ date(2000,2);
+ for(const f of [buyer,seller])post(f,{cash:100000000},{capital:100000000},'検証用資本','financing',S);
+ const route=worldInternationalRegisterRoute(S,seller.id,'FR-UK-CHANNEL-1994');
+ const warehouse=worldInternationalInstallWarehouse(S,buyer.id,bp.id,'FR-UK-CHANNEL-1994');
+ const order=worldInternationalPlaceOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R19',
+  quantity:8,cargoLitres:32,unitPriceSeller:101,maxPaymentBuyer:100000000,paymentDays:kind==='credit-delivery'?90:0,orderDay:15});
+
+ worldInternationalActOrder(S,seller.id,order.id,'approve');
+ advance();worldInternationalResolveOrders(S);
+ const t=S.worldExpansion.internationalShipments[0];if(!t||t.quantity<4)throw Error('cargo fixture '+order.result);
+ const local=initFirm(S,{name:'French local buyer',country:'FR',seedBase:5000000});
+ local.plants[0].siteId='FR-PAR';syncPlant(local);syncWorldIdentities(S);
+ const sell=()=>{put(seller,'PRD-R23',1,100);worldLocalPhysicalDelivery(S,seller.id,seller.plants[0].id,local.id,local.plants[0].id,'PRD-R23',1,150);};
+ sell();
+ date(2000,4);
+ const q1=worldQuarterCatalogOperatingCosts(S).get(seller.id);
+ const deferred=q1?.freightTiming?.closing===t.fuelCost&&q1.overhead===q1.freightTiming.bookedOverhead-t.fuelCost;
+ worldRefreshCatalogDesiredPrices(S);
+ const initial=JSON.stringify(company(seller.id,parsePayload(savePayload(S))).catalogOperatingPrices)===JSON.stringify(q1);
+ worldInternationalAcceptShipment(S,buyer.id,t.id,3);
+ const lot=worldInternationalReceiptLots(S,t)[0],rest=t.fuelCost-lot.fuelCost;
+ date(2000,7);
+ const q2=worldQuarterCatalogOperatingCosts(S).get(seller.id);
+ const partial=q2?.freightTiming?.opening===t.fuelCost&&q2.freightTiming.closing===rest&&q2.rows['PRD-S03'].directOperatingCost===lot.fuelCost;
+ worldRefreshCatalogDesiredPrices(S);
+ const q2saved=JSON.stringify(company(seller.id,parsePayload(savePayload(S))).catalogOperatingPrices)===JSON.stringify(q2);
+ worldInternationalRefundShipment(S,t.id);
+ sell();
+ date(2000,10);
+ const q3=worldQuarterCatalogOperatingCosts(S).get(seller.id);
+ const refund=t.status==='REFUNDED'&&q3?.freightTiming?.opening===rest&&q3.freightTiming.closing===0&&!q3.rows['PRD-S03'];
+ const conservation=q1&&q2&&q3&&[q1,q2,q3].reduce((n,r)=>n+r.overhead,0)===[q1,q2,q3].reduce((n,r)=>n+r.freightTiming.bookedOverhead,0);
+ const exact=[q1,q2,q3].every(r=>Object.values(r.rows).reduce((n,x)=>n+x.cost,0)===r.cogs+r.overhead);
+ worldRefreshCatalogDesiredPrices(S);
+ const saved=parsePayload(savePayload(S)),restored=!check(saved).length&&!consolidate(saved).errors.length&&JSON.stringify(company(seller.id,saved).catalogOperatingPrices)===JSON.stringify(q3);
+ const old=structuredClone(S);delete old.worldExpansion.catalogFreightAccrualFrom;delete company(seller.id,old).catalogOperatingPrices;
+ const oldBoundary=worldQuarterCatalogOperatingCosts(old).get(seller.id)?.freightTiming===undefined;
+ return {deferred,initial,partial,q2saved,refund,conservation,exact,restored,oldBoundary};
+}""")
+        assert len(international_quarter_fuel)==9 and all(international_quarter_fuel.values()),international_quarter_fuel
+        print("PASS international freight partial receipt and refund quarter bridge: 9/9",flush=True)
         credit = page.evaluate("""async()=>{
           const rows=[];
           for(const kind of ['post','advance','same-month','immediate','unpaid-refund','paid-refund','arrears','mixed','sixty','monthly','deferred-refund','immediate-deferred','split-delivery','split-refund','split-deferred']){
