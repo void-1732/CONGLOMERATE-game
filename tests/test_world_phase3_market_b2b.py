@@ -527,6 +527,39 @@ def main():
 }""")
         assert len(service_market)==11 and all(value is True for value in service_market.values()),service_market
         print("PASS five actual service pathways, independent utilization, fees, quarter and restore:",len(service_market),flush=True)
+        service_operating_costs=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Service operating cost matrix'}),root=company(s.playerId,s);
+ const make=(name)=>{const amount=60000000,payer=s.seq;post(root,{investment:amount},{cash:amount},'検証用の設立','investing',s);
+ const f=initFirm(s,{name,country:'JP',industry:'service',seedBase:600000,publicOwnership:false});
+ f.owners=[{id:root.id,econ:1,vote:1}];registerEquityLink(s,{parentId:root.id,childId:f.id,ratio:1,kind:'foundation',considerationLocal:amount,buyerJournal:payer,childJournal:f.journals.find(j=>j.text==='創業資本').id,bookEquityBase:baseFromLocal(amount,'JP',s),cashAcquiredBase:baseFromLocal(acc(f,'cash'),'JP',s)});syncWorldIdentities(s);f.staff.sales=Math.max(f.staff.sales,5);return f;};
+ const provider=make('Service allocation'),mixed=make('Mixed income');
+ for(const f of [provider,mixed]){
+  for(const [id,q,price] of [['PRD-S12',1,20000],['PRD-S14',2,5000]]){
+   const t=worldOfferPropertyService(s,root.id,f.id,f.plants[0].id,id,q,price);worldActOnPropertyService(s,f.id,t.id,'accept');
+  }
+  post(f,{labor:6001},{cash:6001},'検証用サービス労務費','operating',s);
+  post(f,{maintenance:2999},{cash:2999},'検証用設備維持費','operating',s);
+  post(f,{interestExpense:1000},{cash:1000},'検証用金融費用','financing',s);
+ }
+ post(mixed,{cash:100},{sales:100},'検証用対象外売上','operating',s);
+ worldSettlePropertyServices(s,[]);worldSetCatalogMarkup(s,provider,2000);
+ const early=worldServiceQuarterOperatingCosts(s).providers.size===0;
+ s.month=4;s.monthCommitted=ym(s.year,4)-1;applyWorldHistory(s);
+ const before=JSON.stringify(s),r=worldServiceQuarterOperatingCosts(s),a=r.providers.get(r.key(provider.id,'PRD-S12')),b=r.providers.get(r.key(provider.id,'PRD-S14'));
+ const allocation=a?.cost===6000&&b?.cost===3000&&a.cost+b.cost===9000;
+ const price=a?.reference===7200&&b?.reference===1800&&a.policyMarkupBps===2000;
+ const market=r.rows.get('JP|PRD-S12'),catalog=worldPhase3CatalogMarket(s,'MKT-14').find(x=>x.productId==='PRD-S12');
+ const scope=market?.quantity===1&&market.providerCount===1&&!r.providers.has(r.key(mixed.id,'PRD-S12'))&&catalog.serviceQuarterOperatingReference===6300&&catalog.serviceQuarterOperatingQuantity===1;
+ const frozen=(worldSetCatalogMarkup(s,provider,5000),worldServiceQuarterOperatingCosts(s).providers.get(r.key(provider.id,'PRD-S12')).reference===7200);
+ const restored=worldServiceQuarterOperatingCosts(parsePayload(savePayload(s))).providers.get(r.key(provider.id,'PRD-S12'))?.reference===7200;
+ const copied=JSON.parse(before),f=company(provider.id,copied);f.journals=Array.from({length:10000},()=>({when:ym(s.year,1)}));
+ const archived=!worldServiceQuarterOperatingCosts(copied).providers.has(r.key(provider.id,'PRD-S12'));
+ const readOnly=JSON.stringify(worldServiceQuarterOperatingCosts(s).providers.get(r.key(provider.id,'PRD-S12')))===JSON.stringify(a);
+ const noTariff=s.worldExpansion.propertyContracts.filter(t=>t.providerId===provider.id).reduce((n,t)=>n+t.amount,0)===30000;
+ return {early,allocation,price,scope,frozen,restored,archived,readOnly,noTariff};
+}""")
+        assert len(service_operating_costs)==9 and all(service_operating_costs.values()),service_operating_costs
+        print("PASS quarterly service operating cost allocation, scope, policy, archive and restore: 9/9",flush=True)
         regional_receipts = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Regional actual price feedback'}),id='PRD-M33';
  const make=(name,site)=>{const f=initFirm(s,{name,country:'JP',industry:'manufacturing',seedBase:5000000});
