@@ -2644,10 +2644,10 @@ function ensureSupplyNetwork(s){
   }
  }
 }
-function supplierPriceBase(s,node){const w=s.world[node.country];
+function supplierPriceBase(s,node,readOnly=false){const w=s.world[node.country];
  const price=node.type==='steel'?w.steelPrice:node.type==='rubber'?w.rubberPrice:node.type==='components'?Math.round(w.steelPrice*.53+w.rubberPrice*.65+230):
  s.resourceMarkets?.[node.country]?.[node.type]||Math.round(w.steelPrice*({aluminum:1.75,copper:1.42,glass:.74,chemicals:.92}[node.type]||1));
- const disruption=s.supplyRisk?.active?.[node.id];return Math.max(1,Math.round(price*eraCostFactor(s.year)*(node.firmId?1+Math.min(.12,Math.max(-.06,(node.quality-70)*-.001)):1)*(node.npc?(npcMarketV033(s,node.country,node.type)?.priceIndex||1):1)*(1+(disruption?.pricePct||0))));
+ const disruption=s.supplyRisk?.active?.[node.id];return Math.max(1,Math.round(price*eraCostFactor(s.year)*(node.firmId?1+Math.min(.12,Math.max(-.06,(node.quality-70)*-.001)):1)*(node.npc?((readOnly?s.npcSupplyV033?.markets?.[node.country]?.[node.type]:npcMarketV033(s,node.country,node.type))?.priceIndex||1):1)*(1+(disruption?.pricePct||0))));
 }
 function ensureNetwork(f,s=S){
  for(const t of SUPPLY_TYPES)f.stock[t]??={q:0,v:0};
@@ -17479,8 +17479,8 @@ function worldPhase3Preview(s,market,playable,indexes=null){
 function worldPhase3FullCatalogTable(catalog){
  const value=v=>v==null?'—':nfmt(v);
  const categories={resource:'資源',material:'素材・中間財',equipment:'機械・設備',consumer:'消費財',service:'サービス'};
- const rows=catalog.map(q=>'<tr data-catalog-product="'+esc(q.productId)+'"><td>'+esc(q.productId)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)+'</td><td>'+esc(categories[q.category]??q.category)+'</td><td>'+esc(q.unit??q.serviceUnit??'—')+'</td><td>'+esc(q.implementation)+'</td>'+[q.stockQty,q.householdForecast,q.grossInputPlan,q.netInputPlan,q.openOrders,q.openImportOrders,q.openExportOrders,q.domesticReceiptQty,q.domesticRealizedUnitPrice,q.householdSoldQty,q.internationalImportQty,q.internationalExportQty,q.serviceObservedQuantity,q.serviceQuarterFeeUnitPrice,q.serviceQuarterMeteredReference].map(v=>'<td class="num">'+value(v)+'</td>').join('')+'</tr>').join('');
- return '<details><summary>全'+catalog.length+'品目の市場明細（未観測・未実装を含む）</summary><p class="hint">前月実績と当月の推計・在庫・未処理注文を区別。単位の異なる品目は合算しません。—は対象外または未観測。</p><div class="scroll"><table data-full-catalog-market><thead><tr>'+['ID','商品','分類','単位','実装経路','在庫','家計需要推計','総投入計画','純不足','国内注文','輸入注文','輸出注文','国内検収','国内検収単価','家計実売','輸入検収','輸出検収','サービス実績','前確定四半期サービス実績単価（円・対象2品目）','実電力原価＋5%参考（円・全原価ではない）'].map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div></details>';
+ const rows=catalog.map(q=>'<tr data-catalog-product="'+esc(q.productId)+'"><td>'+esc(q.productId)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)+'</td><td>'+esc(categories[q.category]??q.category)+'</td><td>'+esc(q.unit??q.serviceUnit??'—')+'</td><td>'+esc(q.implementation)+'</td>'+[q.stockQty,q.householdForecast,q.grossInputPlan,q.netInputPlan,q.openOrders,q.openImportOrders,q.openExportOrders,q.domesticReceiptQty,q.domesticRealizedUnitPrice,q.householdSoldQty,q.internationalImportQty,q.internationalExportQty,q.serviceObservedQuantity,q.serviceQuarterFeeUnitPrice,q.serviceQuarterMeteredReference,q.standardVariableCost].map(v=>'<td class="num">'+value(v)+'</td>').join('')+'<td>'+esc(q.standardMissing===null?'—':q.standardMissing.join('、')||'なし')+'</td></tr>').join('');
+ return '<details><summary>全'+catalog.length+'品目の市場明細（未観測・未実装を含む）</summary><p class="hint">前月実績と当月の推計・在庫・未処理注文を区別。単位の異なる品目は合算しません。—は対象外または未観測。標準変動原価は前月国内検収単価・旧資材の現在NPC参考価格と加工費から算出し、電力・保守・運賃・副産物配賦は含みません。未観測の投入品を代替しません。</p><div class="scroll"><table data-full-catalog-market><thead><tr>'+['ID','商品','分類','単位','実装経路','在庫','家計需要推計','総投入計画','純不足','国内注文','輸入注文','輸出注文','国内検収','国内検収単価','家計実売','輸入検収','輸出検収','サービス実績','前確定四半期サービス実績単価（円・対象2品目）','実電力原価＋5%参考（円・全原価ではない）','標準変動原価（材料＋加工）','未観測投入品'].map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div></details>';
 }
 function worldPhase3PreviewForEngine(s,market,code,indexes=null){
  const adoption=worldConsumerDemandAdoptionIndex(s);
@@ -18196,6 +18196,24 @@ function phase8TradePanel(s,trade=null){
   '<tr><td>'+esc(WORLD_JURISDICTIONS.get(id)?.name??id)+'</td><td class="num">'+baseMoney(r.exports)+'</td><td class="num">'+baseMoney(r.imports)+'</td><td class="num">'+baseMoney(r.exports-r.imports)+'</td><td class="num">'+baseMoney(r.yearExports)+'</td><td class="num">'+baseMoney(r.yearImports)+'</td></tr>').join('');
  return '<section class="panel span12"><h2>国別商品貿易統計（実検収分）</h2><div class="scroll"><table><thead><tr><th>管轄国</th><th>前月輸出総額</th><th>前月輸入総額</th><th>前月貿易収支</th><th>直近12か月輸出</th><th>直近12か月輸入</th></tr></thead><tbody>'+(body||'<tr><td colspan="6">検収済みの国際貨物実績なし</td></tr>')+'</tbody></table></div><p class="hint">検収月と当時の管轄国で商品代金を集計します。国際貨物の換算は出荷時、完成車は顧客引渡時の記録レートを使います。</p></section>';
 }
+function worldCatalogPricingPanel(s,f,editable){
+ if(!f||!isActiveCorporateFirm(f))return '';
+ const q=Math.floor(ym(s.year,s.month)/3)*3,current=worldCatalogMarkupAt(f,q),next=worldCatalogMarkupAt(f,q+3);
+ const rows=Object.entries(f.catalogDesiredPrices??{}).filter(([id,r])=>r.quarter===q&&r.currency===firmCurrency(f,s)).map(([id,r])=>'<tr><td>'+esc(WORLD_PRODUCT_BY_ID.get(id)?.name??id)+'</td><td class="num">'+nfmt(r.costValue/r.costQuantity)+'</td><td class="num">'+(r.marginBps/100)+'%</td><td class="num">'+nfmt(r.price)+'</td></tr>').join('');
+ return '<section class="panel span12"><h3>法人の商品希望価格方針</h3><p class="hint">現物品目の原価上乗せ率。現在 '+(current/100)+'%・次四半期 '+(next/100)+'%。実際の販売価格・手動契約・家計価格は強制変更しません。</p><form class="row" data-world-catalog-markup><label for="world-catalog-markup">次四半期の原価上乗せ率（%）</label><input type="number" id="world-catalog-markup" min="5" max="50" step="1" required value="'+(next/100)+'" '+(editable?'':'disabled')+'><button type="submit" class="btn sm" '+(editable?'':'disabled')+'>方針を保存</button></form><details><summary>当四半期の商品希望価格（現地通貨の最小単位）</summary><div class="scroll"><table><thead><tr><th>商品</th><th>基準原価</th><th>上乗せ率</th><th>希望単価</th></tr></thead><tbody>'+(rows||'<tr><td colspan="4">価格算定済みの現物品目なし</td></tr>')+'</tbody></table></div></details></section>';
+}
+document.addEventListener('submit',event=>{
+ const form=event.target.closest('[data-world-catalog-markup]');
+ if(!form)return;
+ event.preventDefault();
+ if(!S?.worldExpansion||MONTH_RUNNING||!canEdit(current()))return;
+ try{
+  const input=form.querySelector('input');
+  if(!input?.value.trim())throw Error('上乗せ率を指定してください');
+  worldSetCatalogMarkup(S,current(),Number(input.value)*100);
+  requestOperationSaveV037();render();toast('次四半期の商品希望価格方針を保存しました');
+ }catch(e){toast(e.message)}
+});
 function worldMarketPanel(s){
  const end=Math.floor(ym(s.year,s.month)/3)*3;
  const indexes={pressure:worldPhase3MarketPressureIndex(s),planned:worldPhase3PlannedInputIndex(s),
@@ -18222,7 +18240,7 @@ function worldMarketPanel(s){
  return `<section aria-label="40経済市場" class="grid" style="margin-bottom:16px">
   <section class="panel span12"><h2>世界の経済市場</h2>
    <p>40市場。都市・工業地域と歴史上の管轄は検証用です。取引可能な市場では既存の試作経済を使います。</p></section>
-  ${rows.join('')}</section>`;
+  ${s===S?worldCatalogPricingPanel(s,current(),canEdit(current())):''}${rows.join('')}</section>`;
 }
 
 const WORLD_PRODUCTS=JSON.parse(document.getElementById('world-product-catalog').textContent);
@@ -23443,6 +23461,35 @@ function worldPhase3ImportQuarterShares(s,marketId,code=WORLD_ENGINE_BY_MARKET[m
  });
 }
 // Every catalog product is represented; unsupported service quantities remain unknown, not fabricated.
+// Standard variable-cost estimate: exact catalog inputs use the previous closed
+// month's domestic goods receipts; legacy keys use their own existing NPC quotes.
+// Unknown inputs are not substituted. No ledger posting or fabricated trade.
+function worldCatalogStandardCost(s,code,id,receipts){
+ const recipe=WORLD_SUPPLEMENTAL_BY_ID.get(id),wire=id===WIRE_RECIPE.productId;
+ if(!recipe&&!wire)return null;
+ const input=wire?[[WIRE_RECIPE.inputProductId,WIRE_RECIPE.inputPerUnit]]:recipe.inputs;
+ if(s.year<(wire?Math.floor(WIRE_RECIPE.availableFrom/12):recipe.year))return null;
+ if(s.monthCommitted<ym(s.year,s.month)-1)return null;
+ let material=0;const missing=[],parts=[];
+ for(const [key,qty] of input){
+  let cost=null,source=null;
+  if(WORLD_PRODUCT_BY_ID.has(key)){
+   const r=receipts.rows.get(receipts.key(code,key));
+   if(r&&Number.isSafeInteger(r.amount)&&r.amount>0&&Number.isSafeInteger(r.quantity)&&r.quantity>0){
+    const d=BigInt(r.quantity);cost=Number((BigInt(r.amount)*BigInt(qty)+d-1n)/d);source='DOMESTIC_RECEIPT';
+   }
+  }else if(SUPPLY_TYPES.includes(key)){
+   const node=s.supplyNetwork?.nodes?.find(n=>n.npc&&n.country===code&&n.type===key);
+   if(node&&s.npcSupplyV033?.markets?.[code]?.[key]){cost=localFromBase(supplierPriceBase(s,node,true)*qty,code,s);source='LEGACY_NPC_QUOTE';}
+  }
+  if(!Number.isSafeInteger(cost)||cost<1){missing.push(key);continue;}
+  material+=cost;parts.push({key,qty,cost,source});
+ }
+ const processing=Math.max(1,localFromBase((wire?WIRE_RECIPE.baseCostPerUnit:recipe.cost)*eraCostFactor(s.year),code,s));
+ const total=material+processing;
+ if(!Number.isSafeInteger(total)||!Number.isSafeInteger(processing))throw Error('標準変動原価が上限超過');
+ return {material:missing.length?null:material,processing,total:missing.length?null:total,missing,parts};
+}
 function worldPhase3CatalogMarket(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketId],indexes=null,consumerQuotes=null){
  const market=WORLD_MARKET_BY_ID.get(marketId);
  if(!market||s.worldExpansion?.openMarkets[marketId]==null||!worldMarketEngineCodes(s,market).includes(code))throw Error('商品市場が未開放');
@@ -23458,8 +23505,8 @@ function worldPhase3CatalogMarket(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketI
   const id=product.id,k=pressure.key(code,id),physical=product.category!=='service';
   const household=product.category==='consumer'?(quotes.get(id)??worldPhase3ConsumerQuoteForEngine(s,market,id,code,adoption??=worldConsumerDemandAdoptionIndex(s))):null;
   const stockQty=physical?(pressure.supply.get(k)??0):null,book=pressure.bookValue.get(k)??0,foreign=international.rows.get(international.key(code,id));
-  const receipt=domestic.rows.get(domestic.key(code,id));
-  return {productId:id,category:product.category,unit:worldProductUnit(id),implementation:worldProductImplementation(id).implementation,
+  const receipt=domestic.rows.get(domestic.key(code,id)),standard=physical?worldCatalogStandardCost(s,code,id,domestic):null;
+  return {standardVariableCost:standard?.total??null,standardMissing:standard?.missing??null,productId:id,category:product.category,unit:worldProductUnit(id),implementation:worldProductImplementation(id).implementation,
    householdForecast:household?.nationalQuantity??null,householdReferencePrice:household?.referencePrice??null,
    householdSoldQty:household?(householdMarket?.get(id)?.quantity??0):null,
    grossInputPlan:physical?(planned.planned.get(k)??0):null,netInputPlan:physical?(netInput.net.get(k)??0):null,openOrders:physical?(pressure.orders.get(k)??0):null,
@@ -23479,8 +23526,30 @@ function worldPhase3CatalogMarket(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketI
 // invalidates the old currency schedule. The market quote still protects
 // current stock cost and responds to destination-specific conditions.
 const WORLD_CATALOG_TARGET_MARKUP_BPS=500;
+function worldValidCatalogMarkup(bps){return Number.isSafeInteger(bps)&&bps>=500&&bps<=5000&&bps%100===0;}
+function worldCatalogMarkupAt(f,quarter){
+ let result=WORLD_CATALOG_TARGET_MARKUP_BPS;
+ for(const p of f.catalogMarkupHistory??[]){if(p.fromQuarter>quarter)break;result=p.bps;}
+ return result;
+}
+function worldSetCatalogMarkup(s,f,bps){
+ if(!s.worldExpansion||!s.firms.includes(f)||!controller(s,f.id)||!isActiveCorporateFirm(f)||f.distress?.stage>=3||!worldValidCatalogMarkup(bps))throw Error('商品希望価格の方針または権限が不正');
+ const fromQuarter=Math.floor(ym(s.year,s.month)/3)*3+3,history=f.catalogMarkupHistory??=[];
+ const last=history.at(-1);
+ if(last?.fromQuarter===fromQuarter)last.bps=bps;
+ else history.push({fromQuarter,bps});
+ return fromQuarter;
+}
+function worldValidateCatalogMarkup(s,f){
+ const h=f.catalogMarkupHistory;if(h===undefined)return;
+ const next=Math.floor(ym(s.year,s.month)/3)*3+3;
+ if(!Array.isArray(h))throw Error('商品希望価格の方針台帳が不正');
+ let prior=WORLD_START_MONTH;
+ for(const p of h){if(!p||!Number.isSafeInteger(p.fromQuarter)||p.fromQuarter%3!==0||p.fromQuarter<=prior||p.fromQuarter>next||!worldValidCatalogMarkup(p.bps))throw Error('商品希望価格の方針台帳が不正');prior=p.fromQuarter;}
+}
+
 function worldCatalogDesiredPrice(costValue,costQuantity,marginBps){
- if(!Number.isSafeInteger(costValue)||costValue<1||!Number.isSafeInteger(costQuantity)||costQuantity<1||marginBps!==WORLD_CATALOG_TARGET_MARKUP_BPS)
+ if(!Number.isSafeInteger(costValue)||costValue<1||!Number.isSafeInteger(costQuantity)||costQuantity<1||!worldValidCatalogMarkup(marginBps))
   throw Error('商品希望価格の原価または目標利益率が不正');
  const denominator=BigInt(costQuantity)*10000n;
  const price=Number((BigInt(costValue)*BigInt(10000+marginBps)+denominator-1n)/denominator);
@@ -23499,8 +23568,8 @@ function worldRefreshCatalogDesiredPrices(s){
    if(!product||product.category==='service'||!Number.isSafeInteger(stock?.q)||stock.q<1||!Number.isSafeInteger(stock.v)||stock.v<1)continue;
    const prices=f.catalogDesiredPrices??={},previous=prices[id];
    if(previous?.quarter===quarter&&previous.currency===currency)continue;
-   const price=worldCatalogDesiredPrice(stock.v,stock.q,WORLD_CATALOG_TARGET_MARKUP_BPS);
-   prices[id]={quarter,month,currency,costValue:stock.v,costQuantity:stock.q,marginBps:WORLD_CATALOG_TARGET_MARKUP_BPS,price};
+   const marginBps=worldCatalogMarkupAt(f,quarter),price=worldCatalogDesiredPrice(stock.v,stock.q,marginBps);
+   prices[id]={quarter,month,currency,costValue:stock.v,costQuantity:stock.q,marginBps,price};
   }
  }
 }
@@ -23518,6 +23587,7 @@ function worldCatalogAutonomousDesiredPrice(s,f,id){
 function worldValidateCatalogDesiredPrices(s){
  const month=ym(s.year,s.month);
  for(const f of s.firms){
+  worldValidateCatalogMarkup(s,f);
   const prices=f.catalogDesiredPrices;
   if(prices===undefined)continue;
   if(!prices||typeof prices!=='object'||Array.isArray(prices))throw Error('商品希望価格台帳が不正');
@@ -23525,7 +23595,7 @@ function worldValidateCatalogDesiredPrices(s){
    const p=WORLD_PRODUCT_BY_ID.get(id);
    if(!p||p.category==='service'||!r||!Number.isSafeInteger(r.quarter)||r.quarter%3!==0||r.quarter<WORLD_START_MONTH
     ||!Number.isSafeInteger(r.month)||r.month<r.quarter||r.month>=r.quarter+3||r.month>month||!(/^[A-Z]{3}$/).test(r.currency)
-    ||r.price!==worldCatalogDesiredPrice(r.costValue,r.costQuantity,r.marginBps))throw Error('商品希望価格の四半期台帳が不正');
+    ||r.marginBps!==worldCatalogMarkupAt(f,r.quarter)||r.price!==worldCatalogDesiredPrice(r.costValue,r.costQuantity,r.marginBps))throw Error('商品希望価格の四半期台帳が不正');
   }
  }
 }

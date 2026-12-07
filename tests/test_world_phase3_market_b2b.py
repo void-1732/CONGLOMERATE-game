@@ -307,6 +307,73 @@ def main():
 }""")
         assert len(manual_catalog)==7 and all(manual_catalog.values()),manual_catalog
         print("PASS all 135 physical catalog reference prices for manual firm, quarter, no forced pricing and save:",len(manual_catalog),flush=True)
+        cost_policy=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Catalog cost and corporate policy'}),f=company(s.playerId,s);
+ for(const x of s.firms)x.auto=false;
+ const seller=initFirm(s,{name:'Actual input supplier',country:'JP',industry:'manufacturing',seedBase:5000000});
+ seller.plants[0].siteId=f.plants[0].siteId='JP-TOK';syncPlant(seller);syncPlant(f);syncWorldIdentities(s);
+ const put=(id,q,v)=>{post(seller,{materials:v},{cash:v},'検証用商品仕入','operating',s);seller.stock[id]={q,v};};
+ put('PRD-M03',10,1000);put('PRD-M33',10,500);
+ worldLocalPhysicalDelivery(s,seller.id,seller.plants[0].id,f.id,f.plants[0].id,'PRD-M03',2,101);
+ worldLocalPhysicalDelivery(s,seller.id,seller.plants[0].id,f.id,f.plants[0].id,'PRD-M33',2,50);
+ const q=ym(s.year,s.month),initialCash=acc(f,'cash'),initialStock=JSON.stringify(f.stock),seq=s.seq;
+ worldRefreshCatalogDesiredPrices(s);
+ const original=f.catalogDesiredPrices['PRD-M03'],noPolicy=original.marginBps===500;
+ const rejects=fn=>{try{fn();return false}catch(e){return true}};
+ const permission=rejects(()=>worldSetCatalogMarkup(s,seller,1500))&&rejects(()=>worldSetCatalogMarkup(s,f,501));
+ const pending=worldSetCatalogMarkup(s,f,1000)===q+3&&worldSetCatalogMarkup(s,f,1500)===q+3
+  &&f.catalogMarkupHistory.length===1&&worldCatalogMarkupAt(f,q)===500;
+ s.month=2;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);
+ const before=JSON.stringify(s),index=worldPhase3DomesticReceiptIndex(s);
+ const r=worldCatalogStandardCost(s,'JP','PRD-E06',index),expected=Math.max(1,localFromBase(105*eraCostFactor(s.year),'JP',s));
+ const exact=r.material===403&&r.processing===expected&&r.total===403+expected&&r.parts.every(p=>p.source==='DOMESTIC_RECEIPT');
+ const unrelated=worldCatalogStandardCost(s,'US','PRD-E06',index).total===null;
+ const unknown=worldCatalogStandardCost(s,'JP','PRD-M06',index).total===null;
+ const legacy=worldCatalogStandardCost(s,'JP','PRD-M03',index);
+ const legacyNode=s.supplyNetwork.nodes.find(n=>n.npc&&n.country==='JP'&&n.type==='steel');
+ const legacyExact=legacy.total===localFromBase(supplierPriceBase(s,legacyNode,true)*2,'JP',s)+Math.max(1,localFromBase(12*eraCostFactor(s.year),'JP',s));
+ const readonly=JSON.stringify(s)===before;
+ worldRefreshCatalogDesiredPrices(s);
+ const frozen=JSON.stringify(f.catalogDesiredPrices['PRD-M03'])===JSON.stringify(original);
+ s.month=4;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);worldRefreshCatalogDesiredPrices(s);
+ const updated=f.catalogDesiredPrices['PRD-M03'],renewed=updated.marginBps===1500&&updated.price===worldCatalogDesiredPrice(updated.costValue,updated.costQuantity,1500);
+ const noAccounting=acc(f,'cash')===initialCash&&JSON.stringify(f.stock)===initialStock&&s.seq===seq;
+ const expired=worldCatalogStandardCost(s,'JP','PRD-E06',worldPhase3DomesticReceiptIndex(s)).total===null;
+ const tamper=(()=>{const x=structuredClone(s);company(f.id,x).catalogMarkupHistory[0].bps=1600;return rejects(()=>worldValidateCatalogDesiredPrices(x));})();
+ const restored=!check(parsePayload(savePayload(s))).length&&JSON.stringify(company(f.id,parsePayload(savePayload(s))).catalogMarkupHistory)===JSON.stringify(f.catalogMarkupHistory);
+ return {noPolicy,permission,pending,exact,unrelated,unknown,legacyExact,readonly,frozen,renewed,noAccounting,expired,tamper,restored};
+}""")
+        assert len(cost_policy)==14 and all(cost_policy.values()),cost_policy
+        print("PASS actual-input standard costs, regional isolation, quarterly corporate policy and audited restore:",len(cost_policy),flush=True)
+        full_physical_trade=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',era:2020,name:'All physical catalog paid transfer'}),buyer=company(s.playerId,s);
+ const seller=initFirm(s,{name:'Test catalog distributor',country:'JP',industry:'trade',seedBase:5000000});
+ buyer.plants[0].siteId=seller.plants[0].siteId='JP-TOK';syncPlant(buyer);syncPlant(seller);syncWorldIdentities(s);
+ const products=WORLD_PRODUCTS.filter(p=>p.category!=='service'),opening=new Map(),receipts=[];
+ // Funded fixture inventory only: the actual trade uses the normal receipt,
+ // stock consumption, accounting and legal-company settlement engine.
+ for(const p of products){
+  const stock=seller.stock[p.id]??={q:0,v:0};
+  post(seller,{materials:200},{cash:200},'検証用現物在庫の有償準備','operating',s);stock.q+=2;stock.v+=200;
+  opening.set(p.id,{sq:stock.q,sv:stock.v,bq:buyer.stock[p.id]?.q??0,bv:buyer.stock[p.id]?.v??0,cost:worldStockBookPortion(stock,1)});
+ }
+ const sellerCash=acc(seller,'cash'),buyerCash=acc(buyer,'cash'),saleBefore=acc(seller,'sales'),cogsBefore=acc(seller,'cogs');
+ for(const p of products)receipts.push(worldLocalPhysicalDelivery(s,seller.id,seller.plants[0].id,buyer.id,buyer.plants[0].id,p.id,1,150));
+ const all=receipts.length===135&&new Set(receipts.map(r=>r.productId)).size===135&&receipts.every(r=>r.quantity===1&&r.amount===150&&r.bookCost===opening.get(r.productId).cost);
+ const inventory=receipts.every(r=>{const o=opening.get(r.productId),a=seller.stock[r.productId],b=buyer.stock[r.productId];return a.q===o.sq-1&&a.v===o.sv-r.bookCost&&b.q===o.bq+1&&b.v===o.bv+150});
+ const amount=135*150,cost=receipts.reduce((n,r)=>n+r.bookCost,0);
+ const cash=acc(seller,'cash')===sellerCash+amount&&acc(buyer,'cash')===buyerCash-amount;
+ const accounting=acc(seller,'sales')===saleBefore-amount&&acc(seller,'cogs')===cogsBefore+cost;
+ const audit=validateWorldPhysicalDeliveries(s)&&!check(s).length&&!consolidate(s).errors.length;
+ const month=ym(s.year,s.month);s.month=4;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);
+ const quarter=worldPhase3B2BQuarterShares(s,'MKT-14','JP');
+ const shares=quarter.length===135&&quarter.every(r=>r.fromMonth===month&&r.totalQuantity===1&&r.sellers.length===1&&r.sellers[0].sellerId===seller.id&&r.sellers[0].shareBps===10000);
+ const clean=!check(s).length;
+ const restored=!check(parsePayload(savePayload(s))).length;
+ return {all,inventory,cash,accounting,audit,shares,clean,restored};
+}""")
+        assert len(full_physical_trade)==8 and all(full_physical_trade.values()),full_physical_trade
+        print("PASS all 135 physical products, actual same-site trades from funded fixture inventory, stock, cash, books, quarterly shares and restore:",len(full_physical_trade),flush=True)
         regional_receipts = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Regional actual price feedback'}),id='PRD-M33';
  const make=(name,site)=>{const f=initFirm(s,{name,country:'JP',industry:'manufacturing',seedBase:5000000});
