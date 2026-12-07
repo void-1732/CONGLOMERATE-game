@@ -556,10 +556,25 @@ def main():
  const archived=!worldServiceQuarterOperatingCosts(copied).providers.has(r.key(provider.id,'PRD-S12'));
  const readOnly=JSON.stringify(worldServiceQuarterOperatingCosts(s).providers.get(r.key(provider.id,'PRD-S12')))===JSON.stringify(a);
  const noTariff=s.worldExpansion.propertyContracts.filter(t=>t.providerId===provider.id).reduce((n,t)=>n+t.amount,0)===30000;
- return {early,allocation,price,scope,frozen,restored,archived,readOnly,noTariff};
+ const legacy=!provider.serviceDesiredPrices&&!company(provider.id,parsePayload(savePayload(s))).serviceDesiredPrices;
+ worldRefreshCatalogDesiredPrices(s);
+ const ledger=worldCurrentServiceDesiredPrice(s,provider,'PRD-S12'),hotel=worldCurrentServiceDesiredPrice(s,provider,'PRD-S14');
+ const persisted=ledger?.price===7200&&hotel?.price===1800&&ledger.basis==='OPERATING_ALLOCATION'&&ledger.sourceTo===ym(s.year,4)-1;
+ const excluded=!worldCurrentServiceDesiredPrice(s,mixed,'PRD-S12')&&!worldCurrentServiceDesiredPrice(s,provider,'PRD-S08');
+ const serialized=parsePayload(savePayload(s)),saveLedger=worldCurrentServiceDesiredPrice(serialized,company(provider.id,serialized),'PRD-S12')?.price===7200&&!check(serialized).length;
+ const bad=JSON.parse(JSON.stringify(s));company(provider.id,bad).serviceDesiredPrices['PRD-S12'].price++;
+ let tamper=false;try{worldValidateCatalogDesiredPrices(bad)}catch(e){tamper=true;}
+ const badBasis=JSON.parse(JSON.stringify(s));company(provider.id,badBasis).serviceDesiredPrices['PRD-S12'].basis='DIRECT_COST';
+ let wrongBasis=false;try{worldValidateCatalogDesiredPrices(badBasis)}catch(e){wrongBasis=true;}
+ const oldLedger=JSON.stringify(provider.serviceDesiredPrices);
+ s.month=5;s.monthCommitted=ym(s.year,5)-1;applyWorldHistory(s);worldRefreshCatalogDesiredPrices(s);
+ const withinQuarter=JSON.stringify(provider.serviceDesiredPrices)===oldLedger&&worldCurrentServiceDesiredPrice(s,provider,'PRD-S12')?.price===7200;
+ s.month=7;s.monthCommitted=ym(s.year,7)-1;applyWorldHistory(s);worldRefreshCatalogDesiredPrices(s);
+ const expired=worldCurrentServiceDesiredPrice(s,provider,'PRD-S12')===null&&JSON.stringify(provider.serviceDesiredPrices)===oldLedger;
+ return {early,allocation,price,scope,frozen,restored,archived,readOnly,noTariff,legacy,persisted,excluded,saveLedger,tamper,wrongBasis,withinQuarter,expired};
 }""")
-        assert len(service_operating_costs)==9 and all(service_operating_costs.values()),service_operating_costs
-        print("PASS quarterly service operating cost allocation, scope, policy, archive and restore: 9/9",flush=True)
+        assert len(service_operating_costs)==17 and all(service_operating_costs.values()),service_operating_costs
+        print("PASS quarterly service operating cost allocation and frozen desired price ledger: 17/17",flush=True)
         regional_receipts = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Regional actual price feedback'}),id='PRD-M33';
  const make=(name,site)=>{const f=initFirm(s,{name,country:'JP',industry:'manufacturing',seedBase:5000000});
