@@ -365,6 +365,33 @@ def main():
  const cash=acc(seller,'cash')===sellerCash+amount&&acc(buyer,'cash')===buyerCash-amount;
  const accounting=acc(seller,'sales')===saleBefore-amount&&acc(seller,'cogs')===cogsBefore+cost;
  const audit=validateWorldPhysicalDeliveries(s)&&!check(s).length&&!consolidate(s).errors.length;
+ const costMonth=structuredClone(s);costMonth.month=2;costMonth.monthCommitted=ym(costMonth.year,2)-1;applyWorldHistory(costMonth);
+ const allReceipts=worldPhase3DomesticReceiptIndex(costMonth),allLanded=worldCatalogLandedInputIndex(costMonth);
+ const costBefore=JSON.stringify(costMonth),ids=[...WORLD_SUPPLEMENTAL_BY_ID.keys(),WIRE_RECIPE.productId];
+ const covered=ids.length===105&&new Set(ids).size===105;
+ const exactCosts=ids.every(id=>{
+  const recipe=WORLD_SUPPLEMENTAL_BY_ID.get(id),inputs=recipe?.inputs??[[WIRE_RECIPE.inputProductId,WIRE_RECIPE.inputPerUnit]];
+  const cost=worldCatalogStandardCost(costMonth,'JP',id,allReceipts,allLanded);
+  if(!cost)return false;
+  return inputs.every(([key,quantity])=>{
+   const part=cost.parts.find(p=>p.key===key);
+   if(WORLD_PRODUCT_BY_ID.has(key))return part?.qty===quantity&&part.cost===150*quantity&&part.source==='DOMESTIC_RECEIPT';
+   const node=costMonth.supplyNetwork.nodes.find(n=>n.npc&&n.country==='JP'&&n.type===key);
+   const expected=node&&costMonth.npcSupplyV033?.markets?.JP?.[key]?localFromBase(supplierPriceBase(costMonth,node,true)*quantity,'JP',costMonth):null;
+   return expected===null?cost.missing.includes(key):part?.cost===expected&&part.source==='LEGACY_NPC_QUOTE';
+  })&&(cost.missing.length?cost.total===null:cost.total===cost.parts.reduce((n,p)=>n+p.cost,0)+cost.processing);
+ });
+ const exactMissing=ids.every(id=>{
+  const recipe=WORLD_SUPPLEMENTAL_BY_ID.get(id),inputs=recipe?.inputs??[[WIRE_RECIPE.inputProductId,WIRE_RECIPE.inputPerUnit]],input=inputs.find(([key])=>WORLD_PRODUCT_BY_ID.has(key));
+  if(!input)return true;
+  const reduced={...allReceipts,rows:new Map(allReceipts.rows)};reduced.rows.delete(reduced.key('JP',input[0]));
+  const cost=worldCatalogStandardCost(costMonth,'JP',id,reduced,allLanded);
+  return cost?.total===null&&cost.missing.includes(input[0])&&!cost.parts.some(p=>p.key===input[0]);
+ });
+ const costReadonly=costBefore===JSON.stringify(costMonth);
+ const costMatrix={covered,exactCosts,exactMissing,costReadonly};
+ if(!Object.values(costMatrix).every(Boolean))throw Error('all recipe exact cost '+JSON.stringify(costMatrix));
+ console.log('PASS all 105 recipes exact-input standard costs and no substitution: 4/4');
  const month=ym(s.year,s.month);s.month=4;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);
  const quarter=worldPhase3B2BQuarterShares(s,'MKT-14','JP');
  const shares=quarter.length===135&&quarter.every(r=>r.fromMonth===month&&r.totalQuantity===1&&r.sellers.length===1&&r.sellers[0].sellerId===seller.id&&r.sellers[0].shareBps===10000);

@@ -17480,8 +17480,8 @@ function worldPhase3Preview(s,market,playable,indexes=null){
 function worldPhase3FullCatalogTable(catalog){
  const value=v=>v==null?'—':nfmt(v);
  const categories={resource:'資源',material:'素材・中間財',equipment:'機械・設備',consumer:'消費財',service:'サービス'};
- const rows=catalog.map(q=>'<tr data-catalog-product="'+esc(q.productId)+'"><td>'+esc(q.productId)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)+'</td><td>'+esc(categories[q.category]??q.category)+'</td><td>'+esc(q.unit??q.serviceUnit??'—')+'</td><td>'+esc(q.implementation)+'</td>'+[q.stockQty,q.householdForecast,q.grossInputPlan,q.netInputPlan,q.openOrders,q.openImportOrders,q.openExportOrders,q.domesticReceiptQty,q.domesticRealizedUnitPrice,q.householdSoldQty,q.internationalImportQty,q.internationalExportQty,q.serviceObservedQuantity,q.serviceCustomerQuantity,q.serviceExternalQuantity,q.serviceQuarterFeeUnitPrice,q.serviceQuarterMeteredReference,q.standardVariableCost].map(v=>'<td class="num">'+value(v)+'</td>').join('')+'<td>'+esc(q.standardMissing===null?'—':q.standardMissing.join('、')||'なし')+'</td></tr>').join('');
- return '<details><summary>全'+catalog.length+'品目の市場明細（未観測・未実装を含む）</summary><p class="hint">前月実績と当月の推計・在庫・未処理注文を区別。単位の異なる品目は合算しません。—は対象外または未観測。標準変動原価は前月国内検収単価・旧資材の現在NPC参考価格と加工費から算出し、電力・保守・運賃・副産物配賦は含みません。未観測の投入品を代替しません。</p><div class="scroll"><table data-full-catalog-market><thead><tr>'+['ID','商品','分類','単位','実装経路','在庫','家計需要推計','総投入計画','純不足','国内注文','輸入注文','輸出注文','国内検収','国内検収単価','家計実売','輸入検収','輸出検収','サービス提供数量','サービス利用数量','外部提供の利用数量','前確定四半期の実請求単価（提供者の現地通貨最小単位）','実電力原価＋5%参考（円・全原価ではない）','標準変動原価（材料＋加工）','未観測投入品'].map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div></details>';
+ const rows=catalog.map(q=>'<tr data-catalog-product="'+esc(q.productId)+'"><td>'+esc(q.productId)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)+'</td><td>'+esc(categories[q.category]??q.category)+'</td><td>'+esc(q.unit??q.serviceUnit??'—')+'</td><td>'+esc(q.implementation)+'</td>'+[q.stockQty,q.householdForecast,q.grossInputPlan,q.netInputPlan,q.openOrders,q.openImportOrders,q.openExportOrders,q.domesticReceiptQty,q.domesticRealizedUnitPrice,q.householdSoldQty,q.internationalImportQty,q.internationalLandedUnitCost,q.internationalExportQty,q.serviceObservedQuantity,q.serviceCustomerQuantity,q.serviceExternalQuantity,q.serviceQuarterFeeUnitPrice,q.serviceQuarterMeteredReference,q.standardVariableCost].map(v=>'<td class="num">'+value(v)+'</td>').join('')+'<td>'+esc(q.standardMissing===null?'—':q.standardMissing.join('、')||'なし')+'</td></tr>').join('');
+ return '<details><summary>全'+catalog.length+'品目の市場明細（未観測・未実装を含む）</summary><p class="hint">前月実績と当月の推計・在庫・未処理注文を区別。単位の異なる品目は合算しません。—は対象外または未観測。標準変動原価は前月国内検収と輸入取得原価（輸入運賃・関税込）の数量加重単価・旧資材の現在NPC参考価格・加工費から算出します。自社の電力・保守・配送費・副産物配賦は含みません。未観測の投入品を代替しません。</p><div class="scroll"><table data-full-catalog-market><thead><tr>'+['ID','商品','分類','単位','実装経路','在庫','家計需要推計','総投入計画','純不足','国内注文','輸入注文','輸出注文','国内検収','国内検収単価','家計実売','輸入検収','輸入取得単価（運賃・関税込）','輸出検収','サービス提供数量','サービス利用数量','外部提供の利用数量','前確定四半期の実請求単価（提供者の現地通貨最小単位）','実電力原価＋5%参考（円・全原価ではない）','標準変動原価（材料＋加工）','未観測投入品'].map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div></details>';
 }
 function worldPhase3PreviewForEngine(s,market,code,indexes=null){
  const adoption=worldConsumerDemandAdoptionIndex(s);
@@ -18220,7 +18220,7 @@ document.addEventListener('submit',event=>{
 function worldMarketPanel(s){
  const end=Math.floor(ym(s.year,s.month)/3)*3;
  const indexes={pressure:worldPhase3MarketPressureIndex(s),planned:worldPhase3PlannedInputIndex(s),
-  domestic:worldPhase3DomesticReceiptIndex(s),domesticQuarter:worldPhase3DomesticReceiptIndex(s,end-1,end-3),
+  landed:worldCatalogLandedInputIndex(s),domestic:worldPhase3DomesticReceiptIndex(s),domesticQuarter:worldPhase3DomesticReceiptIndex(s,end-1,end-3),
   services:worldPhase3ServiceMarketIndex(s),serviceQuarter:worldPhase3ServiceMarketIndex(s,end-1,end-3),meteredServiceQuarter:worldMeteredServiceQuarterPrices(s),
   household:worldHouseholdMarketIndex(s),householdQuarter:worldHouseholdMarketIndex(s,end-1,end-3),
   legacyQuarter:worldPhase3LegacyMarketIndex(s,end-1,end-3),
@@ -23483,21 +23483,49 @@ function worldPhase3ImportQuarterShares(s,marketId,code=WORLD_ENGINE_BY_MARKET[m
 }
 // Every catalog product is represented; unsupported service quantities remain unknown, not fabricated.
 // Standard variable-cost estimate: exact catalog inputs use the previous closed
-// month's domestic goods receipts; legacy keys use their own existing NPC quotes.
+// month's domestic goods receipts and landed import acquisition costs; legacy keys use their own existing NPC quotes.
 // Unknown inputs are not substituted. No ledger posting or fabricated trade.
-function worldCatalogStandardCost(s,code,id,receipts){
+// Closed-month actual buyer acquisition prices include the settled import
+// freight and duty, in the buyer's historical ledger currency. Never use an
+// open order, advance, refund, current FX, or a different product as a quote.
+function worldCatalogLandedInputIndex(s,to=ym(s.year,s.month)-1,from=to){
+ const rows=new Map(),key=(code,id)=>code+'|'+id,w=s.worldExpansion;
+ if(!w||to>s.monthCommitted||from>to)return {rows,key};
+ for(const t of w.internationalShipments??[]){
+  if(t.acceptances?!t.acceptances.some(r=>r.month>=from&&r.month<=to):t.status!=='DELIVERED'||t.receivedAt<from||t.receivedAt>to)continue;
+  const profile=WORLD_INTERNATIONAL_CORRIDORS[w.internationalRoutes?.[t.routeId]?.profileId];
+  const code=findSite(profile?.to)?.country;
+  if(!code||(code!=='JP'&&w.modernCurrencyVersion!==1)||!WORLD_PRODUCT_BY_ID.has(t.productId)||WORLD_PRODUCT_BY_ID.get(t.productId).category==='service')continue;
+  for(const lot of worldInternationalReceiptLots(s,t)){
+   if(lot.receivedAt<from||lot.receivedAt>to)continue;
+   const amount=worldInternationalBuyerReceiptAccounts(lot,false).materials;
+   if(!Number.isSafeInteger(amount)||amount<1||!Number.isSafeInteger(lot.quantity)||lot.quantity<1)throw Error('輸入取得原価明細が不正');
+   const k=key(code,t.productId),r=rows.get(k)??{quantity:0,amount:0};
+   r.quantity+=lot.quantity;r.amount+=amount;
+   if(!Number.isSafeInteger(r.quantity)||!Number.isSafeInteger(r.amount))throw Error('輸入取得原価集計が上限超過');
+   rows.set(k,r);
+  }
+ }
+ return {rows,key};
+}
+function worldCatalogStandardCost(s,code,id,receipts,landed=null){
  const recipe=WORLD_SUPPLEMENTAL_BY_ID.get(id),wire=id===WIRE_RECIPE.productId;
  if(!recipe&&!wire)return null;
  const input=wire?[[WIRE_RECIPE.inputProductId,WIRE_RECIPE.inputPerUnit]]:recipe.inputs;
  if(s.year<(wire?Math.floor(WIRE_RECIPE.availableFrom/12):recipe.year))return null;
  if(s.monthCommitted<ym(s.year,s.month)-1)return null;
+ landed??=worldCatalogLandedInputIndex(s);
  let material=0;const missing=[],parts=[];
  for(const [key,qty] of input){
   let cost=null,source=null;
   if(WORLD_PRODUCT_BY_ID.has(key)){
-   const r=receipts.rows.get(receipts.key(code,key));
-   if(r&&Number.isSafeInteger(r.amount)&&r.amount>0&&Number.isSafeInteger(r.quantity)&&r.quantity>0){
-    const d=BigInt(r.quantity);cost=Number((BigInt(r.amount)*BigInt(qty)+d-1n)/d);source='DOMESTIC_RECEIPT';
+   const r=receipts.rows.get(receipts.key(code,key)),m=landed.rows.get(landed.key(code,key));
+   const valid=x=>x&&Number.isSafeInteger(x.amount)&&x.amount>0&&Number.isSafeInteger(x.quantity)&&x.quantity>0;
+   const domestic=valid(r)?r:null,imported=valid(m)?m:null;
+   if(domestic||imported){
+    const d=BigInt(domestic?.quantity??0)+BigInt(imported?.quantity??0),a=BigInt(domestic?.amount??0)+BigInt(imported?.amount??0);
+    cost=Number((a*BigInt(qty)+d-1n)/d);
+    source=domestic&&imported?'DOMESTIC_AND_LANDED_IMPORT':domestic?'DOMESTIC_RECEIPT':'LANDED_IMPORT';
    }
   }else if(SUPPLY_TYPES.includes(key)){
    const node=s.supplyNetwork?.nodes?.find(n=>n.npc&&n.country===code&&n.type===key);
@@ -23521,14 +23549,14 @@ function worldPhase3CatalogMarket(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketI
  const services=indexes?.services??worldPhase3ServiceMarketIndex(s),international=indexes?.international??worldPhase3InternationalProductIndex(s);
  const quarterEnd=Math.floor(ym(s.year,s.month)/3)*3;
  const serviceQuarter=indexes?.serviceQuarter??worldPhase3ServiceMarketIndex(s,quarterEnd-1,quarterEnd-3);
- const domestic=indexes?.domestic??worldPhase3DomesticReceiptIndex(s);
+ const domestic=indexes?.domestic??worldPhase3DomesticReceiptIndex(s),landed=indexes?.landed??worldCatalogLandedInputIndex(s);
  const metered=indexes?.meteredServiceQuarter??worldMeteredServiceQuarterPrices(s);
  const householdMarket=(indexes?.household??worldHouseholdMarketIndex(s)).get(code);
  return WORLD_PRODUCTS.map(product=>{
   const id=product.id,k=pressure.key(code,id),physical=product.category!=='service';
   const household=product.category==='consumer'?(quotes.get(id)??worldPhase3ConsumerQuoteForEngine(s,market,id,code,adoption??=worldConsumerDemandAdoptionIndex(s))):null;
   const stockQty=physical?(pressure.supply.get(k)??0):null,book=pressure.bookValue.get(k)??0,foreign=international.rows.get(international.key(code,id));
-  const receipt=domestic.rows.get(domestic.key(code,id)),standard=physical?worldCatalogStandardCost(s,code,id,domestic):null;
+  const receipt=domestic.rows.get(domestic.key(code,id)),importCost=landed.rows.get(landed.key(code,id)),standard=physical?worldCatalogStandardCost(s,code,id,domestic,landed):null;
   return {standardVariableCost:standard?.total??null,standardMissing:standard?.missing??null,productId:id,category:product.category,unit:worldProductUnit(id),implementation:worldProductImplementation(id).implementation,
    householdForecast:household?.nationalQuantity??null,householdReferencePrice:household?.referencePrice??null,
    householdSoldQty:household?(householdMarket?.get(id)?.quantity??0):null,
@@ -23537,6 +23565,7 @@ function worldPhase3CatalogMarket(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketI
    stockQty,stockBookUnitCost:stockQty>0&&book>0?book/stockQty:null,
    domesticReceiptQty:physical?(receipt?.quantity??0):null,
    domesticRealizedUnitPrice:receipt?.quantity?Math.round(receipt.amount/receipt.quantity):null,
+   internationalLandedUnitCost:physical&&importCost?.quantity?Math.ceil(importCost.amount/importCost.quantity):null,
    internationalImportQty:physical?(foreign?.importQty??0):null,internationalExportQty:physical?(foreign?.exportQty??0):null,
    internationalImportBase:physical?(foreign?.importBase??0):null,internationalExportBase:physical?(foreign?.exportBase??0):null,
    serviceUnit:physical?null:worldServiceTerms(id).unit,serviceObservedQuantity:physical?null:(services.rows.get(k)?.quantity??null),

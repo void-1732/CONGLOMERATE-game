@@ -166,6 +166,35 @@ def main(observe_receipts=None):
             &&acc(buyer,'worldSupplierAdvances')===0
             &&acc(seller,'worldCustomerAdvances')===0
             &&worldValidateInternationalLogistics(S);
+          const closedCost=structuredClone(S);closedCost.month=4;closedCost.monthCommitted=ym(2000,4)-1;applyWorldHistory(closedCost);
+          const immutableCost=JSON.stringify(closedCost),landedIndex=worldCatalogLandedInputIndex(closedCost),landedRow=landedIndex.rows.get('UK|PRD-R19');
+          const landedCost=worldInternationalBuyerReceiptAccounts(cargo,false).materials;
+          const landedExact=landedRow?.quantity===cargo.quantity&&landedRow.amount===landedCost&&landedCost===buyer.stock['PRD-R19'].v;
+          const noWrongCountry=!landedIndex.rows.has('FR|PRD-R19')&&!landedIndex.rows.has('JP|PRD-R19');
+          const noUnclosed=!worldCatalogLandedInputIndex(S,ym(2000,3)).rows.size;
+          const noRefund=!worldCatalogLandedInputIndex(held,ym(2000,3)).rows.size;
+          const noOld=!worldCatalogLandedInputIndex(closedCost,ym(2000,2)).rows.size;
+          const domesticCostIndex=worldPhase3DomesticReceiptIndex(closedCost);
+          const importedStandard=worldCatalogStandardCost(closedCost,'UK','PRD-M12',domesticCostIndex,landedIndex);
+          const importOnly=importedStandard.material===Math.ceil(landedCost*2/cargo.quantity)&&importedStandard.parts[0].source==='LANDED_IMPORT';
+          const domesticSupplier=initFirm(closedCost,{country:'UK',name:'Independent exact input vendor',industry:'trade',seedBase:500000});
+          domesticSupplier.plants[0].siteId='UK-LON';syncPlant(domesticSupplier);syncWorldIdentities(closedCost);
+          post(domesticSupplier,{materials:200},{cash:200},'検証用国内現物仕入','operating',closedCost);
+          domesticSupplier.stock['PRD-R19']={q:2,v:200};
+          // Record a real domestic transaction in the same closed month on a separate clone.
+          closedCost.month=3;closedCost.monthCommitted=ym(2000,3)-1;
+          const domesticActual=worldLocalPhysicalDelivery(closedCost,domesticSupplier.id,domesticSupplier.plants[0].id,buyer.id,bp.id,'PRD-R19',2,200);
+          closedCost.month=4;closedCost.monthCommitted=ym(2000,4)-1;applyWorldHistory(closedCost);
+          const both=worldCatalogStandardCost(closedCost,'UK','PRD-M12',worldPhase3DomesticReceiptIndex(closedCost),worldCatalogLandedInputIndex(closedCost));
+          const combined=both.material===Math.ceil((landedCost+domesticActual.amount)*2/(cargo.quantity+domesticActual.quantity))&&both.parts[0].source==='DOMESTIC_AND_LANDED_IMPORT';
+          const restoredCost=parsePayload(savePayload(closedCost));
+          const afterRestore=JSON.stringify(worldCatalogStandardCost(restoredCost,'UK','PRD-M12',worldPhase3DomesticReceiptIndex(restoredCost)))===JSON.stringify(both);
+          const costState=JSON.stringify(closedCost),costCatalog=catalogFor(closedCost,buyer);
+          const catalogueCost=costCatalog.internationalLandedUnitCost===Math.ceil(landedCost/cargo.quantity)&&costState===JSON.stringify(closedCost);
+          const noSubstitution=worldCatalogStandardCost(closedCost,'FR','PRD-M12',worldPhase3DomesticReceiptIndex(closedCost)).total===null;
+          const importCostChecks={landedExact,noWrongCountry,noUnclosed,noRefund,noOld,importOnly,combined,afterRestore,catalogueCost,noSubstitution};
+          if(!Object.values(importCostChecks).every(Boolean))throw Error('landed input cost '+JSON.stringify(importCostChecks));
+          console.log('PASS actual landed input cost and exact domestic/import weighted standard: 10/10');
           const payload=parsePayload(savePayload(S));
           const restored=payload.worldExpansion.internationalShipments[0].status==='DELIVERED'
             &&company(buyer.id,payload).stock['PRD-R19'].q===8
