@@ -2168,13 +2168,14 @@ function autoOperations(s,f){if(!controller(s,f.id)||f.reorgStatus==='integrated
   return cost>0&&cost<=remaining&&cost+spentByArea[area]<=Math.max(0,Number(ai.caps[area]??a.limitBase)||0)&&baseFromLocal(cash,f.country,s)/100>=d.minCashBase+cost&&(!s.worldExpansion||localFromBase(cost,f.country,s)<=cash);
  };
  const pay=(cost,account,reason,area)=>{if(!eligible(cost,area)){aiAudit(f,s,area==='factory'?'maintenance':'marketing','skipped','予算上限または最低現金目標を満たしていないため見送り（見積 '+nfmt(cost)+'円相当）',0);return false;}post(f,{[account]:localFromBase(cost,f.country,s)},{cash:localFromBase(cost,f.country,s)},reason,'operating',s);remaining-=cost;spend+=cost;spentByArea[area]+=cost;aiAudit(f,s,area==='factory'?'maintenance':'marketing','executed',reason,cost);return true;};
- if(a.procurement&&s.supplyNetwork?.nodes&&aiModeAllows(f,'procurement')){let switched=0;for(const type of SUPPLY_TYPES){const prices=s.supplyNetwork.nodes.filter(x=>x.type===type&&x.firmId&&x.firmId!==f.id).map(node=>({node,total:supplierPriceBase(s,node)*(node.country===f.country?1:1.09)})).sort((x,y)=>x.total-y.total);if(prices.length&&f.supply.contracts[type].autoManage!==false&&f.supply.contracts[type].supplierId!==prices[0].node.id){f.supply.contracts[type].supplierId=prices[0].node.id;switched++;}}if(switched)actions.push('仕入先を'+switched+'種類見直し');}
+ if(a.procurement&&!worldLegacyManualOnly(s,f)&&s.supplyNetwork?.nodes&&aiModeAllows(f,'procurement')){let switched=0;for(const type of SUPPLY_TYPES){const prices=s.supplyNetwork.nodes.filter(x=>x.type===type&&x.firmId&&x.firmId!==f.id).map(node=>({node,total:supplierPriceBase(s,node)*(node.country===f.country?1:1.09)})).sort((x,y)=>x.total-y.total);if(prices.length&&f.supply.contracts[type].autoManage!==false&&f.supply.contracts[type].supplierId!==prices[0].node.id){f.supply.contracts[type].supplierId=prices[0].node.id;switched++;}}if(switched)actions.push('仕入先を'+switched+'種類見直し');}
  if(a.price&&aiModeAllows(f,'price')){for(const m of f.models.filter(m=>m.status==='active')){const quote=productCostQuote(f,m.design||DESIGN_DEFAULT,s);const goal=Math.max(500,Math.ceil(quote.unitCost*(d.priority==='growth'?1.08:1.20)));const next=Math.round(clamp(goal,m.priceBase*.96,m.priceBase*1.04));if(next!==m.priceBase){m.priceBase=next;actions.push(m.name+'の価格調整');}}}
  if(a.maintenance&&aiModeAllows(f,'maintenance')){for(const p of (f.plants||[]).filter(x=>!x.construction&&x.condition<70)){const price=Math.round((2000+p.capacity*95)*eraCostFactor(s.year));if(pay(price,'maintenance','委任AI：工場の予防保全 '+p.name,'factory')){p.condition=clamp(p.condition+16,0,100);actions.push(p.name+'の予防保全');}}syncPlant(f);}
  if(a.marketing&&aiModeAllows(f,'marketing')){const options=Object.keys(s.world).filter(code=>f.marketPresence.includes(code));options.sort((x,y)=>(f.brand[x]||0)-(f.brand[y]||0));const code=options[0];const base=Math.min(Math.round(4500*eraCostFactor(s.year)),remaining);if(code&&pay(base,'advert','委任AI：'+NAMES[code]+'向け販売促進','sales')){f.brand[code]=clamp((f.brand[code]||0)+1.3,0,95);f.dealers[code]=clamp((f.dealers[code]||0)+1,0,95);actions.push(NAMES[code]+'市場の広告');}}
  for(const key of ['price','procurement','maintenance','marketing']){
   if(!a[key])continue;
-  if(!aiModeAllows(f,key))aiAudit(f,s,key,'proposal','提案のみ／権限不足：既存の手動設定を変更しません',0);
+  if(key==='procurement'&&worldLegacyManualOnly(s,f))aiAudit(f,s,key,'proposal','世界モードではプレイヤーの手動調達のみ',0);
+  else if(!aiModeAllows(f,key))aiAudit(f,s,key,'proposal','提案のみ／権限不足：既存の手動設定を変更しません',0);
   else if(key==='procurement'&&!actions.some(x=>x.includes('仕入先')))aiAudit(f,s,key,'skipped','既存契約先が比較候補内で最良、または変更不要',0);
   else if(key==='price'&&!actions.some(x=>x.includes('価格調整')))aiAudit(f,s,key,'skipped','販売価格が目標範囲内、または対象モデルがありません',0);
   else if(key==='maintenance'&&!actions.some(x=>x.includes('予防保全')))aiAudit(f,s,key,'skipped','要保全設備なし、または予算・現金条件により見送り',0);
@@ -2702,6 +2703,47 @@ function deliverMaterials(s,f,events){const month=ym(s.year,s.month),arrivals=f.
  const total=localFromBase(shipment.totalBase,f.country,s);if(!total)continue;post(f,{materials:total},{payable:total},'調達品受領：'+SUPPLY_LABELS[shipment.type]+' '+shipment.qty,'operating',s);const stock=f.stock[shipment.type]??={q:0,v:0};stock.q+=shipment.qty;stock.v+=total;f.payables.push({amount:total,due:month+1,note:'国際調達／部品仕入',account:'payable'});f.supply.history.push({month,type:shipment.type,origin:shipment.origin,qty:shipment.qty,totalBase:shipment.totalBase});if(f.supply.history.length>96)f.supply.history.shift();}}
 /* STEP 2: build all monthly purchase requests before assigning suppliers. No
    company gets priority merely because it appears first in s.firms. */
+function worldLegacyManualOnly(s,f){return !!s.worldExpansion&&controller(s,f.id);}
+function worldLegacyManualPurchase(s,f,type,qty,source){
+ if(!worldLegacyManualOnly(s,f)||f.reorgStatus==='integrated'||f.lifecycle?.phase==='withdrawn')throw Error('手動調達権限がありません');
+ if(!SUPPLY_TYPES.includes(type)||!Number.isSafeInteger(qty)||qty<=0)throw Error('資材または数量が不正です');
+ const month=ym(s.year,s.month),id=source==='market'?npcIdV033(f.country,type):f.supply.contracts[type]?.[source==='primary'?'supplierId':'backupId'];
+ if(!['market','primary','backup'].includes(source))throw Error('仕入先指定が不正です');
+ const node=s.supplyNetwork.nodes.find(n=>n.id===id&&n.type===type&&n.country===f.country);
+ if(!node)throw Error('国内の有効な仕入先を指定してください');
+ const risk=s.supplyRisk?.active?.[node.id];
+ if((risk?.delay||0)>0)throw Error('納期延長中の仕入先は即時手動購入できません');
+ let amount,market=null,seller=null,bin=null;
+ if(node.npc){
+  market=npcMarketV033(s,f.country,type);
+  if(!market||qty>market.stock)throw Error('地域市場の在庫不足');
+  amount=localFromBase(supplierPriceBase(s,node)*qty,f.country,s);
+ }else{
+  seller=company(node.firmId,s);
+  if(!seller||seller.id===f.id||seller.country!==f.country||!controller(s,seller.id)||seller.reorgStatus==='integrated'||seller.lifecycle?.phase==='withdrawn')throw Error('国内グループ仕入先ではありません');
+  bin=type==='components'?seller.stock.components:rawBinV032(seller,type);
+  const physical=type==='components'?Math.min(bin?.q||0,interplantUnassigned(seller)):bin?.q||0;
+  const held=worldLegacyRawCommitments(s).get(rawCommitmentKeyV032(node.id,type))??0;
+  const room=Math.floor(Math.max(0,physical-held)*(risk?.capacityFactor??1)*(s.world[f.country].war?.73:1));
+  if(qty>room)throw Error('仕入先の未予約在庫不足');
+  amount=qty===bin.q?bin.v:Math.round(bin.v*qty/bin.q);
+ }
+ if(!Number.isSafeInteger(amount)||amount<0||amount>phase7AvailableCash(s,f))throw Error('利用可能な現金不足または金額不正');
+ const stock=f.stock[type];
+ if(!stock||!Number.isSafeInteger(stock.v+amount)||!Number.isFinite(stock.q+qty))throw Error('材料在庫の上限超過');
+ if(market){
+  post(f,{materials:amount},{cash:amount},'手動通常調達：'+SUPPLY_LABELS[type],'operating',s);
+  market.stock-=qty;market.dispatchedTotal+=qty;market.lastShipped+=qty;market.lastRequested+=qty;
+ }else{
+  post(seller,{cash:amount},{[type==='components'?'materials':'goods']:amount},'グループ内資材の簿価移管：'+SUPPLY_LABELS[type],'operating',s);
+  post(f,{materials:amount},{cash:amount},'子会社・グループ会社からの簿価調達：'+SUPPLY_LABELS[type],'operating',s);
+  bin.q-=qty;bin.v-=amount;
+ }
+ stock.q+=qty;stock.v+=amount;
+ f.supply.history.push({month,type,origin:f.country,qty,totalBase:baseFromLocal(amount,f.country,s)/100,...(seller?{firmId:seller.id,group:true}:{})});
+ if(f.supply.history.length>96)f.supply.history.shift();
+ return amount;
+}
 function procureNetwork(s,events){
  ensureV20(s);ensureSupplyNetwork(s);ensureNpcV033(s);
  const month=ym(s.year,s.month),risk=s.supplyRisk.active;
@@ -2722,7 +2764,9 @@ function procureNetwork(s,events){
  }
  const eligible=f=>['auto','manufacturing'].includes(f.industry)&&f.lifecycle?.phase!=='withdrawn'&&f.reorgStatus!=='integrated';
  const candidates=[];
+ const manualIds=s.worldExpansion?controlSet(s):new Set();
  for(const f of s.firms.filter(eligible)){
+  if(manualIds.has(f.id)){f.supply.lastAttempt??={};for(const type of SUPPLY_TYPES){const target=factoryResourceTargetV026(f,type,s);f.supply.lastAttempt[type]={month,minimum:target.target,requested:0,ordered:0,shortage:0,detail:'手動発注のみ',npcOrdered:0};}continue;}
   for(const type of SUPPLY_TYPES){
    const target=factoryResourceTargetV026(f,type,s),purchase=resourcePurchaseNeedV034(f,type,s,target);
    const requested=f.supply.contracts[type]?.autoOrder===false?0:purchase.requested;
@@ -13058,6 +13102,7 @@ function resourceForecastV034(f,type,s=S,horizon=6){
 function supplyShortageDiagnosisV034(f,type,forecast,s=S){
  const contract=f.supply?.contracts?.[type]||{},month=ym(s.year,s.month);
  if(forecast.firstShortage===null)return {cause:'今後6か月に欠品見込みなし',action:'現在の発注・在庫方針を維持'};
+ if(worldLegacyManualOnly(s,f))return {cause:'世界モードの手動補充が必要',action:'通常手動購入で必要数量を指定'};
  if(contract.autoOrder===false)return {cause:'この資材の自動補充が停止中',
   action:'購入契約で自動補充を再開するか、市場から必要量を購入'};
  const source=s.supplyNetwork?.nodes?.find(n=>n.id===contract.supplierId);
@@ -13629,7 +13674,7 @@ function supplierCardV024(f,t,edit,group){const contract=f.supply.contracts[t],n
  .sort((a,b)=>Number(group.has(b.firmId))-Number(group.has(a.firmId)));const primary=S.supplyNetwork.nodes.find(x=>x.id===contract.supplierId),stored=f.stock[t]?.q||0,inbound=f.supply.inbound.filter(x=>x.type===t).reduce((n,x)=>n+x.qty,0);const activeRisk=primary&&S.supplyRisk?.active?.[primary.id];
  const label=x=>esc(x.label)+(group.has(x.firmId)?' ［グループ］':'');
  const opts=nodes.map(x=>`<option value="${esc(x.id)}" ${contract.supplierId===x.id?'selected':''}>${label(x)} / ${esc(NAMES[x.country]||x.country)} · 能力${nfmt(x.capacity)}</option>`).join('');const backups=nodes.map(x=>`<option value="${esc(x.id)}" ${x.id===contract.backupId?'selected':''} ${x.id===contract.supplierId?'disabled':''}>${label(x)} / ${esc(NAMES[x.country]||x.country)}</option>`).join('');const unit=primary?supplierPriceBase(S,primary):0;
- return `<section class="supply-v24-card" data-supply-type="${t}"><header><div><span class="ai-overline">${esc(t.toUpperCase())}</span><h3>${esc(SUPPLY_LABELS[t])}</h3></div>${activeRisk?tag('供給障害中','warn'):tag(inbound?'輸送中あり':'契約中',inbound?'':'good')}</header><div class="supply-mini-metrics"><div><small>在庫</small><strong>${nfmt(stored)}</strong></div><div><small>輸送中</small><strong>${nfmt(inbound)}</strong></div><div><small>概算単価</small><strong>${aiMoney(unit)}</strong></div></div><div class="supply-v24-fields"><label class="field"><span>主仕入先</span><select id="supplier_${t}" ${edit?'':'disabled'}>${opts}</select></label><label class="field"><span>代替仕入先</span><select id="backup_${t}" ${edit?'':'disabled'}><option value="">指定なし</option>${backups}</select></label><label class="field"><span>安全在庫</span><select id="buffer_${t}" ${edit?'':'disabled'}>${[[.25,'最小（0.25か月）'],[.5,'標準（0.5か月）'],[1,'安定重視（1か月）'],[1.5,'備蓄（1.5か月）'],[2,'戦略備蓄（2か月）']].map(([v,n])=>`<option value="${v}" ${safetyMonthsV034(contract)===v?'selected':''}>${n}</option>`).join('')}</select></label></div><label class="supply-ai-lock"><input type="checkbox" id="autoOrder_${t}" ${contract.autoOrder!==false?'checked':''} ${edit?'':'disabled'}> 毎月の自動補充を実行</label><div class="supply-v24-foot">${primary?.country===f.country?'国内調達': '海外調達：輸送期間と追加運賃あり'} ${activeRisk?'・供給能力が制限されています':''}</div><label class="supply-ai-lock"><input id="aiSupply_${t}" type="checkbox" ${contract.autoManage!==false?'checked':''} ${edit?'':'disabled'}> 主仕入先の変更をAIに許可</label></section>`;}
+ return `<section class="supply-v24-card" data-supply-type="${t}"><header><div><span class="ai-overline">${esc(t.toUpperCase())}</span><h3>${esc(SUPPLY_LABELS[t])}</h3></div>${activeRisk?tag('供給障害中','warn'):tag(inbound?'輸送中あり':'契約中',inbound?'':'good')}</header><div class="supply-mini-metrics"><div><small>在庫</small><strong>${nfmt(stored)}</strong></div><div><small>輸送中</small><strong>${nfmt(inbound)}</strong></div><div><small>概算単価</small><strong>${aiMoney(unit)}</strong></div></div><div class="supply-v24-fields"><label class="field"><span>主仕入先</span><select id="supplier_${t}" ${edit?'':'disabled'}>${opts}</select></label><label class="field"><span>代替仕入先</span><select id="backup_${t}" ${edit?'':'disabled'}><option value="">指定なし</option>${backups}</select></label><label class="field"><span>安全在庫</span><select id="buffer_${t}" ${edit?'':'disabled'}>${[[.25,'最小（0.25か月）'],[.5,'標準（0.5か月）'],[1,'安定重視（1か月）'],[1.5,'備蓄（1.5か月）'],[2,'戦略備蓄（2か月）']].map(([v,n])=>`<option value="${v}" ${safetyMonthsV034(contract)===v?'selected':''}>${n}</option>`).join('')}</select></label></div><label class="supply-ai-lock"><input type="checkbox" id="autoOrder_${t}" ${!worldLegacyManualOnly(S,f)&&contract.autoOrder!==false?'checked':''} ${edit&&!worldLegacyManualOnly(S,f)?'':'disabled'}> ${worldLegacyManualOnly(S,f)?'手動発注のみ（世界モード）':'毎月の自動補充を実行'}</label><div class="supply-v24-foot">${primary?.country===f.country?'国内調達': '海外調達：輸送期間と追加運賃あり'} ${activeRisk?'・供給能力が制限されています':''}</div><label class="supply-ai-lock"><input id="aiSupply_${t}" type="checkbox" ${!worldLegacyManualOnly(S,f)&&contract.autoManage!==false?'checked':''} ${edit&&!worldLegacyManualOnly(S,f)?'':'disabled'}> 主仕入先の変更をAIに許可</label></section>`;}
 
 /* STEP 3: show a supply outlook without treating unsent orders as receipts. */
 function supplyForecastPanelV034(f){
@@ -13639,7 +13684,7 @@ function supplyForecastPanelV034(f){
  const header=[...Array(6)].map((_,k)=>'<th>'+titleDate(month+k)+'</th>').join('');
  const rows=details.map(x=>{
   const chosen=x.firstShortage!==null;
-  const auto=f.supply?.contracts?.[x.type]?.autoOrder!==false;
+  const auto=!worldLegacyManualOnly(S,f)&&f.supply?.contracts?.[x.type]?.autoOrder!==false;
   const cells=x.rows.map(r=>{
    const value=nfmt(Math.round(r.projectedEnd*10)/10);
    return '<td>'+value+(r.shortage>0?' <span style="color:var(--red,#b42318)">不足 '+nfmt(Math.ceil(r.shortage))+'</span>':'')+'</td>';
@@ -13649,7 +13694,7 @@ function supplyForecastPanelV034(f){
  }).join('');
  const alerts=details.filter(x=>x.firstShortage!==null).map(x=>{
   const when=titleDate(x.firstShortage),r=x.rows.find(y=>y.month===x.firstShortage);
-  const automatic=f.supply?.contracts?.[x.type]?.autoOrder!==false;
+  const automatic=!worldLegacyManualOnly(S,f)&&f.supply?.contracts?.[x.type]?.autoOrder!==false;
   const diagnosis=supplyShortageDiagnosisV034(f,x.type,x,S);
   return '<div class="vitem"><b>'+esc(SUPPLY_LABELS[x.type])+'：'+when+'に'+nfmt(Math.ceil(r.shortage))+'単位の在庫不足予測</b><p class="hint">原因候補：'+esc(diagnosis.cause)+'。推奨：'+esc(diagnosis.action)+'。</p></div>';
  }).slice(0,7).join('');
@@ -13670,11 +13715,18 @@ function resourceOrderPanelV026(f){
  const npc=ensureNpcV033(S).markets[f.country]||{};
  const npcRows=SUPPLY_TYPES.map(t=>{const m=npc[t];return `<tr><td>${esc(SUPPLY_LABELS[t])}</td><td>${nfmt(m?.capacity||0)}</td><td>${nfmt(m?.stock||0)}</td><td>${nfmt(m?.lastProduced||0)}</td><td>${nfmt(m?.lastRequested||0)}</td><td>${nfmt(m?.lastShipped||0)}</td><td>${nfmt(Math.round((m?.priceIndex||1)*100))}%</td></tr>`}).join('');
  const marketView=`<section class="panel span12"><h2>地域NPC原材料市場（有限供給）</h2><p class="hint">企業ごとの発注順ではなく月初の同時注文を公平配分。市場への注文時に実在庫を減らし、月次で供給増強・価格変動を計算します。通常調達は主契約先の不足分を自動補充します。</p><div class="resource-v026-table"><table><thead><tr><th>原材料</th><th>月産能力</th><th>残存在庫</th><th>当月生産</th><th>当月注文</th><th>出荷</th><th>価格指数</th></tr></thead><tbody>${npcRows}</tbody></table></div></section>`;
- return marketView+`<section class="panel span12 resource-v026-dashboard"><div class="row between"><div><h2>入荷・消費・不足の見える化</h2><p class="hint">安全在庫は月間消費量の0.25〜2か月分で設定します。調達目標には仕入納期中の消費を別途加算し、未着注文を到着予定月で管理します。</p></div>${tag(shortage?shortage+'資材で供給制限':'仕入・入荷確認','good')}</div>
+ const manual=worldLegacyManualOnly(S,f)?`<section class="panel span12"><h2>7資材の通常手動購入</h2><p class="hint">世界モードでは自動補充しません。国内地域市場は通常価格、国内グループ仕入先は既存簿価方式で即時購入します。遅延中の仕入先や予約済み在庫は利用できません。</p><div class="formgrid"><label class="field">資材<select id="worldLegacyManualType">${SUPPLY_TYPES.map(t=>`<option value="${t}">${esc(SUPPLY_LABELS[t])}</option>`).join('')}</select></label><label class="field">仕入先<select id="worldLegacyManualSource"><option value="market">国内地域市場</option><option value="primary">保存済み主仕入先</option><option value="backup">保存済み代替仕入先</option></select></label><label class="field">数量<input id="worldLegacyManualQty" type="number" min="1" step="1" value="1"></label></div><button class="btn primary" data-action="worldLegacyManualPurchase" ${canEdit(f)?'':'disabled'}>通常手動購入（即時）</button></section>`:'';
+ return manual+marketView+`<section class="panel span12 resource-v026-dashboard"><div class="row between"><div><h2>入荷・消費・不足の見える化</h2><p class="hint">安全在庫は月間消費量の0.25〜2か月分で設定します。調達目標には仕入納期中の消費を別途加算し、未着注文を到着予定月で管理します。</p></div>${tag(shortage?shortage+'資材で供給制限':'仕入・入荷確認','good')}</div>
  <div class="resource-v026-table"><table><thead><tr><th>材料</th><th>月間需要</th><th>目標在庫</th><th>現在庫</th><th>輸送中</th><th>前月入荷</th><th>前月使用</th><th>前月発注</th><th>発注不足</th><th>状態</th></tr></thead><tbody>${rows}</tbody></table></div>
  <div class="resource-v026-actions"><div><strong>契約調達で足りない場合</strong><p class="hint">取引先の能力・供給障害・海外配送によって購入できない場合があります。緊急購入は市場上限内・割増単価で即時在庫に計上します。</p></div><label class="field"><span>資材</span><select id="spotResourceV026">${urgent}</select></label><label class="field"><span>数量（最大30単位）</span><input id="spotQtyV026" type="number" min="1" max="30" value="10"></label><button type="button" class="btn primary" data-action="buySpotV026" ${canEdit(f)?'':'disabled'}>緊急調達（即時）</button></div>
  <div class="hint">緊急調達は同じ資材につき1か月1回・現金支払いです。入荷と消費が同じ月に発生すると月末在庫は0になるため、前月入荷／前月使用を併せて確認してください。</div></section>`;
 }
+function worldLegacyManualPurchaseUI(){let snap=null;try{
+ if(MONTH_RUNNING)throw Error('月次処理中です');const f=current();if(!canEdit(f)||!worldLegacyManualOnly(S,f))throw Error('手動調達権限がありません');
+ const type=inputValue('worldLegacyManualType'),source=inputValue('worldLegacyManualSource'),qty=Number(inputValue('worldLegacyManualQty'));
+ if(!confirm('選択した資材を '+qty+' 単位、通常価格またはグループ簿価で購入しますか？'))return;
+ snap=structuredClone(S);ensureNetwork(f,S);ensureSupplyNetwork(S);const amount=worldLegacyManualPurchase(S,f,type,qty,source);const bad=check(S);if(bad.length)throw Error('検算失敗：'+bad.slice(0,3).join(' / '));render();toast('手動購入完了：'+qty+'単位 / '+fnum(f,amount));
+ }catch(e){if(snap)S=snap;render();toast(e.message)}}
 function buySpotV026(){let snap=null;try{
  const f=current();if(!canEdit(f))throw Error('取引権限がありません');ensureNetwork(f);ensureSupplyNetwork(S);
  const t=document.getElementById('spotResourceV026')?.value,q=Number(document.getElementById('spotQtyV026')?.value);
@@ -14769,7 +14821,7 @@ document.addEventListener('click',e=>{
 });
 window.addEventListener('pagehide',flushSafetySnapshotV037);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushSafetySnapshotV037()});
-document.addEventListener('click',e=>{const b=e.target.closest('[data-action="saveFactoryStaffV026"]');if(b&&FACILITY_DETAIL_PAGES.includes(PAGE))saveFactoryStaffV026(b.dataset.plantId);if(e.target.closest('[data-action="activateSupportV026"]')&&FACILITY_DETAIL_PAGES.includes(PAGE))activateSupportV026();const start=e.target.closest('[data-action="startSupportProductionV026"]');if(start&&FACILITY_DETAIL_PAGES.includes(PAGE))startSupportProductionV026(start.dataset.plantId);if(e.target.closest('[data-action="buySpotV026"]')&&PAGE==='supply')buySpotV026();});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-action="saveFactoryStaffV026"]');if(b&&FACILITY_DETAIL_PAGES.includes(PAGE))saveFactoryStaffV026(b.dataset.plantId);if(e.target.closest('[data-action="activateSupportV026"]')&&FACILITY_DETAIL_PAGES.includes(PAGE))activateSupportV026();const start=e.target.closest('[data-action="startSupportProductionV026"]');if(start&&FACILITY_DETAIL_PAGES.includes(PAGE))startSupportProductionV026(start.dataset.plantId);if(e.target.closest('[data-action="buySpotV026"]')&&PAGE==='supply')buySpotV026();if(e.target.closest('[data-action="worldLegacyManualPurchase"]')&&['supply','supplyContracts'].includes(PAGE))worldLegacyManualPurchaseUI();});
 
 /* CONGLOMERATE STEP 2 — navigation/UI-only overlay.
  * Does not change research, production, finance, staff ledgers, or save schema.

@@ -468,6 +468,27 @@ try{
 }""")
         assert len(delegated_reserved_cash)==3 and all(x["ok"] for x in delegated_reserved_cash),delegated_reserved_cash
         print("PASS delegated marketing reserved cash boundaries: 3/3")
+        manual_legacy=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Manual legacy seven'}),f=company(s.playerId,s);
+ ensureNetwork(f,s);ensureSupplyNetwork(s);produceNpcV033(s,[]);
+ post(f,{cash:1000000000},{otherRevenue:1000000000},'検証用営業収入','operating',s);
+ const checks={};
+ for(const type of SUPPLY_TYPES){
+  const market=npcMarketV033(s,f.country,type),q0=f.stock[type].q,v0=f.stock[type].v,cash=acc(f,'cash'),stock=market.stock,dispatched=market.dispatchedTotal;
+  const cost=worldLegacyManualPurchase(s,f,type,1,'market');
+  checks[type]=f.stock[type].q===q0+1&&f.stock[type].v===v0+cost&&acc(f,'cash')===cash-cost&&market.stock===stock-1&&market.dispatchedTotal===dispatched+1;
+ }
+ const before=JSON.stringify(s);
+ try{worldLegacyManualPurchase(s,f,'steel',0,'market');checks.reject=false}catch{checks.reject=JSON.stringify(s)===before}
+ checks.restore=!check(s).length&&!check(parsePayload(savePayload(s))).length;
+ for(const type of SUPPLY_TYPES)f.supply.contracts[type].autoOrder=true;
+ const cash=acc(f,'cash'),stocks=JSON.stringify(f.stock),inbound=f.supply.inbound.length;
+ procureNetwork(s,[]);
+ checks.manual=acc(f,'cash')===cash&&JSON.stringify(f.stock)===stocks&&f.supply.inbound.length===inbound&&SUPPLY_TYPES.every(t=>f.supply.lastAttempt[t].ordered===0);
+ return checks;
+}""")
+        assert len(manual_legacy)==10 and all(manual_legacy.values()),manual_legacy
+        print("PASS SPEC-096 legacy seven manual purchasing and no automatic replenishment: 10/10")
         shareholder_premium=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Individual shareholder thresholds'}),buyer=company(s.playerId,s);
  const target=s.firms.find(f=>f.id!==buyer.id&&f.country==='JP'&&f.owners.every(o=>o.id==='PUBLIC')&&f.shareBlocks?.length===5);
