@@ -129,7 +129,17 @@ def main():
           const reportBefore=JSON.stringify(nextQuarter),prices=worldMeteredServiceQuarterPrices(nextQuarter);
           const priceRow=prices.providers.get(prices.key(provider.id,'PRD-S08'));
           const marketRow=prices.rows.get(prices.key('JP','PRD-S08'));
-          const servicePrice=!!priceRow&&priceRow.quantity===8&&priceRow.cost===80
+          const policyState=structuredClone(nextQuarter),policyProvider=company(provider.id,policyState);
+          policyProvider.catalogMarkupHistory=[{fromQuarter:period,bps:2000}];
+          const policyPrices=worldMeteredServiceQuarterPrices(policyState);
+          const policyRow=policyPrices.providers.get(policyPrices.key(provider.id,'PRD-S08'));
+          const policyNext=structuredClone(policyState);
+          company(provider.id,policyNext).catalogMarkupHistory.push({fromQuarter:period+3,bps:5000});
+          const frozen=worldMeteredServiceQuarterPrices(policyNext).providers.get(policyPrices.key(provider.id,'PRD-S08'));
+          const policyOk=policyRow.policyQuarter===period&&policyRow.policyMarkupBps===2000&&policyRow.policyMeteredReference===12
+            &&policyRow.meteredCostReference===11&&frozen.policyMeteredReference===12
+            &&worldCatalogPricingPanel(policyState,policyProvider,true).includes('サービスの前四半期実電力原価');
+          const servicePrice=policyOk&&!!priceRow&&priceRow.quantity===8&&priceRow.cost===80
             &&priceRow.feeUnitPrice===worldMedicalFee(S)&&priceRow.meteredCostReference===11
             &&marketRow.fee===priceRow.fee&&marketRow.from===period-3&&marketRow.to===period-1
             &&!worldMeteredServiceQuarterPrices(saved).providers.has(prices.key(provider.id,'PRD-S08'))

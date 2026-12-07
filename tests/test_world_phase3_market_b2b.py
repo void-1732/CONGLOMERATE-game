@@ -440,9 +440,19 @@ def main():
   const a=worldRefineryCostAllocation(total,n);return Object.values(a).reduce((x,y)=>x+y,0)===total&&a.byproductCost===Math.floor(total/n)&&a.dieselCost===(n===3?Math.floor((total-a.byproductCost)/2):0);
  }));
  const repricedBooks=!check(changed).length&&!consolidate(changed).errors.length;
- const costMatrix={covered,exactCosts,exactMissing,costReadonly,priceSensitive,jointCost,jointDisplay,jointMissing,allocationBoundaries,repricedBooks};
+ const wireId=WIRE_RECIPE.productId,legacyKey=WIRE_RECIPE.inputStockKey;
+ const legacy=worldCatalogStandardCost(changed,'JP',wireId,changedReceipts,changedLanded,legacyKey);
+ const node=changed.supplyNetwork.nodes.find(n=>n.npc&&n.country==='JP'&&n.type===legacyKey);
+ const legacyExact=legacy.parts.length===1&&legacy.parts[0].key===legacyKey&&legacy.parts[0].source==='LEGACY_NPC_QUOTE'
+  &&legacy.material===localFromBase(supplierPriceBase(changed,node,true)*WIRE_RECIPE.inputPerUnit,'JP',changed)&&legacy.total===legacy.material+legacy.processing;
+ const noCopper={...changedReceipts,rows:new Map(changedReceipts.rows)};noCopper.rows.delete(noCopper.key('JP',WIRE_RECIPE.inputProductId));
+ const wireExactOnly=worldCatalogStandardCost(changed,'JP',wireId,noCopper,changedLanded).total===null
+  &&worldCatalogStandardCost(changed,'JP',wireId,noCopper,changedLanded,legacyKey).total===legacy.total;
+ const legacyDisplay=jointRows.filter(r=>r.legacyWireStandardCost!==null).length===1&&jointRows.find(r=>r.productId===wireId).legacyWireStandardCost===legacy.total;
+ const invalidWire=()=>{try{worldCatalogStandardCost(changed,'JP',wireId,changedReceipts,changedLanded,'PRD-R02');return false}catch(e){return e.message.includes('銅線原料指定')}};
+ const costMatrix={covered,exactCosts,exactMissing,costReadonly,priceSensitive,jointCost,jointDisplay,jointMissing,allocationBoundaries,repricedBooks,legacyExact,wireExactOnly,legacyDisplay,invalidWire:invalidWire()};
  if(!Object.values(costMatrix).every(Boolean))throw Error('all recipe exact cost '+JSON.stringify(costMatrix));
- console.log('PASS all 105 recipes, actual input repricing and joint cost allocation: 10/10; '+priceInputs+' catalog input sensitivities');
+ console.log('PASS all 105 recipes, actual input repricing, joint allocation and explicit legacy wire: 14/14; '+priceInputs+' catalog input sensitivities');
  const month=ym(s.year,s.month);s.month=4;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);
  const quarter=worldPhase3B2BQuarterShares(s,'MKT-14','JP');
  const shares=quarter.length===135&&quarter.every(r=>r.fromMonth===month&&r.totalQuantity===1&&r.sellers.length===1&&r.sellers[0].sellerId===seller.id&&r.sellers[0].shareBps===10000);
