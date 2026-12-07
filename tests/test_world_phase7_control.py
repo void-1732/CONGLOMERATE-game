@@ -400,6 +400,44 @@ try{
 }""")
         assert len(reserve)==10 and all(reserve.values()),reserve
         print("PASS Phase 7 SPEC-128: ten reservation, settlement, release and integrity checks")
+        legacy_reserved_supply=page.evaluate("""()=>{
+ S=newWorldGame({country:'JP',name:'Legacy supply reserved cash'});
+ VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';PAGE='corporateSubsidiaries';render();
+ document.querySelector('#subName').value='Reserved supply seller';
+ document.querySelector('#subCountry').value='JP';
+ document.querySelector('#subIndustry').value='resource';
+ document.querySelector('#subCapital').value='650000';
+ createSub();syncWorldIdentities(S);
+ const root=company(S.playerId,S),seller=S.firms.find(f=>f.name==='Reserved supply seller');
+ if(!seller)throw Error('resource subsidiary fixture');
+ ensureSupplyNetwork(S);
+ const bin=rawBinV032(seller,'steel');
+ if(bin.v)post(seller,{otherExpense:bin.v},{goods:bin.v},'検証用旧在庫払出','operating',S);
+ bin.q=0;bin.v=0;post(seller,{goods:200},{cash:200},'検証用現物棚卸','operating',S);bin.q=2;bin.v=200;
+ post(root,{cash:1000000000},{otherRevenue:1000000000},'検証用営業収入','operating',S);
+ const target=S.firms.find(f=>f.id!==root.id&&f.id!==seller.id&&f.country==='JP'&&f.owners.length===1&&f.owners[0].id==='PUBLIC');
+ const reserve=localFromBase(maQuote(S,root,target,30,2.5).total,'JP',S);
+ const month=ym(S.year,S.month);
+ const result=[];
+ for(const available of [0,99,100,199,200]){
+  const s=structuredClone(S),buyer=company(root.id,s),provider=company(seller.id,s),src=rawBinV032(provider,'steel');
+  const spend=acc(buyer,'cash')-reserve-available;if(spend<0)throw Error('fixture cash');
+  if(spend)post(buyer,{otherExpense:spend},{cash:spend},'検証用現金支出','operating',s);
+  const hold=phase7ProposeMA(s,buyer.id,target.id,30,2.5);
+  if(phase7AvailableCash(s,buyer)!==available)throw Error('fixture reserve');
+  const q=Math.min(2,Math.floor(available/100)),before=buyer.stock.steel.q,cash=acc(buyer,'cash'),providerCash=acc(provider,'cash');
+  const order={id:'SHIP'+s.seq++,type:'steel',origin:'JP',supplierId:'CORP:'+provider.id+':steel',qty:2,totalBase:2,due:month};
+  buyer.supply.inbound.push(order);deliverMaterials(s,buyer,[]);
+  const pending=buyer.supply.inbound.filter(o=>o.id===order.id),received=buyer.stock.steel.q-before;
+  const ok=received===q&&src.q===2-q&&src.v===200-q*100&&acc(buyer,'cash')===cash-100*q&&acc(provider,'cash')===providerCash+100*q
+   &&phase7ReservedCash(s,buyer.id)===hold.amountLocal&&pending.length===(q===2?0:1)
+   &&(pending[0]?.qty??0)===2-q&&!check(s).length&&!check(parsePayload(savePayload(s))).length;
+  result.push({available,ok});
+ }
+ return result;
+}""")
+        assert len(legacy_reserved_supply)==5 and all(x["ok"] for x in legacy_reserved_supply),legacy_reserved_supply
+        print("PASS legacy group supply reserved cash boundaries: 5/5")
         shareholder_premium=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Individual shareholder thresholds'}),buyer=company(s.playerId,s);
  const target=s.firms.find(f=>f.id!==buyer.id&&f.country==='JP'&&f.owners.every(o=>o.id==='PUBLIC')&&f.shareBlocks?.length===5);

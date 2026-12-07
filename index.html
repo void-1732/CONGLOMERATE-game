@@ -2683,13 +2683,14 @@ function deliverMaterials(s,f,events){const month=ym(s.year,s.month),arrivals=f.
  if(seller&&seller.id!==f.id&&seller.country===f.country&&controller(s,f.id)&&controller(s,seller.id)){
    ensureRawV032(seller);const src=shipment.type==='components'?seller.stock.components:rawBinV032(seller,shipment.type);
    const available=shipment.type==='components'?Math.min(src?.q||0,interplantUnassigned(seller)):src?.q||0;
-    const perUnit=src?.q?src.v/src.q:0,affordable=perUnit?Math.floor(acc(f,'cash')/perUnit):available;
+    const spendable=s.worldExpansion?phase7AvailableCash(s,f):acc(f,'cash');
+    const perUnit=src?.q?src.v/src.q:0,affordable=perUnit?Math.floor(spendable/perUnit):available;
     const received=Math.max(0,Math.min(shipment.qty,available,affordable));
     if(!received){shipment.due=month+1;f.supply.inbound.push(shipment);events.push('グループ内供給遅延：'+seller.name+' '+SUPPLY_LABELS[shipment.type]);continue;}
     const backorder=shipment.qty-received;
     if(backorder){shipment.due=month+1;shipment.qty=backorder;shipment.totalBase*=backorder/(received+backorder);f.supply.inbound.push(shipment);events.push('グループ内一部納品：'+seller.name+' '+SUPPLY_LABELS[shipment.type]+' '+received+'／'+(backorder+received));}
    const amount=received===src.q?src.v:Math.round(src.v*received/src.q);
-   if(acc(f,'cash')<amount){shipment.due=month+1;f.supply.inbound.push(shipment);events.push('内部調達支払資金不足：'+f.name);continue;}
+   if(spendable<amount){shipment.due=month+1;f.supply.inbound.push(shipment);events.push('内部調達支払資金不足：'+f.name);continue;}
    src.q-=received;src.v-=amount;
    post(seller,{cash:amount},{[shipment.type==='components'?'materials':'goods']:amount},'グループ内資材の簿価移管：'+SUPPLY_LABELS[shipment.type],'operating',s);
    post(f,{materials:amount},{cash:amount},'子会社・グループ会社からの簿価調達：'+SUPPLY_LABELS[shipment.type],'operating',s);
@@ -13677,14 +13678,14 @@ function buySpotV026(){let snap=null;try{
  const t=document.getElementById('spotResourceV026')?.value,q=Number(document.getElementById('spotQtyV026')?.value);
  if(!SUPPLY_TYPES.includes(t)||t==='components')throw Error('対象の原材料を選択してください');
  if(!Number.isSafeInteger(q)||q<1||q>30)throw Error('数量は1〜30単位で指定してください');
- const month=ym(S.year,S.month);f.supply.spotHistory??=[];
- if(f.supply.spotHistory.some(x=>x.month===month&&x.type===t))throw Error('この資材の当月緊急購入は実施済みです。翌月までお待ちください');
+ const month=ym(S.year,S.month);
+ if((f.supply.spotHistory??[]).some(x=>x.month===month&&x.type===t))throw Error('この資材の当月緊急購入は実施済みです。翌月までお待ちください');
  const market=npcMarketV033(S,f.country,t),available=Math.min(30,market?.stock||0,Math.max(0,Math.floor((market?.capacity||0)*.1)));
  if(q>available)throw Error('有限NPC緊急市場の供給在庫または割当上限を超えています（現在'+available+'単位）');
  const node={type:t,country:f.country,npc:true},unit=Math.ceil(supplierPriceBase(S,node)*(S.config?.difficulty==='easy'?1.2:S.config?.difficulty==='hard'?1.5:1.35)),cost=localFromBase(unit*q,f.country);
- if(cost>acc(f,'cash'))throw Error('緊急調達の現金が不足しています。必要 '+nfmt(cost)+'円相当');
+ if(cost>(S.worldExpansion?phase7AvailableCash(S,f):acc(f,'cash')))throw Error('緊急調達の利用可能な現金が不足しています。必要 '+nfmt(cost)+'円相当');
  if(!confirm(SUPPLY_LABELS[t]+' '+q+'単位を、割増価格 '+nfmt(cost)+'円相当で即時購入しますか？'))return;
- snap=structuredClone(S);market.stock-=q;market.dispatchedTotal+=q;market.lastShipped+=q;market.lastRequested+=q;
+ snap=structuredClone(S);f.supply.spotHistory??=[];market.stock-=q;market.dispatchedTotal+=q;market.lastShipped+=q;market.lastRequested+=q;
  post(f,{materials:cost},{cash:cost},'緊急スポット調達：'+SUPPLY_LABELS[t],'operating',S);
  f.stock[t].q+=q;f.stock[t].v+=cost;f.supply.spotHistory.push({month,type:t,qty:q,amount:cost});
  const bad=check(S);if(bad.length)throw Error('検算失敗：'+bad.slice(0,3).join(' / '));
