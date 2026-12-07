@@ -87,6 +87,18 @@ def main():
           const earned=acc(provider,'serviceRevenue')===-feeTotal&&worldServiceActivity(S,'PRD-S10').length===10
             &&budget.usedKwh===10&&budget.expensedFuelCost===100;
           const saved=parsePayload(savePayload(S));
+          // Real service receipts above; shift a clone's observation date to
+          // the next quarter to test the pure reporting boundary, not a close.
+          const nextQuarter=structuredClone(saved),period=Math.floor(ym(saved.year,saved.month)/3)*3+3;
+          nextQuarter.year=Math.floor(period/12);nextQuarter.month=period%12+1;nextQuarter.monthCommitted=period-1;
+          const reportBefore=JSON.stringify(nextQuarter),prices=worldMeteredServiceQuarterPrices(nextQuarter);
+          const priceRow=prices.providers.get(prices.key(provider.id,'PRD-S10'));
+          const marketRow=prices.rows.get(prices.key('JP','PRD-S10'));
+          const servicePrice=!!priceRow&&priceRow.quantity===10&&priceRow.cost===100
+            &&priceRow.feeUnitPrice===first.fee&&priceRow.meteredCostReference===11
+            &&marketRow.fee===priceRow.fee&&marketRow.from===period-3&&marketRow.to===period-1
+            &&!worldMeteredServiceQuarterPrices(saved).providers.has(prices.key(provider.id,'PRD-S10'))
+            &&JSON.stringify(nextQuarter)===reportBefore;
           const bad=structuredClone(saved);bad.worldExpansion.telephoneCalls[1].powerUseAt=0;
           let rejectsReplay=false;
           try{worldValidateTelephoneCalls(bad);}catch(e){rejectsReplay=e.message.includes('実電力');}
@@ -101,7 +113,7 @@ def main():
           worldRetireDomesticAsset(S,f.providerId,'telephone',f.exchangeId);
           const retirement=live.retiredAt===ym(S.year,S.month)&&!check(parsePayload(savePayload(S))).length;
           return {historical:f.historical,realEquipment:f.realEquipment,needsPower:f.needsPower,fee,uiDelivered,
-            capacity,earned,linked,rejectsReplay,monthly,depreciation,retirement};
+            capacity,earned,linked,rejectsReplay,monthly,depreciation,retirement,servicePrice};
         }""")
         assert all(results.values()), results
         reserved_service=page.evaluate("""() => {

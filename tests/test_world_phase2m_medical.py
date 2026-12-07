@@ -122,6 +122,18 @@ def main():
           const ledger=!check(S).length&&report.errors.length===0
             &&report.adjustments.internalSales===total;
           const saved=parsePayload(savePayload(S));
+          // Real service receipts above; shift a clone's observation date to
+          // the next quarter to test the pure reporting boundary, not a close.
+          const nextQuarter=structuredClone(saved),period=Math.floor(ym(saved.year,saved.month)/3)*3+3;
+          nextQuarter.year=Math.floor(period/12);nextQuarter.month=period%12+1;nextQuarter.monthCommitted=period-1;
+          const reportBefore=JSON.stringify(nextQuarter),prices=worldMeteredServiceQuarterPrices(nextQuarter);
+          const priceRow=prices.providers.get(prices.key(provider.id,'PRD-S08'));
+          const marketRow=prices.rows.get(prices.key('JP','PRD-S08'));
+          const servicePrice=!!priceRow&&priceRow.quantity===8&&priceRow.cost===80
+            &&priceRow.feeUnitPrice===worldMedicalFee(S)&&priceRow.meteredCostReference===11
+            &&marketRow.fee===priceRow.fee&&marketRow.from===period-3&&marketRow.to===period-1
+            &&!worldMeteredServiceQuarterPrices(saved).providers.has(prices.key(provider.id,'PRD-S08'))
+            &&JSON.stringify(nextQuarter)===reportBefore;
           const power=saved.worldExpansion.powerAllocations[saved.worldExpansion.medicalClinics[f.clinicId].plantId];
           const receipts=saved.worldExpansion.medicalTreatments;
           const metered=power.usedKwh===8&&power.expensedFuelCost===80&&receipts[0].powerKwh===2
@@ -136,7 +148,7 @@ def main():
           damaged.worldExpansion.medicalTreatments[0].quantity++;
           const rejectsInflation=rejects(()=>worldValidateMedicalServices(damaged),'実施件数');
           window.medicalFixture.total=total;
-          return {ok,noExtra,again,full,over,ledger,tamper,rejectsInflation,metered,powerTamper,
+          return {ok,noExtra,again,full,over,ledger,tamper,rejectsInflation,metered,powerTamper,servicePrice,
             restored:!check(saved).length&&worldServiceActivity(saved,'PRD-S08').length===2
               &&worldServiceActivity(saved,'PRD-S08').reduce((n,t)=>n+t.quantity,0)===8};
         }""")
