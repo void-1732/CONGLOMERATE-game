@@ -438,6 +438,36 @@ try{
 }""")
         assert len(legacy_reserved_supply)==5 and all(x["ok"] for x in legacy_reserved_supply),legacy_reserved_supply
         print("PASS legacy group supply reserved cash boundaries: 5/5")
+        delegated_reserved_cash=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Delegated reserved funds audit'}),buyer=company(s.playerId,s);
+ const target=s.firms.find(f=>f.id!==buyer.id&&f.country==='JP'&&f.owners.length===1&&f.owners[0].id==='PUBLIC');
+ post(buyer,{cash:1000000000},{otherRevenue:1000000000},'検証用営業収入','operating',s);
+ ensureV10Delegation(buyer);const d=buyer.delegate;
+ d.mode='delegated';d.minCashBase=0;d.automation={price:false,procurement:false,marketing:true,maintenance:false,limitBase:100000};
+ const ai=ensureAiCenter(buyer);ai.modes.marketing='budget';ai.caps.sales=100000;
+ buyer.marketPresence=['JP'];
+ const cost=Math.round(4500*eraCostFactor(s.year)),local=localFromBase(cost,'JP',s);
+ const reserved=localFromBase(maQuote(s,buyer,target,30,2.5).total,'JP',s);
+ const out=[];
+ for(const available of [0,local-1,local]){
+  const st=structuredClone(s),f=company(buyer.id,st);
+  const use=acc(f,'cash')-reserved-available;if(use<0)throw Error('fixture cash');
+  if(use)post(f,{otherExpense:use},{cash:use},'検証用現金支出','operating',st);
+  const hold=phase7ProposeMA(st,f.id,target.id,30,2.5);
+  if(phase7AvailableCash(st,f)!==available)throw Error('fixture reserve');
+  const before=acc(f,'cash'),brand=f.brand.JP||0;
+  autoOperations(st,f);
+  const paid=available===local;
+  out.push({available,ok:acc(f,'cash')===before-(paid?local:0)
+   &&f.delegate.monthSpendBase===(paid?cost:0)
+   &&Math.abs((f.brand.JP||0)-(paid?Math.min(95,brand+1.3):brand))<1e-8
+   &&phase7ReservedCash(st,f.id)===hold.amountLocal
+   &&!check(st).length&&!check(parsePayload(savePayload(st))).length});
+ }
+ return out;
+}""")
+        assert len(delegated_reserved_cash)==3 and all(x["ok"] for x in delegated_reserved_cash),delegated_reserved_cash
+        print("PASS delegated marketing reserved cash boundaries: 3/3")
         shareholder_premium=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Individual shareholder thresholds'}),buyer=company(s.playerId,s);
  const target=s.firms.find(f=>f.id!==buyer.id&&f.country==='JP'&&f.owners.every(o=>o.id==='PUBLIC')&&f.shareBlocks?.length===5);
