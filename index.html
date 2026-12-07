@@ -17480,8 +17480,8 @@ function worldPhase3Preview(s,market,playable,indexes=null){
 function worldPhase3FullCatalogTable(catalog){
  const value=v=>v==null?'—':nfmt(v);
  const categories={resource:'資源',material:'素材・中間財',equipment:'機械・設備',consumer:'消費財',service:'サービス'};
- const rows=catalog.map(q=>'<tr data-catalog-product="'+esc(q.productId)+'"><td>'+esc(q.productId)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)+'</td><td>'+esc(categories[q.category]??q.category)+'</td><td>'+esc(q.unit??q.serviceUnit??'—')+'</td><td>'+esc(q.implementation)+'</td>'+[q.stockQty,q.householdForecast,q.grossInputPlan,q.netInputPlan,q.openOrders,q.openImportOrders,q.openExportOrders,q.domesticReceiptQty,q.domesticRealizedUnitPrice,q.domesticAcquisitionUnitCost,q.regionalAcquisitionQty,q.regionalAcquisitionUnitCost,q.householdSoldQty,q.internationalImportQty,q.internationalLandedUnitCost,q.internationalExportQty,q.serviceObservedQuantity,q.serviceCustomerQuantity,q.serviceExternalQuantity,q.serviceQuarterFeeUnitPrice,q.serviceQuarterMeteredReference,q.standardVariableCost].map(v=>'<td class="num">'+value(v)+'</td>').join('')+'<td>'+esc(q.standardMissing===null?'—':q.standardMissing.join('、')||'なし')+'</td></tr>').join('');
- return '<details><summary>全'+catalog.length+'品目の市場明細（未観測・未実装を含む）</summary><p class="hint">前月実績と当月の推計・在庫・未処理注文を区別。単位の異なる品目は合算しません。—は対象外または未観測。標準変動原価は前月国内取得（運賃込）、地域現物仕入、輸入取得（運賃・関税込）の数量加重単価・旧資材の現在NPC参考価格・加工費から算出します。自社の電力・保守・配送費・副産物配賦は含みません。補助原材料（飲用水・原皮・食肉・生乳）は実際の地域仕入原価だけを参照し、未観測の投入品を代替しません。</p><div class="scroll"><table data-full-catalog-market><thead><tr>'+['ID','商品','分類','単位','実装経路','在庫','家計需要推計','総投入計画','純不足','国内注文','輸入注文','輸出注文','国内検収','国内検収単価','国内取得単価（運賃込）','地域仕入数量','地域取得単価','家計実売','輸入検収','輸入取得単価（運賃・関税込）','輸出検収','サービス提供数量','サービス利用数量','外部提供の利用数量','前確定四半期の実請求単価（提供者の現地通貨最小単位）','実電力原価＋5%参考（円・全原価ではない）','標準変動原価（材料＋加工）','未観測投入品'].map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div></details>';
+ const rows=catalog.map(q=>'<tr data-catalog-product="'+esc(q.productId)+'"><td>'+esc(q.productId)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)+'</td><td>'+esc(categories[q.category]??q.category)+'</td><td>'+esc(q.unit??q.serviceUnit??'—')+'</td><td>'+esc(q.implementation)+'</td>'+[q.stockQty,q.householdForecast,q.grossInputPlan,q.netInputPlan,q.openOrders,q.openImportOrders,q.openExportOrders,q.domesticReceiptQty,q.domesticRealizedUnitPrice,q.domesticAcquisitionUnitCost,q.regionalAcquisitionQty,q.regionalAcquisitionUnitCost,q.householdSoldQty,q.internationalImportQty,q.internationalLandedUnitCost,q.internationalExportQty,q.serviceObservedQuantity,q.serviceCustomerQuantity,q.serviceExternalQuantity,q.serviceQuarterFeeUnitPrice,q.serviceQuarterMeteredReference,q.standardVariableCost,q.jointTwoStandardCost,q.jointThreeStandardCost].map(v=>'<td class="num">'+value(v)+'</td>').join('')+'<td>'+esc(q.standardMissing===null?'—':q.standardMissing.join('、')||'なし')+'</td></tr>').join('');
+ return '<details><summary>全'+catalog.length+'品目の市場明細（未観測・未実装を含む）</summary><p class="hint">前月実績と当月の推計・在庫・未処理注文を区別。単位の異なる品目は合算しません。—は対象外または未観測。標準変動原価は前月国内取得（運賃込）、地域現物仕入、輸入取得（運賃・関税込）の数量加重単価・旧資材の現在NPC参考価格・加工費から算出します。自社の電力・保守・配送費は含みません。精製2・3出力の参考欄は同じ材料＋加工費を各1 Lの出力に配賦し、単独生産原価とは区別します。補助原材料（飲用水・原皮・食肉・生乳）は実際の地域仕入原価だけを参照し、未観測の投入品を代替しません。</p><div class="scroll"><table data-full-catalog-market><thead><tr>'+['ID','商品','分類','単位','実装経路','在庫','家計需要推計','総投入計画','純不足','国内注文','輸入注文','輸出注文','国内検収','国内検収単価','国内取得単価（運賃込）','地域仕入数量','地域取得単価','家計実売','輸入検収','輸入取得単価（運賃・関税込）','輸出検収','サービス提供数量','サービス利用数量','外部提供の利用数量','前確定四半期の実請求単価（提供者の現地通貨最小単位）','実電力原価＋5%参考（円・全原価ではない）','標準変動原価（材料＋加工）','精製2出力参考原価','精製3出力参考原価','未観測投入品'].map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div></details>';
 }
 function worldPhase3PreviewForEngine(s,market,code,indexes=null){
  const adoption=worldConsumerDemandAdoptionIndex(s);
@@ -18589,6 +18589,14 @@ const WORLD_MANUFACTURING_TOOL_IDS=new Set(WORLD_SUPPLEMENTAL_RECIPES.flatMap(r=
 // The opt-in refinery batch produces one liter of each modeled output.
 // Both outputs carry their share of joint cost by volume.
 const WORLD_REFINERY_JOINT_RECIPE='PRD-M15',WORLD_REFINERY_BYPRODUCT='PRD-M17',WORLD_REFINERY_DIESEL='PRD-M16';
+// Shared volume allocation for real and reference refinery batches. Preserve
+// the existing conservative rounding: byproduct, then diesel, then gasoline.
+function worldRefineryCostAllocation(total,outputs){
+ if(!Number.isSafeInteger(total)||total<0||![2,3].includes(outputs))throw Error('精製配賦の原価または出力数が不正');
+ const byproductCost=Math.floor(total/outputs);
+ const dieselCost=outputs===3?Math.floor((total-byproductCost)/2):0;
+ return {gasolineCost:total-byproductCost-dieselCost,byproductCost,dieselCost};
+}
 function worldRecipeUnlocked(firm,recipe,year){
  const tech=TECH_BY_ID[recipe.tech];
  return Number.isSafeInteger(year) && year>=recipe.year
@@ -23551,6 +23559,13 @@ function worldCatalogStandardCost(s,code,id,receipts,landed=null){
  if(!Number.isSafeInteger(total)||!Number.isSafeInteger(processing))throw Error('標準変動原価が上限超過');
  return {material:missing.length?null:material,processing,total:missing.length?null:total,missing,parts};
 }
+// A one-liter-per-output reference, not actual lot cost or a full-cost quote.
+// No assumed electricity tariff; an unknown exact input suppresses both modes.
+function worldCatalogJointStandardCosts(s,code,receipts,landed=null){
+ const cost=worldCatalogStandardCost(s,code,WORLD_REFINERY_JOINT_RECIPE,receipts,landed);
+ if(cost?.total==null)return null;
+ return {two:worldRefineryCostAllocation(cost.total,2),three:worldRefineryCostAllocation(cost.total,3),batchTotal:cost.total};
+}
 function worldPhase3CatalogMarket(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketId],indexes=null,consumerQuotes=null){
  const market=WORLD_MARKET_BY_ID.get(marketId);
  if(!market||s.worldExpansion?.openMarkets[marketId]==null||!worldMarketEngineCodes(s,market).includes(code))throw Error('商品市場が未開放');
@@ -23563,13 +23578,17 @@ function worldPhase3CatalogMarket(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketI
  const serviceQuarter=indexes?.serviceQuarter??worldPhase3ServiceMarketIndex(s,quarterEnd-1,quarterEnd-3);
  const domestic=indexes?.domestic??worldPhase3DomesticReceiptIndex(s),landed=indexes?.landed??worldCatalogLandedInputIndex(s);
  const metered=indexes?.meteredServiceQuarter??worldMeteredServiceQuarterPrices(s);
+ const joint=worldCatalogJointStandardCosts(s,code,domestic,landed);
  const householdMarket=(indexes?.household??worldHouseholdMarketIndex(s)).get(code);
  return WORLD_PRODUCTS.map(product=>{
   const id=product.id,k=pressure.key(code,id),physical=product.category!=='service';
   const household=product.category==='consumer'?(quotes.get(id)??worldPhase3ConsumerQuoteForEngine(s,market,id,code,adoption??=worldConsumerDemandAdoptionIndex(s))):null;
   const stockQty=physical?(pressure.supply.get(k)??0):null,book=pressure.bookValue.get(k)??0,foreign=international.rows.get(international.key(code,id));
   const receipt=domestic.rows.get(domestic.key(code,id)),importCost=landed.rows.get(landed.key(code,id)),regionalCost=landed.regional?.get(landed.key(code,id)),standard=physical?worldCatalogStandardCost(s,code,id,domestic,landed):null;
-  return {standardVariableCost:standard?.total??null,standardMissing:standard?.missing??null,productId:id,category:product.category,unit:worldProductUnit(id),implementation:worldProductImplementation(id).implementation,
+  const jointKey=id===WORLD_REFINERY_JOINT_RECIPE?'gasolineCost':id===WORLD_REFINERY_BYPRODUCT?'byproductCost':id===WORLD_REFINERY_DIESEL?'dieselCost':null;
+  return {jointTwoStandardCost:jointKey&&jointKey!=='dieselCost'?joint?.two[jointKey]??null:null,
+   jointThreeStandardCost:jointKey?joint?.three[jointKey]??null:null,
+   standardVariableCost:standard?.total??null,standardMissing:standard?.missing??null,productId:id,category:product.category,unit:worldProductUnit(id),implementation:worldProductImplementation(id).implementation,
    householdForecast:household?.nationalQuantity??null,householdReferencePrice:household?.referencePrice??null,
    householdSoldQty:household?(householdMarket?.get(id)?.quantity??0):null,
    grossInputPlan:physical?(planned.planned.get(k)??0):null,netInputPlan:physical?(netInput.net.get(k)??0):null,openOrders:physical?(pressure.orders.get(k)??0):null,
@@ -27294,9 +27313,10 @@ function produceWorldSupplemental(state,events){
     '世界商品加工費・'+WORLD_PRODUCT_BY_ID.get(recipe.id).name,'operating',state);
    const energyCost=powerPerUnit?worldConsumePower(state,plant.id,quantity*powerPerUnit,provenance):0;
    const jointCost=inputCost+processingCost+energyCost;
-   const batch=plan.collectByproduct||plan.jointRefining?{firmId:firm.id,plantId:plant.id,month,quantity,inputCost,energyCost,
-    processingCost,byproductCost:Math.floor(jointCost/(plan.jointRefining?3:2)),journal:state.seq}:null;
-   if(batch&&plan.jointRefining)batch.dieselCost=Math.floor((jointCost-batch.byproductCost)/2);
+   const allocation=plan.collectByproduct||plan.jointRefining?worldRefineryCostAllocation(jointCost,plan.jointRefining?3:2):null;
+   const batch=allocation?{firmId:firm.id,plantId:plant.id,month,quantity,inputCost,energyCost,
+    processingCost,byproductCost:allocation.byproductCost,journal:state.seq}:null;
+   if(batch&&plan.jointRefining)batch.dieselCost=allocation.dieselCost;
    const output=firm.stock[recipe.id]??={q:0,v:0};
    if(batch){
     post(firm,{materials:processingCost},{cash:processingCost},worldRefineryMemo(batch),'operating',state);

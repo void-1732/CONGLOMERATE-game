@@ -409,9 +409,40 @@ def main():
   return cost?.total===null&&cost.missing.includes(input[0])&&!cost.parts.some(p=>p.key===input[0]);
  });
  const costReadonly=costBefore===JSON.stringify(costMonth);
- const costMatrix={covered,exactCosts,exactMissing,costReadonly};
+ // Actual second closed month: all 135 paid exact-product receipts are
+ // repriced. Assert each recipe's exact input sensitivity, not just one quote.
+ const changed=structuredClone(costMonth),cs=company(seller.id,changed),cb=company(buyer.id,changed);
+ for(const p of products)worldLocalPhysicalDelivery(changed,cs.id,cs.plants[0].id,cb.id,cb.plants[0].id,p.id,1,250);
+ changed.month=3;changed.monthCommitted=ym(changed.year,3)-1;applyWorldHistory(changed);
+ const changedReceipts=worldPhase3DomesticReceiptIndex(changed),changedLanded=worldCatalogLandedInputIndex(changed);
+ let priceInputs=0;
+ const priceSensitive=ids.every(id=>{
+  const first=worldCatalogStandardCost(costMonth,'JP',id,allReceipts,allLanded);
+  const second=worldCatalogStandardCost(changed,'JP',id,changedReceipts,changedLanded);
+  return first.parts.every(p=>{
+   if(!WORLD_PRODUCT_BY_ID.has(p.key))return true;
+   priceInputs++;return second.parts.find(q=>q.key===p.key)?.cost-p.cost===100*p.qty;
+  });
+ })&&priceInputs>100;
+ const joint1=worldCatalogJointStandardCosts(costMonth,'JP',allReceipts,allLanded);
+ const joint2=worldCatalogJointStandardCosts(changed,'JP',changedReceipts,changedLanded);
+ const jointSum=(x,n)=>Object.values(x[n]).reduce((a,b)=>a+b,0)===x.batchTotal;
+ const jointCost=joint1&&joint2&&joint2.batchTotal-joint1.batchTotal===300
+  &&[joint1,joint2].every(x=>jointSum(x,'two')&&jointSum(x,'three')&&x.two.dieselCost===0);
+ const jointRows=worldPhase3CatalogMarket(changed,'MKT-14','JP');
+ const jointDisplay=['PRD-M15','PRD-M17','PRD-M16'].every((id,i)=>{
+  const row=jointRows.find(r=>r.productId===id),key=['gasolineCost','byproductCost','dieselCost'][i];
+  return row.jointThreeStandardCost===joint2.three[key]&&row.jointTwoStandardCost===(i===2?null:joint2.two[key]);
+ });
+ const noCrude={...changedReceipts,rows:new Map(changedReceipts.rows)};noCrude.rows.delete(noCrude.key('JP','PRD-R05'));
+ const jointMissing=worldCatalogJointStandardCosts(changed,'JP',noCrude,changedLanded)===null;
+ const allocationBoundaries=[0,1,2,3,4,5,100,Number.MAX_SAFE_INTEGER].every(total=>[2,3].every(n=>{
+  const a=worldRefineryCostAllocation(total,n);return Object.values(a).reduce((x,y)=>x+y,0)===total&&a.byproductCost===Math.floor(total/n)&&a.dieselCost===(n===3?Math.floor((total-a.byproductCost)/2):0);
+ }));
+ const repricedBooks=!check(changed).length&&!consolidate(changed).errors.length;
+ const costMatrix={covered,exactCosts,exactMissing,costReadonly,priceSensitive,jointCost,jointDisplay,jointMissing,allocationBoundaries,repricedBooks};
  if(!Object.values(costMatrix).every(Boolean))throw Error('all recipe exact cost '+JSON.stringify(costMatrix));
- console.log('PASS all 105 recipes exact-input standard costs and no substitution: 4/4');
+ console.log('PASS all 105 recipes, actual input repricing and joint cost allocation: 10/10; '+priceInputs+' catalog input sensitivities');
  const month=ym(s.year,s.month);s.month=4;s.monthCommitted=ym(s.year,s.month)-1;applyWorldHistory(s);
  const quarter=worldPhase3B2BQuarterShares(s,'MKT-14','JP');
  const shares=quarter.length===135&&quarter.every(r=>r.fromMonth===month&&r.totalQuantity===1&&r.sellers.length===1&&r.sellers[0].sellerId===seller.id&&r.sellers[0].shareBps===10000);
