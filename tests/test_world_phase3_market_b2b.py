@@ -613,16 +613,29 @@ def main():
  worldRefreshCatalogDesiredPrices(s);
  const frozen=JSON.stringify(f.catalogOperatingPrices)===JSON.stringify(r)&&worldCurrentQuarterCatalogOperatingPrice(s,f,'PRD-S12')?.price===r.rows['PRD-S12'].price;
  const saved=parsePayload(savePayload(s)),restored=JSON.stringify(company(f.id,saved).catalogOperatingPrices)===JSON.stringify(r)&&!check(saved).length;
+ const serviceCoverage=worldQuarterServicePriceCoverage(s,f),allServices=serviceCoverage.length===15&&serviceCoverage.find(x=>x.id==='PRD-S12')?.price===r.rows['PRD-S12'].price&&serviceCoverage.find(x=>x.id==='PRD-S05')?.price===null;
+ const independent=initFirm(s,{name:'Independent operating price fixture',country:'JP',industry:'trade',seedBase:600000});
+ independent.auto=true;independent.plants[0].siteId='JP-TOK';syncPlant(independent);syncWorldIdentities(s);
+ const id=ids.find(x=>x==='PRD-M33'),source=r.rows[id];
+ // Real mixed-firm ledger is copied only for policy gating, not posted as independent sales.
+ independent.catalogOperatingPrices=structuredClone(r);
+ independent.catalogOperatingPrices.rows[id].price=1000;
+ post(independent,{materials:10},{cash:10},'検証用商品仕入','operating',s);independent.stock[id]={q:1,v:10};
+ const autoQuote=worldCatalogAutonomousDesiredPrice(s,independent,id)===1000&&worldPhase3RegionalB2BUnitPrice(s,independent,id,'JP-TOK')>=1000;
+ independent.auto=false;const manualQuote=worldCatalogAutonomousDesiredPrice(s,independent,id)===null&&worldPhase3RegionalB2BUnitPrice(s,independent,id,'JP-TOK')<1000;
+ delete independent.catalogOperatingPrices;
+ const fallback=worldCatalogAutonomousDesiredPrice(s,independent,id)===null;
+ const controlled=worldCatalogAutonomousDesiredPrice(s,f,id)===null;
  const rejectLedger=mutate=>{const x=structuredClone(s);mutate(company(f.id,x).catalogOperatingPrices);try{worldValidateCatalogDesiredPrices(x);return false}catch(e){return true}};
  const tamper=rejectLedger(x=>x.rows[ids[0]].price++)&&rejectLedger(x=>x.rows[ids[0]].allocatedOverhead++)&&rejectLedger(x=>x.revenue++);
  s.month=5;s.monthCommitted=ym(s.year,5)-1;applyWorldHistory(s);worldRefreshCatalogDesiredPrices(s);
  const within=JSON.stringify(f.catalogOperatingPrices)===JSON.stringify(r);
  s.month=7;s.monthCommitted=ym(s.year,7)-1;applyWorldHistory(s);worldRefreshCatalogDesiredPrices(s);
  const expired=worldCurrentQuarterCatalogOperatingPrice(s,f,ids[0])===null;
- return {early,coverage,direct,service,recon,exact,readonly,unmatchedRevenue,unmatchedCogs,archived,old,frozen,restored,tamper,within,expired};
+ return {early,coverage,direct,service,recon,exact,readonly,unmatchedRevenue,unmatchedCogs,archived,old,frozen,restored,tamper,within,expired,allServices,autoQuote,manualQuote,fallback,controlled};
 }""")
-        assert len(mixed_catalog_operating)==16 and all(mixed_catalog_operating.values()),mixed_catalog_operating
-        print("PASS mixed 135 physical catalog products and services, direct cost, operating allocation and quarterly save: 16/16",flush=True)
+        assert len(mixed_catalog_operating)==21 and all(mixed_catalog_operating.values()),mixed_catalog_operating
+        print("PASS mixed 135 physical catalog products, 15-service coverage and autonomous quote: 21/21",flush=True)
         regional_receipts = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Regional actual price feedback'}),id='PRD-M33';
  const make=(name,site)=>{const f=initFirm(s,{name,country:'JP',industry:'manufacturing',seedBase:5000000});
@@ -938,10 +951,20 @@ def main():
             &&acc(buyer,'worldSupplierAdvances')===0&&row(saved,cargo.dueAt)?.deliveredAmount===93;
           const restored=JSON.stringify(row(saved,booked))===JSON.stringify(initial)
             &&!check(saved).length&&!consolidate(saved).errors.length;
-          return {noFutureOrders,pending,fifo,remainder,physical,history,noReplay,delivered,restored};
+          date(4);
+          const op=worldQuarterCatalogOperatingCosts(S).get(seller.id),r=op?.rows['PRD-S03'];
+          const fuelDirect=r?.directOperatingCost===cargo.fuelBookCost&&op.directOperatingCost===cargo.fuelBookCost&&op.overhead>=op.directOperatingCost;
+          const exactAllocation=op&&Object.values(op.rows).reduce((n,x)=>n+x.cost,0)===op.cogs+op.overhead;
+          const evidence=worldQuarterFreightFuelEvidence(S,cargo,false,seller,ym(year,1),ym(year,4))===cargo.fuelBookCost;
+          const outOfPeriod=worldQuarterFreightFuelEvidence(S,cargo,false,seller,ym(year,4),ym(year,7))===0;
+          const bad=structuredClone(cargo);bad.fuelBookCost++;
+          const wrongEvidence=worldQuarterFreightFuelEvidence(S,bad,false,seller,ym(year,1),ym(year,4))===0;
+          worldRefreshCatalogDesiredPrices(S);
+          const priceSaved=parsePayload(savePayload(S)),fuelRestored=company(seller.id,priceSaved).catalogOperatingPrices?.rows['PRD-S03']?.directOperatingCost===cargo.fuelBookCost;
+          return {noFutureOrders,pending,fifo,remainder,physical,history,noReplay,delivered,restored,fuelDirect,exactAllocation,evidence,outOfPeriod,wrongEvidence,fuelRestored};
         }""")
-        assert len(ordered) == 9 and all(ordered.values()), ordered
-        print("PASS domestic B2B FIFO, 5/3/2 partial fulfillment and historical pending quantities")
+        assert len(ordered) == 15 and all(ordered.values()), ordered
+        print("PASS domestic B2B FIFO, historical pending and direct freight fuel reconciliation: 15/15")
         credit = page.evaluate("""async()=>{
           const rows=[];
           for(const kind of ['post','advance','same-month','immediate','unpaid-refund','paid-refund','arrears','mixed','sixty','monthly','deferred-refund','immediate-deferred','split-delivery','split-refund','split-deferred']){
