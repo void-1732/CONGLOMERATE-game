@@ -195,6 +195,29 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
 }""")
         assert all(price_learning.values()),price_learning
         print("PASS independent quarterly realized-history price learning:",len(price_learning),flush=True)
+        cost_plus_learning=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Cost plus historical learning',era:2020}),f=s.firms.find(q=>q.auto&&!q.player&&!controller(s,q.id)&&q.models.some(m=>m.status==='active')),m=f.models.find(m=>m.status==='active');
+ const history=(a,b,p)=>[a,a,a,b,b,b].map((sales,i)=>({date:'2019/'+(i+1),sales,profit:p,cash:100,equity:100,produced:1}));
+ const cost=productCostQuote(f,m.design||DESIGN_DEFAULT,s).unitCost,quarter=worldVehiclePriceReviewQuarter(s);
+ f.history=history(100,20,-10);const old=JSON.stringify(f.history);
+ const price=worldVehicleApplyCostPlus(s,f,m,cost),basis=structuredClone(m.worldPriceReviewBasis),expected=Math.floor((cost*(10000+basis.marginBps)+9999)/10000);
+ const checkBasis=basis.baseMarkupBps===500&&basis.historyAdjustmentBps===-230&&basis.marginBps===270&&price===expected;
+ const readonly=old===JSON.stringify(f.history)&&worldCatalogMarkupAt(f,quarter)===500;
+ f.history=history(20,100,10);
+ const p1=price;rivalMonthlyStrategy(s,f,[]);const same=m.priceBase===p1&&JSON.stringify(m.worldPriceReviewBasis)===JSON.stringify(basis);
+ const loaded=parsePayload(savePayload(s)),lf=company(f.id,loaded),lm=lf.models.find(x=>x.id===m.id),restored=JSON.stringify(lm.worldPriceReviewBasis)===JSON.stringify(basis);
+ const reject=mutate=>{const st=structuredClone(loaded),b=company(f.id,st).models.find(x=>x.id===m.id).worldPriceReviewBasis;mutate(b);try{parsePayload(savePayload(st));return false}catch(e){return e.message.includes('車種希望価格')}};
+ const wrongAdjustment=reject(b=>b.historyAdjustmentBps=-251),wrongBase=reject(b=>b.baseMarkupBps++),missingField=reject(b=>delete b.baseMarkupBps),wrongPrice=reject(b=>b.price++);
+ const oldSave=structuredClone(loaded),om=company(f.id,oldSave).models.find(x=>x.id===m.id),ob=om.worldPriceReviewBasis;
+ delete ob.baseMarkupBps;delete ob.historyAdjustmentBps;ob.marginBps=500;ob.price=worldCatalogDesiredPrice(ob.cost,1,500);om.priceBase=ob.price;
+ const backward=!!parsePayload(savePayload(oldSave));
+ loaded.month=4;loaded.monthCommitted=ym(loaded.year,4)-1;applyWorldHistory(loaded);rivalMonthlyStrategy(loaded,lf,[]);
+ const nb=lm.worldPriceReviewBasis,next=nb.quarter===quarter+3&&nb.historyAdjustmentBps===80&&nb.marginBps===580&&lm.priceBase===worldVehiclePriceFromMargin(nb.cost,580);
+ const capped=worldVehicleEffectiveMargin(5000,100)===5000&&worldVehicleEffectiveMargin(500,-250)===250;
+ return {checkBasis,readonly,same,restored,wrongAdjustment,wrongBase,missingField,wrongPrice,backward,next,capped};
+}""")
+        assert len(cost_plus_learning)==11 and all(cost_plus_learning.values()),cost_plus_learning
+        print("PASS cost-plus adaptive markup, frozen quarter, save and validation: 11/11",flush=True)
         opening_sectors=page.evaluate("""()=>{
  const early=newWorldGame({country:'JP',name:'Opening era 1900',era:1900}),late=newWorldGame({country:'JP',name:'Opening era 2020',era:2020});
  const before=JSON.stringify(early),a=worldOpeningSectorWeights(early,'JP'),b=worldOpeningSectorWeights(late,'JP');

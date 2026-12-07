@@ -2134,14 +2134,29 @@ function worldVehiclePriceReviewQuarter(s){return Math.floor(ym(s.year,s.month)/
 function worldVehicleCanReviewPrice(s,m){return !s.worldExpansion||m.worldPriceReviewQuarter!==worldVehiclePriceReviewQuarter(s);}
 function worldVehicleMarkPriceReview(s,m){if(s.worldExpansion)m.worldPriceReviewQuarter=worldVehiclePriceReviewQuarter(s);}
 // Shared cost-plus target for all automatic vehicle pricing paths; quote is a standard cost estimate, not complete realized cost.
-function worldVehicleCostPlus(s,f,cost){return worldCatalogDesiredPrice(cost,1,worldCatalogMarkupAt(f,worldVehiclePriceReviewQuarter(s)));}
+function worldVehicleHistoryMarkupAdjustment(s,f){
+ // Preserve learned pricing without abandoning cost-plus or changing the configured policy.
+ // Provisional adjustment: minus 250 to plus 100 bps of the configured markup.
+ return f.auto&&!f.player&&!controller(s,f.id)?Math.round(clamp((worldIndependentHistoryFactor(f)-1)*1000,-250,100)):0;
+}
+function worldVehicleEffectiveMargin(base,adjustment){return clamp(base+adjustment,0,5000);}
+function worldVehiclePriceFromMargin(cost,bps){
+ if(!Number.isSafeInteger(cost)||cost<1||!Number.isSafeInteger(bps)||bps<0||bps>5000)throw Error('車種希望価格の原価または利益率が不正');
+ const price=Number((BigInt(cost)*BigInt(10000+bps)+9999n)/10000n);
+ if(!Number.isSafeInteger(price)||price<1)throw Error('車種希望価格が上限超過');return price;
+}
+function worldVehicleCostPlus(s,f,cost){
+ const base=worldCatalogMarkupAt(f,worldVehiclePriceReviewQuarter(s));
+ return worldVehiclePriceFromMargin(cost,worldVehicleEffectiveMargin(base,worldVehicleHistoryMarkupAdjustment(s,f)));
+}
 // Preserve the reviewing legal firm's frozen price policy through every business/model succession.
 function worldVehicleCarryPriceBasis(s,source,m){
  if(s.worldExpansion&&m.worldPriceReviewBasis&&m.worldPriceReviewBasis.policyFirmId===undefined)m.worldPriceReviewBasis.policyFirmId=source.id;
 }
 function worldVehicleApplyCostPlus(s,f,m,cost){
- const quarter=worldVehiclePriceReviewQuarter(s),marginBps=worldCatalogMarkupAt(f,quarter),price=worldVehicleCostPlus(s,f,cost);
- m.priceBase=price;m.worldPriceReviewBasis={quarter,cost,marginBps,price,policyFirmId:f.id};worldVehicleMarkPriceReview(s,m);return price;
+ const quarter=worldVehiclePriceReviewQuarter(s),baseMarkupBps=worldCatalogMarkupAt(f,quarter),historyAdjustmentBps=worldVehicleHistoryMarkupAdjustment(s,f),
+  marginBps=worldVehicleEffectiveMargin(baseMarkupBps,historyAdjustmentBps),price=worldVehiclePriceFromMargin(cost,marginBps);
+ m.priceBase=price;m.worldPriceReviewBasis={quarter,cost,marginBps,price,policyFirmId:f.id,baseMarkupBps,historyAdjustmentBps};worldVehicleMarkPriceReview(s,m);return price;
 }
 function rivalMonthlyStrategy(s,f,events){
  if(f.player||controller(s,f.id)||f.lifecycle?.phase==='withdrawn'||!f.auto)return;
@@ -23767,7 +23782,11 @@ function worldValidateCatalogDesiredPrices(s){
    const b=m.worldPriceReviewBasis;
    if(b!==undefined){
     const policy=b?.policyFirmId===undefined?f:company(b.policyFirmId,s);
-    if(!b||!policy||policy.country!==f.country||q===undefined||b.quarter!==q||b.marginBps!==worldCatalogMarkupAt(policy,q)||b.price!==worldCatalogDesiredPrice(b.cost,1,b.marginBps))throw Error('車種希望価格の原価台帳が不正');
+    if(!b||!policy||policy.country!==f.country||q===undefined||b.quarter!==q)throw Error('車種希望価格の原価台帳が不正');
+    const base=worldCatalogMarkupAt(policy,q),adjustment=b.historyAdjustmentBps??0;
+    if((b.baseMarkupBps===undefined)!==(b.historyAdjustmentBps===undefined)||(b.baseMarkupBps!==undefined&&b.baseMarkupBps!==base)
+     ||!Number.isSafeInteger(adjustment)||adjustment< -250||adjustment>100||b.marginBps!==worldVehicleEffectiveMargin(base,adjustment)
+     ||b.price!==worldVehiclePriceFromMargin(b.cost,b.marginBps))throw Error('車種希望価格の原価台帳が不正');
    }
   }
   const prices=f.catalogDesiredPrices;
