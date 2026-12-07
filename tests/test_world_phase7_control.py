@@ -137,6 +137,30 @@ try{
 }""")
         assert len(multi_lot_liquidation)==5 and all(multi_lot_liquidation.values()),multi_lot_liquidation
         print("PASS Phase 7 multi-lot liquidation: exact retained shares, historical lots, carrying cost and save roundtrip")
+        # Recreate the actual F49 four acquisition quantities before the failed 188th close.
+        f49_liquidation=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'F49 four-lot liquidation replay'}),root=company(s.playerId,s);
+ ensureBankruptcyLiquidationState(s);
+ const [seller,target,buyer]=s.firms.filter(f=>f.id!==root.id&&f.country==='JP'&&f.owners.every(o=>o.id==='PUBLIC'));
+ for(const f of [seller,buyer])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ const acquired=[338224,124877,51314,17619];
+ for(const q of acquired)executeMADeal(s,seller.id,target.id,phase7SharePercent(target,q),2.5,'ai');
+ const lots=s.equityLinks.filter(l=>l.parentId===seller.id&&l.childId===target.id);
+ const historical=JSON.stringify(lots.map(l=>[l.id,l.shareQuantity,l.ratio,l.considerationLocal]));
+ const setup=lots.length===4&&lots.every((l,i)=>l.shareQuantity===acquired[i])&&target.shareRegistry.owners.find(o=>o.id===seller.id)?.count===532034;
+ const before=acc(seller,'investment'),basis=bankruptcyHoldingBasis(s,seller,target);
+ const payment=bankruptcyQuoteLocal(s,target,seller.country,1,.70),sale=bankruptcySaleToFirm(s,seller,target,basis,{buyer,units:1,payment},{});
+ const remaining=lots.map(l=>l.remainingShares),cost=lots.reduce((n,l)=>n+l.remainingConsiderationLocal,0);
+ const actual=remaining.join(',')==='338223,124877,51314,17619';
+ const bounds=lots.every(l=>l.remainingShares>=0&&l.remainingShares<=l.shareQuantity);
+ const owners=target.shareRegistry.owners.find(o=>o.id===seller.id)?.count===532033&&target.shareRegistry.owners.find(o=>o.id===buyer.id)?.count===1;
+ const history=historical===JSON.stringify(lots.map(l=>[l.id,l.shareQuantity,l.ratio,l.considerationLocal]));
+ const book=cost===acc(seller,'investment')&&before-cost===sale.costLocal&&before-cost===Math.round(before/532034);
+ const clean=!check(s).length&&!check(parsePayload(savePayload(s))).length;
+ return {setup,actual,bounds,owners,history,book,clean};
+}""")
+        assert len(f49_liquidation)==7 and all(f49_liquidation.values()),f49_liquidation
+        print("PASS Phase 7 F49 exact four-lot liquidation replay: 7/7")
         rollback=page.evaluate("""()=>{
           const s=newWorldGame({country:'JP',name:'Atomic acquisition rollback'}),buyer=company(s.playerId,s);
           const target=s.firms.find(f=>f.id!==buyer.id&&f.country==='JP'&&f.owners.every(o=>o.id==='PUBLIC'));

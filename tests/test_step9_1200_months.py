@@ -249,7 +249,7 @@ def run(era, scenario='baseline', world=False, months=MONTHS):
                     air_freight = page.evaluate(WORLD_DOCUMENTED_FREIGHT_FIXTURE, "UK-FR-HOUNSLOW-LEATHER")
                     assert not air_freight["issues"], air_freight
                     print("AIR FREIGHT", json.dumps(air_freight, ensure_ascii=False), flush=True)
-                if count % CHECKPOINT != 0 and count != months and (not world or count not in (130, 170, 250)):
+                if count % CHECKPOINT != 0 and count != months and (not world or count not in (130, 170, 180, 190, 250)):
                     continue
                 checkpoint = page.evaluate(
                     """saveCheck => {
