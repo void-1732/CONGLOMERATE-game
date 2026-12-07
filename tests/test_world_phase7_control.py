@@ -505,6 +505,43 @@ try{
 }""")
         assert len(vehicle_quarter)==12 and all(vehicle_quarter.values()),vehicle_quarter
         print("PASS shared cost-plus calendar-quarter vehicle price review, delegated/independent and restore: 12/12")
+        vehicle_reference=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Vehicle desired reference lifecycle',era:2020}),f=company(s.playerId,s);
+ const m=f.models.find(x=>x.status==='active'),quarter=worldVehiclePriceReviewQuarter(s),actual=m.priceBase;
+ const base=productCostQuote(f,m.design||DESIGN_DEFAULT,s).unitCost;
+ worldRefreshCatalogDesiredPrices(s);const r=m.worldVehicleReferenceBasis;
+ const checks={initial:r.quarter===quarter&&r.cost===base&&r.price===worldVehiclePriceFromMargin(base,500),manualActual:m.priceBase===actual};
+ worldSetCatalogMarkup(s,f,2300);m.priceBase=actual+123;worldRefreshCatalogDesiredPrices(s);
+ checks.sameQuarter=m.worldVehicleReferenceBasis===r&&m.priceBase===actual+123;
+ s.month=2;s.monthCommitted=ym(s.year,2)-1;applyWorldHistory(s);worldRefreshCatalogDesiredPrices(s);
+ checks.sameMonth=worldVehicleReadReference(s,m)===r;
+ const old=parsePayload(savePayload(s)),om=company(f.id,old).models.find(x=>x.id===m.id);
+ checks.restore=JSON.stringify(om.worldVehicleReferenceBasis)===JSON.stringify(r)&&om.priceBase===actual+123;
+ s.month=4;s.monthCommitted=ym(s.year,4)-1;applyWorldHistory(s);worldRefreshCatalogDesiredPrices(s);
+ checks.next=m.worldVehicleReferenceBasis.quarter===quarter+3&&m.worldVehicleReferenceBasis.marginBps===2300&&m.priceBase===actual+123;
+ const project={name:'Fresh vehicle',priceBase:9000,design:{...DESIGN_DEFAULT}},grade={kind:'grade',gradeParent:m.id,gradeKey:'standard',optionPacks:[],name:'Grade',priceBase:10000,design:{...DESIGN_DEFAULT}},revision={kind:'facelift',fromModel:m.id,name:'Revision',priceBase:11000,design:{...DESIGN_DEFAULT}};
+ finishNewModelProject(s,f,project,[]);const n=f.models.at(-1);
+ finishGradeProject(s,f,grade,[]);const g=f.models.at(-1);
+ completeModelProject(s,f,revision,[]);const v=f.models.at(-1);
+ checks.manualLaunch=[n,g,v].every((x,i)=>x.priceBase===[9000,10000,11000][i]&&x.worldVehicleReferenceBasis?.quarter===quarter+3&&x.worldVehicleReferenceBasis.marginBps===2300);
+ const rival=s.firms.find(x=>x.auto&&!x.player&&!controller(s,x.id)&&x.models.some(m=>m.status==='active')),prior=rival.models.find(x=>x.status==='active');
+ const np={name:'AI Fresh',priceBase:1,design:{...DESIGN_DEFAULT}},gp={...grade,gradeParent:prior.id,name:'AI Grade',priceBase:1},vp={...revision,fromModel:prior.id,name:'AI Revision',priceBase:1};
+ finishNewModelProject(s,rival,np,[]);const an=rival.models.at(-1);
+ finishGradeProject(s,rival,gp,[]);const ag=rival.models.at(-1);
+ completeModelProject(s,rival,vp,[]);const av=rival.models.at(-1);
+ checks.aiLaunch=[an,ag,av].every(x=>x.priceBase===x.worldPriceReviewBasis.price&&x.worldPriceReviewQuarter===quarter+3&&x.priceBase>1);
+ checks.independentFrozen=[an,ag,av].every(x=>!worldVehicleCanReviewPrice(s,x));
+ const bad=structuredClone(s);company(f.id,bad).models.find(x=>x.id===n.id).worldVehicleReferenceBasis.price++;
+ try{worldValidateCatalogDesiredPrices(bad);checks.reject=false}catch(e){checks.reject=e.message.includes('車種希望価格')}
+ const unknown=structuredClone(s);company(f.id,unknown).models.find(x=>x.id===n.id).worldVehicleReferenceBasis.policyFirmId='MISSING';
+ try{worldValidateCatalogDesiredPrices(unknown);checks.badOrigin=false}catch(e){checks.badOrigin=e.message.includes('車種希望価格')}
+ checks.books=!check(s).length&&!check(parsePayload(savePayload(s))).length;
+ const legacy={...s,worldExpansion:null},l=structuredClone(n);delete l.worldVehicleReferenceBasis;worldVehicleInitializeLaunchPrice(legacy,f,l);
+ checks.nonWorld=l.priceBase===9000&&!l.worldVehicleReferenceBasis;
+ return checks;
+}""")
+        assert len(vehicle_reference)==13 and all(vehicle_reference.values()),vehicle_reference
+        print("PASS manual vehicle reference, quarterly policy and three launch paths: 13/13",flush=True)
         manual_legacy=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Manual legacy seven'}),f=company(s.playerId,s);
  ensureNetwork(f,s);ensureSupplyNetwork(s);produceNpcV033(s,[]);

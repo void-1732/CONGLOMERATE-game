@@ -1463,6 +1463,7 @@ function finishGradeProject(s,f,p,events){
  const basis=designAnalysis(parent.design||DESIGN_DEFAULT,f.tech,f.research.levels,techBenefits(f));
  const performance=clamp(parent.performance+a.performance-basis.performance,1,100),quality=clamp(parent.quality+a.quality-basis.quality,1,100);
  f.models.push({id,name:p.name,priceBase:p.priceBase,performance,quality,segment:a.segment,design,gradeKey:p.gradeKey,optionPacks:[...(p.optionPacks||[])],familyId:parent.familyId||parent.id,status:'active',months:0,generation:parent.generation||1,lineageId:parent.lineageId||parent.id});
+ worldVehicleInitializeLaunchPrice(s,f,f.models.at(-1));
  f.goods[id]={q:0,v:0};f.plans[id]=Math.max(1,Math.floor((f.plans[parent.id]||f.plant.capacity*.45)*.28));p.status='complete';
  events.push(f.name+'：「'+p.name+'」グレード発売。価格・製造計画・在庫を別管理');
 }
@@ -2151,7 +2152,24 @@ function worldVehicleCostPlus(s,f,cost){
 }
 // Preserve the reviewing legal firm's frozen price policy through every business/model succession.
 function worldVehicleCarryPriceBasis(s,source,m){
- if(s.worldExpansion&&m.worldPriceReviewBasis&&m.worldPriceReviewBasis.policyFirmId===undefined)m.worldPriceReviewBasis.policyFirmId=source.id;
+ if(s.worldExpansion)for(const basis of [m.worldPriceReviewBasis,m.worldVehicleReferenceBasis])if(basis&&basis.policyFirmId===undefined)basis.policyFirmId=source.id;
+}
+function worldVehicleReadReference(s,m){
+ const quarter=worldVehiclePriceReviewQuarter(s);
+ return m.worldVehicleReferenceBasis?.quarter===quarter?m.worldVehicleReferenceBasis:m.worldPriceReviewBasis?.quarter===quarter?m.worldPriceReviewBasis:null;
+}
+function worldVehicleReferencePrice(s,f,m){
+ if(!s.worldExpansion)return null;
+ const quarter=worldVehiclePriceReviewQuarter(s),prior=worldVehicleReadReference(s,m);
+ if(prior)return prior;
+ const cost=productCostQuote(f,m.design||DESIGN_DEFAULT,s).unitCost,baseMarkupBps=worldCatalogMarkupAt(f,quarter),
+  historyAdjustmentBps=worldVehicleHistoryMarkupAdjustment(s,f),marginBps=worldVehicleEffectiveMargin(baseMarkupBps,historyAdjustmentBps);
+ return m.worldVehicleReferenceBasis={quarter,cost,marginBps,price:worldVehiclePriceFromMargin(cost,marginBps),policyFirmId:f.id,baseMarkupBps,historyAdjustmentBps};
+}
+function worldVehicleInitializeLaunchPrice(s,f,m){
+ if(!s.worldExpansion)return;
+ if(f.auto&&!f.player&&!controller(s,f.id))worldVehicleApplyCostPlus(s,f,m,productCostQuote(f,m.design||DESIGN_DEFAULT,s).unitCost);
+ else worldVehicleReferencePrice(s,f,m);
 }
 function worldVehicleApplyCostPlus(s,f,m,cost){
  const quarter=worldVehiclePriceReviewQuarter(s),baseMarkupBps=worldCatalogMarkupAt(f,quarter),historyAdjustmentBps=worldVehicleHistoryMarkupAdjustment(s,f),
@@ -2354,6 +2372,9 @@ function modelLifecycleMonth(s,f,events){
  for(const m of f.models||[]){if(m.status==='active'||m.status==='legacy')m.months=(m.months||0)+1;}
  for(const m of f.models||[]){if(m.status==='legacy'&&!(f.goods[m.id]?.q||0)&&!modelPendingShipments(f,m.id).length){m.status='retired';f.plans[m.id]=0;events.push(f.name+'：旧型「'+m.name+'」の販売を終了');}}
 }
+function finishNewModelProject(s,f,p,events){
+ const id='M'+s.seq++,d=p.design||{...DESIGN_DEFAULT},details=designAnalysis(d,f.tech,f.research.levels,techBenefits(f));f.models.push({id,name:p.name,priceBase:p.priceBase,performance:details.performance,quality:details.quality,status:'active',segment:details.segment,design:d,months:0,generation:1,lineageId:id});worldVehicleInitializeLaunchPrice(s,f,f.models.at(-1));f.goods[id]={q:0,v:0};f.plans[id]=Math.floor(f.plant.capacity*.3);p.status='complete';events.push(`${f.name}：新製品「${p.name}」の開発完了・販売開始`);
+}
 function completeModelProject(s,f,p,events){
  const prior=f.models.find(m=>m.id===p.fromModel);
  if(!prior||prior.status!=='active')throw Error('改良対象の元モデルがありません');
@@ -2361,6 +2382,7 @@ function completeModelProject(s,f,p,events){
  const upgrade=p.kind==='facelift'?{performance:Math.min(100,prior.performance+3+(f.research.levels.powertrain||0)),quality:Math.min(100,prior.quality+5+(f.research.levels.safety||0))}:
      {performance:value.performance,quality:value.quality};
  f.models.push({id,name:p.name,priceBase:p.priceBase,performance:upgrade.performance,quality:upgrade.quality,status:'active',segment:value.segment,design:d,months:0,generation:(prior.generation||1)+(p.kind==='full'?1:0),lineageId:prior.lineageId||prior.id,familyId:prior.familyId||prior.id,gradeKey:GRADE_DEFS[d.grade]?d.grade:'standard',optionPacks:Array.isArray(d.packs)?d.packs.slice(0,3):[],revision:p.kind});
+ worldVehicleInitializeLaunchPrice(s,f,f.models.at(-1));
  f.goods[id]={q:0,v:0};f.plans[id]=Math.max(1,Math.floor(f.plans[prior.id]||f.plant.capacity*.35));
  prior.status='legacy';f.plans[prior.id]=0;p.status='complete';
  events.push(f.name+'：'+(p.kind==='facelift'?'フェイスリフト':'フルモデルチェンジ')+'「'+p.name+'」発売。旧型は在庫販売に移行');
@@ -4898,7 +4920,7 @@ function laborAndPlant(s,events,industry=null,payroll=null){for(const f of s.fir
  recordResearchMonth(s,f);
  for(const p of f.projects){p.left--;if(p.left<=0&&p.status!=='complete'){
   if(p.fromModel){completeModelProject(s,f,p,events);continue;}if(p.kind==='grade'){finishGradeProject(s,f,p,events);continue;}
-  const id='M'+s.seq++,d=p.design||{...DESIGN_DEFAULT},details=designAnalysis(d,f.tech,f.research.levels,techBenefits(f));f.models.push({id,name:p.name,priceBase:p.priceBase,performance:details.performance,quality:details.quality,status:'active',segment:details.segment,design:d,months:0,generation:1,lineageId:id});f.goods[id]={q:0,v:0};f.plans[id]=Math.floor(f.plant.capacity*.3);p.status='complete';events.push(`${f.name}：新製品「${p.name}」の開発完了・販売開始`);}}
+  finishNewModelProject(s,f,p,events);}}
  f.projects=f.projects.filter(p=>p.status!=='complete');modelLifecycleMonth(s,f,events);
  f._produced=produced;f._productionByModel=byModel;f._factoryCapacity=prodPossible;f._factoryNominal=capInfo.nominal;f._wages=allWage;f._salesNow=0;f._unitsNow=0;f._shipmentsThisMonth={};f.modelEconomics={};
 }}
@@ -8945,7 +8967,7 @@ let PRODUCT_VIEW='design';
 function productTabs(){return `<nav class="product-tabs" aria-label="製品と開発の切替">${[['design','設計・商品企画'],['production','生産計画・原価'],['sales','販売・品質']].map(([k,v])=>`<button type="button" class="btn ${PRODUCT_VIEW===k?'active':''}" data-product-view="${k}" aria-pressed="${PRODUCT_VIEW===k}">${v}</button>`).join('')}</nav>`}
 function productPage(){const f=current(),edit=canEdit(f);ensureFirmGameplay(f);const mlist=f.models.filter(m=>m.status==='active');const designFields=DESIGN_FIELDS.map(field=>`<div class="field"><label>${esc(field.name)}</label><select id="design_${field.id}" data-design-field="${field.id}" ${edit?'':'disabled'}>${field.options.map(opt=>`<option value="${opt[0]}" ${allowedOption(field.id,opt[0])?'':'disabled'} ${DESIGN_DEFAULT[field.id]===opt[0]?'selected':''}>${esc(opt[1])}${S.year<opt[2]?'（'+opt[2]+'年から）':''}</option>`).join('')}</select></div>`).join('');
  return titlePage('製品・開発','設計仕様と外観が市場適合・性能・原価に影響します。',tag('10項目・試作係数'))+(!edit?noaccess():'')+productTabs()+`<div class="grid product-grid">
- <section class="panel span12 product-pane ${PRODUCT_VIEW==='production'?'current':''}" data-product-pane="production"><h2>現在の車種・計画生産</h2><div class="scroll"><table><thead><tr><th>車種・ボディ</th><th class="num">性能</th><th class="num">品質</th><th class="num">当月販売</th><th class="num">完成品</th><th class="num">生産計画</th><th class="num">価格（円相当）</th></tr></thead><tbody>${mlist.map(m=>`<tr><td><b>${esc(m.name)}</b><div class="tiny muted">${esc(designLabel('body',m.design?.body||'touring'))} / ${esc(gradeName(m))}</div></td><td class="num">${nfmt(m.performance)}</td><td class="num">${nfmt(m.quality)}</td><td class="num">${nfmt(Object.values(f.marketThisMonth||{}).reduce((a,x)=>a+(x.models?.[m.id]?.units||0),0))}</td><td class="num">${nfmt(f.goods[m.id]?.q||0)}</td><td class="num"><input id="plan_${esc(m.id)}" style="width:86px" type="number" min="0" max="100000" value="${f.plans[m.id]||0}" ${edit?'':'disabled'}></td><td class="num"><input id="price_${esc(m.id)}" style="width:100px" type="number" min="100" max="500000" value="${m.priceBase}" ${edit?'':'disabled'}></td></tr>`).join('')}</tbody></table></div><div class="row" style="margin-top:12px"><button class="btn primary" data-action="setPlan" ${edit?'':'disabled'}>生産計画・価格を反映</button><span class="hint">最新の販売地域・車種別数量は「市場・世界経済」でも確認できます。</span></div></section>
+ <section class="panel span12 product-pane ${PRODUCT_VIEW==='production'?'current':''}" data-product-pane="production"><h2>現在の車種・計画生産</h2><div class="scroll"><table><thead><tr><th>車種・ボディ</th><th class="num">性能</th><th class="num">品質</th><th class="num">当月販売</th><th class="num">完成品</th><th class="num">生産計画</th><th class="num">価格（円相当）</th></tr></thead><tbody>${mlist.map(m=>`<tr><td><b>${esc(m.name)}</b><div class="tiny muted">${esc(designLabel('body',m.design?.body||'touring'))} / ${esc(gradeName(m))}</div></td><td class="num">${nfmt(m.performance)}</td><td class="num">${nfmt(m.quality)}</td><td class="num">${nfmt(Object.values(f.marketThisMonth||{}).reduce((a,x)=>a+(x.models?.[m.id]?.units||0),0))}</td><td class="num">${nfmt(f.goods[m.id]?.q||0)}</td><td class="num"><input id="plan_${esc(m.id)}" style="width:86px" type="number" min="0" max="100000" value="${f.plans[m.id]||0}" ${edit?'':'disabled'}></td><td class="num"><input id="price_${esc(m.id)}" style="width:100px" type="number" min="100" max="500000" value="${m.priceBase}" ${edit?'':'disabled'}>${S.worldExpansion?`<div class="tiny muted">四半期希望価格：${worldVehicleReadReference(S,m)?nfmt(worldVehicleReadReference(S,m).price):"未算定"}</div>`:""}</td></tr>`).join('')}</tbody></table></div><div class="row" style="margin-top:12px"><button class="btn primary" data-action="setPlan" ${edit?'':'disabled'}>生産計画・価格を反映</button><span class="hint">最新の販売地域・車種別数量は「市場・世界経済」でも確認できます。${S.worldExpansion?" 四半期希望価格は標準原価と法人利益率による参考値です。手動販売価格とは別管理です。":""}</span></div></section>
  <section class="panel span12 product-pane ${PRODUCT_VIEW==='design'?'current':''}" data-product-pane="design"><h2>新型車設計 — 10の意思決定</h2><p class="hint">すべて選択できます。年代・研究技術が未達の選択肢は無効です。比較指標は推定値であり、工場・供給・需要によって月末結果が変わります。</p><div class="design-layout"><div class="field"><label>モデル名</label><input id="modelName" maxlength="30" placeholder="例：ツーリングII" ${edit?'':'disabled'}></div><div class="field"><label>発売予定価格（円相当）</label><input id="modelPrice" type="number" min="1000" value="8500" ${edit?'':'disabled'}></div>${designFields}</div><div class="design-preview" id="designPreview"><span class="hint">下の「設計プレビュー」で評価を確認してください。</span></div><div class="row"><button class="btn" data-action="designPreview">設計プレビューを更新</button><button class="btn primary" data-action="develop" ${edit&&['auto','manufacturing'].includes(f.industry)?'':'disabled'}>設計を確定・開発開始（70,000円相当）</button></div></section>
  ${partDesignPanel(f,edit)}
  ${engineeringProjectPanel(f,edit)}
@@ -23750,6 +23772,7 @@ function worldRefreshCatalogDesiredPrices(s){
  const month=ym(s.year,s.month),quarter=Math.floor(month/3)*3;
  for(const f of s.firms){
   if(!isActiveCorporateFirm(f)||f.distress?.stage>=3)continue;
+  for(const m of f.models??[])if(m.status==='active')worldVehicleReferencePrice(s,f,m);
   const currency=firmCurrency(f,s);
   for(const [id,stock] of Object.entries(f.stock??{})){
    const product=WORLD_PRODUCT_BY_ID.get(id);
@@ -23779,11 +23802,10 @@ function worldValidateCatalogDesiredPrices(s){
   for(const m of f.models??[]){
    const q=m.worldPriceReviewQuarter;
    if(q!==undefined&&(!Number.isSafeInteger(q)||q%3!==0||q<WORLD_START_MONTH||q>worldVehiclePriceReviewQuarter(s)))throw Error('車種価格の四半期見直し台帳が不正');
-   const b=m.worldPriceReviewBasis;
-   if(b!==undefined){
+   for(const [b,isReference] of [[m.worldPriceReviewBasis,false],[m.worldVehicleReferenceBasis,true]])if(b!==undefined){
     const policy=b?.policyFirmId===undefined?f:company(b.policyFirmId,s);
-    if(!b||!policy||policy.country!==f.country||q===undefined||b.quarter!==q)throw Error('車種希望価格の原価台帳が不正');
-    const base=worldCatalogMarkupAt(policy,q),adjustment=b.historyAdjustmentBps??0;
+    if(!b||!policy||policy.country!==f.country||!Number.isSafeInteger(b.quarter)||b.quarter%3!==0||b.quarter<WORLD_START_MONTH||b.quarter>worldVehiclePriceReviewQuarter(s)||(!isReference&&(q===undefined||b.quarter!==q)))throw Error('車種希望価格の原価台帳が不正');
+    const base=worldCatalogMarkupAt(policy,b.quarter),adjustment=b.historyAdjustmentBps??0;
     if((b.baseMarkupBps===undefined)!==(b.historyAdjustmentBps===undefined)||(b.baseMarkupBps!==undefined&&b.baseMarkupBps!==base)
      ||!Number.isSafeInteger(adjustment)||adjustment< -250||adjustment>100||b.marginBps!==worldVehicleEffectiveMargin(base,adjustment)
      ||b.price!==worldVehiclePriceFromMargin(b.cost,b.marginBps))throw Error('車種希望価格の原価台帳が不正');
