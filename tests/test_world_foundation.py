@@ -313,8 +313,20 @@ def main():
                 test_market_opening(page)
                 page.evaluate("() => { PAGE='worldMap'; render(); }")
                 assert page.locator("[data-market-id]").count() == 40
-                page.locator('[data-market-id="MKT-01"] summary').click()
-                assert page.locator('[data-market-id="MKT-01"]').get_by_text("ダブリン", exact=True).is_visible()
+                market = page.locator('details[data-market-id="MKT-01"]')
+                heading = market.locator(":scope > summary")
+                assert market.count() == heading.count() == 1
+                heading.click()
+                assert market.get_by_text("ダブリン", exact=True).is_visible()
+                # Nested catalog expansion must not compete with the market heading.
+                catalog = market.locator("details").filter(has=page.locator("[data-full-catalog-market]"))
+                assert catalog.count() == 1
+                catalog.locator(":scope > summary").click()
+                rows = catalog.locator("[data-catalog-product]")
+                ids = rows.evaluate_all("rows=>rows.map(row=>row.dataset.catalogProduct)")
+                assert len(ids) == len(set(ids)) == 150
+                assert rows.first.is_visible() and rows.last.is_visible()
+                assert market.evaluate("(element)=>element.open")
                 test_saves(page)
                 context.set_offline(True)
                 page.evaluate("runMonth()")
