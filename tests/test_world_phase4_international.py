@@ -31,6 +31,10 @@ def main(observe_receipts=None):
  bp.worldPlan={productId:'PRD-M12',quantity:10};b.staff.production=Math.max(20,b.staff.production);
  const plans=worldPhase3PlannedInputIndex(s),need=plans.byFirm.get(b.id)?.get('PRD-R19');
  if(!need?.quantity)throw Error('fixture missing input plan');
+ const wrong=structuredClone(s),wf=company(f.id,wrong);
+ const removed=consume(wf,'PRD-R19',50);post(wf,{otherExpense:removed},{materials:removed},'検証用指定品不足','operating',wrong);
+ post(wf,{materials:5000},{cash:5000},'検証用別商品','operating',wrong);wf.stock['PRD-R20']={q:100,v:5000};
+ const wrongBefore=JSON.stringify(wrong),exactImport=worldPlanInternationalPurchases(wrong).length===0&&wrongBefore===JSON.stringify(wrong);
  const obs=worldProcurementObservations(s,plans.byFirm.keys()),cash=acc(b,'cash'),stock=f.stock['PRD-R19'].q,seq=s.seq;
  const orders=worldPlanInternationalPurchases(s,[],plans,obs),o=orders[0];
  if(!o)throw Error('no import order '+JSON.stringify({need:need.quantity,budget:worldProcurementBudget(s,b,obs),quote:worldInternationalQuote(s,r,'PRD-R19',1,100,b.id),eligible:[b.auto,f.auto,b.distress,f.distress],sites:[...need.siteQuantities]}));
@@ -45,10 +49,10 @@ def main(observe_receipts=None):
  const shipment=s.worldExpansion.internationalShipments.find(t=>t.orderId===o.id);
  const dispatched=!!shipment&&o.status==='FILLED'&&shipment.quantity===o.quantity&&f.stock['PRD-R19'].q===stock-o.quantity;
  const clean=!check(s).length&&!consolidate(s).errors.length&&!check(parsePayload(savePayload(s))).length;
- return {queued,noPrematureSale,indexed,noDuplicate,restored,refusal,dispatched,clean};
+ return {exactImport,queued,noPrematureSale,indexed,noDuplicate,restored,refusal,dispatched,clean};
 }""")
-        assert len(auto_import)==8 and all(auto_import.values()),auto_import
-        print("PASS independent international recipe procurement: 8/8")
+        assert len(auto_import)==9 and all(auto_import.values()),auto_import
+        print("PASS independent international recipe procurement and exact-product refusal: 9/9")
         result=page.evaluate("""() => {
           S=newWorldGame({country:'UK',name:'Phase 4 Channel freight'});
           // Historical exact-amount fixture; new tariff is covered by the monthly freight audit.

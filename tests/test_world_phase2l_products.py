@@ -134,6 +134,39 @@ def main():
         assert report["recipes"] == 104 and report["resources"] == 30 and report["errors"] == [] and report["units"] == ["volume", "piece", "length", "mass"], report
         assert report["exactInputRefusals"] == report["expectedRefusals"] and report["expectedRefusals"] > 104 and report["regionalCosts"] == report["reserveRefusals"] == 30, report
         print("PASS all supplemental exact input refusal boundaries:", report["exactInputRefusals"], "and 30 regional acquisition costs / 30 reserve refusals", flush=True)
+        auxiliary_cost=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',era:2020,name:'Exact auxiliary inputs'}),f=company(s.playerId,s),plant=f.plants[0];
+ plant.siteId='JP-TOK';syncPlant(f);syncWorldIdentities(s);
+ const entries=[],initial=acc(f,'cash'),auxIds=Object.keys(WORLD_AUXILIARY_INPUTS);
+ for(const id of auxIds){
+  const [offerId,offer]=Object.entries(WORLD_REGIONAL_SUPPLY).find(([,o])=>o.productId===id);
+  entries.push(worldBuyRegionalSupply(s,f.id,plant.id,offerId,2));
+ }
+ const paid=entries.reduce((n,r)=>n+r.amount,0);
+ const receipts=entries.length===4&&acc(f,'cash')===initial-paid&&entries.every(r=>f.stock[r.productId].q===2&&f.stock[r.productId].v===r.amount);
+ const openExcluded=worldCatalogLandedInputIndex(s,ym(s.year,s.month)).regional.size===0;
+ const month=ym(s.year,s.month);s.month=2;s.monthCommitted=month;applyWorldHistory(s);
+ const ix=worldCatalogLandedInputIndex(s),dom=worldPhase3DomesticReceiptIndex(s);
+ const exact=entries.every(r=>ix.regional.get(ix.key('JP',r.productId))?.amount===r.amount);
+ const recipes=WORLD_SUPPLEMENTAL_RECIPES.filter(r=>r.inputs.some(([id])=>auxIds.includes(id)));
+ const costs=recipes.every(r=>{
+  const c=worldCatalogStandardCost(s,'JP',r.id,dom,ix);
+  return r.inputs.filter(([id])=>auxIds.includes(id)).every(([id,q])=>c.parts.find(p=>p.key===id)?.cost===Math.ceil(entries.find(x=>x.productId===id).amount*q/2))
+   &&r.inputs.filter(([id])=>auxIds.includes(id)).every(([id])=>c.parts.find(p=>p.key===id)?.source==='REGIONAL_ACQUISITION');
+ });
+ const otherCountry=recipes.every(r=>worldCatalogStandardCost(s,'US',r.id,dom,ix).missing.some(id=>auxIds.includes(id)));
+ const noSubstitution=recipes.every(r=>r.inputs.filter(([id])=>auxIds.includes(id)).every(([id])=>{
+  const modified={...ix,regional:new Map(ix.regional)};modified.regional.delete(ix.key('JP',id));
+  const c=worldCatalogStandardCost(s,'JP',r.id,dom,modified);return c.total===null&&c.missing.includes(id)&&!c.parts.some(p=>p.key===id);
+ }));
+ const before=JSON.stringify(s),restored=parsePayload(savePayload(s)),ri=worldCatalogLandedInputIndex(restored);
+ const replay=entries.every(r=>ri.regional.get(ri.key('JP',r.productId))?.amount===r.amount)&&before===JSON.stringify(s);
+ const closedOnly=!worldCatalogLandedInputIndex(s,month-1).regional.size;
+ const eraGate=WORLD_SUPPLEMENTAL_RECIPES.every(r=>{const year=Math.max(r.year,TECH_BY_ID[r.tech].year);return year<=1900||worldCatalogStandardCost({...s,year:year-1},'JP',r.id,dom,ix)===null;});
+ return {receipts,openExcluded,exact,costs,otherCountry,noSubstitution,replay,closedOnly,eraGate,books:!check(s).length&&!consolidate(s).errors.length};
+}""")
+        assert len(auxiliary_cost)==10 and all(auxiliary_cost.values()),auxiliary_cost
+        print("PASS four actual auxiliary inputs, exact standard cost, chronology and no substitution: 10/10",flush=True)
         retirement_dates=page.evaluate("""()=>{const rows=[];for(const kind of ['valid','same-month','after-retirement','future','before-install','no-depreciation']){
  S=newWorldGame({country:'JP',name:'Equipment retirement date audit'});VIEW_FIRM=S.playerId;const f=current(),p=f.plants[0],id=[...WORLD_MANUFACTURING_TOOL_IDS][0],recipe=WORLD_SUPPLEMENTAL_BY_ID.get(id);
  S.year=Math.max(1950,recipe.year,TECH_BY_ID[recipe.tech].year);S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);

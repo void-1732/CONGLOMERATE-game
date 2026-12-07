@@ -61,6 +61,12 @@ def main():
           const planIndex=worldPhase3PlannedInputIndex(S),groupKey=buyer.country+'|'+buyer.industry+'|'+worldFirmSizeBucket(buyer);
           const catalogPlan=initialRice.grossInputPlan===4&&initialRice.netInputPlan===4&&initialRice.stockQty===8&&initialRice.openOrders===0
             &&planIndex.groups.get(groupKey)?.get('PRD-R23')===4&&planIndex.byPlant.get(bp.id)===2&&planIndex.byFirm.get(buyer.id)?.get('PRD-R23')?.quantity===4&&beforeCatalogState===JSON.stringify(S);
+          const wrongProduct=structuredClone(S),ws=company(seller.id,wrongProduct);
+          const originalCost=consume(ws,'PRD-R23',8);post(ws,{otherExpense:originalCost},{materials:originalCost},'検証用指定品不足','operating',wrongProduct);
+          post(ws,{materials:800},{cash:800},'検証用別商品','operating',wrongProduct);ws.stock['PRD-R24']={q:80,v:800};
+          const wrongBefore=JSON.stringify(wrongProduct);worldPlanDomesticPurchases(wrongProduct);
+          const exactDomestic=wrongProduct.worldExpansion.domesticOrders.length===0&&wrongBefore===JSON.stringify(wrongProduct);
+          if(!exactDomestic)throw Error('domestic procurement substituted another product');
           worldPlanDomesticPurchases(S,[],planIndex);
           const afterRice=worldPhase3CatalogMarket(S,'MKT-14').find(q=>q.productId==='PRD-R23');
           const separatePlanOrder=afterRice.grossInputPlan===4&&afterRice.netInputPlan===0&&afterRice.openOrders===4&&afterRice.stockQty===8
@@ -150,7 +156,7 @@ def main():
           const closedIndex=worldProcurementCommitments(S,[buyer.id]).get(buyer.id);
           const indexedClosed=!closedIndex.shipping.size&&!closedIndex.ordered.size&&closedIndex.commitment===0;
           const sectorCleared=worldIndependentSectorScores(S,'JP').resource===worldIndependentSectorScores(S,'JP',worldIndustryAggregate(S),{...worldPhase3MarketPressureIndex(S),orders:new Map()}).resource;
-          return {domesticAcquisition,domesticPriceSeparation,domesticCostRestore,requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed,sectorPressure,sectorCleared,currentQuarter,quarterActual,quarterReadOnly,rounding,exactLarge,quarterRestored,catalogPlan,separatePlanOrder,actualService,serviceEntry,observedQuarter,observedMA};
+          return {exactDomestic,domesticAcquisition,domesticPriceSeparation,domesticCostRestore,requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed,sectorPressure,sectorCleared,currentQuarter,quarterActual,quarterReadOnly,rounding,exactLarge,quarterRestored,catalogPlan,separatePlanOrder,actualService,serviceEntry,observedQuarter,observedMA};
         }""")
         assert all(result.values()), result
         wire_market = page.evaluate("""()=>{
@@ -215,6 +221,10 @@ def main():
  bp.componentLines=[];syncPlant(buyer);syncPlant(seller);syncWorldIdentities(s);
  worldPlanSave(buyer,bp,recipe.id,1);
  post(seller,{materials:100},{cash:100},'検証用部品在庫','operating',s);seller.stock[id]={q:10,v:100};
+ const wrong=structuredClone(s),wrongSeller=company(seller.id,wrong);
+ const used=consume(wrongSeller,id,10);post(wrongSeller,{otherExpense:used},{materials:used},'検証用指定品不足','operating',wrong);
+ post(wrongSeller,{materials:1000},{cash:1000},'検証用別商品','operating',wrong);wrongSeller.stock['PRD-M34']={q:100,v:1000};
+ const wrongBefore=JSON.stringify(wrong),exactLocal=worldPlanSameSitePurchases(wrong).length===0&&wrongBefore===JSON.stringify(wrong);
  const manual=structuredClone(s);company(seller.id,manual).auto=false;
  const manualBefore=JSON.stringify(manual),manualProtected=worldPlanSameSitePurchases(manual).length===0&&manualBefore===JSON.stringify(manual);
  const reserved=structuredClone(s),rs=company(seller.id,reserved),rp=rs.plants[0];
@@ -241,7 +251,7 @@ def main():
  const saved=parsePayload(savePayload(s));saved.month=4;
  const share=worldPhase3B2BQuarterShares(saved,'MKT-14').find(x=>x.productId===id);
  const quarter=share?.totalQuantity===2&&share.sellers.length===1&&share.sellers[0].sellerId===seller.id&&share.sellers[0].shareBps===10000;
- return {manualProtected,ownReserve,actual,once,observed,quarter,feedback,books:!check(s).length};
+ return {exactLocal,manualProtected,ownReserve,actual,once,observed,quarter,feedback,books:!check(s).length};
 }""")
         assert all(local_nonmass.values()),local_nonmass
         print("PASS same-site independent non-mass input trade, manual protection and actual receipt shares:",len(local_nonmass),flush=True)

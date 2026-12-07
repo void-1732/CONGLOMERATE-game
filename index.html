@@ -17481,7 +17481,7 @@ function worldPhase3FullCatalogTable(catalog){
  const value=v=>v==null?'—':nfmt(v);
  const categories={resource:'資源',material:'素材・中間財',equipment:'機械・設備',consumer:'消費財',service:'サービス'};
  const rows=catalog.map(q=>'<tr data-catalog-product="'+esc(q.productId)+'"><td>'+esc(q.productId)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)+'</td><td>'+esc(categories[q.category]??q.category)+'</td><td>'+esc(q.unit??q.serviceUnit??'—')+'</td><td>'+esc(q.implementation)+'</td>'+[q.stockQty,q.householdForecast,q.grossInputPlan,q.netInputPlan,q.openOrders,q.openImportOrders,q.openExportOrders,q.domesticReceiptQty,q.domesticRealizedUnitPrice,q.domesticAcquisitionUnitCost,q.regionalAcquisitionQty,q.regionalAcquisitionUnitCost,q.householdSoldQty,q.internationalImportQty,q.internationalLandedUnitCost,q.internationalExportQty,q.serviceObservedQuantity,q.serviceCustomerQuantity,q.serviceExternalQuantity,q.serviceQuarterFeeUnitPrice,q.serviceQuarterMeteredReference,q.standardVariableCost].map(v=>'<td class="num">'+value(v)+'</td>').join('')+'<td>'+esc(q.standardMissing===null?'—':q.standardMissing.join('、')||'なし')+'</td></tr>').join('');
- return '<details><summary>全'+catalog.length+'品目の市場明細（未観測・未実装を含む）</summary><p class="hint">前月実績と当月の推計・在庫・未処理注文を区別。単位の異なる品目は合算しません。—は対象外または未観測。標準変動原価は前月国内取得（運賃込）、地域現物仕入、輸入取得（運賃・関税込）の数量加重単価・旧資材の現在NPC参考価格・加工費から算出します。自社の電力・保守・配送費・副産物配賦は含みません。未観測の投入品を代替しません。</p><div class="scroll"><table data-full-catalog-market><thead><tr>'+['ID','商品','分類','単位','実装経路','在庫','家計需要推計','総投入計画','純不足','国内注文','輸入注文','輸出注文','国内検収','国内検収単価','国内取得単価（運賃込）','地域仕入数量','地域取得単価','家計実売','輸入検収','輸入取得単価（運賃・関税込）','輸出検収','サービス提供数量','サービス利用数量','外部提供の利用数量','前確定四半期の実請求単価（提供者の現地通貨最小単位）','実電力原価＋5%参考（円・全原価ではない）','標準変動原価（材料＋加工）','未観測投入品'].map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div></details>';
+ return '<details><summary>全'+catalog.length+'品目の市場明細（未観測・未実装を含む）</summary><p class="hint">前月実績と当月の推計・在庫・未処理注文を区別。単位の異なる品目は合算しません。—は対象外または未観測。標準変動原価は前月国内取得（運賃込）、地域現物仕入、輸入取得（運賃・関税込）の数量加重単価・旧資材の現在NPC参考価格・加工費から算出します。自社の電力・保守・配送費・副産物配賦は含みません。補助原材料（飲用水・原皮・食肉・生乳）は実際の地域仕入原価だけを参照し、未観測の投入品を代替しません。</p><div class="scroll"><table data-full-catalog-market><thead><tr>'+['ID','商品','分類','単位','実装経路','在庫','家計需要推計','総投入計画','純不足','国内注文','輸入注文','輸出注文','国内検収','国内検収単価','国内取得単価（運賃込）','地域仕入数量','地域取得単価','家計実売','輸入検収','輸入取得単価（運賃・関税込）','輸出検収','サービス提供数量','サービス利用数量','外部提供の利用数量','前確定四半期の実請求単価（提供者の現地通貨最小単位）','実電力原価＋5%参考（円・全原価ではない）','標準変動原価（材料＋加工）','未観測投入品'].map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div></details>';
 }
 function worldPhase3PreviewForEngine(s,market,code,indexes=null){
  const adoption=worldConsumerDemandAdoptionIndex(s);
@@ -23522,14 +23522,15 @@ function worldCatalogStandardCost(s,code,id,receipts,landed=null){
  const recipe=WORLD_SUPPLEMENTAL_BY_ID.get(id),wire=id===WIRE_RECIPE.productId;
  if(!recipe&&!wire)return null;
  const input=wire?[[WIRE_RECIPE.inputProductId,WIRE_RECIPE.inputPerUnit]]:recipe.inputs;
- if(s.year<(wire?Math.floor(WIRE_RECIPE.availableFrom/12):recipe.year))return null;
+ if(wire?ym(s.year,s.month)<WIRE_RECIPE.availableFrom:s.year<Math.max(recipe.year,TECH_BY_ID[recipe.tech].year))return null;
  if(s.monthCommitted<ym(s.year,s.month)-1)return null;
  landed??=worldCatalogLandedInputIndex(s);
  let material=0;const missing=[],parts=[];
  for(const [key,qty] of input){
   let cost=null,source=null;
-  if(WORLD_PRODUCT_BY_ID.has(key)){
-   const r=receipts.rows.get(receipts.key(code,key)),m=landed.rows.get(landed.key(code,key)),g=landed.regional?.get(landed.key(code,key));
+  if(WORLD_PRODUCT_BY_ID.has(key)||Object.hasOwn(WORLD_AUXILIARY_INPUTS,key)){
+   const catalogued=WORLD_PRODUCT_BY_ID.has(key);
+   const r=catalogued?receipts.rows.get(receipts.key(code,key)):null,m=catalogued?landed.rows.get(landed.key(code,key)):null,g=landed.regional?.get(landed.key(code,key));
    const valid=x=>x&&Number.isSafeInteger(x.amount)&&x.amount>0&&Number.isSafeInteger(x.quantity)&&x.quantity>0;
    const domestic=valid(r)?r:null,imported=valid(m)?m:null,regional=valid(g)?g:null;
    if(domestic||imported||regional){
