@@ -5936,6 +5936,7 @@ function validateEngineering(f,s,e){
  if(!range(engineers(f),0,ENGINEERING_MAX_STAFF)||f.staff.designEngineers===null||
     (e.policy.skill!==undefined&&(!Number.isFinite(e.policy.skill)||e.policy.skill<0||e.policy.skill>100))||
     (e.policy.trainingBase!==undefined&&!range(e.policy.trainingBase,0,200000))||
+    (e.policy.trainingProviderId!==undefined&&(!s.worldExpansion||typeof e.policy.trainingProviderId!=='string'||e.policy.trainingProviderId===f.id||!company(e.policy.trainingProviderId,s)||company(e.policy.trainingProviderId,s).country!==f.country||company(e.policy.trainingProviderId,s).industry!=='service'))||
     !dateOK(e.lastAppliedMonth)){
   errs.push(f.id+'：設計部門の人員・方針が不正です');
  }
@@ -5965,20 +5966,49 @@ function validateEngineering(f,s,e){
  return errs;
 }
 
+// Corporate training is explicitly selected; no implicit external fallback.
+function worldTrainingCapacity(s,provider){
+ if(!isActiveCorporateFirm(provider)||provider.industry!=='service')return 0;
+ const sites=(provider.plants??[]).filter(p=>findSite(p.siteId)?.country===provider.country&&worldDomesticSiteActive(p,p.siteId));
+ return Math.max(0,Math.min(provider.staff.research??0,sites.reduce((n,p)=>n+Math.floor(p.capacity*p.condition/100),0)));
+}
+function worldTrainingProviders(s,client){
+ return s.firms.filter(f=>f!==client&&f.country===client.country&&worldTrainingCapacity(s,f)>0&&(controller(s,f.id)||f.auto));
+}
+function worldTrainingQuote(s,client,provider,trainees,budget){
+ if(!provider||!worldTrainingProviders(s,client).includes(provider))return 0;
+ const month=ym(s.year,s.month),used=(s.worldExpansion.trainingServiceReceipts??[]).filter(t=>t.providerId===provider.id&&t.month===month).reduce((n,t)=>n+t.trainees,0);
+ if(trainees>worldTrainingCapacity(s,provider)-used)return 0;
+ const reference=worldCatalogAutonomousDesiredPrice(s,provider,'PRD-S09');
+ const amount=reference==null?budget:reference*trainees;
+ return Number.isSafeInteger(amount)&&amount>0&&amount<=budget&&Number.isSafeInteger(acc(provider,'cash')+amount)?amount:0;
+}
+function worldTrainingCashPairs(s){
+ return (s.worldExpansion?.trainingServiceReceipts??[]).filter(t=>t.providerId!==undefined).map(t=>({
+  kind:'domesticTradeCash',seller:t.providerId,buyer:t.firmId,yearMonth:t.month,fromJournal:t.providerJournal,toJournal:t.journal,fee:t.amount
+ }));
+}
 function processEngineering(s,f){
  const e=f.partOperations?.engineering;
  if(!e||!engineers(f)||!engineeringEligible(f))return;
  const month=ym(s.year,s.month);
  if(e.lastAppliedMonth===month)return;
 
- const training=Math.min(localFromBase(e.policy.trainingBase??0,f.country,s),Math.max(0,acc(f,'cash')));
+ const budget=Math.min(localFromBase(e.policy.trainingBase??0,f.country,s),s.worldExpansion?phase7AvailableCash(s,f):Math.max(0,acc(f,'cash')));
+ const selected=s.worldExpansion&&e.policy.trainingProviderId,provider=selected?company(selected,s):null;
+ const training=selected?worldTrainingQuote(s,f,provider,engineers(f),budget):budget;
  if(training&&engineeringSkill(f)<100){
   const before=engineeringSkill(f),trainees=engineers(f),journal=s.seq;
   post(f,{labor:training},{cash:training},'製品設計技術者の技能教育','operating',s);
   e.policy.skill=Math.min(100,before+Math.min(2,Math.sqrt(baseFromLocal(training,f.country,s)/100/trainees/100)));
+  if(provider){
+   post(provider,{cash:training},{serviceRevenue:training},'法人技能教育の履行 '+journal,'operating',s);
+   provider._salesNow=(provider._salesNow??0)+training;
+   provider._unitsNow=(provider._unitsNow??0)+trainees;
+  }
   if(s.worldExpansion&&e.policy.skill>before){
    (s.worldExpansion.trainingServiceReceipts??=[]).push({id:'WSE-'+s.seq++,firmId:f.id,month,
-    trainees,before,after:e.policy.skill,amount:training,journal});
+    trainees,before,after:e.policy.skill,amount:training,journal,...(provider?{providerId:provider.id,providerJournal:journal+1}:{})});
   }
  }
 
@@ -6038,7 +6068,10 @@ function engineeringAction(action,id){
   if(!canEdit(f)||!engineeringEligible(f))throw Error('この法人の製品設計部門は変更できません');
   const e=ensureV27Firm(f).partOperations.engineering;
   if(action==='engineeringTraining'){
+   const providerId=inputValue('engineeringTrainingProvider')||'';
+   if(providerId&&!worldTrainingProviders(S,f).some(p=>p.id===providerId))throw Error('技能教育の提供法人が利用できません');
    e.policy.trainingBase=aiNumber('engineeringTraining',0,200000);
+   if(providerId)e.policy.trainingProviderId=providerId;else delete e.policy.trainingProviderId;
   }else if(action==='engineeringPropose'){
    const name=inputValue('engineeringName')?.trim();
    if(!name||name.length>40)throw Error('案件名を1〜40文字で入力してください');
@@ -6097,6 +6130,7 @@ function engineeringStaffPanel(f,edit){
  <p>配置 ${nfmt(count)}人 ／ 月間有効工数 ${nfmt(Math.floor(count*engineeringHoursPerPerson(f)))}時間 ／ 技能 ${nfmt(engineeringSkill(f))} ／ 月額給与 ${fnum(f,payroll)}</p>
  <div class="formgrid"><div class="field"><label for="engineeringTraining">設計技能の月次教育予算（円相当）</label>
  <input id="engineeringTraining" type="number" min="0" max="200000" value="${training}" ${edit?'':'disabled'}></div>
+ ${S.worldExpansion?'<div class="field"><label for="engineeringTrainingProvider">技能教育の提供者</label><select id="engineeringTrainingProvider" '+(edit?'':'disabled')+'><option value="">外部教育（従来）</option>'+[...new Set([...(f.partOperations.engineering.policy.trainingProviderId?[f.partOperations.engineering.policy.trainingProviderId]:[]),...worldTrainingProviders(S,f).map(p=>p.id)])].map(id=>'<option value="'+esc(id)+'" '+(id===f.partOperations.engineering.policy.trainingProviderId?'selected':'')+'>'+esc(company(id,S)?.name??id)+'</option>').join('')+'</select></div>':''}
  <button class="btn" data-action="engineeringTraining" ${edit?'':'disabled'}>設計教育予算を保存</button></div>
  <p class="hint">技術者が在籍する月に、現金の範囲で教育費を支出します。案件の試作・試験費は設計画面で管理します。</p></section>`;
 }
@@ -9246,7 +9280,7 @@ function consolidate(s,rootId=s.playerId){
  })).filter(t=>ids.has(t.seller)&&ids.has(t.buyer)&&insidePeriod(t));
  const phoneCash=worldTelephoneCashPairs(s).filter(t=>ids.has(t.seller)&&ids.has(t.buyer)&&insidePeriod(t));
  const medicalCash=worldMedicalCashPairs(s).filter(t=>ids.has(t.seller)&&ids.has(t.buyer)&&insidePeriod(t));
- const propertyCash=worldPropertyCashPairs(s).filter(t=>ids.has(t.seller)&&ids.has(t.buyer)&&insidePeriod(t));
+ const propertyCash=[...worldPropertyCashPairs(s),...worldTrainingCashPairs(s)].filter(t=>ids.has(t.seller)&&ids.has(t.buyer)&&insidePeriod(t));
  const toolServiceCash=worldToolServiceCashPairs(s).filter(t=>ids.has(t.seller)&&ids.has(t.buyer)&&insidePeriod(t));
  const serviceFees=[...storageCash,...phoneCash,...medicalCash,...propertyCash,...toolServiceCash].reduce((sum,t)=>sum+baseFromLocal(t.fee,company(t.seller,s).country,s),0);
  let insuranceInternalFees=0;
@@ -9419,7 +9453,7 @@ function computePeriodCF(s,rootId,g,bridge){
  const scope=consolidationScope(s,scopeHistory,members,rootId),opens=scope.months;
  const linksEntering=new Map(Object.entries(scope.entries).filter(([id])=>id!==rootId));
  const ignored=new Set(),internationalLegs=new Map();let loanPairs=0;
- for(const t of [...phase7DividendCashPairs(s),...(s.intercompanyTx||[]),...developmentCashPairs(s),...partCashPairs(s),...worldTelephoneCashPairs(s),...worldMedicalCashPairs(s),...worldPropertyCashPairs(s),...worldToolServiceCashPairs(s),...worldPowerCashPairs(s),...worldConstructionCashPairs(s),...worldMiningLandCashPairs(s),...worldInternationalCashPairs(s)]){
+ for(const t of [...phase7DividendCashPairs(s),...(s.intercompanyTx||[]),...developmentCashPairs(s),...partCashPairs(s),...worldTelephoneCashPairs(s),...worldMedicalCashPairs(s),...worldPropertyCashPairs(s),...worldTrainingCashPairs(s),...worldToolServiceCashPairs(s),...worldPowerCashPairs(s),...worldConstructionCashPairs(s),...worldMiningLandCashPairs(s),...worldInternationalCashPairs(s)]){
   if(!memberIds.has(t.seller)||!memberIds.has(t.buyer))continue;
   if(t.yearMonth<Math.max(opens[t.seller]??0,opens[t.buyer]??0))continue;
   if(s.worldExpansion&&!phase7TransactionInScope(scope,t))continue;
@@ -19155,7 +19189,7 @@ const WORLD_VERIFIED_SERVICE_PATHS=Object.freeze({
  'PRD-S06':Object.freeze({revenueState:'EXTERNAL_PRINCIPAL_EXCLUDED',settlementState:'DISBURSED',unit:'件'}),
  'PRD-S07':Object.freeze({revenueState:'EARNED_PREMIUM',settlementState:'ON_CARGO_OUTCOME',unit:'件'}),
  'PRD-S08':Object.freeze({revenueState:'EARNED_FEE',settlementState:'AFTER_ACTUAL_TREATMENT',unit:'診療件数'}),
- 'PRD-S09':Object.freeze({revenueState:'EXTERNAL_EXPENSE',settlementState:'AFTER_SKILL_TRAINING',unit:'人'}),
+ 'PRD-S09':Object.freeze({revenueState:'EARNED_FEE_OR_EXTERNAL_EXPENSE',settlementState:'AFTER_SKILL_TRAINING',unit:'人'}),
  'PRD-S10':Object.freeze({revenueState:'EARNED_FEE',settlementState:'ON_CONNECTION',unit:'通話'}),
  'PRD-S11':Object.freeze({revenueState:'EXTERNAL_EXPENSE',settlementState:'AFTER_SITE_COMPLETION',unit:'件'}),
  'PRD-S12':Object.freeze({revenueState:'EARNED_FEE',settlementState:'ON_MONTHLY_USE',unit:'区画・月'}),
@@ -19210,7 +19244,7 @@ function worldServiceActivity(s,productId){
   amount:t.premium,payout:t.payout
  }));
  if(productId==='PRD-S09')return (w.trainingServiceReceipts??[]).map(t=>({
-  ref:t.id,providerId:null,customerId:t.firmId,month:t.month,quantity:t.trainees,amount:t.amount
+  ref:t.id,providerId:t.providerId??null,customerId:t.firmId,month:t.month,quantity:t.trainees,amount:t.amount
  }));
  if(productId==='PRD-S13')return (w.agencyServiceReceipts??[]).map(t=>({...t,ref:t.id,amount:t.fee}));
  if(productId==='PRD-S12'||productId==='PRD-S14')return (w.propertyContracts??[])
@@ -23479,7 +23513,7 @@ function worldPhase3PlannedInputIndex(s){
 // and never infer a sale price from loan/deposit principal or mixed accounting receipts.
 // Independent supplier and user denominators; external providers have no fictional
 // firm, inventory or revenue. Principal, reimbursements and cost sharing are not fees.
-const WORLD_SERVICE_BILLED_IDS=new Set(['PRD-S04','PRD-S07','PRD-S08','PRD-S10','PRD-S11','PRD-S12','PRD-S13','PRD-S14']);
+const WORLD_SERVICE_BILLED_IDS=new Set(['PRD-S04','PRD-S07','PRD-S08','PRD-S09','PRD-S10','PRD-S11','PRD-S12','PRD-S13','PRD-S14']);
 function worldPhase3ServiceMarketIndex(s,month=ym(s.year,s.month)-1,from=month){
  const firms=new Map(s.firms.map(f=>[f.id,f])),rows=new Map(),usage=new Map(),external=new Map(),fees=new Map(),key=(code,id)=>code+'|'+id;
  const add=(map,k,q,party)=>{
@@ -27412,12 +27446,12 @@ function worldValidateAgencyServices(s){
  }
 }
 function worldValidateTrainingServices(s){
- const rows=s.worldExpansion.trainingServiceReceipts??[],journals=new Map();
+ const rows=s.worldExpansion.trainingServiceReceipts??[],journals=new Map(),match=worldServiceJournalMatcher(s),claimed=new Set();
  if(!Array.isArray(rows))throw Error('技能教育サービス台帳が不正');
  let seq=0;
  for(const t of rows){
   const firm=company(t?.firmId,s),id=Number(t?.id?.split('-')[1]);
-  if(!/^WSE-\d+$/.test(t?.id)||!Number.isSafeInteger(id)||id<=seq||id>=s.seq||t.journal!==id-1||!firm
+  if(!/^WSE-\d+$/.test(t?.id)||!Number.isSafeInteger(id)||id<=seq||id>=s.seq||t.journal!==id-(t.providerId===undefined?1:2)||!firm
    ||!Number.isSafeInteger(t.month)||t.month<WORLD_START_MONTH||t.month>ym(s.year,s.month)
    ||!Number.isSafeInteger(t.trainees)||t.trainees<1||t.trainees>ENGINEERING_MAX_STAFF
    ||!Number.isFinite(t.before)||t.before<0||t.before>=100||!Number.isSafeInteger(t.amount)||t.amount<1
@@ -27429,8 +27463,15 @@ function worldValidateTrainingServices(s){
   if(!archived&&(!j||j.when!==t.month||j.text!=='製品設計技術者の技能教育'||j.dr.length!==1||j.cr.length!==1
    ||j.dr[0][0]!=='labor'||j.dr[0][1]!==t.amount||j.cr[0][0]!=='cash'||j.cr[0][1]!==t.amount))
    throw Error('技能教育サービスの支払仕訳が不正：'+t.id);
+  if(t.providerId!==undefined){
+   const p=company(t.providerId,s);
+   if(!p||p===firm||p.country!==firm.country||p.industry!=='service'||t.providerJournal!==t.journal+1
+    ||!match(p,t.providerJournal,t.month,t.amount,'cash','serviceRevenue','operating','法人技能教育の履行 '+t.journal))throw Error('法人技能教育の提供者・売上仕訳が不正：'+t.id);
+   claimed.add(t.providerJournal);
+  }else if(t.providerJournal!==undefined)throw Error('外部教育に法人売上参照があります');
   seq=id;
  }
+ for(const f of s.firms)if(f.industry==='service')for(const j of f.journals)if(j.text.startsWith('法人技能教育の履行 ')&&!claimed.has(j.id))throw Error('法人技能教育の履行記録がありません');
 }
 function worldValidateExternalLoans(s){
  const rows=s.worldExpansion.externalLoanReceipts??[],journals=new Map();

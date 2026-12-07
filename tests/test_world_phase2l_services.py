@@ -20,6 +20,40 @@ def main():
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.set_content((ROOT / "index.html").read_text(encoding="utf-8"))
         page.wait_for_function("STORAGE_READY")
+        corporate_training = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',era:2020,name:'Corporate training'}),root=company(s.playerId,s);
+ const capital=60000000,payer=s.seq;
+ post(root,{investment:capital},{cash:capital},'検証用設立','investing',s);
+ const provider=initFirm(s,{name:'Training provider',country:'JP',industry:'service',seedBase:600000,publicOwnership:false});
+ provider.owners=[{id:root.id,econ:1,vote:1}];
+ registerEquityLink(s,{parentId:root.id,childId:provider.id,ratio:1,kind:'foundation',considerationLocal:capital,buyerJournal:payer,childJournal:provider.journals.find(j=>j.text==='創業資本').id,bookEquityBase:baseFromLocal(capital,'JP',s),cashAcquiredBase:baseFromLocal(acc(provider,'cash'),'JP',s)});
+ root.staff.designEngineers=2;provider.staff.research=2;root.plants[0].siteId=provider.plants[0].siteId='JP-TOK';syncPlant(root);syncPlant(provider);syncWorldIdentities(s);
+ const e=root.partOperations.engineering;e.policy.trainingBase=1000;e.policy.trainingProviderId=provider.id;
+ const pre=engineeringSkill(root),c=acc(root,'cash'),p=acc(provider,'cash'),before=consolidate(s).pl.intercompanySales;
+ processEngineering(s,root);
+ const t=s.worldExpansion.trainingServiceReceipts[0],r=worldServiceActivity(s,'PRD-S09')[0];
+ const actual=!!t&&t.providerId===provider.id&&t.trainees===2&&r.providerId===provider.id&&r.amount===t.amount;
+ const accounting=acc(root,'cash')===c-t.amount&&acc(provider,'cash')===p+t.amount&&-acc(provider,'serviceRevenue')===t.amount;
+ const skill=engineeringSkill(root)>pre&&t.after===engineeringSkill(root);
+ const elimination=consolidate(s).pl.intercompanySales-before===baseFromLocal(t.amount,'JP',s);
+ const exhausted=worldTrainingQuote(s,root,provider,1,100)===0;
+ const snapshot=JSON.stringify(s);processEngineering(s,root);const replay=snapshot===JSON.stringify(s);
+ const old=structuredClone(s);delete company(root.id,old).partOperations.engineering.policy.trainingProviderId;
+ const restored=!check(parsePayload(savePayload(s))).length&&!consolidate(s).errors.length&&!check(parsePayload(savePayload(old))).length;
+ const reject=mutate=>{const x=structuredClone(s);mutate(x);try{parsePayload(savePayload(x));return false}catch{return true}};
+ const tamper=reject(x=>x.worldExpansion.trainingServiceReceipts[0].providerJournal++)&&reject(x=>x.worldExpansion.trainingServiceReceipts=[]);
+ post(provider,{labor:100},{cash:100},'検証用教育労務','operating',s);
+ s.month=4;s.monthCommitted=ym(s.year,4)-1;applyWorldHistory(s);syncWorldIdentities(s);
+ worldRefreshCatalogDesiredPrices(s);
+ const op=worldCurrentQuarterCatalogOperatingPrice(s,provider,'PRD-S09');
+ const price=op?.cost===100&&op.quantity===2&&op.price===worldCatalogDesiredPrice(100,2,worldCatalogMarkupAt(provider,ym(s.year,4)));
+ const market=worldPhase3ServiceMarketIndex(s,ym(s.year,3),ym(s.year,1)),marketFee=market.fees.get(market.key('JP','PRD-S09'));
+ const coverage=marketFee?.amount===t.amount&&marketFee.quantity===2&&worldQuarterServicePriceCoverage(s,provider).find(x=>x.id==='PRD-S09')?.price===op?.price;
+ const noFallback=(()=>{const x=structuredClone(s),f=company(root.id,x),p=company(provider.id,x);p.staff.research=0;const n=x.worldExpansion.trainingServiceReceipts.length,k=engineeringSkill(f),cash=acc(f,'cash');processEngineering(x,f);return x.worldExpansion.trainingServiceReceipts.length===n&&engineeringSkill(f)===k&&acc(f,'cash')===cash})();
+ return {actual,accounting,skill,elimination,exhausted,replay,restored,tamper,price,coverage,noFallback};
+}""")
+        assert len(corporate_training)==11 and all(corporate_training.values()),corporate_training
+        print("PASS corporate training settlement, capacity, skill, elimination, pricing and save: 11/11",flush=True)
         reservation_cases = page.evaluate("""() => {
           const results=[];
           for(const available of [0,119,120,121]){
