@@ -8645,6 +8645,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   // Preserve pre-existing shipment terms; newly dispatched cargo uses SPEC-079.
   s.worldExpansion.uniformDutyFromSeq??=s.seq;
   s.worldExpansion.freightRateFromSeq??=s.seq;
+  s.worldExpansion.corridorQueueFromSeq??=s.seq;
   s.worldExpansion.corporateTaxFromSeq??=s.seq;
   s.worldExpansion.corporateTaxJPFromSeq??=s.seq;
   s.worldExpansion.corporateTaxUKEarlyFromSeq??=s.seq;
@@ -17201,6 +17202,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.mergerAccountArchiveFromSeq=1;
  state.worldExpansion.miningLandFromSeq=1;
  state.worldExpansion.freightRateFromSeq=1;
+ state.worldExpansion.corridorQueueFromSeq=1;
  state.worldExpansion.catalogFreightAccrualFrom=ym(era,1);
  // Existing saves keep their booked exchange-rate histories. New games share the EUR rate.
  state.worldExpansion.euroFxUnified=true;
@@ -17334,6 +17336,7 @@ function validateWorldExpansion(s){
   throw Error('重量関税の適用開始が不正です');
  if(Object.hasOwn(world,'uniformDutyFromSeq')&&(!Number.isSafeInteger(world.uniformDutyFromSeq)
   ||world.uniformDutyFromSeq<1||world.uniformDutyFromSeq>s.seq))throw Error('国別一律関税の適用開始が不正');
+ if(Object.hasOwn(world,'corridorQueueFromSeq')&&(!Number.isSafeInteger(world.corridorQueueFromSeq)||world.corridorQueueFromSeq<1||world.corridorQueueFromSeq>s.seq))throw Error('国際共通輸送枠の適用開始が不正');
  if(Object.hasOwn(world,'freightRateFromSeq')&&(!Number.isSafeInteger(world.freightRateFromSeq)
   ||world.freightRateFromSeq<1||world.freightRateFromSeq>s.seq))throw Error('方式別運賃の適用開始が不正');
  if(Object.hasOwn(world,'routeDistanceVersion')&&![1,2].includes(world.routeDistanceVersion))throw Error('路線距離の版が不正');
@@ -24943,6 +24946,30 @@ function worldInternationalFuelRequired(profile,quantity){
  }
  return Math.ceil(profile.distanceKm*quantity/(profile.fuelScale??600));
 }
+// Shared corridor capacity is a simulation parameter, not a measured historical value.
+// FIFO whole-load departure slots across independent operators. Booked dates
+// survive cancellation; legacy saves migrate prospectively.
+function worldInternationalCorridorQueueAdd(index,profileId,slot,load){
+ const k=profileId+'|'+slot;index.used.set(k,(index.used.get(k)??0)+load);
+ index.last.set(profileId,Math.max(index.last.get(profileId)??slot,slot));
+}
+function worldInternationalCorridorQueueIndex(w,from){
+ const index={used:new Map(),last:new Map()};
+ for(const t of w.internationalShipments??[]){
+  const slot=t.corridorQueue?.slot??t.dispatchedAt;
+  if(slot<from)continue;
+  const id=w.internationalRoutes[t.routeId]?.profileId;
+  if(id)worldInternationalCorridorQueueAdd(index,id,slot,t.loadKg??t.quantity);
+ }
+ return index;
+}
+function worldInternationalCorridorSlot(index,profileId,profile,month,load){
+ const capacity=profile.capacityKg;
+ if(!Number.isSafeInteger(load)||load<1||load>capacity)return null;
+ let slot=Math.max(month,index.last.get(profileId)??month);
+ while((index.used.get(profileId+'|'+slot)??0)+load>capacity)slot++;
+ return {slot,delay:slot-month,capacity};
+}
 function worldInternationalQuote(s,route,productId,quantity,unitPriceSeller,buyerId,paymentDays=0,cargoLitres=0){
  const seller=company(route.ownerCompanyId,s),buyer=company(buyerId,s),
   profile=worldInternationalProfile(route.profileId,s),
@@ -24965,8 +24992,11 @@ function worldInternationalQuote(s,route,productId,quantity,unitPriceSeller,buye
  const sellerRate=Math.round(s.world[seller.country].fx*100000),
   buyerRate=Math.round(s.world[buyer.country].fx*100000);
  const prepaidBuyer=Math.round(prepaidSeller*sellerRate/buyerRate);
+ const month=ym(s.year,s.month),queueEnabled=s.seq>=s.worldExpansion.corridorQueueFromSeq;
+ const corridorQueue=queueEnabled?worldInternationalCorridorSlot(worldInternationalCorridorQueueIndex(s.worldExpansion,month),route.profileId,profile,month,load.loadKg):null;
+ if(queueEnabled&&!corridorQueue)return {problem:'共通輸送枠を超える貨物'};
  const customsRule=worldInternationalCustomsRule(s,route.profileId,productId,
-  ym(s.year,s.month)+profile.transitMonths,s.seq);
+  month+profile.transitMonths+(corridorQueue?.delay??0),s.seq);
  if(customsRule?.annualQuotaKg!=null){
   const yearStart=ym(s.year,1),yearEnd=ym(s.year+1,1);
   const used=(s.worldExpansion?.internationalShipments??[])
@@ -24986,7 +25016,7 @@ function worldInternationalQuote(s,route,productId,quantity,unitPriceSeller,buye
   return {problem:'国際取引の原価・通貨換算・実残高が不足'};
  return {quantity,...load,unitPriceSeller,bookCost,fuelRequired,fuelCost,goodsSeller,
   prepaidSeller,prepaidBuyer,sellerRate,buyerRate,...(priced?{freightSeller}:{}),
-  ...(tariffBps===undefined?{}:{tariffBps}),dutyBuyer,totalBuyer};
+  ...(tariffBps===undefined?{}:{tariffBps}),...(corridorQueue?{corridorQueue}:{}),dutyBuyer,totalBuyer};
 }
 function worldInternationalResolveOrders(s,events=[]){
  const w=s.worldExpansion;if(!w)return;
@@ -25050,7 +25080,7 @@ function worldProcessInternationalOrders(s,events,pending,controlled){
    }
    const t={id:'IS-'+s.seq++,orderId:o.id,routeId:route.id,warehouseId:h.id,
     sellerId:seller.id,buyerId:buyer.id,sellerPlantId:route.plantId,buyerPlantId:h.plantId,
-    productId:o.productId,dispatchedAt:month,dueAt:month+profile.transitMonths,
+    productId:o.productId,dispatchedAt:month,dueAt:month+profile.transitMonths+(quote.corridorQueue?.delay??0),
     status:'IN_TRANSIT',receivedAt:null,refundedAt:null,
     ...quote,journals:{dispatch:start,terminal:null}};
    if(paymentDays)t.credit={...(o.paymentTerms?{dueDate:o.paymentTerms.dueDate,dueMonth:o.paymentTerms.dueMonth}:worldInternationalCreditDeadline(month,paymentDays)),
@@ -25059,7 +25089,7 @@ function worldProcessInternationalOrders(s,events,pending,controlled){
     const rail=WORLD_DOMESTIC_CORRIDORS[profile.transfer.railId];
     const fuelRail=Math.ceil(rail.km*quote.loadKg/rail.fuelScale);
     t.transfer={warehouseId:transfer.id,railId:profile.transfer.railId,seaId:profile.transfer.seaId,
-     railDueAt:month+Math.max(1,Math.ceil(rail.km/400)),arrivedAt:null,boardedAt:null,
+     railDueAt:month+Math.max(1,Math.ceil(rail.km/400))+(quote.corridorQueue?.delay??0),arrivedAt:null,boardedAt:null,
      fuelRail,fuelSea:quote.fuelRequired-fuelRail};
    }
    const bank=worldInternationalOrderBank(route.profileId,o);
@@ -25073,7 +25103,7 @@ function worldProcessInternationalOrders(s,events,pending,controlled){
    o.acceptedQty=q;o.shipmentId=t.id;o.status=q===o.quantity?'FILLED':'PARTIAL';
    o.result=q===o.quantity?'FILLED':'REMAINDER_UNFILLED';
    o.sellerDecision??='AI';o.decisionAt??=month;
-   events.push('国際B2B '+o.id+' 出荷 '+q+'/'+o.quantity+' kg');
+   events.push('国際B2B '+o.id+' 出荷 '+q+'/'+o.quantity+' kg'+(quote.corridorQueue?.delay?' / 共通経路待機 '+quote.corridorQueue.delay+'か月':''));
    break;
   }
   if(!o.result)o.result='NO_ALLOCATION';
@@ -25381,7 +25411,7 @@ function worldValidateInternationalTransfer(s,t,route,profile,month){
  const warehouse=w.domesticWarehouses?.[route.transferWarehouseId];
  const terminal=t.receivedAt??t.refund?.confirmedAt??t.refundedAt??month;
  if(!handoff||handoff.warehouseId!==warehouse?.id||handoff.railId!==profile.transfer.railId
-  ||handoff.seaId!==profile.transfer.seaId||handoff.railDueAt!==t.dispatchedAt+Math.max(1,Math.ceil(rail.km/400))
+  ||handoff.seaId!==profile.transfer.seaId||handoff.railDueAt!==t.dispatchedAt+Math.max(1,Math.ceil(rail.km/400))+(t.corridorQueue?.delay??0)
   ||handoff.fuelRail!==Math.ceil(rail.km*(t.loadKg??t.quantity)/rail.fuelScale)
   ||handoff.fuelSea!==worldInternationalFuelRequired(sea,t.loadKg??t.quantity)
   ||(handoff.arrivedAt!==null&&(!Number.isSafeInteger(handoff.arrivedAt)
@@ -25390,7 +25420,7 @@ function worldValidateInternationalTransfer(s,t,route,profile,month){
      ||handoff.boardedAt<handoff.arrivedAt+profile.transfer.dwellMonths||handoff.boardedAt>terminal
      ||handoff.boardedAt>=WORLD_INTERNATIONAL_ROUTE_EVIDENCE[route.profileId].untilMonth))
   ||(t.status==='DELIVERED'&&handoff.boardedAt===null)
-  ||t.dueAt!==(handoff.boardedAt===null?t.dispatchedAt+profile.transitMonths:handoff.boardedAt+sea.transitMonths))
+  ||t.dueAt!==(handoff.boardedAt===null?t.dispatchedAt+profile.transitMonths+(t.corridorQueue?.delay??0):handoff.boardedAt+sea.transitMonths))
   throw Error('国際貨物の鉄道・保管・船積み履歴が不正：'+t.id);
  const sales=(w.domesticAssetTransfers??[]).filter(x=>x.assetId===warehouse.id);
  if(worldDomesticAssetOwnerAt(warehouse,sales,t.id,s)!==t.sellerId)throw Error('積替え倉庫の原始貨物所有者が不正：'+t.id);
@@ -25519,7 +25549,7 @@ function worldValidateInternationalLogistics(s){
   ordersById.set(o.id,o);
   orderSequence=seq;orderMonth=o.placedAt;
  }
- const routeMonths=new Map(),reservations=new Map();
+ const routeMonths=new Map(),reservations=new Map(),corridors={used:new Map(),last:new Map()};
  const receivable=new Map(),payable=new Map(),dutyPayable=new Map(),bankRemittances=new Map();
  let shipmentSequence=0;
  for(const t of shipments){
@@ -25528,6 +25558,8 @@ function worldValidateInternationalLogistics(s){
   const seq=Number(t.id?.slice(3));
   const load=profile&&order?worldInternationalLoad(profile,t.quantity,order.cargoLitres??0,order.quantity):null;
   const rule=worldInternationalCustomsRule(s,r?.profileId,t.productId,t.dueAt,t.journals?.dispatch);
+  const queueEnabled=t.journals?.dispatch>=w.corridorQueueFromSeq;
+  const expectedQueue=queueEnabled&&profile&&load?worldInternationalCorridorSlot(corridors,r.profileId,profile,t.dispatchedAt,load.loadKg):null;
   if(!/^IS-[1-9]\d*$/.test(t.id)||!Number.isSafeInteger(seq)||seq<=shipmentSequence
    ||seq>=s.seq||!order||order.shipmentId!==t.id
    ||order.routeId!==t.routeId||order.warehouseId!==t.warehouseId
@@ -25558,7 +25590,8 @@ function worldValidateInternationalLogistics(s){
    ||(t.dutyBuyer??0)!==worldInternationalDutyBuyer(rule,t.tariffBps,t.goodsSeller,t.sellerRate,t.buyerRate,t.quantity)
    ||(t.totalBuyer??t.prepaidBuyer)!==t.prepaidBuyer+(t.dutyBuyer??0)
    ||(t.totalBuyer??t.prepaidBuyer)>order.maxPaymentBuyer
-   ||t.dispatchedAt!==order.closedAt||(!profile.transfer&&t.dueAt!==t.dispatchedAt+profile.transitMonths)
+   ||t.dispatchedAt!==order.closedAt||(!profile.transfer&&t.dueAt!==t.dispatchedAt+profile.transitMonths+(t.corridorQueue?.delay??0))
+   ||(queueEnabled?(!expectedQueue||!t.corridorQueue||Object.keys(t.corridorQueue).length!==3||Object.keys(expectedQueue).some(k=>t.corridorQueue[k]!==expectedQueue[k])):Object.hasOwn(t,'corridorQueue'))
    ||t.journals?.dispatch!==seq-((order.paymentDays??0)?2:4)||Boolean(t.credit)!==Boolean(order.paymentDays)
    ||(t.status==='IN_TRANSIT'&&(t.journals.terminal!==null||t.receivedAt!==null||t.refundedAt!==null))
    ||(t.status!=='IN_TRANSIT'&&(!Number.isSafeInteger(t.journals.terminal)||t.journals.terminal<=seq))
@@ -25578,6 +25611,7 @@ function worldValidateInternationalLogistics(s){
     ||asset.retirementJournal<=lastJournal)
     throw Error('除却済み国際設備と貨物の決済履歴が不一致：'+t.id);
   }
+  worldInternationalCorridorQueueAdd(corridors,r.profileId,t.corridorQueue?.slot??t.dispatchedAt,load.loadKg);
   worldValidateInternationalTransfer(s,t,r,profile,month);
   if(t.acceptances!==undefined){
    const rows=t.acceptances,invalid=()=>Error('国際貨物の分割検収台帳が不正：'+t.id);

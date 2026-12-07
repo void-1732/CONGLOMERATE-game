@@ -17,6 +17,50 @@ def main(observe_receipts=None):
         page.wait_for_function("STORAGE_READY")
         if observe_receipts is not None:
             observe_receipts(page)
+        corridor_queue=page.evaluate("""()=>{
+ const s=newWorldGame({country:'UK',name:'Shared corridor queue'}),root=s.playerId,profileId='FR-UK-CHANNEL-1994',profile=WORLD_INTERNATIONAL_CORRIDORS[profileId],w=s.worldExpansion;
+ const buyers=[],sellers=[],routes=[],warehouses=[];
+ const put=(f,id,q,v)=>{post(f,{materials:v},{cash:v},'検証用現物取得','operating',s);f.stock[id]={q,v};};
+ for(let i=0;i<3;i++){
+  const b=initFirm(s,{country:'UK',name:'Buyer '+i,seedBase:1900000}),f=initFirm(s,{country:'FR',name:'Seller '+i,seedBase:1900000});
+  b.plants[0].siteId='UK-LON';f.plants[0].siteId='FR-PAR';
+  for(const x of [b,f]){x.research.tree.done=[...new Set([...x.research.tree.done,'production-1'])];x.auto=false;}
+  put(f,'PRD-E15',1,2500);put(f,'PRD-M16',100,1000);put(f,'PRD-R19',20,1000);put(b,'PRD-E20',1,200);
+  buyers.push(b);sellers.push(f);
+ }
+ const date=m=>{s.year=2000;s.month=m;s.monthCommitted=ym(2000,m)-1;applyWorldHistory(s);syncWorldIdentities(s)};
+ date(1);
+ for(let i=0;i<3;i++){
+  const f=sellers[i],b=buyers[i];s.playerId=f.id;routes.push(worldInternationalRegisterRoute(s,f.id,profileId));
+  s.playerId=b.id;warehouses.push(worldInternationalInstallWarehouse(s,b.id,b.plants[0].id,profileId));
+ }
+ s.playerId=root;syncWorldIdentities(s);
+ const order=(i,q)=>{s.playerId=buyers[i].id;const o=worldInternationalPlaceOrder(s,buyers[i].id,{routeId:routes[i].id,warehouseId:warehouses[i].id,productId:'PRD-R19',quantity:q,unitPriceSeller:100,maxPaymentBuyer:1000000});s.playerId=sellers[i].id;worldInternationalActOrder(s,sellers[i].id,o.id,'approve');s.playerId=root;return o;};
+ const a=order(0,6),b=order(1,5),c=order(2,5);
+ date(2);worldInternationalResolveOrders(s);
+ const [x,y,z]=w.internationalShipments,m=ym(2000,2),base=profile.transitMonths;
+ if(!z)throw Error(JSON.stringify({orders:[a,b,c],shipments:w.internationalShipments.length,cash:buyers.map(f=>acc(f,'cash'))}));
+ const first=x.corridorQueue.slot===m&&x.dueAt===m+base;
+ const queued=y.corridorQueue.slot===m+1&&z.corridorQueue.slot===m+1&&y.dueAt===m+base+1&&z.dueAt===y.dueAt;
+ const noEarly=w.internationalShipments.every(t=>t.status==='IN_TRANSIT'&&t.journals.terminal===null);
+ const intact=[a,b,c].every(o=>o.status==='FILLED')&&worldValidateInternationalLogistics(s)&&!check(s).length;
+ const restore=!check(parsePayload(savePayload(s))).length;
+ const reject=mutate=>{const bad=structuredClone(s);mutate(bad.worldExpansion.internationalShipments);try{parsePayload(savePayload(bad));return false}catch{return true}};
+ const tamper=reject(ts=>ts[1].corridorQueue.slot--)&&reject(ts=>{delete ts[1].corridorQueue})&&reject(ts=>ts[1].dueAt--);
+ date(3);worldInternationalReceiveShipments(s);
+ const arrival=x.status==='DELIVERED'&&y.status==='IN_TRANSIT'&&z.status==='IN_TRANSIT'&&buyers[0].stock['PRD-R19'].q===6&&!buyers[1].stock['PRD-R19'];
+ const snapshot=JSON.stringify(s);worldInternationalReceiveShipments(s);const replay=snapshot===JSON.stringify(s);
+ date(4);worldInternationalReceiveShipments(s);
+ const settled=y.status==='DELIVERED'&&z.status==='DELIVERED'&&buyers[1].stock['PRD-R19'].q===5&&buyers[2].stock['PRD-R19'].q===5&&sellers.every(f=>acc(f,'worldShipmentStock')===0);
+ const final=!check(s).length&&!check(parsePayload(savePayload(s))).length;
+ const old=structuredClone(s);delete old.worldExpansion.corridorQueueFromSeq;
+ for(const t of old.worldExpansion.internationalShipments){delete t.corridorQueue;t.dueAt=t.dispatchedAt+base;}
+ const legacy=!check(parsePayload(savePayload(old))).length;
+ const future=worldInternationalCorridorSlot(worldInternationalCorridorQueueIndex(w,m+1),profileId,profile,m+1,1);
+ return {first,queued,noEarly,intact,restore,tamper,arrival,replay,settled,final,legacy,futureSlot:future.slot===m+2};
+}""")
+        assert len(corridor_queue)==12 and all(corridor_queue.values()),corridor_queue
+        print("PASS shared international corridor queue, FIFO, due dates, receipt, save: 12/12",flush=True)
         auto_import=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Independent import test'}),root=s.playerId;
  const b=initFirm(s,{country:'UK',name:'UK input buyer',industry:'manufacturing',seedBase:1900000});
