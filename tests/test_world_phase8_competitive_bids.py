@@ -820,6 +820,74 @@ const s=newWorldGame({country:'JP',name:'Treasury survivor',era:2020});
         assert len(treasury_exchange)==14 and all(treasury_exchange.values()),treasury_exchange
         print("PASS surviving treasury shares, two corporate holders and public share classes:",len(treasury_exchange),flush=True)
 
+        price_succession=page.evaluate("""()=>{
+ const initial=newWorldGame({country:'JP',name:'Price policy succession',era:2020}),root=company(initial.playerId,initial);
+ const make=name=>initFirm(initial,{name,country:'JP',industry:'manufacturing',seedBase:650000,publicOwnership:true});
+ const a=make('Origin'),b=make('Successor'),d=make('Next successor'),minor=make('Minority origin');
+ syncWorldIdentities(initial);ensureMAState(initial);post(root,{cash:5000000000},{capital:5000000000},'検証用資本','financing',initial);
+ for(const f of [a,b,d,minor]){executeMADeal(initial,root.id,f.id,f===minor?70:100,2.5);post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',initial);}
+ worldSetCatalogMarkup(initial,a,2300);worldSetCatalogMarkup(initial,b,1100);worldSetCatalogMarkup(initial,d,1700);worldSetCatalogMarkup(initial,minor,3200);
+ initial.month=4;initial.monthCommitted=ym(initial.year,4)-1;applyWorldHistory(initial);
+ const m=a.models.find(x=>x.status==='active'),mm=minor.models.find(x=>x.status==='active');
+ const cost=productCostQuote(a,m.design||DESIGN_DEFAULT,initial).unitCost;worldVehicleApplyCostPlus(initial,a,m,cost);
+ const mc=productCostQuote(minor,mm.design||DESIGN_DEFAULT,initial).unitCost;worldVehicleApplyCostPlus(initial,minor,mm,mc);
+ const price=m.priceBase,quarter=m.worldPriceReviewQuarter;
+ const get=(s,f,id)=>company(f.id,s).models.find(x=>x.id===id);
+ const validate=s=>{try{worldValidateCatalogDesiredPrices(s);return true}catch(e){return false}};
+ const clone=()=>structuredClone(initial),checks={};
+ const tr=clone(),ta=company(a.id,tr),tb=company(b.id,tr);
+ const pl=ta.plants[0];for(const plant of ta.plants)plant.focus='all';
+ transferPlantBusiness(tr,ta,tb,pl.id,{modelId:m.id});
+ const tm=get(tr,b,m.id);
+ checks.plantTransfer=!!tm&&tm.priceBase===price&&tm.worldPriceReviewQuarter===quarter&&validate(tr);
+ checks.plantRestore=!!get(parsePayload(savePayload(tr)),b,m.id);
+ const it=clone(),ia=company(a.id,it),ib=company(b.id,it);
+ integrateBusiness(it,ia,ib);
+ checks.businessIntegration=!!get(it,b,m.id)&&get(it,b,m.id).priceBase===price&&validate(it);
+ checks.businessRestore=!!get(parsePayload(savePayload(it)),b,m.id);
+ const advance=(st,n)=>{for(let i=0;i<n;i++){const at=ym(st.year,st.month)+1;st.year=Math.floor(at/12);st.month=at%12+1;st.monthCommitted=at-1;applyWorldHistory(st);processGroupMergers(st,[]);}};
+ const merge=(st,from,to)=>{const p=startGroupMerger(st,root.id,from.id,to.id);advance(st,p.duration);return groupMergerPlans(st).find(x=>x.id===p.id)};
+ const st=clone(),p1=merge(st,a,b);
+ if(p1.status!=='completed')throw Error('first '+p1.issue);
+ checks.firstMerger=get(st,b,m.id).priceBase===price&&validate(st)&&!check(st).length;
+ const p2=merge(st,b,d);
+ if(p2.status!=='completed')throw Error('second '+p2.issue);
+ const inherited=get(st,d,m.id);
+ checks.secondMerger=inherited.priceBase===price&&inherited.worldPriceReviewQuarter===quarter&&validate(st);
+ checks.mergerRestore=!!get(parsePayload(savePayload(st)),d,m.id)&&!consolidate(st).errors.length;
+ const bad=structuredClone(st),bm=get(bad,d,m.id);bm.worldPriceReviewBasis.price++;
+ checks.tamperPrice=!validate(bad);
+ const unknown=structuredClone(st);get(unknown,d,m.id).worldPriceReviewBasis.policyFirmId='MISSING';
+ checks.tamperOrigin=!validate(unknown);
+ const old=clone();delete get(old,a,m.id).worldPriceReviewBasis.policyFirmId;
+ checks.legacyRead=validate(old);
+ const oldA=company(a.id,old),oldB=company(b.id,old);for(const plant of oldA.plants)plant.focus='all';
+ transferPlantBusiness(old,oldA,oldB,oldA.plants[0].id,{modelId:m.id});
+ checks.legacyTransfer=validate(old)&&get(old,b,m.id).worldPriceReviewBasis.policyFirmId===a.id;
+ const successor=company(d.id,st),newCost=productCostQuote(successor,inherited.design||DESIGN_DEFAULT,st).unitCost;
+ worldVehicleApplyCostPlus(st,successor,inherited,newCost);
+ checks.nextReview=inherited.worldPriceReviewBasis.policyFirmId===d.id&&inherited.priceBase===worldCatalogDesiredPrice(newCost,1,1700)&&validate(st);
+ const sx=newWorldGame({country:'JP',name:'Minority priced vehicle',era:2020});
+ const buyer=initFirm(sx,{name:'Surviving manufacturer',country:'JP',industry:'manufacturing',seedBase:2000000,publicOwnership:true});
+ const target=initFirm(sx,{name:'Minority manufacturer',country:'JP',industry:'manufacturing',seedBase:650000,publicOwnership:true});
+ syncWorldIdentities(sx);ensureMAState(sx);post(buyer,{cash:1000000000},{capital:1000000000},'検証用資本','financing',sx);
+ executeMADeal(sx,buyer.id,target.id,70,2.5,'ai');
+ // Fixture simulates policy set during a prior authorized ownership period.
+ target.catalogMarkupHistory=[{fromQuarter:worldVehiclePriceReviewQuarter(sx)+3,bps:3200}];
+ sx.month=4;sx.monthCommitted=ym(sx.year,4)-1;applyWorldHistory(sx);
+ const model=target.models.find(x=>x.status==='active'),quoted=productCostQuote(target,model.design||DESIGN_DEFAULT,sx).unitCost;
+ worldVehicleApplyCostPlus(sx,target,model,quoted);const before=model.priceBase;
+ const q=phase8MinorityExchangeQuote(sx,buyer,target),plan=startGroupMerger(sx,buyer.id,target.id,buyer.id,'ai');
+ advance(sx,plan.duration);const done=groupMergerPlans(sx).find(x=>x.id===plan.id),survivor=company(buyer.id,sx);
+ if(done.status!=='completed')throw Error('minority '+done.issue);
+ checks.minorityShares=done.exchangeReceipt.newShares===q.newShares&&survivor.shareRegistry.issued===q.postShares;
+ checks.minorityVehicle=get(sx,buyer,model.id).priceBase===before&&validate(sx);
+ checks.minorityRestore=!check(parsePayload(savePayload(sx))).length&&!consolidate(sx,buyer.id).errors.length;
+ return checks;
+}""")
+        assert len(price_succession)==15 and all(price_succession.values()),price_succession
+        print("PASS quarterly price policy, business transfers and minority merger succession: 15/15",flush=True)
+
         staff_succession=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Staff succession'}),root=company(s.playerId,s);
  const make=name=>initFirm(s,{name,country:'JP',industry:'manufacturing',seedBase:650000,publicOwnership:true});

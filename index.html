@@ -2135,9 +2135,13 @@ function worldVehicleCanReviewPrice(s,m){return !s.worldExpansion||m.worldPriceR
 function worldVehicleMarkPriceReview(s,m){if(s.worldExpansion)m.worldPriceReviewQuarter=worldVehiclePriceReviewQuarter(s);}
 // Shared cost-plus target for all automatic vehicle pricing paths; quote is a standard cost estimate, not complete realized cost.
 function worldVehicleCostPlus(s,f,cost){return worldCatalogDesiredPrice(cost,1,worldCatalogMarkupAt(f,worldVehiclePriceReviewQuarter(s)));}
+// Preserve the reviewing legal firm's frozen price policy through every business/model succession.
+function worldVehicleCarryPriceBasis(s,source,m){
+ if(s.worldExpansion&&m.worldPriceReviewBasis&&m.worldPriceReviewBasis.policyFirmId===undefined)m.worldPriceReviewBasis.policyFirmId=source.id;
+}
 function worldVehicleApplyCostPlus(s,f,m,cost){
  const quarter=worldVehiclePriceReviewQuarter(s),marginBps=worldCatalogMarkupAt(f,quarter),price=worldVehicleCostPlus(s,f,cost);
- m.priceBase=price;m.worldPriceReviewBasis={quarter,cost,marginBps,price};worldVehicleMarkPriceReview(s,m);return price;
+ m.priceBase=price;m.worldPriceReviewBasis={quarter,cost,marginBps,price,policyFirmId:f.id};worldVehicleMarkPriceReview(s,m);return price;
 }
 function rivalMonthlyStrategy(s,f,events){
  if(f.player||controller(s,f.id)||f.lifecycle?.phase==='withdrawn'||!f.auto)return;
@@ -3585,7 +3589,7 @@ function transferPlantBusiness(s,source,target,plantId,{modelId='',moveAllStaff=
   const goods=source.goods[modelId]||{q:0,v:0};if(goods.q){
    if(acc(target,'cash')<goods.v)throw Error('移管先の完成品在庫買取資金が不足');
    localAssetTransfer(s,source,target,'goods',goods.q,goods.v,'車種在庫の簿価譲渡');}
-  target.models.push(model);target.goods[modelId]={...goods};target.plans[modelId]=source.plans[modelId]||0;
+  worldVehicleCarryPriceBasis(s,source,model);target.models.push(model);target.goods[modelId]={...goods};target.plans[modelId]=source.plans[modelId]||0;
   source.models=source.models.filter(x=>x.id!==modelId);delete source.goods[modelId];delete source.plans[modelId];
   const projects=source.projects.filter(x=>x.fromModel===modelId);target.projects.push(...projects);source.projects=source.projects.filter(x=>x.fromModel!==modelId);
   for(const k of Object.keys(target.brand))target.brand[k]=Math.max(target.brand[k]||0,source.brand[k]||0);
@@ -3615,7 +3619,7 @@ function integrateBusiness(s,source,target){reorganizeEligibility(s,source,targe
  // Move remaining products and their book inventory even if not attached to a plant.
  for(const m of [...source.models]){const stock=source.goods[m.id]||{q:0,v:0};
   if(stock.v){if(acc(target,'cash')<stock.v)throw Error('統合先の完成品在庫買受資金が不足');localAssetTransfer(s,source,target,'goods',stock.q,stock.v,'事業統合・完成品の簿価譲渡');}
-  target.models.push(m);target.goods[m.id]={...stock};target.plans[m.id]=source.plans[m.id]||0;
+  worldVehicleCarryPriceBasis(s,source,m);target.models.push(m);target.goods[m.id]={...stock};target.plans[m.id]=source.plans[m.id]||0;
   source.models=source.models.filter(x=>x.id!==m.id);delete source.goods[m.id];delete source.plans[m.id];}
  // Transfer all remaining raw materials at book value: stock ledger stays exact.
  for(const [k,lot] of Object.entries(source.stock)){if(!lot?.q)continue;
@@ -3863,6 +3867,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player'){
    to.journals.at(-1).mergerLenderInterest=lenderMoves.filter(m=>m.interest).map(m=>({id:m.id,amount:m.interest}));}
  }
  to.plants.push(...from.plants);from.plants=[];
+ for(const m of from.models)worldVehicleCarryPriceBasis(s,from,m);
  to.models.push(...from.models);from.models=[];
  for(const [key,g] of Object.entries(from.goods)){
   if(!from.models.some(m=>m.id===key)&&to.goods[key]){
@@ -23760,7 +23765,10 @@ function worldValidateCatalogDesiredPrices(s){
    const q=m.worldPriceReviewQuarter;
    if(q!==undefined&&(!Number.isSafeInteger(q)||q%3!==0||q<WORLD_START_MONTH||q>worldVehiclePriceReviewQuarter(s)))throw Error('車種価格の四半期見直し台帳が不正');
    const b=m.worldPriceReviewBasis;
-   if(b!==undefined&&(!b||q===undefined||b.quarter!==q||b.marginBps!==worldCatalogMarkupAt(f,q)||b.price!==worldCatalogDesiredPrice(b.cost,1,b.marginBps)))throw Error('車種希望価格の原価台帳が不正');
+   if(b!==undefined){
+    const policy=b?.policyFirmId===undefined?f:company(b.policyFirmId,s);
+    if(!b||!policy||policy.country!==f.country||q===undefined||b.quarter!==q||b.marginBps!==worldCatalogMarkupAt(policy,q)||b.price!==worldCatalogDesiredPrice(b.cost,1,b.marginBps))throw Error('車種希望価格の原価台帳が不正');
+   }
   }
   const prices=f.catalogDesiredPrices;
   if(prices===undefined)continue;
