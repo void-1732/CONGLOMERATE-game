@@ -18281,6 +18281,10 @@ function worldCatalogPricingPanel(s,f,editable){
  if(!f||!isActiveCorporateFirm(f))return '';
  const q=Math.floor(ym(s.year,s.month)/3)*3,current=worldCatalogMarkupAt(f,q),next=worldCatalogMarkupAt(f,q+3);
  const rows=Object.entries(f.catalogDesiredPrices??{}).filter(([id,r])=>r.quarter===q&&r.currency===firmCurrency(f,s)).map(([id,r])=>'<tr><td>'+esc(WORLD_PRODUCT_BY_ID.get(id)?.name??id)+'</td><td class="num">'+nfmt(r.costValue/r.costQuantity)+'</td><td class="num">'+(r.marginBps/100)+'%</td><td class="num">'+nfmt(r.price)+'</td></tr>').join('');
+ const operatingCatalogRows=Object.entries(f.catalogOperatingPrices?.rows??{}).filter(([id])=>worldCurrentQuarterCatalogOperatingPrice(s,f,id)).map(([id,r])=>{
+  const unit=WORLD_PRODUCT_BY_ID.get(id).category==='service'?worldServiceTerms(id).unit:worldProductUnit(id);
+  return '<tr><td>'+esc(WORLD_PRODUCT_BY_ID.get(id).name)+' / '+esc(unit)+'</td><td class="num">'+nfmt(r.quantity)+'</td><td class="num">'+nfmt(r.directCost)+'</td><td class="num">'+nfmt(r.allocatedOverhead)+'</td><td class="num">'+nfmt(r.cost/r.quantity)+'</td><td class="num">'+(r.price==null?'—':nfmt(r.price))+'</td></tr>';
+ }).join('');
  const savedServiceRows=Object.entries(f.serviceDesiredPrices??{}).filter(([id])=>worldCurrentServiceDesiredPrice(s,f,id)).map(([id,r])=>{
   const basis={OPERATING_ALLOCATION:'実営業費用（売上比配賦）',DIRECT_COST:'直接原価（部分）',METERED_COST:'計量原価（部分）'}[r.basis];
   return '<tr><td>'+esc(WORLD_PRODUCT_BY_ID.get(id).name)+' / '+esc(worldServiceTerms(id).unit)+'</td><td>'+esc(basis)+'</td><td class="num">'+nfmt(r.costValue/r.costQuantity)+'</td><td class="num">'+(r.marginBps/100)+'%</td><td class="num">'+nfmt(r.price)+'</td></tr>';
@@ -18297,7 +18301,7 @@ function worldCatalogPricingPanel(s,f,editable){
   const r=direct.providers.get(direct.key(f.id,id));
   return r?['<tr><td>'+esc(WORLD_PRODUCT_BY_ID.get(id).name)+' / '+esc(r.unit)+'</td><td class="num">'+nfmt(r.cost/r.quantity)+'</td><td class="num">'+(r.policyMarkupBps/100)+'%</td><td class="num">'+(r.reference==null?'—':nfmt(r.reference))+'</td></tr>']:[];
  }).join('');
- return '<section class="panel span12"><h3>法人の商品希望価格方針</h3><p class="hint">現物品目および実原価を観測できるサービスの参考上乗せ率。現在 '+(current/100)+'%・次四半期 '+(next/100)+'%。実際の販売価格・手動契約・家計価格は強制変更しません。</p><form class="row" data-world-catalog-markup><label for="world-catalog-markup">次四半期の原価上乗せ率（%）</label><input type="number" id="world-catalog-markup" min="5" max="50" step="1" required value="'+(next/100)+'" '+(editable?'':'disabled')+'><button type="submit" class="btn sm" '+(editable?'':'disabled')+'>方針を保存</button></form><details><summary>当四半期の商品希望価格（現地通貨の最小単位）</summary><div class="scroll"><table><thead><tr><th>商品</th><th>基準原価</th><th>上乗せ率</th><th>希望単価</th></tr></thead><tbody>'+(rows||'<tr><td colspan="4">価格算定済みの現物品目なし</td></tr>')+'</tbody></table></div></details><details><summary>当四半期の確定サービス希望価格（請求額とは独立）</summary><p class="hint">前四半期の観測原価から四半期初に確定。営業費用配賦を優先し、観測できない場合の直接・計量原価は部分原価として区別します。未観測品目は価格を補造しません。</p><div class="scroll"><table><thead><tr><th>サービス / 単位</th><th>原価の根拠</th><th>基準原価</th><th>上乗せ率</th><th>希望単価</th></tr></thead><tbody>'+ (savedServiceRows||'<tr><td colspan="5">確定済みサービス希望価格なし</td></tr>')+'</tbody></table></div></details><details><summary>サービスの前四半期実電力原価＋当四半期方針（部分原価・請求単価ではない）</summary><div class="scroll"><table><thead><tr><th>サービス</th><th>実電力原価/単位</th><th>上乗せ率</th><th>参考単価</th></tr></thead><tbody>'+(serviceRows||'<tr><td colspan="4">実績未観測</td></tr>')+'</tbody></table></div></details><details><summary>建設竣工・物流燃料の前四半期原価＋当四半期方針（日本・kg貨物のみ・部分原価）</summary><div class="scroll"><table><thead><tr><th>サービス / 単位</th><th>直接原価/単位</th><th>上乗せ率</th><th>参考単価</th></tr></thead><tbody>'+(directRows||'<tr><td colspan="4">実績未観測</td></tr>')+'</tbody></table></div></details><details><summary>前四半期の実営業費用配賦＋当四半期方針（参考・売上比配賦）</summary><p class="hint">全請求収益が仕訳と一致し、費用記録が保持されたサービス専業法人のみ。売上比で実営業費用を配賦し、税・金融費用等は除外。混業・記録不足は未観測。請求額は変更しません。</p><div class="scroll"><table><thead><tr><th>サービス / 単位</th><th>配賦営業費用/単位</th><th>上乗せ率</th><th>参考単価</th></tr></thead><tbody>'+(operatingRows||'<tr><td colspan="4">実績未観測</td></tr>')+'</tbody></table></div></details></section>';
+ return '<section class="panel span12"><h3>法人の商品希望価格方針</h3><p class="hint">現物品目および実原価を観測できるサービスの参考上乗せ率。現在 '+(current/100)+'%・次四半期 '+(next/100)+'%。実際の販売価格・手動契約・家計価格は強制変更しません。</p><form class="row" data-world-catalog-markup><label for="world-catalog-markup">次四半期の原価上乗せ率（%）</label><input type="number" id="world-catalog-markup" min="5" max="50" step="1" required value="'+(next/100)+'" '+(editable?'':'disabled')+'><button type="submit" class="btn sm" '+(editable?'':'disabled')+'>方針を保存</button></form><details><summary>当四半期の商品希望価格（現地通貨の最小単位）</summary><div class="scroll"><table><thead><tr><th>商品</th><th>基準原価</th><th>上乗せ率</th><th>希望単価</th></tr></thead><tbody>'+(rows||'<tr><td colspan="4">価格算定済みの現物品目なし</td></tr>')+'</tbody></table></div></details><details><summary>現物・サービス横断の四半期営業原価と希望価格</summary><p class="hint">売上・直接売上原価が法人仕訳と一致した品目だけを対象に、残る営業費用を売上比で配賦します。未照合法人は表示せず、金融・税・為替費用を除外。実際の注文単価とは独立した参考価格です。</p><div class="scroll"><table><thead><tr><th>商品 / 単位</th><th>実販売数量</th><th>直接原価</th><th>配賦営業費用</th><th>単位営業原価</th><th>希望単価</th></tr></thead><tbody>'+(operatingCatalogRows||'<tr><td colspan="6">照合済み実績なし</td></tr>')+'</tbody></table></div></details><details><summary>当四半期の確定サービス希望価格（請求額とは独立）</summary><p class="hint">前四半期の観測原価から四半期初に確定。営業費用配賦を優先し、観測できない場合の直接・計量原価は部分原価として区別します。未観測品目は価格を補造しません。</p><div class="scroll"><table><thead><tr><th>サービス / 単位</th><th>原価の根拠</th><th>基準原価</th><th>上乗せ率</th><th>希望単価</th></tr></thead><tbody>'+ (savedServiceRows||'<tr><td colspan="5">確定済みサービス希望価格なし</td></tr>')+'</tbody></table></div></details><details><summary>サービスの前四半期実電力原価＋当四半期方針（部分原価・請求単価ではない）</summary><div class="scroll"><table><thead><tr><th>サービス</th><th>実電力原価/単位</th><th>上乗せ率</th><th>参考単価</th></tr></thead><tbody>'+(serviceRows||'<tr><td colspan="4">実績未観測</td></tr>')+'</tbody></table></div></details><details><summary>建設竣工・物流燃料の前四半期原価＋当四半期方針（日本・kg貨物のみ・部分原価）</summary><div class="scroll"><table><thead><tr><th>サービス / 単位</th><th>直接原価/単位</th><th>上乗せ率</th><th>参考単価</th></tr></thead><tbody>'+(directRows||'<tr><td colspan="4">実績未観測</td></tr>')+'</tbody></table></div></details><details><summary>前四半期の実営業費用配賦＋当四半期方針（参考・売上比配賦）</summary><p class="hint">全請求収益が仕訳と一致し、費用記録が保持されたサービス専業法人のみ。売上比で実営業費用を配賦し、税・金融費用等は除外。混業・記録不足は未観測。請求額は変更しません。</p><div class="scroll"><table><thead><tr><th>サービス / 単位</th><th>配賦営業費用/単位</th><th>上乗せ率</th><th>参考単価</th></tr></thead><tbody>'+(operatingRows||'<tr><td colspan="4">実績未観測</td></tr>')+'</tbody></table></div></details></section>';
 }
 document.addEventListener('submit',event=>{
  const form=event.target.closest('[data-world-catalog-markup]');
@@ -23897,6 +23901,112 @@ function worldValidateServiceDesiredPrices(s,f){
    ||r.price!==worldCatalogDesiredPrice(r.costValue,r.costQuantity,r.marginBps))throw Error('サービス希望価格の四半期台帳が不正');
  }
 }
+// Reconcile the completed legal-firm quarter before allocating overhead.
+// Direct sold stock and construction WIP cost first; remaining operating
+// expenses by realized revenue, never by incomparable physical units.
+function worldQuarterCatalogOperatingCosts(s){
+ const end=Math.floor(ym(s.year,s.month)/3)*3,from=end-3,w=s.worldExpansion,byFirm=new Map(),activity=new Map(),invalid=new Set();
+ if(!w||from<WORLD_START_MONTH||s.monthCommitted<end-1)return byFirm;
+ const firms=new Map(s.firms.map(f=>[f.id,f]));
+ const add=(firmId,id,month,q,revenue,directCost=0)=>{
+  if(month<from||month>=end||!firms.has(firmId))return;
+  if(!Number.isSafeInteger(month)||!WORLD_PRODUCT_BY_ID.has(id)||![q,revenue,directCost].every(Number.isSafeInteger)||q<1||revenue<1||directCost<0){invalid.add(firmId);return;}
+  const products=activity.get(firmId)??new Map(),r=products.get(id)??{quantity:0,revenue:0,directCost:0};
+  r.quantity+=q;r.revenue+=revenue;r.directCost+=directCost;
+  if(![r.quantity,r.revenue,r.directCost].every(Number.isSafeInteger)){invalid.add(firmId);return;}
+  products.set(id,r);activity.set(firmId,products);
+ };
+ for(const t of w.physicalDeliveries??[])add(t.sellerId,t.productId,t.month,t.quantity,t.amount,t.bookCost);
+ for(const t of w.householdSales??[])add(t.sellerId,t.productId,t.month,t.quantity,t.quantity*t.unitPrice,t.bookCost);
+ for(const t of w.domesticShipments??[]){
+  if(t.acceptances?!t.acceptances.some(r=>r.month>=from&&r.month<end):t.status!=='DELIVERED'||t.receivedAt<from||t.receivedAt>=end)continue;
+  for(const r of worldDomesticReceiptLots(s,t)){
+   add(r.sellerId,t.productId,r.receivedAt,r.quantity,r.amount,r.bookCost);
+   if(r.fuelBookCost!==undefined&&r.freightCost>0){
+    if(worldProductUnit(t.productId)!=='kg'){if(r.receivedAt>=from&&r.receivedAt<end)invalid.add(r.sellerId);}
+    else add(r.sellerId,'PRD-S03',r.receivedAt,r.quantity,r.freightCost);
+   }
+  }
+ }
+ for(const t of w.internationalShipments??[]){
+  if(t.acceptances?!t.acceptances.some(r=>r.month>=from&&r.month<end):t.status!=='DELIVERED'||t.receivedAt<from||t.receivedAt>=end)continue;
+  for(const r of worldInternationalReceiptLots(s,t)){
+   add(r.sellerId,t.productId,r.receivedAt,r.quantity,r.goodsSeller,r.bookCost);
+   if(r.freightSeller>0){
+    if(worldProductUnit(t.productId)!=='kg'){if(r.receivedAt>=from&&r.receivedAt<end)invalid.add(r.sellerId);}
+    else add(r.sellerId,'PRD-S03',r.receivedAt,r.quantity,r.freightSeller);
+   }
+  }
+ }
+ for(const id of WORLD_SERVICE_BILLED_IDS){
+  if(id==='PRD-S11'){
+   for(const t of w.constructionReceipts??[])add(t.sellerId,id,t.month,1,t.amount,t.bookCost);
+   continue;
+  }
+  for(const t of worldServiceActivity(s,id))if(t.amount>0)add(t.providerId,id,t.month,t.quantity,t.amount);
+ }
+ const overheadAccounts=new Set(['labor','rndExpense','advert','maintenance','depreciation','otherExpense']);
+ for(const [firmId,products] of activity){
+  const f=firms.get(firmId),journals=f.journals??[];
+  if(invalid.has(firmId)||(f.country!=='JP'&&w.modernCurrencyVersion!==1)||!journals.length
+   ||(journals.length>=10000&&journals[0].when>=from))continue;
+  if((s.groupMergerPlans??[]).some(p=>p.status==='completed'&&[p.fromId,p.toId].includes(firmId)&&p.finishedMonth>=from&&p.finishedMonth<end))continue;
+  let revenue=0,cogs=0,overhead=0,otherRevenue=0;
+  for(const j of journals){
+   if(j.when<from||j.when>=end||j.kind!=='operating')continue;
+   for(const [sign,legs] of [[1,j.dr],[-1,j.cr]])for(const [a,n] of legs){
+    if(a==='sales'||a==='serviceRevenue')revenue-=sign*n;
+    else if(a==='otherRevenue')otherRevenue-=sign*n;
+    else if(a==='cogs')cogs+=sign*n;
+    else if(overheadAccounts.has(a))overhead+=sign*n;
+   }
+  }
+  const items=[...products].sort((a,b)=>a[0].localeCompare(b[0])),
+   actualRevenue=items.reduce((n,[,r])=>n+r.revenue,0),direct=items.reduce((n,[,r])=>n+r.directCost,0);
+  if(![revenue,cogs,overhead,otherRevenue,actualRevenue,direct,cogs+overhead].every(Number.isSafeInteger)
+   ||revenue<1||actualRevenue!==revenue||direct!==cogs||otherRevenue!==0||overhead<0||cogs+overhead<1)continue;
+  const shares=phase7LiquidationApportion(overhead,items.map(([,r])=>r.revenue)),marginBps=worldCatalogMarkupAt(f,end);
+  const rows=Object.fromEntries(items.map(([id,r],i)=>{
+   const cost=r.directCost+shares[i];
+   return [id,{...r,allocatedOverhead:shares[i],cost,price:cost>0?worldCatalogDesiredPrice(cost,r.quantity,marginBps):null}];
+  }));
+  byFirm.set(firmId,{quarter:end,sourceFrom:from,sourceTo:end-1,currency:firmCurrency(f,s),marginBps,revenue,cogs,overhead,rows});
+ }
+ return byFirm;
+}
+function worldRefreshQuarterCatalogOperatingPrices(s){
+ const month=ym(s.year,s.month);
+ if(!s.worldExpansion||month%3!==0||month===WORLD_START_MONTH||s.monthCommitted<month-1)return;
+ for(const [id,record] of worldQuarterCatalogOperatingCosts(s)){
+  const f=company(id,s);
+  if(isActiveCorporateFirm(f)&&!(f.distress?.stage>=3)&&f.catalogOperatingPrices?.quarter!==month)f.catalogOperatingPrices=record;
+ }
+}
+function worldCurrentQuarterCatalogOperatingPrice(s,f,id){
+ const r=f.catalogOperatingPrices,quarter=Math.floor(ym(s.year,s.month)/3)*3;
+ return r?.quarter===quarter&&r.currency===firmCurrency(f,s)?r.rows[id]??null:null;
+}
+function worldValidateQuarterCatalogOperatingPrices(s,f){
+ const r=f.catalogOperatingPrices;
+ if(r===undefined)return;
+ const fail=()=>{throw Error('商品別営業原価の四半期台帳が不正');};
+ if(!r||!Number.isSafeInteger(r.quarter)||r.quarter%3||r.quarter<=WORLD_START_MONTH||r.quarter>ym(s.year,s.month)
+  ||r.sourceFrom!==r.quarter-3||r.sourceTo!==r.quarter-1||!(/^[A-Z]{3}$/).test(r.currency)
+  ||r.marginBps!==worldCatalogMarkupAt(f,r.quarter)||!r.rows||typeof r.rows!=='object'||Array.isArray(r.rows)
+  ||![r.revenue,r.cogs,r.overhead,r.cogs+r.overhead].every(Number.isSafeInteger)||r.revenue<1||r.cogs<0||r.overhead<0||r.cogs+r.overhead<1)fail();
+ const items=Object.entries(r.rows).sort((a,b)=>a[0].localeCompare(b[0]));
+ if(!items.length)fail();
+ let revenue=0,cogs=0,overhead=0;
+ for(const [id,x] of items){
+  if(!WORLD_PRODUCT_BY_ID.has(id)||!x||![x.quantity,x.revenue,x.directCost,x.allocatedOverhead,x.cost].every(Number.isSafeInteger)
+   ||x.quantity<1||x.revenue<1||x.directCost<0||x.allocatedOverhead<0||x.cost!==x.directCost+x.allocatedOverhead
+   ||x.price!==(x.cost>0?worldCatalogDesiredPrice(x.cost,x.quantity,r.marginBps):null))fail();
+  revenue+=x.revenue;cogs+=x.directCost;overhead+=x.allocatedOverhead;
+ }
+ if(revenue!==r.revenue||cogs!==r.cogs||overhead!==r.overhead)fail();
+ const shares=phase7LiquidationApportion(r.overhead,items.map(([,x])=>x.revenue));
+ if(items.some(([,x],i)=>x.allocatedOverhead!==shares[i]))fail();
+}
 function worldRefreshCatalogDesiredPrices(s){
  // Record cost-based reference prices for every operating legal firm, even
  // when the player or a controlled firm determines actual sale terms manually.
@@ -23915,6 +24025,7 @@ function worldRefreshCatalogDesiredPrices(s){
   }
  }
  worldRefreshServiceDesiredPrices(s);
+ worldRefreshQuarterCatalogOperatingPrices(s);
 }
 function worldCatalogCurrentDesiredPrice(s,f,id){
  const r=f.catalogDesiredPrices?.[id],quarter=Math.floor(ym(s.year,s.month)/3)*3;
@@ -23932,6 +24043,7 @@ function worldValidateCatalogDesiredPrices(s){
  for(const f of s.firms){
   worldValidateCatalogMarkup(s,f);
   worldValidateServiceDesiredPrices(s,f);
+  worldValidateQuarterCatalogOperatingPrices(s,f);
   for(const m of f.models??[]){
    const q=m.worldPriceReviewQuarter;
    if(q!==undefined&&(!Number.isSafeInteger(q)||q%3!==0||q<WORLD_START_MONTH||q>worldVehiclePriceReviewQuarter(s)))throw Error('車種価格の四半期見直し台帳が不正');

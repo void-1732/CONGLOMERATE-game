@@ -575,6 +575,54 @@ def main():
 }""")
         assert len(service_operating_costs)==17 and all(service_operating_costs.values()),service_operating_costs
         print("PASS quarterly service operating cost allocation and frozen desired price ledger: 17/17",flush=True)
+        mixed_catalog_operating=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',era:2020,name:'Mixed catalog realized operating cost'}),root=company(s.playerId,s);
+ const amount=60000000,payer=s.seq;
+ post(root,{investment:amount},{cash:amount},'検証用の設立','investing',s);
+ const f=initFirm(s,{name:'Mixed catalog seller',country:'JP',industry:'service',seedBase:600000,publicOwnership:false});
+ f.owners=[{id:root.id,econ:1,vote:1}];registerEquityLink(s,{parentId:root.id,childId:f.id,ratio:1,kind:'foundation',considerationLocal:amount,buyerJournal:payer,childJournal:f.journals.find(j=>j.text==='創業資本').id,bookEquityBase:baseFromLocal(amount,'JP',s),cashAcquiredBase:baseFromLocal(acc(f,'cash'),'JP',s)});
+ root.plants[0].siteId=f.plants[0].siteId='JP-TOK';syncPlant(root);syncPlant(f);syncWorldIdentities(s);f.staff.sales=Math.max(f.staff.sales,5);
+ const ids=WORLD_PRODUCTS.filter(p=>p.category!=='service').map(p=>p.id),receipts=[];
+ for(const id of ids){
+  post(f,{materials:100},{cash:100},'検証用実物在庫','operating',s);
+  const old=f.stock[id]??={q:0,v:0};old.q++;old.v+=100;
+  receipts.push(worldLocalPhysicalDelivery(s,f.id,f.plants[0].id,root.id,root.plants[0].id,id,1,150));
+ }
+ for(const [id,q,price] of [['PRD-S12',1,20000],['PRD-S14',2,5000]]){
+  const t=worldOfferPropertyService(s,root.id,f.id,f.plants[0].id,id,q,price);worldActOnPropertyService(s,f.id,t.id,'accept');
+ }
+ worldSettlePropertyServices(s,[]);
+ post(f,{labor:6001},{cash:6001},'検証用労務','operating',s);post(f,{maintenance:2999},{cash:2999},'検証用維持費','operating',s);
+ post(f,{interestExpense:123},{cash:123},'検証用金融費用','financing',s);
+ worldSetCatalogMarkup(s,f,2000);
+ const early=!worldQuarterCatalogOperatingCosts(s).has(f.id);
+ s.month=4;s.monthCommitted=ym(s.year,4)-1;applyWorldHistory(s);
+ const before=JSON.stringify(s),r=worldQuarterCatalogOperatingCosts(s).get(f.id);
+ const coverage=ids.length===135&&Object.keys(r?.rows??{}).length===137&&ids.every(id=>r.rows[id]?.quantity===1);
+ const direct=receipts.every(t=>r.rows[t.productId].directCost===t.bookCost)&&r.cogs===receipts.reduce((n,t)=>n+t.bookCost,0);
+ const service=r.rows['PRD-S12'].revenue===20000&&r.rows['PRD-S14'].quantity===2&&r.rows['PRD-S12'].directCost===0;
+ const recon=r.revenue===50250&&r.overhead===9000&&Object.values(r.rows).reduce((n,x)=>n+x.cost,0)===r.cogs+r.overhead;
+ const exact=Object.values(r.rows).every(x=>x.price===worldCatalogDesiredPrice(x.cost,x.quantity,2000));
+ const readonly=JSON.stringify(s)===before;
+ const rejected=mutate=>{const x=structuredClone(s);mutate(company(f.id,x),x);return !worldQuarterCatalogOperatingCosts(x).has(f.id);};
+ const inQuarter=(q,x,dr,cr)=>{x.month=3;post(q,dr,cr,'検証用未照合仕訳','operating',x);x.month=4;};
+ const unmatchedRevenue=rejected((q,x)=>inQuarter(q,x,{cash:1},{sales:1}));
+ const unmatchedCogs=rejected((q,x)=>inQuarter(q,x,{cogs:1},{cash:1}));
+ const archived=rejected(q=>q.journals=Array.from({length:10000},()=>({when:ym(s.year,1)})));
+ const old=!f.catalogOperatingPrices;
+ worldRefreshCatalogDesiredPrices(s);
+ const frozen=JSON.stringify(f.catalogOperatingPrices)===JSON.stringify(r)&&worldCurrentQuarterCatalogOperatingPrice(s,f,'PRD-S12')?.price===r.rows['PRD-S12'].price;
+ const saved=parsePayload(savePayload(s)),restored=JSON.stringify(company(f.id,saved).catalogOperatingPrices)===JSON.stringify(r)&&!check(saved).length;
+ const rejectLedger=mutate=>{const x=structuredClone(s);mutate(company(f.id,x).catalogOperatingPrices);try{worldValidateCatalogDesiredPrices(x);return false}catch(e){return true}};
+ const tamper=rejectLedger(x=>x.rows[ids[0]].price++)&&rejectLedger(x=>x.rows[ids[0]].allocatedOverhead++)&&rejectLedger(x=>x.revenue++);
+ s.month=5;s.monthCommitted=ym(s.year,5)-1;applyWorldHistory(s);worldRefreshCatalogDesiredPrices(s);
+ const within=JSON.stringify(f.catalogOperatingPrices)===JSON.stringify(r);
+ s.month=7;s.monthCommitted=ym(s.year,7)-1;applyWorldHistory(s);worldRefreshCatalogDesiredPrices(s);
+ const expired=worldCurrentQuarterCatalogOperatingPrice(s,f,ids[0])===null;
+ return {early,coverage,direct,service,recon,exact,readonly,unmatchedRevenue,unmatchedCogs,archived,old,frozen,restored,tamper,within,expired};
+}""")
+        assert len(mixed_catalog_operating)==16 and all(mixed_catalog_operating.values()),mixed_catalog_operating
+        print("PASS mixed 135 physical catalog products and services, direct cost, operating allocation and quarterly save: 16/16",flush=True)
         regional_receipts = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Regional actual price feedback'}),id='PRD-M33';
  const make=(name,site)=>{const f=initFirm(s,{name,country:'JP',industry:'manufacturing',seedBase:5000000});
