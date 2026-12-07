@@ -3432,7 +3432,7 @@ function phase7ValidateShareLots(s,f){
  for(const l of (s.equityLinks??[]).filter(l=>l.childId===f.id&&l.shareQuantity!==undefined)){
   if(!Number.isSafeInteger(l.shareQuantity)||l.shareQuantity<1||!Number.isSafeInteger(l.remainingShares)||l.remainingShares<0||l.remainingShares>l.shareQuantity
    ||(l.acquisitionActiveShares!==undefined&&(!Number.isSafeInteger(l.acquisitionActiveShares)||l.acquisitionActiveShares<l.shareQuantity||Math.abs(l.ratio-l.shareQuantity/l.acquisitionActiveShares)>1e-12))
-   ||(l.remainingShares>0&&!f.shareRegistry.owners.some(o=>o.id===l.parentId)))throw Error('株主名簿の取得株数履歴が不正：'+f.id);
+   ||(l.remainingShares>0&&!f.shareRegistry.owners.some(o=>o.id===l.parentId)))throw Error('株主名簿の取得株数履歴が不正：'+f.id+' lot='+l.id+' parent='+l.parentId+' acquired='+l.shareQuantity+' remaining='+l.remainingShares+' acquisitionActive='+l.acquisitionActiveShares+' ratio='+l.ratio+' ownerPresent='+f.shareRegistry.owners.some(o=>o.id===l.parentId));
  }
  for(const owner of f.shareRegistry.owners.filter(o=>o.id!=='PUBLIC')){
   const links=(s.equityLinks??[]).filter(l=>l.parentId===owner.id&&l.childId===f.id&&((l.remainingRatio??l.ratio)>0||(l.remainingShares??0)>0));
@@ -5222,6 +5222,15 @@ function bankruptcyCashBid(s,seller,target,units){
  }
  return null;
 }
+// Exact cumulative apportionment preserves each original live share balance.
+function phase7LiquidationApportion(total,weights){
+ if(!Number.isSafeInteger(total)||total<0||weights.some(w=>!Number.isSafeInteger(w)||w<0))throw Error('清算ロット配分が不正');
+ const denominator=weights.reduce((n,w)=>n+BigInt(w),0n);
+ if(total&&!denominator)throw Error('清算ロット配分元がありません');
+ let prefix=0n,assigned=0n;
+ return weights.map(w=>{prefix+=BigInt(w);const next=denominator?BigInt(total)*prefix/denominator:0n;
+  const part=Number(next-assigned);assigned=next;return part;});
+}
 function bankruptcyMoveHolding(s,seller,target,basis,units,toId){
  const {owner,oldUnits,records,totalCost}=basis;
  if(!Number.isSafeInteger(units)||units<1||units>oldUnits)throw Error('清算株式数が不正です');
@@ -5251,12 +5260,15 @@ function bankruptcyMoveHolding(s,seller,target,basis,units,toId){
  const weightTotal=oldWeights.reduce((n,x)=>n+x,0);
  if(weightTotal<1)throw Error('取得履歴の保有比率が不正です');
  const survivors=registry?priorCount-qty:remainingUnits,bookRemaining=totalCost-cost;
+ const retained=registry?phase7LiquidationApportion(survivors,oldWeights):null;
+ const costWeights=registry?records.map((l,i)=>retained[i]>0?Math.max(0,Math.round(l.remainingConsiderationLocal??l.considerationLocal??0)):0):null;
+ const retainedCosts=registry?phase7LiquidationApportion(bookRemaining,costWeights.some(w=>w>0)?costWeights:retained):null;
  for(let i=0;i<records.length;i++){
   const l=records[i],priorCost=Math.max(0,Math.round(l.remainingConsiderationLocal??l.considerationLocal??0));
   if(!s.equityLinks?.some(x=>x.id===l.id)){s.equityLinks??=[];s.equityLinks.push(l);}
   l.originalRatio??=l.ratio;l.originalConsiderationLocal??=l.considerationLocal;
-  const keepUnits=i===records.length-1?survivors-assignedUnits:Math.floor(survivors*oldWeights[i]/weightTotal);
-  const keepCost=i===records.length-1?bookRemaining-assignedCost:
+  const keepUnits=registry?retained[i]:i===records.length-1?survivors-assignedUnits:Math.floor(survivors*oldWeights[i]/weightTotal);
+  const keepCost=registry?retainedCosts[i]:i===records.length-1?bookRemaining-assignedCost:
    (totalCost>0?Math.floor(bookRemaining*priorCost/totalCost):0);
   l.remainingRatio=registry?keepUnits/(registry.issued-registry.treasury):roundShare(keepUnits/1000000);
   if(registry)l.remainingShares=keepUnits;

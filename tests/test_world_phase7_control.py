@@ -114,6 +114,29 @@ try{
 }""")
         assert len(liquidation)==9 and all(liquidation.values()),liquidation
         print("PASS Phase 7 SPEC-056/117/120: whole share liquidation, cash only, quarter review")
+        multi_lot_liquidation=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Multi-lot liquidation'}),root=company(s.playerId,s);
+ ensureBankruptcyLiquidationState(s);
+ const [seller,target,buyer]=s.firms.filter(f=>f.id!==root.id&&f.country==='JP'&&f.owners.every(o=>o.id==='PUBLIC'));
+ for(const f of [seller,buyer])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ for(let i=0;i<3;i++)executeMADeal(s,seller.id,target.id,phase7SharePercent(target,1),2.5,'ai');
+ const lots=s.equityLinks.filter(l=>l.parentId===seller.id&&l.childId===target.id);
+ if(lots.length!==3||lots.some(l=>l.shareQuantity!==1))throw Error('multi-lot setup');
+ const historical=lots.map(l=>[l.id,l.shareQuantity,l.ratio,l.considerationLocal]);
+ const before=acc(seller,'investment'),basis=bankruptcyHoldingBasis(s,seller,target);
+ const payment=bankruptcyQuoteLocal(s,target,seller.country,1,.70);
+ bankruptcySaleToFirm(s,seller,target,basis,{buyer,units:1,payment},{});
+ const count=lots.reduce((n,l)=>n+l.remainingShares,0),cost=lots.reduce((n,l)=>n+l.remainingConsiderationLocal,0);
+ const clean=!check(s).length&&!check(parsePayload(savePayload(s))).length;
+ const valid=lots.every(l=>l.remainingShares>=0&&l.remainingShares<=l.shareQuantity&&
+   (l.remainingShares>0||l.remainingConsiderationLocal===0));
+ const history=JSON.stringify(historical)===JSON.stringify(lots.map(l=>[l.id,l.shareQuantity,l.ratio,l.considerationLocal]));
+ const exact=count===2&&target.shareRegistry.owners.find(o=>o.id===seller.id)?.count===2
+   &&target.shareRegistry.owners.find(o=>o.id===buyer.id)?.count===1;
+ return {clean,valid,history,exact,cost:cost===acc(seller,'investment')&&before-cost===Math.round(before/3)};
+}""")
+        assert len(multi_lot_liquidation)==5 and all(multi_lot_liquidation.values()),multi_lot_liquidation
+        print("PASS Phase 7 multi-lot liquidation: exact retained shares, historical lots, carrying cost and save roundtrip")
         rollback=page.evaluate("""()=>{
           const s=newWorldGame({country:'JP',name:'Atomic acquisition rollback'}),buyer=company(s.playerId,s);
           const target=s.firms.find(f=>f.id!==buyer.id&&f.country==='JP'&&f.owners.every(o=>o.id==='PUBLIC'));
