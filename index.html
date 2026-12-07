@@ -17401,6 +17401,14 @@ function worldPhase3Preview(s,market,playable,indexes=null){
  if(!playable)return '';
  return worldMarketEngineCodes(s,market).map(code=>worldPhase3PreviewForEngine(s,market,code,indexes)).join('');
 }
+// All catalog rows remain inspectable, including no-activity and unsupported
+// service rows. Do not turn unknown observations into zero sales.
+function worldPhase3FullCatalogTable(catalog){
+ const value=v=>v==null?'—':nfmt(v);
+ const categories={resource:'資源',material:'素材・中間財',equipment:'機械・設備',consumer:'消費財',service:'サービス'};
+ const rows=catalog.map(q=>'<tr data-catalog-product="'+esc(q.productId)+'"><td>'+esc(q.productId)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)+'</td><td>'+esc(categories[q.category]??q.category)+'</td><td>'+esc(q.unit??q.serviceUnit??'—')+'</td><td>'+esc(q.implementation)+'</td>'+[q.stockQty,q.householdForecast,q.grossInputPlan,q.netInputPlan,q.openOrders,q.openImportOrders,q.openExportOrders,q.domesticReceiptQty,q.domesticRealizedUnitPrice,q.householdSoldQty,q.internationalImportQty,q.internationalExportQty,q.serviceObservedQuantity].map(v=>'<td class="num">'+value(v)+'</td>').join('')+'</tr>').join('');
+ return '<details><summary>全'+catalog.length+'品目の市場明細（未観測・未実装を含む）</summary><p class="hint">前月実績と当月の推計・在庫・未処理注文を区別。単位の異なる品目は合算しません。—は対象外または未観測。</p><div class="scroll"><table data-full-catalog-market><thead><tr>'+['ID','商品','分類','単位','実装経路','在庫','家計需要推計','総投入計画','純不足','国内注文','輸入注文','輸出注文','国内検収','国内検収単価','家計実売','輸入検収','輸出検収','サービス実績'].map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div></details>';
+}
 function worldPhase3PreviewForEngine(s,market,code,indexes=null){
  const adoption=worldConsumerDemandAdoptionIndex(s);
  const quotes=WORLD_PRODUCTS.filter(p=>p.category==='consumer')
@@ -17453,6 +17461,7 @@ function worldPhase3PreviewForEngine(s,market,code,indexes=null){
   <h4>${referenceArea}商品市場・全${catalog.length}品目の集計</h4>
   <p class="hint">実在庫・投入計画・未処理受注のある${activeRows.length}品目（先頭12件）。投入計画と受注は重複し得るため合算しません。不足は法人共通在庫と配送先別の未着注文・輸送中貨物を一度だけ控除した数量です。国際注文は未検収の需要であり売上・貿易実績ではありません。未実装サービスの取引量は未算定。</p>
   <div class="scroll"><table><thead><tr><th>商品</th><th>単位</th><th>実在庫</th><th>総投入計画</th><th>在庫・発注控除後不足</th><th>国内未処理受注</th><th>輸入未処理注文</th><th>輸出未処理受注</th></tr></thead><tbody>${catalogRows}</tbody></table></div>
+   ${worldPhase3FullCatalogTable(catalog)}
   <h4>${referenceArea}前月の商品別国際貨物検収</h4>
   <p class="hint">経済地域別・現物検収数量と商品代金の円相当。出荷・未検収・関税・運賃・カタログ外完成車は含みません。</p>
   ${foreignRows?`<div class="scroll"><table><thead><tr><th>商品</th><th>単位</th><th>輸入数量</th><th>輸出数量</th><th>輸入商品代金</th><th>輸出商品代金</th></tr></thead><tbody>${foreignRows}</tbody></table></div>`:'<p class="hint">前月の商品別国際貨物検収はありません。</p>'}
@@ -25132,6 +25141,32 @@ function worldUseProcurementSiteNeed(sites,site,quantity){
  if(!Number.isSafeInteger(quantity)||quantity<1||quantity>available)throw Error('地域投入需要の割当超過');
  sites.set(site,available-quantity);
 }
+// Pending freight orders do not own fuel yet, but autonomous procurement
+// must not promise the same physical fuel to another buyer or production line.
+function worldProcurementOrderFuel(s,o){
+ const w=s.worldExpansion,domestic=w.domesticRoutes?.[o.routeId];
+ if(domestic){
+  const p=WORLD_DOMESTIC_CORRIDORS[domestic.profileId];
+  if(p&&Number.isSafeInteger(o.requestedQty)&&o.requestedQty>0)
+   return {id:p.fuel,quantity:worldDomesticFreightUnits(domestic,o.requestedQty)};
+ }
+ const international=w.internationalRoutes?.[o.routeId],p=WORLD_INTERNATIONAL_CORRIDORS[international?.profileId];
+ if(p&&Number.isSafeInteger(o.quantity)&&o.quantity>0)
+  return {id:p.fuel,quantity:worldInternationalFuelRequired(p,worldInternationalLoad(p,o.quantity,o.cargoLitres??0).loadKg)};
+ return null;
+}
+function worldProcurementDomesticPathHolds(s){
+ const w=s.worldExpansion,route=new Map(),warehouse=new Map();
+ const add=(map,id,q)=>{if(id)map.set(id,(map.get(id)??0)+q);};
+ for(const o of w.domesticOrders??[])if(o.status==='OPEN'){
+  add(route,o.routeId,o.requestedQty);add(warehouse,o.warehouseId,o.requestedQty);
+ }
+ for(const o of w.internationalOrders??[])if(o.status==='OPEN'){
+  const r=w.internationalRoutes?.[o.routeId],p=WORLD_INTERNATIONAL_CORRIDORS[r?.profileId];
+  if(p&&r.transferWarehouseId)add(warehouse,r.transferWarehouseId,worldInternationalLoad(p,o.quantity,o.cargoLitres??0).loadKg);
+ }
+ return {route,warehouse,add};
+}
 function worldProcurementObservations(s,buyers){
  const ids=new Set(buyers),controlled=controlSet(s),holds=new Map();
  for(const f of s.firms)if(f.industry==='trade'&&f.auto&&!f.player&&!controlled.has(f.id)&&isActiveCorporateFirm(f)&&!(f.distress?.stage>=3))ids.add(f.id);
@@ -25139,6 +25174,11 @@ function worldProcurementObservations(s,buyers){
   if(o.status!=='OPEN')continue;
   const key=phase8LogisticsOrderPartyAt(s,o,'seller')+'|'+o.productId;
   holds.set(key,(holds.get(key)??0)+(o.requestedQty??o.quantity));
+  const fuel=worldProcurementOrderFuel(s,o);
+  if(fuel){
+   const fk=phase8LogisticsOrderPartyAt(s,o,'seller')+'|'+fuel.id;
+   holds.set(fk,(holds.get(fk)??0)+fuel.quantity);
+  }
  }
  return {commitments:worldProcurementCommitments(s,ids),receipts:worldPhase3DomesticReceiptIndex(s),pressure:worldPhase3MarketPressureIndex(s),holds,grossReserves:worldGrossInputReserveIndex(s),budgets:new Map(),siteNeeds:new Map()};
 }
@@ -25414,6 +25454,10 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
  const {commitments,receipts,pressure,holds,grossReserves=worldGrossInputReserveIndex(s)}=observations;
  const held=(seller,id)=>holds.get(seller.id+'|'+id)??0;
  const free=(seller,id)=>Math.max(0,(seller.stock?.[id]?.q??0)-reserve(seller,id)-held(seller,id));
+ const path=worldProcurementDomesticPathHolds(s);
+ const pathCapacity=cargo=>Math.max(0,Math.min(
+  Math.floor(cargo.route.capacityQty*(cargo.route.condition??100)/100)-(path.route.get(cargo.route.id)??0),
+  worldWarehouseEffectiveCapacity(cargo.warehouse,cargo.receiving.capacity)-worldDomesticWarehouseReservations(w,cargo.warehouse.id)-(path.warehouse.get(cargo.warehouse.id)??0)));
  for(const [buyerId,byProduct] of receivers){
   const buyer=company(buyerId,s),commit=commitments.get(buyerId),{ordered:orderedByProduct,shipping:shippingByProduct}=commit;
   // The same envelope is used for already settled direct purchases and new orders.
@@ -25434,7 +25478,7 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
      const from=seller.plants.find(p=>worldDomesticSiteActive(p,route.fromSiteId));
      const cargo=worldDomesticCargo(s,route.id,seller.id,from?.id,buyerId,h.plantId,productId);
      if(cargo.problem)continue;
-     const capacity=Math.min(sites.get(cargo.to.siteId)??0,free(seller,productId),Math.floor(route.capacityQty*(route.condition??100)/100),cargo.receiving.capacity);
+     const capacity=Math.min(sites.get(cargo.to.siteId)??0,free(seller,productId),pathCapacity(cargo));
      if(capacity>0)sources.push({cargo,capacity});
     }
    }
@@ -25443,7 +25487,7 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
     for(const [index,{cargo,capacity}] of sources.entries()){
      const unitPrice=worldPhase3RegionalB2BUnitPrice(s,cargo.seller,productId,cargo.to.siteId,pressure,receipts);
      if(!Number.isSafeInteger(unitPrice)||unitPrice<1||unitPrice>10000000)continue;
-     for(let quantity=Math.min(missing,sites.get(cargo.to.siteId)??0,capacity,free(cargo.seller,productId));quantity>=1;quantity--){
+     for(let quantity=Math.min(missing,sites.get(cargo.to.siteId)??0,capacity,pathCapacity(cargo),free(cargo.seller,productId));quantity>=1;quantity--){
       const quote=worldDomesticQuote(cargo,quantity,unitPrice,s);
       if(quote.problem||quote.prepay>budget||quote.freight>100000000)continue;
       if(free(cargo.seller,quote.fuelId)<quote.fuelRequired+(quote.fuelId===productId?quantity:0))continue;
@@ -25460,6 +25504,9 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
     // Open orders are not sales; conservatively reserve their requested stock for later AI buyers.
     const holdKey=cargo.seller.id+'|'+productId;
     holds.set(holdKey,(holds.get(holdKey)??0)+quote.quantity);
+    const fuelKey=cargo.seller.id+'|'+quote.fuelId;
+    holds.set(fuelKey,(holds.get(fuelKey)??0)+quote.fuelRequired);
+    path.add(path.route,cargo.route.id,quote.quantity);path.add(path.warehouse,cargo.warehouse.id,quote.quantity);
     worldUseProcurementBudget(observations,buyerId,quote.prepay);
     worldUseProcurementSiteNeed(sites,cargo.to.siteId,quote.quantity);
     commit.commitment+=quote.prepay;orderedByProduct.set(productId,(orderedByProduct.get(productId)??0)+quote.quantity);
@@ -25486,6 +25533,7 @@ function worldPlanInternationalPurchases(s,events=[],plans=null,observations=nul
  const controlled=controlSet(s),eligible=f=>isActiveCorporateFirm(f)&&f.auto&&!f.player&&!controlled.has(f.id)&&!(f.distress?.stage>=3);
  const free=(f,id)=>Math.max(0,(f.stock?.[id]?.q??0)-Math.max(plans.byFirm.get(f.id)?.get(id)?.quantity??0,grossReserves.quantity(f,id))-(holds.get(f.id+'|'+id)??0));
  const routeGroups=new Map(),receiverGroups=new Map(),routeHeld=new Map(),warehouseHeld=new Map(),transferHeld=new Map(),result=[];
+ for(const o of w.domesticOrders??[])if(o.status==='OPEN'&&o.warehouseId)transferHeld.set(o.warehouseId,(transferHeld.get(o.warehouseId)??0)+o.requestedQty);
  const add=(map,key,q)=>map.set(key,(map.get(key)??0)+q);
  const reservePath=(route,h,q)=>{
   add(routeHeld,route.id,q);add(warehouseHeld,h.id,q);

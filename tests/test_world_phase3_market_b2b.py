@@ -235,6 +235,17 @@ def main():
 }""")
         assert all(local_nonmass.values()),local_nonmass
         print("PASS same-site independent non-mass input trade, manual protection and actual receipt shares:",len(local_nonmass),flush=True)
+        full_catalog=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'All product market detail'}),before=JSON.stringify(s),rows=worldPhase3CatalogMarket(s,'MKT-14');
+ const html=worldPhase3PreviewForEngine(s,WORLD_MARKET_BY_ID.get('MKT-14'),'JP');
+ const ids=[...html.matchAll(/data-catalog-product="([^"]+)"/g)].map(m=>m[1]);
+ return {all:ids.length===150&&new Set(ids).size===150&&WORLD_PRODUCTS.every(p=>ids.includes(p.id)),
+  table:html.includes('data-full-catalog-market'),service:rows.filter(q=>q.category==='service').length===15&&rows.filter(q=>q.category==='service').every(q=>q.stockQty===null&&q.grossInputPlan===null),
+  physical:rows.filter(q=>q.category!=='service').length===135&&rows.filter(q=>q.category!=='service').every(q=>Number.isSafeInteger(q.stockQty)),
+  readOnly:JSON.stringify(s)===before};
+}""")
+        assert all(full_catalog.values()),full_catalog
+        print("PASS all 150 catalog market rows, service nulls and read-only rendering:",len(full_catalog),flush=True)
         asking_prices=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Quarterly corporate asking prices'}),id='PRD-M05',other='PRD-C01';
  for(const f of s.firms)f.auto=false;
@@ -832,6 +843,23 @@ def main():
           const earlierQuote=worldDomesticQuote(earlier,8,railPrice.unitPrice,held);
           if(earlier.problem||earlierQuote.problem)throw Error('earlier order fixture');
           worldQueueDomesticOrder(held,earlier,8,earlierQuote.unitPrice,earlierQuote.freight,'MANUAL');
+          // The route has ten nominal units; an earlier eight-unit order
+          // and its fuel are not available to a second buyer.
+          const bounded=structuredClone(held),bs=company(sellerB.id,bounded),bb=company(buyer.id,bounded);
+          post(bs,{materials:900},{cash:900},'検証用追加原料','operating',bounded);bs.stock[product].q+=10;bs.stock[product].v+=900;
+          worldPlanSave(bb,bb.plants.find(p=>p.siteId===railSite),'PRD-C02',3);
+          const fuelLimited=structuredClone(bounded),fs=company(sellerB.id,fuelLimited);
+          const fuelCost2=consume(fs,'PRD-R04',11);post(fs,{otherExpense:fuelCost2},{materials:fuelCost2},'検証用燃料払出','operating',fuelLimited);
+          const observed=worldProcurementObservations(fuelLimited,[buyer.id]),fuelReserved=observed.holds.get(fs.id+'|PRD-R04')===worldDomesticFreightUnits(rail,8);
+          worldPlanDomesticPurchases(bounded);
+          const routeBound=bounded.worldExpansion.domesticOrders.filter(o=>o.routeId===rail.id).reduce((n,o)=>n+o.requestedQty,0)===10;
+          const pre=acc(fs,'cash'),stockBefore=JSON.stringify(fs.stock);
+          worldPlanDomesticPurchases(fuelLimited);
+          const fuelBound=fuelLimited.worldExpansion.domesticOrders.every(o=>o.routeId!==rail.id||o.buyerId!==buyer.id)&&acc(fs,'cash')===pre&&JSON.stringify(fs.stock)===stockBefore;
+          const rejected=fuelLimited.worldExpansion.domesticOrders[0];rejected.status='REJECTED';rejected.closedAt=ym(fuelLimited.year,fuelLimited.month);rejected.closedSequence=fuelLimited.seq++;rejected.result='SELLER_DECLINED';
+          worldPlanDomesticPurchases(fuelLimited);
+          const releasedFuel=fuelLimited.worldExpansion.domesticOrders.some(o=>o.status==='OPEN'&&o.routeId===rail.id&&o.buyerId===buyer.id);
+          const pathRestore=!check(parsePayload(savePayload(bounded))).length&&!check(parsePayload(savePayload(fuelLimited))).length;
           const heldCash=acc(hs,'cash'),heldStock=hs.stock[product].q;
           worldPlanDomesticPurchases(held);
           const added=held.worldExpansion.domesticOrders.filter(o=>o.buyerId===buyer.id);
@@ -866,9 +894,9 @@ def main():
           const restore=JSON.stringify(saved.worldExpansion.domesticOrders)===JSON.stringify(orders)
             &&JSON.stringify(savedFallback.worldExpansion.domesticOrders)===JSON.stringify(backup)
             &&!check(saved).length&&!check(savedFallback).length;
-          return {costComparison,cheapest,available,residual,ownReserve,priorHold,unchanged,restore,destinationOutstanding,destinationReleased,roadPrice,railPrice};
+          return {costComparison,cheapest,available,residual,ownReserve,priorHold,unchanged,restore,destinationOutstanding,destinationReleased,fuelReserved,routeBound,fuelBound,releasedFuel,pathRestore,roadPrice,railPrice};
         }""")
-        assert all(landed_cost[name] for name in ("costComparison", "cheapest", "available", "residual", "ownReserve", "priorHold", "unchanged", "restore", "destinationOutstanding", "destinationReleased")), landed_cost
+        assert all(landed_cost[name] for name in ("costComparison", "cheapest", "available", "residual", "ownReserve", "priorHold", "unchanged", "restore", "destinationOutstanding", "destinationReleased", "fuelReserved", "routeBound", "fuelBound", "releasedFuel", "pathRestore")), landed_cost
         print("PASS AI B2B landed prices, distinct destination commitments, unavailable fuel, repeat and cancellation")
         direct_upkeep=page.evaluate("""()=>{
           S=newWorldGame({country:'JP',name:'Landed cost comparison'});
