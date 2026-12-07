@@ -17480,8 +17480,8 @@ function worldPhase3Preview(s,market,playable,indexes=null){
 function worldPhase3FullCatalogTable(catalog){
  const value=v=>v==null?'—':nfmt(v);
  const categories={resource:'資源',material:'素材・中間財',equipment:'機械・設備',consumer:'消費財',service:'サービス'};
- const rows=catalog.map(q=>'<tr data-catalog-product="'+esc(q.productId)+'"><td>'+esc(q.productId)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)+'</td><td>'+esc(categories[q.category]??q.category)+'</td><td>'+esc(q.unit??q.serviceUnit??'—')+'</td><td>'+esc(q.implementation)+'</td>'+[q.stockQty,q.householdForecast,q.grossInputPlan,q.netInputPlan,q.openOrders,q.openImportOrders,q.openExportOrders,q.domesticReceiptQty,q.domesticRealizedUnitPrice,q.domesticAcquisitionUnitCost,q.regionalAcquisitionQty,q.regionalAcquisitionUnitCost,q.householdSoldQty,q.internationalImportQty,q.internationalLandedUnitCost,q.internationalExportQty,q.serviceObservedQuantity,q.serviceCustomerQuantity,q.serviceExternalQuantity,q.serviceQuarterFeeUnitPrice,q.serviceQuarterMeteredReference,q.standardVariableCost,q.legacyWireStandardCost,q.jointTwoStandardCost,q.jointThreeStandardCost].map(v=>'<td class="num">'+value(v)+'</td>').join('')+'<td>'+esc(q.standardMissing===null?'—':q.standardMissing.join('、')||'なし')+'</td></tr>').join('');
- return '<details><summary>全'+catalog.length+'品目の市場明細（未観測・未実装を含む）</summary><p class="hint">前月実績と当月の推計・在庫・未処理注文を区別。単位の異なる品目は合算しません。—は対象外または未観測。標準変動原価は前月国内取得（運賃込）、地域現物仕入、輸入取得（運賃・関税込）の数量加重単価・旧資材の現在NPC参考価格・加工費から算出します。自社の電力・保守・配送費は含みません。精製2・3出力の参考欄は同じ材料＋加工費を各1 Lの出力に配賦し、単独生産原価とは区別します。補助原材料（飲用水・原皮・食肉・生乳）は実際の地域仕入原価だけを参照し、未観測の投入品を代替しません。銅線の旧銅指定時の参考原価は別列で示し、現物銅の不足を旧銅で補いません。</p><div class="scroll"><table data-full-catalog-market><thead><tr>'+['ID','商品','分類','単位','実装経路','在庫','家計需要推計','総投入計画','純不足','国内注文','輸入注文','輸出注文','国内検収','国内検収単価','国内取得単価（運賃込）','地域仕入数量','地域取得単価','家計実売','輸入検収','輸入取得単価（運賃・関税込）','輸出検収','サービス提供数量','サービス利用数量','外部提供の利用数量','前確定四半期の実請求単価（提供者の現地通貨最小単位）','実電力原価＋5%参考（円・全原価ではない）','標準変動原価（材料＋加工）','旧銅指定時の銅線参考原価','精製2出力参考原価','精製3出力参考原価','未観測投入品'].map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div></details>';
+ const rows=catalog.map(q=>'<tr data-catalog-product="'+esc(q.productId)+'"><td>'+esc(q.productId)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)+'</td><td>'+esc(categories[q.category]??q.category)+'</td><td>'+esc(q.unit??q.serviceUnit??'—')+'</td><td>'+esc(q.implementation)+'</td>'+[q.stockQty,q.householdForecast,q.grossInputPlan,q.netInputPlan,q.openOrders,q.openImportOrders,q.openExportOrders,q.domesticReceiptQty,q.domesticRealizedUnitPrice,q.domesticAcquisitionUnitCost,q.regionalAcquisitionQty,q.regionalAcquisitionUnitCost,q.householdSoldQty,q.internationalImportQty,q.internationalLandedUnitCost,q.internationalExportQty,q.serviceObservedQuantity,q.serviceCustomerQuantity,q.serviceExternalQuantity,q.serviceQuarterFeeUnitPrice,q.serviceQuarterMeteredReference,q.serviceQuarterDirectReference,q.standardVariableCost,q.legacyWireStandardCost,q.jointTwoStandardCost,q.jointThreeStandardCost].map(v=>'<td class="num">'+value(v)+'</td>').join('')+'<td>'+esc(q.standardMissing===null?'—':q.standardMissing.join('、')||'なし')+'</td></tr>').join('');
+ return '<details><summary>全'+catalog.length+'品目の市場明細（未観測・未実装を含む）</summary><p class="hint">前月実績と当月の推計・在庫・未処理注文を区別。単位の異なる品目は合算しません。—は対象外または未観測。標準変動原価は前月国内取得（運賃込）、地域現物仕入、輸入取得（運賃・関税込）の数量加重単価・旧資材の現在NPC参考価格・加工費から算出します。自社の電力・保守・配送費は含みません。精製2・3出力の参考欄は同じ材料＋加工費を各1 Lの出力に配賦し、単独生産原価とは区別します。補助原材料（飲用水・原皮・食肉・生乳）は実際の地域仕入原価だけを参照し、未観測の投入品を代替しません。銅線の旧銅指定時の参考原価は別列で示し、現物銅の不足を旧銅で補いません。</p><div class="scroll"><table data-full-catalog-market><thead><tr>'+['ID','商品','分類','単位','実装経路','在庫','家計需要推計','総投入計画','純不足','国内注文','輸入注文','輸出注文','国内検収','国内検収単価','国内取得単価（運賃込）','地域仕入数量','地域取得単価','家計実売','輸入検収','輸入取得単価（運賃・関税込）','輸出検収','サービス提供数量','サービス利用数量','外部提供の利用数量','前確定四半期の実請求単価（提供者の現地通貨最小単位）','実電力原価＋5%参考（円・全原価ではない）','建設竣工原価・物流燃料原価＋5%参考（円・部分原価）','標準変動原価（材料＋加工）','旧銅指定時の銅線参考原価','精製2出力参考原価','精製3出力参考原価','未観測投入品'].map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div></details>';
 }
 function worldPhase3PreviewForEngine(s,market,code,indexes=null){
  const adoption=worldConsumerDemandAdoptionIndex(s);
@@ -18207,7 +18207,11 @@ function worldCatalogPricingPanel(s,f,editable){
   const r=metered.providers.get(metered.key(f.id,id));
   return r?['<tr><td>'+esc(WORLD_PRODUCT_BY_ID.get(id).name)+'</td><td class="num">'+nfmt(r.cost/r.quantity)+'</td><td class="num">'+(r.policyMarkupBps/100)+'%</td><td class="num">'+(r.policyMeteredReference==null?'—':nfmt(r.policyMeteredReference))+'</td></tr>']:[];
  }).join('');
- return '<section class="panel span12"><h3>法人の商品希望価格方針</h3><p class="hint">現物品目および実電力原価を観測できるサービスの参考上乗せ率。現在 '+(current/100)+'%・次四半期 '+(next/100)+'%。実際の販売価格・手動契約・家計価格は強制変更しません。</p><form class="row" data-world-catalog-markup><label for="world-catalog-markup">次四半期の原価上乗せ率（%）</label><input type="number" id="world-catalog-markup" min="5" max="50" step="1" required value="'+(next/100)+'" '+(editable?'':'disabled')+'><button type="submit" class="btn sm" '+(editable?'':'disabled')+'>方針を保存</button></form><details><summary>当四半期の商品希望価格（現地通貨の最小単位）</summary><div class="scroll"><table><thead><tr><th>商品</th><th>基準原価</th><th>上乗せ率</th><th>希望単価</th></tr></thead><tbody>'+(rows||'<tr><td colspan="4">価格算定済みの現物品目なし</td></tr>')+'</tbody></table></div></details><details><summary>サービスの前四半期実電力原価＋当四半期方針（部分原価・請求単価ではない）</summary><div class="scroll"><table><thead><tr><th>サービス</th><th>実電力原価/単位</th><th>上乗せ率</th><th>参考単価</th></tr></thead><tbody>'+(serviceRows||'<tr><td colspan="4">実績未観測</td></tr>')+'</tbody></table></div></details></section>';
+ const direct=worldDirectServiceQuarterCosts(s),directRows=['PRD-S03','PRD-S11'].flatMap(id=>{
+  const r=direct.providers.get(direct.key(f.id,id));
+  return r?['<tr><td>'+esc(WORLD_PRODUCT_BY_ID.get(id).name)+' / '+esc(r.unit)+'</td><td class="num">'+nfmt(r.cost/r.quantity)+'</td><td class="num">'+(r.policyMarkupBps/100)+'%</td><td class="num">'+(r.reference==null?'—':nfmt(r.reference))+'</td></tr>']:[];
+ }).join('');
+ return '<section class="panel span12"><h3>法人の商品希望価格方針</h3><p class="hint">現物品目および実原価を観測できるサービスの参考上乗せ率。現在 '+(current/100)+'%・次四半期 '+(next/100)+'%。実際の販売価格・手動契約・家計価格は強制変更しません。</p><form class="row" data-world-catalog-markup><label for="world-catalog-markup">次四半期の原価上乗せ率（%）</label><input type="number" id="world-catalog-markup" min="5" max="50" step="1" required value="'+(next/100)+'" '+(editable?'':'disabled')+'><button type="submit" class="btn sm" '+(editable?'':'disabled')+'>方針を保存</button></form><details><summary>当四半期の商品希望価格（現地通貨の最小単位）</summary><div class="scroll"><table><thead><tr><th>商品</th><th>基準原価</th><th>上乗せ率</th><th>希望単価</th></tr></thead><tbody>'+(rows||'<tr><td colspan="4">価格算定済みの現物品目なし</td></tr>')+'</tbody></table></div></details><details><summary>サービスの前四半期実電力原価＋当四半期方針（部分原価・請求単価ではない）</summary><div class="scroll"><table><thead><tr><th>サービス</th><th>実電力原価/単位</th><th>上乗せ率</th><th>参考単価</th></tr></thead><tbody>'+(serviceRows||'<tr><td colspan="4">実績未観測</td></tr>')+'</tbody></table></div></details><details><summary>建設竣工・物流燃料の前四半期原価＋当四半期方針（日本・kg貨物のみ・部分原価）</summary><div class="scroll"><table><thead><tr><th>サービス / 単位</th><th>直接原価/単位</th><th>上乗せ率</th><th>参考単価</th></tr></thead><tbody>'+(directRows||'<tr><td colspan="4">実績未観測</td></tr>')+'</tbody></table></div></details></section>';
 }
 document.addEventListener('submit',event=>{
  const form=event.target.closest('[data-world-catalog-markup]');
@@ -18225,7 +18229,7 @@ function worldMarketPanel(s){
  const end=Math.floor(ym(s.year,s.month)/3)*3;
  const indexes={pressure:worldPhase3MarketPressureIndex(s),planned:worldPhase3PlannedInputIndex(s),
   landed:worldCatalogLandedInputIndex(s),domestic:worldPhase3DomesticReceiptIndex(s),domesticQuarter:worldPhase3DomesticReceiptIndex(s,end-1,end-3),
-  services:worldPhase3ServiceMarketIndex(s),serviceQuarter:worldPhase3ServiceMarketIndex(s,end-1,end-3),meteredServiceQuarter:worldMeteredServiceQuarterPrices(s),
+  services:worldPhase3ServiceMarketIndex(s),serviceQuarter:worldPhase3ServiceMarketIndex(s,end-1,end-3),meteredServiceQuarter:worldMeteredServiceQuarterPrices(s),directServiceQuarter:worldDirectServiceQuarterCosts(s),
   household:worldHouseholdMarketIndex(s),householdQuarter:worldHouseholdMarketIndex(s,end-1,end-3),
   legacyQuarter:worldPhase3LegacyMarketIndex(s,end-1,end-3),
   international:worldPhase3InternationalProductIndex(s),importQuarter:worldPhase3InternationalProductIndex(s,end-1,end-3,true)};
@@ -23443,6 +23447,43 @@ function worldMeteredServiceQuarterPrices(s){
  return {rows,providers,key};
 }
 // Only completed calendar quarters, per service unit and explicitly identified provider.
+function worldDirectServiceQuarterCosts(s){
+ const end=Math.floor(ym(s.year,s.month)/3)*3,from=end-3,w=s.worldExpansion;
+ const rows=new Map(),providers=new Map(),key=(code,id)=>code+'|'+id;
+ if(!w||s.monthCommitted<end-1)return {rows,providers,key};
+ const firms=new Map(s.firms.map(f=>[f.id,f]));
+ const add=(providerId,id,month,q,cost,fee)=>{
+  const f=firms.get(providerId);
+  // JP nominal ledger has no historical currency redenomination. Do not
+  // mix foreign historic cost bases or different physical quantity units.
+  if(f?.country!=='JP'||month<from||month>=end)return;
+  if(![q,cost,fee].every(Number.isSafeInteger)||q<1||cost<0||fee<1)throw Error('サービス直接原価明細が不正');
+  for(const [map,k] of [[rows,key(f.country,id)],[providers,key(providerId,id)]]){
+   const r=map.get(k)??{quantity:0,cost:0,fee:0,from,to:end-1,unit:id==='PRD-S03'?'kg':'件'};
+   r.quantity+=q;r.cost+=cost;r.fee+=fee;
+   if(![r.quantity,r.cost,r.fee].every(Number.isSafeInteger))throw Error('サービス直接原価が上限超過');
+   map.set(k,r);
+  }
+ };
+ for(const t of w.constructionReceipts??[])add(t.sellerId,'PRD-S11',t.month,1,t.bookCost,t.amount);
+ const relevant=t=>t.acceptances?t.acceptances.some(r=>r.month>=from&&r.month<end):t.status==='DELIVERED'&&t.receivedAt>=from&&t.receivedAt<end;
+ // Only explicitly charged freight, not historical fuel reimbursement.
+ // KG-only observations avoid conflating pieces/liters with actual mass.
+ for(const t of w.domesticShipments??[]){
+  if(!relevant(t)||t.fuelBookCost===undefined||!WORLD_PRODUCT_BY_ID.has(t.productId)||worldProductUnit(t.productId)!=='kg')continue;
+  for(const lot of worldDomesticReceiptLots(s,t))if(lot.freightCost>0)add(lot.sellerId,'PRD-S03',lot.receivedAt,lot.quantity,lot.fuelBookCost,lot.freightCost);
+ }
+ for(const t of w.internationalShipments??[]){
+  if(!relevant(t)||t.freightSeller===undefined||!WORLD_PRODUCT_BY_ID.has(t.productId)||worldProductUnit(t.productId)!=='kg')continue;
+  for(const lot of worldInternationalReceiptLots(s,t))if(lot.freightSeller>0)add(lot.sellerId,'PRD-S03',lot.receivedAt,lot.quantity,lot.fuelCost,lot.freightSeller);
+ }
+ for(const [map,isProvider] of [[rows,false],[providers,true]])for(const [k,r] of map){
+  const f=isProvider?firms.get(k.slice(0,k.lastIndexOf('|'))):null;
+  r.policyQuarter=end;r.policyMarkupBps=f?worldCatalogMarkupAt(f,end):WORLD_CATALOG_TARGET_MARKUP_BPS;
+  r.reference=r.cost>0?worldCatalogDesiredPrice(r.cost,r.quantity,r.policyMarkupBps):null;
+ }
+ return {rows,providers,key};
+}
 function worldPhase3ServiceQuarterShares(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketId],index=null){
  const market=WORLD_MARKET_BY_ID.get(marketId);
  if(!market||!s.worldExpansion||s.worldExpansion.openMarkets[marketId]==null||!worldMarketEngineCodes(s,market).includes(code))throw Error('サービス市場が未開放');
@@ -23590,6 +23631,7 @@ function worldPhase3CatalogMarket(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketI
  const serviceQuarter=indexes?.serviceQuarter??worldPhase3ServiceMarketIndex(s,quarterEnd-1,quarterEnd-3);
  const domestic=indexes?.domestic??worldPhase3DomesticReceiptIndex(s),landed=indexes?.landed??worldCatalogLandedInputIndex(s);
  const metered=indexes?.meteredServiceQuarter??worldMeteredServiceQuarterPrices(s);
+ const direct=indexes?.directServiceQuarter??worldDirectServiceQuarterCosts(s);
  const joint=worldCatalogJointStandardCosts(s,code,domestic,landed);
  const legacyWire=worldCatalogStandardCost(s,code,WIRE_RECIPE.productId,domestic,landed,WIRE_RECIPE.inputStockKey);
  const householdMarket=(indexes?.household??worldHouseholdMarketIndex(s)).get(code);
@@ -23618,7 +23660,8 @@ function worldPhase3CatalogMarket(s,marketId,code=WORLD_ENGINE_BY_MARKET[marketI
    serviceUnit:physical?null:worldServiceTerms(id).unit,serviceObservedQuantity:physical?null:(services.rows.get(k)?.quantity??null),
    serviceCustomerQuantity:physical?null:(services.usage?.get(k)?.quantity??null),serviceExternalQuantity:physical?null:(services.external?.get(k)?.quantity??null),
    serviceQuarterFeeUnitPrice:s.monthCommitted>=quarterEnd-1?(serviceQuarter.fees?.get(k)?.feeUnitPrice??null):null,
-   serviceQuarterMeteredReference:metered.rows.get(k)?.meteredCostReference??null};
+   serviceQuarterMeteredReference:metered.rows.get(k)?.meteredCostReference??null,
+   serviceQuarterDirectReference:direct.rows.get(k)?.reference??null};
  });
 }
 // SPEC-052/089: a nominal corporate asking-price schedule is separate from

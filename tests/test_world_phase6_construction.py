@@ -176,7 +176,14 @@ def main():
           await close();x=S.worldExpansion.constructionContracts.find(x=>x.id===id);const rec=S.worldExpansion.constructionReceipts.find(y=>y.contractId===id),asset=S.worldExpansion.domesticRoutes[rec.assetId],g=consolidate(S);
           const complete=x.status==='COMPLETE'&&asset.capacityQty===10&&asset.ownerCompanyId===bid;
           const account=acc(company(sid,S),'worldConstructionWip')===0&&acc(company(sid,S),'serviceRevenue')===rev0-x.fee&&g.errors.length===0&&g.cf.reconciled&&g.pl.unrealizedProfit===x.fee-x.bookCost;
-          const service=worldServiceActivity(S,'PRD-S11').some(y=>y.ref===rec.id&&y.providerId===sid);
+          const quarter=Math.floor(rec.month/3)*3+3,review=structuredClone(S);
+          review.year=Math.floor(quarter/12);review.month=quarter%12+1;review.monthCommitted=quarter-1;
+          const reviewFirm=company(sid,review);reviewFirm.catalogMarkupHistory=[{fromQuarter:quarter,bps:2000}];
+          const before=JSON.stringify(review),costs=worldDirectServiceQuarterCosts(review),row=costs.providers.get(costs.key(sid,'PRD-S11'));
+          const constructionPrice=row?.quantity===1&&row.cost===rec.bookCost&&row.fee===rec.amount
+            &&row.reference===worldCatalogDesiredPrice(rec.bookCost,1,2000)&&costs.rows.get(costs.key('JP','PRD-S11')).reference===worldCatalogDesiredPrice(rec.bookCost,1,500)
+            &&JSON.stringify(review)===before;
+          const service=constructionPrice&&worldServiceActivity(S,'PRD-S11').some(y=>y.ref===rec.id&&y.providerId===sid);
           const forged=structuredClone(S);forged.worldExpansion.constructionContracts[0].work[0].items[0].quantity++;let tamper=false;try{parsePayload(savePayload(forged))}catch{tamper=true}
           const rev1=acc(company(sid,S),'serviceRevenue'),maintenance=asset.constructionMaintenance;
           add(company(sid,S),'PRD-M03',2,20);add(company(sid,S),'PRD-M09',2,10);

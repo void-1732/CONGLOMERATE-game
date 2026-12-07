@@ -114,6 +114,12 @@ def main():
           const restoredCostState=parsePayload(savePayload(closedCost)),restoredDomestic=worldPhase3DomesticReceiptIndex(restoredCostState).rows.get('JP|PRD-R23');
           const domesticCostRestore=restoredDomestic?.acquisitionAmount===cargo.prepaid;
           if(!domesticAcquisition||!domesticPriceSeparation||!domesticCostRestore)throw Error('domestic acquisition cost regression');
+          const directCost=worldDirectServiceQuarterCosts(closedCost),freightRow=directCost.providers.get(directCost.key(seller.id,'PRD-S03'));
+          const expectedFreightCost=cargo.fuelBookCost;
+          const directFreight=expectedFreightCost===undefined?!freightRow:freightRow?.quantity===cargo.quantity&&freightRow.cost===expectedFreightCost
+            &&freightRow.fee===cargo.freightCost&&freightRow.reference===worldCatalogDesiredPrice(expectedFreightCost,cargo.quantity,500)
+            &&worldPhase3CatalogMarket(closedCost,'MKT-14').find(r=>r.productId==='PRD-S03').serviceQuarterDirectReference===freightRow.reference;
+          if(!directFreight)throw Error('actual freight direct cost regression');
           const currentQuarter=worldPhase3B2BQuarterShares(S,'MKT-14').length===0;
           const quarter=structuredClone(S);quarter.month=4;quarter.monthCommitted=ym(1970,4)-1;
           const quarterSnapshot=JSON.stringify(quarter),shares=worldPhase3B2BQuarterShares(quarter,'MKT-14');
