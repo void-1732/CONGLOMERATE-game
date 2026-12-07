@@ -28,6 +28,25 @@ CHECKPOINT = 100
 SAVE_CHECKPOINT = 300
 
 
+# Test operator only: explicit player purchases, not game automation. No cash injection.
+QA_MANUAL_WORLD_POLICY = """\nfunction qaManualWorldPurchases(s){
+ const f=company(s.playerId,s),result={orders:0,qty:0,cost:0,unfilled:0};
+ if(!s.worldExpansion||!worldLegacyManualOnly(s,f)||f.reorgStatus==='integrated'||f.lifecycle?.phase==='withdrawn')return result;
+ ensureNetwork(f,s);ensureSupplyNetwork(s);
+ for(const type of SUPPLY_TYPES){
+  const need=resourcePurchaseNeedV034(f,type,s).requested;if(!need)continue;
+  const node=s.supplyNetwork.nodes.find(n=>n.id===npcIdV033(f.country,type));
+  const market=npcMarketV033(s,f.country,type);
+  if(!node||!market||(s.supplyRisk?.active?.[node.id]?.delay||0)>0){result.unfilled+=need;continue;}
+  let lo=0,hi=Math.min(need,market.stock),unit=supplierPriceBase(s,node),cash=phase7AvailableCash(s,f);
+  while(lo<hi){const mid=Math.ceil((lo+hi)/2);if(localFromBase(unit*mid,f.country,s)<=cash)lo=mid;else hi=mid-1;}
+  if(lo){result.cost+=worldLegacyManualPurchase(s,f,type,lo,'market');result.orders++;result.qty+=lo;}
+  result.unfilled+=need-lo;
+ }
+ return result;
+}
+"""
+
 WORLD_FREIGHT_FIXTURE = """() => {
   const buyer=company(S.playerId),plant=buyer.plants[0];
   plant.siteId='UK-LIV';
@@ -117,6 +136,8 @@ def run(era, scenario='baseline', world=False, months=MONTHS):
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.set_content(HTML, wait_until="domcontentloaded")
+        if world:
+            page.add_script_tag(content=QA_MANUAL_WORLD_POLICY)
         started = time.monotonic()
         initial = page.evaluate(
             """({era, scenario, world}) => {
@@ -169,6 +190,7 @@ def run(era, scenario='baseline', world=False, months=MONTHS):
         print("START", json.dumps({"era": era, **initial, "jsHeapUsedBytes": peak_sampled_heap}, ensure_ascii=False), flush=True)
         count = 0
         max_batch_seconds = 0
+        manual_totals = {"orders": 0, "qty": 0, "cost": 0, "unfilled": 0}
         try:
             for _ in range(months // CHUNK):
                 batch_started = time.monotonic()
@@ -176,8 +198,10 @@ def run(era, scenario='baseline', world=False, months=MONTHS):
                     """async batchSize => {
                       const first = S.monthCommitted;
                       let completed = 0;
+                      const manual={orders:0,qty:0,cost:0,unfilled:0};
                       for (let i = 0; i < batchSize; i++) {
                         const previous = S.monthCommitted;
+                        if(S.worldExpansion){const row=qaManualWorldPurchases(S);for(const k of Object.keys(manual))manual[k]+=row[k];}
                         await runMonth();
                         if (S.monthCommitted !== previous + 1 ||
                             LAST_MONTH_DIAGNOSTIC || MONTH_DIAGNOSTIC_OPEN) {
@@ -194,10 +218,11 @@ def run(era, scenario='baseline', world=False, months=MONTHS):
                           return {completed, failure:'international payment cash flow did not reconcile',
                             cashFlow:S.consoHistory.at(-1).cf};
                         }
+                        if(S.worldExpansion){const f=company(S.playerId,S);if(['auto','manufacturing'].includes(f.industry)&&f.reorgStatus!=='integrated'&&f.lifecycle?.phase!=='withdrawn'&&SUPPLY_TYPES.some(t=>f.supply.lastAttempt?.[t]?.month!==previous+1||f.supply.lastAttempt[t].ordered!==0))return {completed,failure:'unexpected automatic player replenishment',prior:previous};}
                         completed++;
                       }
                       return {
-                        completed, advanced: S.monthCommitted - first,
+                        completed, manual, advanced: S.monthCommitted - first,
                         now: S.monthCommitted
                       };
                     }""",
@@ -208,6 +233,10 @@ def run(era, scenario='baseline', world=False, months=MONTHS):
                     "era": era, "completed_total": count, **batch
                 }
                 count += CHUNK
+                for key in manual_totals:
+                    manual_totals[key] += batch["manual"][key]
+                if world and count in (120, 160, 240):
+                    print("PRE_FREIGHT_BUDGET", json.dumps({"months":count,"manual":manual_totals,"player":page.evaluate("""()=>{const f=company(S.playerId,S);return {cash:acc(f,'cash'),available:phase7AvailableCash(S,f),units:f.monthly.units,profit:f.monthly.profit,phase:f.lifecycle?.phase};}""")},ensure_ascii=False),flush=True)
                 if world and count == 120:
                     freight = page.evaluate(WORLD_FREIGHT_FIXTURE)
                     assert not freight["issues"], freight
@@ -246,6 +275,7 @@ def run(era, scenario='baseline', world=False, months=MONTHS):
                           d => ({id:d.id,level:d.level,actual:d.actualHeadcount,
                                  state:d.state,skill:d.skill})),
                         saveChecked: false,
+                        player:(()=>{const f=company(S.playerId,S);return {cash:acc(f,'cash'),available:S.worldExpansion?phase7AvailableCash(S,f):acc(f,'cash'),units:f.monthly.units,sales:f.monthly.sales,profit:f.monthly.profit,phase:f.lifecycle?.phase??null,stock:Object.fromEntries(SUPPLY_TYPES.map(t=>[t,f.stock[t]?.q||0]))};})(),
                         worldMarkets:S.worldExpansion?Object.values(S.worldExpansion.openMarkets)
                           .filter(m=>m!==null).length:null,
                         international:S.worldExpansion?.internationalShipments.map(t=>({
@@ -324,6 +354,7 @@ def run(era, scenario='baseline', world=False, months=MONTHS):
                     json.dumps({
                         "era": era, "scenario": scenario,
                         "months": count,
+                        "manualPurchases": dict(manual_totals),
                         "elapsedSeconds": round(time.monotonic() - started, 1),
                         "max10MonthBatchSeconds": round(max_batch_seconds, 2),
                         "jsHeapUsedBytes": heap["usedSize"],
@@ -337,6 +368,7 @@ def run(era, scenario='baseline', world=False, months=MONTHS):
             print("PASS", json.dumps({
                 "era": era, "scenario": scenario, "months": count,
                 "endYear": era + count // 12, "endMonth": 1 + count % 12, "world": world,
+                "manualPurchases": manual_totals,
                 "max10MonthBatchSeconds": round(max_batch_seconds, 2),
                 "peakSampledJsHeapBytes": peak_sampled_heap,
                 "elapsedSeconds": round(time.monotonic() - started, 1)

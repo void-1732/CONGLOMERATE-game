@@ -2682,6 +2682,20 @@ function supplyContractsPage(){const f=current();ensureNetwork(f);ensureSupplyNe
  <section class="panel span12"><h2>直近の納入実績</h2>${f.supply.history.slice(-12).reverse().map(x=>`<div class="data-pair"><span>${NAMES[x.origin]} → ${SUPPLY_LABELS[x.type]} ${x.qty}単位</span><b>${baseMoney(cents(x.totalBase))}</b></div>`).join('')||'<p class="muted small">月末処理後に表示されます。</p>'}</section>
  </div>`}
 function saveSupply(){try{const f=current();if(!canEdit(f))throw Error('権限がありません');ensureNetwork(f);ensureSupplyNetwork(S);for(const t of SUPPLY_TYPES){const id=inputValue('supplier_'+t),node=S.supplyNetwork.nodes.find(x=>x.id===id&&x.type===t&&x.firmId&&x.firmId!==f.id);if(!node)throw Error('仕入先が不正です');const back=inputValue('backup_'+t);if(back&&!S.supplyNetwork.nodes.some(x=>x.id===back&&x.type===t&&x.firmId!==f.id&&back!==id))throw Error('代替仕入先が不正です');f.supply.contracts[t]={supplierId:id,backupId:back||'',buffer:Number(inputValue('buffer_'+t))||1}}render();toast('資材の仕入先・安全在庫方針を更新しました。')}catch(e){toast(e.message)}}
+function legacySupplyReceiptQty(f,type,month){
+ const r=f.supply?.receiptFlow?.[type];if(r?.month===month)return r.qty;
+ return (f.supply?.history??[]).filter(x=>x.type===type&&x.month===month).reduce((n,x)=>n+x.qty,0)
+  +(f.supply?.spotHistory??[]).filter(x=>x.type===type&&x.month===month).reduce((n,x)=>n+x.qty,0);
+}
+function legacySupplyRecordReceipt(f,type,month,qty){
+ const prior=legacySupplyReceiptQty(f,type,month);f.supply.receiptFlow??={};f.supply.receiptFlow[type]={month,qty:prior+qty};
+}
+function legacySupplyFlowStart(f,type,month){return {month,start:f.stock[type]?.q||0,beforeClose:legacySupplyReceiptQty(f,type,month)};}
+function legacySupplyFlowFinish(f,type){
+ const fl=f.supply?.monthFlow?.[type];if(!fl)return;
+ fl.end=f.stock[type]?.q||0;fl.received=legacySupplyReceiptQty(f,type,fl.month);
+ fl.consumed=Math.max(0,Math.round((fl.start+Math.max(0,fl.received-fl.beforeClose)-fl.end)*1000)/1000);
+}
 function deliverMaterials(s,f,events){const month=ym(s.year,s.month),arrivals=f.supply.inbound.filter(x=>x.due<=month);f.supply.inbound=f.supply.inbound.filter(x=>x.due>month);for(const shipment of arrivals){const node=s.supplyNetwork.nodes.find(n=>n.id===shipment.supplierId),seller=node?.firmId?company(node.firmId,s):null;
  if(shipment.manualGroup===true&&(!s.worldExpansion||!seller||seller.id===f.id||seller.country!==f.country||shipment.origin!==f.country||!controller(s,f.id)||!controller(s,seller.id)||seller.reorgStatus==='integrated'||seller.lifecycle?.phase==='withdrawn')){events.push('手動グループ調達取消：'+shipment.id);continue;}
  if(seller&&seller.id!==f.id&&seller.country===f.country&&controller(s,f.id)&&controller(s,seller.id)){
@@ -2699,9 +2713,9 @@ function deliverMaterials(s,f,events){const month=ym(s.year,s.month),arrivals=f.
    post(seller,{cash:amount},{[shipment.type==='components'?'materials':'goods']:amount},'グループ内資材の簿価移管：'+SUPPLY_LABELS[shipment.type],'operating',s);
    post(f,{materials:amount},{cash:amount},'子会社・グループ会社からの簿価調達：'+SUPPLY_LABELS[shipment.type],'operating',s);
    const stock=f.stock[shipment.type]??={q:0,v:0};stock.q+=received;stock.v+=amount;
-   f.supply.history.push({month,type:shipment.type,origin:shipment.origin,qty:received,totalBase:baseFromLocal(amount,f.country,s)/100,firmId:seller.id,group:true});continue;
+   legacySupplyRecordReceipt(f,shipment.type,month,received);f.supply.history.push({month,type:shipment.type,origin:shipment.origin,qty:received,totalBase:baseFromLocal(amount,f.country,s)/100,firmId:seller.id,group:true});continue;
  }
- const total=localFromBase(shipment.totalBase,f.country,s);if(!total)continue;post(f,{materials:total},{payable:total},'調達品受領：'+SUPPLY_LABELS[shipment.type]+' '+shipment.qty,'operating',s);const stock=f.stock[shipment.type]??={q:0,v:0};stock.q+=shipment.qty;stock.v+=total;f.payables.push({amount:total,due:month+1,note:'国際調達／部品仕入',account:'payable'});f.supply.history.push({month,type:shipment.type,origin:shipment.origin,qty:shipment.qty,totalBase:shipment.totalBase});if(f.supply.history.length>96)f.supply.history.shift();}}
+ const total=localFromBase(shipment.totalBase,f.country,s);if(!total)continue;post(f,{materials:total},{payable:total},'調達品受領：'+SUPPLY_LABELS[shipment.type]+' '+shipment.qty,'operating',s);const stock=f.stock[shipment.type]??={q:0,v:0};stock.q+=shipment.qty;stock.v+=total;f.payables.push({amount:total,due:month+1,note:'国際調達／部品仕入',account:'payable'});legacySupplyRecordReceipt(f,shipment.type,month,shipment.qty);f.supply.history.push({month,type:shipment.type,origin:shipment.origin,qty:shipment.qty,totalBase:shipment.totalBase});if(f.supply.history.length>96)f.supply.history.shift();}}
 /* STEP 2: build all monthly purchase requests before assigning suppliers. No
    company gets priority merely because it appears first in s.firms. */
 function worldLegacyManualOnly(s,f){return !!s.worldExpansion&&controller(s,f.id);}
@@ -2744,7 +2758,7 @@ function worldLegacyManualPurchase(s,f,type,qty,source){
   bin.q-=qty;bin.v-=amount;
  }
  stock.q+=qty;stock.v+=amount;
- f.supply.history.push({month,type,origin:f.country,qty,totalBase:baseFromLocal(amount,f.country,s)/100,...(seller?{firmId:seller.id,group:true}:{})});
+ legacySupplyRecordReceipt(f,type,month,qty);f.supply.history.push({month,type,origin:f.country,qty,totalBase:baseFromLocal(amount,f.country,s)/100,...(seller?{firmId:seller.id,group:true}:{})});
  if(f.supply.history.length>96)f.supply.history.shift();
  return amount;
 }
@@ -5687,7 +5701,7 @@ async function runMonth(){
   });
   step('BANKING_SERVICE',()=>worldReturnClosedBankDeposits(trial,events));
   step('NPC_PRODUCTION',()=>produceNpcV033(trial,events));
-   step('PROCUREMENT',()=>{for(const f of trial.firms){ensureNetwork(f,trial);f.supply.monthFlow=Object.fromEntries(SUPPLY_TYPES.map(t=>[t,{month:ym(trial.year,trial.month),start:f.stock[t]?.q||0}]));}procureNetwork(trial,events)});
+   step('PROCUREMENT',()=>{for(const f of trial.firms){ensureNetwork(f,trial);f.supply.monthFlow=Object.fromEntries(SUPPLY_TYPES.map(t=>[t,legacySupplyFlowStart(f,t,ym(trial.year,trial.month))]));}procureNetwork(trial,events)});
   step('NPC_SETTLEMENT',()=>settleNpcMarketV033(trial));
   step('LEGACY_RECEIPTS',()=>deliverInterplant(trial,events));
   step('MODULE_RECEIPTS',()=>deliverModulesV21(trial,events));
@@ -5698,7 +5712,7 @@ async function runMonth(){
   step('MODULE_PRODUCTION',()=>produceModulesV21(trial,events));
   step('AUTO_LOGISTICS',()=>autoShipModulesV21(trial,events));
   step('BOM_DISPATCH',()=>autoDispatchBomParts(trial));
-  step('VEHICLE_PRODUCTION',()=>{worldWithTechDiffusionIndex(trial,()=>{for(const i of ['auto','manufacturing','trade','service','sales'])laborAndPlant(trial,events,i,payroll)});produceWorldWire(trial,events);worldPlanIndependentCatalogOutput(trial,events);produceWorldSupplemental(trial,events);for(const f of trial.firms)for(const t of SUPPLY_TYPES){const fl=f.supply?.monthFlow?.[t];if(!fl)continue;fl.end=f.stock[t]?.q||0;fl.received=(f.supply.history||[]).filter(x=>x.type===t&&x.month===fl.month).reduce((n,x)=>n+x.qty,0);fl.consumed=Math.max(0,Math.round((fl.start+fl.received-fl.end)*1000)/1000);}});
+  step('VEHICLE_PRODUCTION',()=>{worldWithTechDiffusionIndex(trial,()=>{for(const i of ['auto','manufacturing','trade','service','sales'])laborAndPlant(trial,events,i,payroll)});produceWorldWire(trial,events);worldPlanIndependentCatalogOutput(trial,events);produceWorldSupplemental(trial,events);for(const f of trial.firms)for(const t of SUPPLY_TYPES){legacySupplyFlowFinish(f,t);}});
   step('WORLD_CONSTRUCTION',()=>worldAdvanceConstructionContracts(trial,events));
   step('DOMESTIC_WORLD_ORDERS',()=>{
    worldResolvePhysicalOrders(trial,events);
@@ -13745,7 +13759,7 @@ function buySpotV026(){let snap=null;try{
  if(!confirm(SUPPLY_LABELS[t]+' '+q+'単位を、割増価格 '+nfmt(cost)+'円相当で即時購入しますか？'))return;
  snap=structuredClone(S);f.supply.spotHistory??=[];market.stock-=q;market.dispatchedTotal+=q;market.lastShipped+=q;market.lastRequested+=q;
  post(f,{materials:cost},{cash:cost},'緊急スポット調達：'+SUPPLY_LABELS[t],'operating',S);
- f.stock[t].q+=q;f.stock[t].v+=cost;f.supply.spotHistory.push({month,type:t,qty:q,amount:cost});
+ f.stock[t].q+=q;f.stock[t].v+=cost;legacySupplyRecordReceipt(f,t,month,q);f.supply.spotHistory.push({month,type:t,qty:q,amount:cost});
  const bad=check(S);if(bad.length)throw Error('検算失敗：'+bad.slice(0,3).join(' / '));
  render();toast(SUPPLY_LABELS[t]+'を'+q+'単位購入しました。現金・材料在庫へ反映済みです');
  }catch(e){if(snap)S=snap;render();toast(e.message)}}

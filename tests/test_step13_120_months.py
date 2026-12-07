@@ -54,6 +54,7 @@ def run(era, world=False):
                     for(let i=0;i<12;i++){
                       const prior=S.monthCommitted;
                       await runMonth();
+                      if(S.worldExpansion){const f=company(S.playerId,S);if(['auto','manufacturing'].includes(f.industry)&&f.reorgStatus!=='integrated'&&f.lifecycle?.phase!=='withdrawn'&&SUPPLY_TYPES.some(t=>f.supply.lastAttempt?.[t]?.month!==prior+1||f.supply.lastAttempt[t].ordered!==0))return {failedAt:i,diagnostic:'unexpected automatic player replenishment'};}
                       if(S.monthCommitted!==prior+1 ||
                          LAST_MONTH_DIAGNOSTIC || MONTH_DIAGNOSTIC_OPEN)
                         return {failedAt:i,month:S.monthCommitted,
@@ -79,6 +80,7 @@ def run(era, world=False):
                       firms:S.firms.length,
                       plants:S.firms.reduce((n,f)=>n+(f.plants||[]).length,0),
                       journals:S.firms.reduce((n,f)=>n+(f.journals||[]).length,0),
+                      player:(()=>{const f=company(S.playerId,S);return {cash:acc(f,'cash'),available:S.worldExpansion?phase7AvailableCash(S,f):acc(f,'cash'),units:f.monthly.units,sales:f.monthly.sales,profit:f.monthly.profit,phase:f.lifecycle?.phase??null,stock:Object.fromEntries(SUPPLY_TYPES.map(t=>[t,f.stock[t]?.q||0]))};})(),
                       bytes:new Blob([raw]).size,ok,
                       checks:check(S).slice(0,3),
                       consolidation:c.errors.slice(0,3),cf:c.cf.reconciled

@@ -485,10 +485,17 @@ try{
  const cash=acc(f,'cash'),stocks=JSON.stringify(f.stock),inbound=f.supply.inbound.length;
  procureNetwork(s,[]);
  checks.manual=acc(f,'cash')===cash&&JSON.stringify(f.stock)===stocks&&f.supply.inbound.length===inbound&&SUPPLY_TYPES.every(t=>f.supply.lastAttempt[t].ordered===0);
- return checks;
+ const flow={},month=ym(s.year,s.month);f.supply.monthFlow=Object.fromEntries(SUPPLY_TYPES.map(type=>[type,legacySupplyFlowStart(f,type,month)]));
+ for(const type of SUPPLY_TYPES){legacySupplyFlowFinish(f,type);const fl=f.supply.monthFlow[type];flow[type]=fl.received===1&&fl.consumed===0;}
+ worldLegacyManualPurchase(s,f,'steel',1,'market');legacySupplyFlowFinish(f,'steel');
+ flow.during=f.supply.monthFlow.steel.received===2&&f.supply.monthFlow.steel.consumed===0;
+ const restored=parsePayload(savePayload(s)),rf=company(f.id,restored);flow.persist=legacySupplyReceiptQty(rf,'steel',month)===2&&!check(restored).length;
+ return {checks,flow};
 }""")
-        assert len(manual_legacy)==10 and all(manual_legacy.values()),manual_legacy
+        assert len(manual_legacy["checks"])==10 and all(manual_legacy["checks"].values()),manual_legacy
         print("PASS SPEC-096 legacy seven manual purchasing and no automatic replenishment: 10/10")
+        assert len(manual_legacy["flow"])==9 and all(manual_legacy["flow"].values()),manual_legacy
+        print("PASS SPEC-096/100 manual procurement receipt flow and save: 9/9")
         delayed_manual=page.evaluate("""()=>{
  S=newWorldGame({country:'JP',name:'Delayed manual group procurement'});
  VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';PAGE='corporateSubsidiaries';render();
