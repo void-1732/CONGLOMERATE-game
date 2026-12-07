@@ -331,6 +331,30 @@ def main():
 }""")
         assert all(regional_receipts.values()),regional_receipts
         print("PASS actual regional B2B receipt price isolation and save:",len(regional_receipts),flush=True)
+        local_currency = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Domestic physical currency boundary'}),id='PRD-M33';
+ const make=(name,country,site)=>{const f=initFirm(s,{name,country,industry:'manufacturing',seedBase:5000000});
+  f.plants[0].siteId=site;syncPlant(f);return f;};
+ const seller=make('Tokyo seller','JP','JP-TOK'),buyer=make('Tokyo buyer','JP','JP-TOK'),foreign=make('Foreign buyer','US','JP-TOK');
+ post(seller,{materials:1000},{cash:1000},'検証用現物仕入','operating',s);seller.stock[id]={q:10,v:1000};
+ syncWorldIdentities(s);
+ const refuse=(a,b,product=id)=>{
+  const before=JSON.stringify(s);
+  let refused=false;try{worldLocalPhysicalDelivery(s,a.id,a.plants[0].id,b.id,b.plants[0].id,product,1,100)}catch(e){refused=true;}
+  return refused&&before===JSON.stringify(s);
+ };
+ const cross=refuse(seller,foreign),reverse=refuse(foreign,seller),exact=refuse(seller,buyer,'PRD-M34');
+ const foreignSite=(()=>{const x=structuredClone(s),a=company(seller.id,x),b=company(buyer.id,x);
+  a.plants[0].siteId=b.plants[0].siteId='US-NYC';
+  const before=JSON.stringify(x);try{worldLocalPhysicalDelivery(x,a.id,a.plants[0].id,b.id,b.plants[0].id,id,1,100);return false}
+  catch(e){return e.message.includes('国際決済')&&JSON.stringify(x)===before}})();
+ const cashA=acc(seller,'cash'),cashB=acc(buyer,'cash'),r=worldLocalPhysicalDelivery(s,seller.id,seller.plants[0].id,buyer.id,buyer.plants[0].id,id,1,100);
+ const domestic=r.productId===id&&r.quantity===1&&r.amount===100&&acc(seller,'cash')===cashA+100&&acc(buyer,'cash')===cashB-100&&seller.stock[id].q===9&&buyer.stock[id].q===1;
+ const restored=!check(parsePayload(savePayload(s))).length;
+ return {cross,reverse,exact,foreignSite,domestic,restored};
+}""")
+        assert len(local_currency)==6 and all(local_currency.values()),local_currency
+        print("PASS same-site domestic currency, exact product and atomic refusal:",len(local_currency),flush=True)
         local_mass = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Same-site bulk trade'}),buyer=initFirm(s,{name:'Local mill',country:'JP',seedBase:5000000}),seller=initFirm(s,{name:'Local timber supplier',country:'JP',seedBase:5000000});
  const id='PRD-R19',bp=buyer.plants[0],sp=seller.plants[0];
