@@ -2127,16 +2127,24 @@ function capitalBudgetAvailable(s,f,amount){
  const factor=s.worldExpansion&&!f.player&&!controller(s,f.id)?phase8CrisisFactor(s.world[f.country]):1;
  return c.spentThisYearBase+amount<=Math.floor(c.annualCapexBudgetBase*factor)&&cash>=amount+Math.ceil(c.reserveBase/factor);
 }
+// The two independent strategies and controlled delegation share a single
+// automatic vehicle price review per calendar quarter. Manual sales terms
+// remain explicit and are not silently replaced by a desired-price reference.
+function worldVehiclePriceReviewQuarter(s){return Math.floor(ym(s.year,s.month)/3)*3;}
+function worldVehicleCanReviewPrice(s,m){return !s.worldExpansion||m.worldPriceReviewQuarter!==worldVehiclePriceReviewQuarter(s);}
+function worldVehicleMarkPriceReview(s,m){if(s.worldExpansion)m.worldPriceReviewQuarter=worldVehiclePriceReviewQuarter(s);}
 function rivalMonthlyStrategy(s,f,events){
  if(f.player||controller(s,f.id)||f.lifecycle?.phase==='withdrawn'||!f.auto)return;
  const c=ensureCompetitionPolicy(f,s),month=ym(s.year,s.month),strategy=f.strategy;
- if(month-c.lastPriceMonth>=3){
+ if(s.worldExpansion?Math.floor(c.lastPriceMonth/3)<Math.floor(month/3):month-c.lastPriceMonth>=3){
   for(const model of f.models.filter(m=>m.status==='active')){
+   if(!worldVehicleCanReviewPrice(s,model))continue;
    const margin=productCostQuote(f,model.design||DESIGN_DEFAULT,s).unitCost;
    const inventory=f.goods[model.id]?.q||0,plan=f.plans[model.id]||0;
    const learned=s.worldExpansion?clamp((worldIndependentHistoryFactor(f)-1)*.10,-.025,.010):0;
    const move=(strategy==='growth'?-.025:strategy==='profit'?.025:strategy==='quality'?.010:strategy==='tech'?.006:-.008)+(inventory>plan*2?-.012:0)+learned;
    model.priceBase=Math.round(clamp(model.priceBase*(1+move),Math.max(150,margin*.85),500000));
+   worldVehicleMarkPriceReview(s,model);
   }
   c.priceMoves++;c.lastPriceMonth=month;
   if(s.month===1||s.month===7)recordRivalAction(s,f,'price',strategy==='growth'?'市場シェア重視で価格調整':strategy==='profit'?'収益性を優先して価格調整':'販売・品質方針に基づき価格を見直し');
@@ -2170,7 +2178,13 @@ function autoOperations(s,f){if(!controller(s,f.id)||f.reorgStatus==='integrated
  };
  const pay=(cost,account,reason,area)=>{if(!eligible(cost,area)){aiAudit(f,s,area==='factory'?'maintenance':'marketing','skipped','予算上限または最低現金目標を満たしていないため見送り（見積 '+nfmt(cost)+'円相当）',0);return false;}post(f,{[account]:localFromBase(cost,f.country,s)},{cash:localFromBase(cost,f.country,s)},reason,'operating',s);remaining-=cost;spend+=cost;spentByArea[area]+=cost;aiAudit(f,s,area==='factory'?'maintenance':'marketing','executed',reason,cost);return true;};
  if(a.procurement&&!worldLegacyManualOnly(s,f)&&s.supplyNetwork?.nodes&&aiModeAllows(f,'procurement')){let switched=0;for(const type of SUPPLY_TYPES){const prices=s.supplyNetwork.nodes.filter(x=>x.type===type&&x.firmId&&x.firmId!==f.id).map(node=>({node,total:supplierPriceBase(s,node)*(node.country===f.country?1:1.09)})).sort((x,y)=>x.total-y.total);if(prices.length&&f.supply.contracts[type].autoManage!==false&&f.supply.contracts[type].supplierId!==prices[0].node.id){f.supply.contracts[type].supplierId=prices[0].node.id;switched++;}}if(switched)actions.push('仕入先を'+switched+'種類見直し');}
- if(a.price&&aiModeAllows(f,'price')){for(const m of f.models.filter(m=>m.status==='active')){const quote=productCostQuote(f,m.design||DESIGN_DEFAULT,s);const goal=Math.max(500,Math.ceil(quote.unitCost*(d.priority==='growth'?1.08:1.20)));const next=Math.round(clamp(goal,m.priceBase*.96,m.priceBase*1.04));if(next!==m.priceBase){m.priceBase=next;actions.push(m.name+'の価格調整');}}}
+ if(a.price&&aiModeAllows(f,'price')){for(const m of f.models.filter(m=>m.status==='active')){
+  if(!worldVehicleCanReviewPrice(s,m))continue;
+  const quote=productCostQuote(f,m.design||DESIGN_DEFAULT,s);
+  const goal=Math.max(500,Math.ceil(quote.unitCost*(d.priority==='growth'?1.08:1.20))),next=Math.round(clamp(goal,m.priceBase*.96,m.priceBase*1.04));
+  worldVehicleMarkPriceReview(s,m);
+  if(next!==m.priceBase){m.priceBase=next;actions.push(m.name+'の価格調整');}
+ }}
  if(a.maintenance&&aiModeAllows(f,'maintenance')){for(const p of (f.plants||[]).filter(x=>!x.construction&&x.condition<70)){const price=Math.round((2000+p.capacity*95)*eraCostFactor(s.year));if(pay(price,'maintenance','委任AI：工場の予防保全 '+p.name,'factory')){p.condition=clamp(p.condition+16,0,100);actions.push(p.name+'の予防保全');}}syncPlant(f);}
  if(a.marketing&&aiModeAllows(f,'marketing')){const options=Object.keys(s.world).filter(code=>f.marketPresence.includes(code));options.sort((x,y)=>(f.brand[x]||0)-(f.brand[y]||0));const code=options[0];const base=Math.min(Math.round(4500*eraCostFactor(s.year)),remaining);if(code&&pay(base,'advert','委任AI：'+NAMES[code]+'向け販売促進','sales')){f.brand[code]=clamp((f.brand[code]||0)+1.3,0,95);f.dealers[code]=clamp((f.dealers[code]||0)+1,0,95);actions.push(NAMES[code]+'市場の広告');}}
  for(const key of ['price','procurement','maintenance','marketing']){
@@ -2186,7 +2200,7 @@ function autoOperations(s,f){if(!controller(s,f.id)||f.reorgStatus==='integrated
 }
 function siteStrategyOverview(f){const list=(f.plants||[]).map(p=>({p,site:ensurePlantLocation(f,p)}));return `<section class="panel span12"><h2>工場の立地・産業集積</h2><div class="scroll"><table><thead><tr><th>拠点</th><th>地域</th><th class="num">土地費指数</th><th class="num">賃金指数</th><th class="num">生産効率</th><th class="num">前月生産</th></tr></thead><tbody>${list.map(({p,site})=>`<tr><td>${esc(p.name)}</td><td>${NAMES[site.country]}・${esc(site.name)}</td><td class="num">${nfmt(site.land*100)}</td><td class="num">${nfmt(site.wage*100)}</td><td class="num">${nfmt(siteEfficiency(f,p)*100)}%</td><td class="num">${nfmt(p.lastProduced||0)}</td></tr>`).join('')}</tbody></table></div><p class="hint">地価・物流・労働力・インフラの係数は地域の差を表す試作値。法人所在国と異なる立地も指定できますが、資材・製品の工場別実物輸送台帳は未実装です。法人の財務会計通貨で建設・維持費を記帳します。部品工場から組立工場への部品輸送は「工場間物流」で管理。完成車や鋼材・ゴムの工場別実物移送は未実装です。</p></section>`;}
 function rivalStrategyPanel(){const all=S.firms.filter(f=>f.id!==S.playerId&&f.lifecycle?.phase!=='withdrawn'&&!controller(S,f.id)).slice().sort((a,b)=>b.monthly.sales-a.monthly.sales);return `<section class="panel span12"><h2>競合の価格・新型車・設備投資・資本計画（v0.10）</h2><p class="hint">独立企業は戦略に応じて価格、新車、設備、研究投資を調整します。資本支出は年間予算と現金留保を制約とし、乱数と内生業績に基づき地域ごとに参入します。</p><div class="scroll"><table><thead><tr><th>企業</th><th>地域</th><th>戦略</th><th class="num">販売車種</th><th class="num">平均車価</th><th class="num">設備投資余力</th><th>最近の行動</th></tr></thead><tbody>${all.map(f=>{const c=ensureCompetitionPolicy(f,S),models=f.models.filter(m=>m.status==='active');return `<tr><td>${esc(f.name)}</td><td>${NAMES[f.country]}</td><td>${strategyName(f.strategy)}</td><td class="num">${models.length}</td><td class="num">${models.length?nfmt(models.reduce((x,m)=>x+m.priceBase,0)/models.length):'-'}</td><td class="num">${baseMoney(c.annualCapexBudgetBase-c.spentThisYearBase)}</td><td>${esc(c.lastAction)}</td></tr>`;}).join('')}</tbody></table></div></section>`;}
-function automationSettingsPanel(f){ensureV10Delegation(f);const a=f.delegate.automation,edit=canEdit(f);return `<div class="sep"></div><h3>自動経営の追加機能（任意）</h3><p class="hint">経営委任モードの時だけ動作。価格の自動調整、仕入先最適化、低品質設備の予防保全、広告投資を個別に選べます。予算を超えた自動支出・株式取得・借入・新工場建設は実行しません。</p><div class="formgrid">${[['price','車種別の価格調整'],['procurement','仕入先の価格最適化'],['maintenance','工場の予防保全'],['marketing','販売促進・広告']].map(([key,label])=>`<label class="field"><input type="checkbox" id="auto_${key}" ${a[key]?'checked':''} ${edit?'':'disabled'}> ${label}</label>`).join('')}<div class="field"><label>自動追加支出の月額上限（円相当）</label><input type="number" id="autoLimitBase" min="0" max="50000000" step="1000" value="${a.limitBase}" ${edit?'':'disabled'}></div></div><h3>直近の自動操作ログ</h3>${f.delegate.activity?.slice(0,6).map(x=>`<div class="hint">${Math.floor(x.month/12)}年${x.month%12+1}月：${esc(x.actions.join('、')||'条件未達につき操作なし')}（費用 ${nfmt(x.spentBase)}円相当）</div>`).join('')||'<div class="hint">まだ実績がありません。</div>'}`;}
+function automationSettingsPanel(f){ensureV10Delegation(f);const a=f.delegate.automation,edit=canEdit(f);return `<div class="sep"></div><h3>自動経営の追加機能（任意）</h3><p class="hint">経営委任モードの時だけ動作。価格の自動調整、仕入先最適化、低品質設備の予防保全、広告投資を個別に選べます。予算を超えた自動支出・株式取得・借入・新工場建設は実行しません。</p><div class="formgrid">${[['price','車種別の価格調整（世界モードは四半期）'],['procurement','仕入先の価格最適化'],['maintenance','工場の予防保全'],['marketing','販売促進・広告']].map(([key,label])=>`<label class="field"><input type="checkbox" id="auto_${key}" ${a[key]?'checked':''} ${edit?'':'disabled'}> ${label}</label>`).join('')}<div class="field"><label>自動追加支出の月額上限（円相当）</label><input type="number" id="autoLimitBase" min="0" max="50000000" step="1000" value="${a.limitBase}" ${edit?'':'disabled'}></div></div><h3>直近の自動操作ログ</h3>${f.delegate.activity?.slice(0,6).map(x=>`<div class="hint">${Math.floor(x.month/12)}年${x.month%12+1}月：${esc(x.actions.join('、')||'条件未達につき操作なし')}（費用 ${nfmt(x.spentBase)}円相当）</div>`).join('')||'<div class="hint">まだ実績がありません。</div>'}`;}
 
 function researchUnlocked(s,f,id){const d=RND_DOMAINS[id];return !!d&&s.year>=d.since&&(!d.pre||hasTech(f,d.pre))}
 function researchChoose(){try{const f=current(),topic=inputValue('researchTopic');if(!canEdit(f))throw Error('権限がありません');if(!researchUnlocked(S,f,topic))throw Error('開始年代または前提研究を満たしていません');if(topic!==f.research.topic){f.research.topic=topic;f.rnd.progress=0;}renderKeepingResearchPosition();toast('研究テーマを更新しました。研究予算と研究者数に応じて毎月進行します。')}catch(e){toast(e.message)}}
@@ -12487,14 +12501,16 @@ rivalMonthlyStrategy=function(s,f,events){
  if(!active.length)return;
  f.rivalV20??={lastDecision:-999,launches:0,priceChanges:0};
  // Monthly competitive response: use actual past sales and unsold stock, not arbitrary oscillation alone.
- if(month-f.rivalV20.lastDecision>=3){
+ if(s.worldExpansion?Math.floor(f.rivalV20.lastDecision/3)<Math.floor(month/3):month-f.rivalV20.lastDecision>=3){
   const sales=f.monthly?.units||0,stock=totalGoods(f),target=Math.max(1,f.plant.capacity*.65);
   for(const model of active){
+   if(!worldVehicleCanReviewPrice(s,model))continue;
    const cost=productCostQuote(f,model.design,s).unitCost;
    const overstock=stock>target*2,weakDemand=sales<target*.45;
    const adjust=overstock?-.045:weakDemand?-.025:sales>=target?.018:f.strategy==='quality'?.012:0;
    const old=model.priceBase;
    model.priceBase=Math.round(clamp(old*(1+adjust),Math.max(150,cost*.95),500000));
+   worldVehicleMarkPriceReview(s,model);
    if(model.priceBase!==old)f.rivalV20.priceChanges++;
   }
   f.rivalV20.lastDecision=month;
@@ -23732,6 +23748,10 @@ function worldValidateCatalogDesiredPrices(s){
  const month=ym(s.year,s.month);
  for(const f of s.firms){
   worldValidateCatalogMarkup(s,f);
+  for(const m of f.models??[]){
+   const q=m.worldPriceReviewQuarter;
+   if(q!==undefined&&(!Number.isSafeInteger(q)||q%3!==0||q<WORLD_START_MONTH||q>worldVehiclePriceReviewQuarter(s)))throw Error('車種価格の四半期見直し台帳が不正');
+  }
   const prices=f.catalogDesiredPrices;
   if(prices===undefined)continue;
   if(!prices||typeof prices!=='object'||Array.isArray(prices))throw Error('商品希望価格台帳が不正');

@@ -468,6 +468,35 @@ try{
 }""")
         assert len(delegated_reserved_cash)==3 and all(x["ok"] for x in delegated_reserved_cash),delegated_reserved_cash
         print("PASS delegated marketing reserved cash boundaries: 3/3")
+        vehicle_quarter=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Shared quarterly vehicle price review',era:2020}),f=company(s.playerId,s);
+ ensureV10Delegation(f);const d=f.delegate;d.mode='delegated';d.minCashBase=0;d.automation={price:true,procurement:false,marketing:false,maintenance:false,limitBase:100000};
+ ensureAiCenter(f).modes.price='budget';
+ const m=f.models.find(x=>x.status==='active');if(!m)throw Error('vehicle fixture missing');
+ m.priceBase=100;const start=m.priceBase,quarter=worldVehiclePriceReviewQuarter(s);
+ autoOperations(s,f);const first=m.priceBase,firstReview=m.worldPriceReviewQuarter===quarter&&first>start;
+ autoOperations(s,f);const sameMonth=m.priceBase===first;
+ s.month=2;s.monthCommitted=ym(s.year,2)-1;applyWorldHistory(s);
+ autoOperations(s,f);const sameQuarter=m.priceBase===first;
+ const saved=parsePayload(savePayload(s)),restored=company(f.id,saved),rm=restored.models.find(x=>x.id===m.id);
+ autoOperations(saved,restored);const restore=rm.priceBase===first&&rm.worldPriceReviewQuarter===quarter;
+ s.month=4;s.monthCommitted=ym(s.year,4)-1;applyWorldHistory(s);
+ autoOperations(s,f);const next=m.worldPriceReviewQuarter===quarter+3&&m.priceBase>first;
+ const tamper=structuredClone(s);company(f.id,tamper).models.find(x=>x.id===m.id).worldPriceReviewQuarter=quarter+6;
+ let rejected=false;try{worldValidateCatalogDesiredPrices(tamper)}catch(e){rejected=e.message.includes('四半期見直し台帳')}
+ const independent=s.firms.find(x=>x.id!==f.id&&!controller(s,x.id)&&x.auto&&x.models.some(m=>m.status==='active'));
+ if(!independent)throw Error('rival fixture missing');
+ const im=independent.models.find(x=>x.status==='active');
+ independent.competitive.lastPriceMonth=quarter-3;independent.rivalV20={lastDecision:quarter-3,launches:0,priceChanges:0};
+ rivalMonthlyStrategy(s,independent,[]);const rivalPrice=im.priceBase;
+ const rival=im.worldPriceReviewQuarter===quarter+3&&independent.rivalV20.priceChanges===0;
+ s.month=5;s.monthCommitted=ym(s.year,5)-1;applyWorldHistory(s);
+ rivalMonthlyStrategy(s,independent,[]);const rivalFrozen=im.priceBase===rivalPrice;
+ const legacy={...s,worldExpansion:null};const nonWorld=worldVehicleCanReviewPrice(legacy,m);
+ return {firstReview,sameMonth,sameQuarter,restore,next,rejected,rival,rivalFrozen,nonWorld,books:!check(s).length&&!consolidate(s).errors.length};
+}""")
+        assert len(vehicle_quarter)==10 and all(vehicle_quarter.values()),vehicle_quarter
+        print("PASS shared calendar-quarter vehicle price review, delegated/independent and restore: 10/10")
         manual_legacy=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Manual legacy seven'}),f=company(s.playerId,s);
  ensureNetwork(f,s);ensureSupplyNetwork(s);produceNpcV033(s,[]);
