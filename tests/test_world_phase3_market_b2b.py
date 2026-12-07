@@ -98,6 +98,16 @@ def main():
             &&!acc(buyer,'worldSupplierAdvances')
             &&actual?.deliveredQty===4&&actual.deliveredAmount===4*costPrice
             &&actual.realizedUnitPrice===costPrice;
+          const closedCost=structuredClone(S);closedCost.month=4;closedCost.monthCommitted=ym(1970,4)-1;
+          const domesticCost=worldPhase3DomesticReceiptIndex(closedCost),domesticRow=domesticCost.rows.get('JP|PRD-R23');
+          const recipeCost=worldCatalogStandardCost(closedCost,'JP','PRD-C02',domesticCost);
+          const domesticAcquisition=domesticRow?.amount===cargo.amount&&domesticRow.acquisitionAmount===cargo.prepaid&&domesticRow.quantity===cargo.quantity
+            &&recipeCost.parts.find(x=>x.key==='PRD-R23')?.cost===Math.ceil(cargo.prepaid*WORLD_SUPPLEMENTAL_BY_ID.get('PRD-C02').inputs.find(x=>x[0]==='PRD-R23')[1]/cargo.quantity);
+          const domesticCatalog=worldPhase3CatalogMarket(closedCost,'MKT-14').find(x=>x.productId==='PRD-R23');
+          const domesticPriceSeparation=domesticCatalog.domesticRealizedUnitPrice===costPrice&&domesticCatalog.domesticAcquisitionUnitCost===Math.ceil(cargo.prepaid/cargo.quantity);
+          const restoredCostState=parsePayload(savePayload(closedCost)),restoredDomestic=worldPhase3DomesticReceiptIndex(restoredCostState).rows.get('JP|PRD-R23');
+          const domesticCostRestore=restoredDomestic?.acquisitionAmount===cargo.prepaid;
+          if(!domesticAcquisition||!domesticPriceSeparation||!domesticCostRestore)throw Error('domestic acquisition cost regression');
           const currentQuarter=worldPhase3B2BQuarterShares(S,'MKT-14').length===0;
           const quarter=structuredClone(S);quarter.month=4;quarter.monthCommitted=ym(1970,4)-1;
           const quarterSnapshot=JSON.stringify(quarter),shares=worldPhase3B2BQuarterShares(quarter,'MKT-14');
@@ -140,7 +150,7 @@ def main():
           const closedIndex=worldProcurementCommitments(S,[buyer.id]).get(buyer.id);
           const indexedClosed=!closedIndex.shipping.size&&!closedIndex.ordered.size&&closedIndex.commitment===0;
           const sectorCleared=worldIndependentSectorScores(S,'JP').resource===worldIndependentSectorScores(S,'JP',worldIndustryAggregate(S),{...worldPhase3MarketPressureIndex(S),orders:new Map()}).resource;
-          return {requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed,sectorPressure,sectorCleared,currentQuarter,quarterActual,quarterReadOnly,rounding,exactLarge,quarterRestored,catalogPlan,separatePlanOrder,actualService,serviceEntry,observedQuarter,observedMA};
+          return {domesticAcquisition,domesticPriceSeparation,domesticCostRestore,requested,noPhantom,once,observed,dispatched,delivered,restored,tamper,indexedOpen,indexedTransit,indexedClosed,sectorPressure,sectorCleared,currentQuarter,quarterActual,quarterReadOnly,rounding,exactLarge,quarterRestored,catalogPlan,separatePlanOrder,actualService,serviceEntry,observedQuarter,observedMA};
         }""")
         assert all(result.values()), result
         wire_market = page.evaluate("""()=>{

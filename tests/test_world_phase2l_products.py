@@ -22,7 +22,7 @@ def main():
         page.wait_for_function("STORAGE_READY")
         report = page.evaluate("""() => {
           const base=newWorldGame({country:'JP',name:'Phase 2 product audit'});
-          const errors=[];
+          const errors=[];let exactInputRefusals=0,regionalCosts=0,reserveRefusals=0;
           function put(s,f,id,q,v){
             post(f,{materials:v},{cash:v},'検証用の現物仕入','operating',s);
             const item=f.stock[id]??={q:0,v:0};
@@ -66,6 +66,21 @@ def main():
                   throw Error('equipment basis did not move');
                 worldValidateManufacturingTools(s);
               }
+              // Missing each exact input in turn must stop the real production path
+              // even with funded stocks of another catalog resource.
+              for(const [id,qty] of recipe.inputs){
+                const trial=structuredClone(s),tf=company(f.id,trial),tp=tf.plants[0];
+                const removed=tf.stock[id].v;
+                if(removed)post(tf,{otherExpense:removed},{materials:removed},'検証用の不足条件','operating',trial);
+                tf.stock[id]={q:0,v:0};
+                const alternate=WORLD_PRODUCTS.find(x=>x.category==='resource'&&x.id!==recipe.id&&!recipe.inputs.some(([k])=>k===x.id)).id;
+                put(trial,tf,alternate,qty,100*qty);
+                const stockBefore=JSON.stringify(tf.stock),cashBefore=acc(tf,'cash'),seqBefore=trial.seq;
+                produceWorldSupplemental(trial,[]);
+                if(JSON.stringify(tf.stock)!==stockBefore||acc(tf,'cash')!==cashBefore||trial.seq!==seqBefore||tp.worldProductionMonth===ym(trial.year,trial.month))
+                  throw Error('missing exact input was substituted: '+id);
+                exactInputRefusals++;
+              }
               const before=recipe.inputs.map(([id,qty])=>[id,qty,f.stock[id].q,f.stock[id].v]);
               const expectedCost=recipe.inputs.reduce((sum,[id,qty])=>sum+Math.round(f.stock[id].v*qty/f.stock[id].q),0);
               const conversion=localFromBase(recipe.cost*eraCostFactor(s.year),f.country);
@@ -92,23 +107,33 @@ def main():
               s.year=Math.floor(offer.opensAt/12);s.month=offer.opensAt%12+1;
               plant.siteId=site.id;
               applyWorldHistory(s);syncWorldIdentities(s);
+              const amount=worldRegionalSupplyPrice(offer,s.year,f.country,s);
+              const reserved=structuredClone(s),rf=company(f.id,reserved);
+              reserved.worldExpansion.maReservations=[{buyerId:rf.id,amountLocal:acc(rf,'cash')-amount+1}];
+              const reserveBefore=JSON.stringify(reserved);let denied=false;
+              try{worldBuyRegionalSupply(reserved,rf.id,plant.id,id,1)}catch(e){denied=true}
+              if(!denied||JSON.stringify(reserved)!==reserveBefore)throw Error('regional acquisition spent reserved cash');
+              reserveRefusals++;
               const cash=acc(f,'cash'),entry=worldBuyRegionalSupply(s,f.id,plant.id,id,1);
               if(!offer.source.startsWith('https://')||f.stock[product.id]?.q!==1
                ||f.stock[product.id].v!==entry.amount||acc(f,'cash')!==cash-entry.amount)
                 throw Error('quantity, evidence or cash mismatch');
               worldValidateRegionalSupplies(s);
               if(check(s).length)throw Error('books unbalanced');
+              const closed=structuredClone(s),receiptMonth=entry.month;
+              closed.year=Math.floor((receiptMonth+1)/12);closed.month=(receiptMonth+1)%12+1;closed.monthCommitted=receiptMonth;
+              const before=JSON.stringify(closed),idx=worldCatalogLandedInputIndex(closed),row=idx.regional.get(idx.key(f.country,product.id));
+              if(row?.quantity!==1||row.amount!==entry.amount||idx.rows.size||worldCatalogLandedInputIndex(closed,receiptMonth-1).regional.size||JSON.stringify(closed)!==before)
+                throw Error('regional acquisition cost observation failed');
+              regionalCosts++;
             }catch(error){errors.push(product.id+' '+error.message);}
           }
-          return {recipes:WORLD_SUPPLEMENTAL_RECIPES.length,resources:resources.length,errors,
+          return {recipes:WORLD_SUPPLEMENTAL_RECIPES.length,resources:resources.length,errors,exactInputRefusals,regionalCosts,reserveRefusals,expectedRefusals:WORLD_SUPPLEMENTAL_RECIPES.reduce((n,r)=>n+r.inputs.length,0),
             units:['PRD-M18','PRD-M26','PRD-M44','PRD-R01'].map(id=>worldProductUnitClass(id))};
         }""")
-        assert report == {
-            "recipes": 104,
-            "resources": 30,
-            "errors": [],
-            "units": ["volume", "piece", "length", "mass"],
-        }, report
+        assert report["recipes"] == 104 and report["resources"] == 30 and report["errors"] == [] and report["units"] == ["volume", "piece", "length", "mass"], report
+        assert report["exactInputRefusals"] == report["expectedRefusals"] and report["expectedRefusals"] > 104 and report["regionalCosts"] == report["reserveRefusals"] == 30, report
+        print("PASS all supplemental exact input refusal boundaries:", report["exactInputRefusals"], "and 30 regional acquisition costs / 30 reserve refusals", flush=True)
         retirement_dates=page.evaluate("""()=>{const rows=[];for(const kind of ['valid','same-month','after-retirement','future','before-install','no-depreciation']){
  S=newWorldGame({country:'JP',name:'Equipment retirement date audit'});VIEW_FIRM=S.playerId;const f=current(),p=f.plants[0],id=[...WORLD_MANUFACTURING_TOOL_IDS][0],recipe=WORLD_SUPPLEMENTAL_BY_ID.get(id);
  S.year=Math.max(1950,recipe.year,TECH_BY_ID[recipe.tech].year);S.month=1;S.monthCommitted=ym(S.year,S.month)-1;applyWorldHistory(S);syncWorldIdentities(S);
