@@ -5773,7 +5773,6 @@ async function runMonth(){
    worldReceiveDomesticShipments(trial,events);
    worldInternationalReceiveShipments(trial,events);
    worldFinishStorageServices(trial,events);
-   worldFinishPassengerTrips(trial,events);
   });
   step('BANKING_SERVICE',()=>worldReturnClosedBankDeposits(trial,events));
   step('NPC_PRODUCTION',()=>produceNpcV033(trial,events));
@@ -5782,7 +5781,7 @@ async function runMonth(){
   step('LEGACY_RECEIPTS',()=>deliverInterplant(trial,events));
   step('MODULE_RECEIPTS',()=>deliverModulesV21(trial,events));
   step('BOM_RECEIPTS',()=>{dispatchExternalPartOrders(trial);receiveBomParts(trial);acceptPartOrders(trial)});
-  step('WORLD_GRID_DISPATCH',()=>worldDispatchGrid(trial,events));
+  step('WORLD_GRID_DISPATCH',()=>{worldDispatchGrid(trial,events);worldFinishPassengerTrips(trial,events)});
   step('BOM_PARTS',()=>produceBomParts(trial));
   step('LEGACY_PARTS',()=>produceSupportParts(trial,events));
   step('MODULE_PRODUCTION',()=>produceModulesV21(trial,events));
@@ -8648,6 +8647,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.corridorQueueFromSeq??=s.seq;
   s.worldExpansion.distanceTransitFromSeq??=s.seq;
   s.worldExpansion.domesticCorridorQueueFromSeq??=s.seq;
+  s.worldExpansion.passengerPowerFromSeq??=s.seq;
   s.worldExpansion.corporateTaxFromSeq??=s.seq;
   s.worldExpansion.corporateTaxJPFromSeq??=s.seq;
   s.worldExpansion.corporateTaxUKEarlyFromSeq??=s.seq;
@@ -17207,6 +17207,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.corridorQueueFromSeq=1;
  state.worldExpansion.distanceTransitFromSeq=1;
  state.worldExpansion.domesticCorridorQueueFromSeq=1;
+ state.worldExpansion.passengerPowerFromSeq=1;
  state.worldExpansion.catalogFreightAccrualFrom=ym(era,1);
  // Existing saves keep their booked exchange-rate histories. New games share the EUR rate.
  state.worldExpansion.euroFxUnified=true;
@@ -17343,6 +17344,7 @@ function validateWorldExpansion(s){
  if(Object.hasOwn(world,'corridorQueueFromSeq')&&(!Number.isSafeInteger(world.corridorQueueFromSeq)||world.corridorQueueFromSeq<1||world.corridorQueueFromSeq>s.seq))throw Error('国際共通輸送枠の適用開始が不正');
  if(Object.hasOwn(world,'distanceTransitFromSeq')&&(!Number.isSafeInteger(world.distanceTransitFromSeq)||world.distanceTransitFromSeq<1||world.distanceTransitFromSeq>s.seq))throw Error('国際距離所要月数の適用開始が不正');
  if(Object.hasOwn(world,'domesticCorridorQueueFromSeq')&&(!Number.isSafeInteger(world.domesticCorridorQueueFromSeq)||world.domesticCorridorQueueFromSeq<1||world.domesticCorridorQueueFromSeq>s.seq))throw Error('国内共通輸送枠の適用開始が不正');
+ if(Object.hasOwn(world,'passengerPowerFromSeq')&&(!Number.isSafeInteger(world.passengerPowerFromSeq)||world.passengerPowerFromSeq<1||world.passengerPowerFromSeq>s.seq))throw Error('法人旅客実電力の適用開始が不正');
  if(Object.hasOwn(world,'freightRateFromSeq')&&(!Number.isSafeInteger(world.freightRateFromSeq)
   ||world.freightRateFromSeq<1||world.freightRateFromSeq>s.seq))throw Error('方式別運賃の適用開始が不正');
  if(Object.hasOwn(world,'routeDistanceVersion')&&![1,2].includes(world.routeDistanceVersion))throw Error('路線距離の版が不正');
@@ -22650,6 +22652,25 @@ function worldPassengerEndpoint(s,firm,plantId,siteId){
  return !!s.world[findSite(siteId).country]&&worldDomesticSiteActive(firm.plants.find(p=>p.id===plantId),siteId);
 }
 // Corporate carrier service: only completed travel earns a fee.
+// E16 is the existing physical rail vehicle catalog proxy, not a passenger
+// coach or a dedicated installed fleet. Six game seats per vehicle and one
+// metered game kWh per passenger are provisional capacity coefficients.
+function worldPassengerFleetSeats(p){
+ const stock=p?.stock?.['PRD-E16'];
+ return stock&&Number.isSafeInteger(stock.q)&&stock.q>0&&Number.isSafeInteger(stock.v)&&stock.v>=stock.q
+  ?Math.min(Number.MAX_SAFE_INTEGER,stock.q*6):0;
+}
+function worldPassengerPowerRequired(s,trip){
+ return trip.providerId!==undefined&&trip.journal>=s.worldExpansion.passengerPowerFromSeq;
+}
+function worldPassengerPowerInfrastructure(s,p,plantId){
+ const w=s.worldExpansion,g=w.powerGenerators?.[plantId],l=w.powerLines?.[plantId];
+ return !!((g&&g.ownerCompanyId===p.id&&g.retiredAt==null)||(l&&l.ownerCompanyId===p.id&&l.retiredAt==null));
+}
+function worldPassengerActualPower(s,p,plantId){
+ const b=s.worldExpansion.powerAllocations?.[plantId];
+ return b&&b.source!=='TEST_FIXTURE'&&worldPassengerPowerInfrastructure(s,p,plantId)?worldPowerAvailable(s,plantId):0;
+}
 function worldPassengerCarrierCapacity(s,p,route,plantId){
  if(!isActiveCorporateFirm(p)||p.industry!=='service'||p.country!==findSite(route.from)?.country)return 0;
  const plant=p.plants.find(a=>a.id===plantId);
@@ -22662,8 +22683,10 @@ function worldPassengerCarrierChoices(s,client,routeId){
   if(p===client||p.country!==client.country||p.industry!=='service'||(!controller(s,p.id)&&!p.auto))return [];
   const used=(s.worldExpansion.passengerTrips??[]).filter(t=>t.providerId===p.id&&t.month===month&&t.status!=='REFUNDED');
   const staff=used.reduce((n,t)=>n+t.passengers,0),unitFare=worldCatalogAutonomousDesiredPrice(s,p,route.productId)??worldPassengerFare(route,s.year,client.country,s);
+  const metered=s.seq>=s.worldExpansion.passengerPowerFromSeq;
   return p.plants.flatMap(a=>{
-   const limit=Math.min(worldPassengerCarrierCapacity(s,p,route,a.id)-used.filter(t=>t.providerPlantId===a.id).reduce((n,t)=>n+t.passengers,0),p.staff.sales-staff);
+   const limit=Math.min(worldPassengerCarrierCapacity(s,p,route,a.id)-used.filter(t=>t.providerPlantId===a.id).reduce((n,t)=>n+t.passengers,0),p.staff.sales-staff,
+    metered?(worldPassengerPowerInfrastructure(s,p,a.id)?worldPassengerFleetSeats(p)-staff:0):Infinity);
    return limit>0?[{providerId:p.id,providerPlantId:a.id,unitFare,limit}]:[];
   });
  });
@@ -22724,9 +22747,16 @@ function worldFinishPassengerTrips(s,events=[]){
    &&trip.passengers+used.reduce((n,t)=>n+t.passengers,0)<=p.staff.sales
    &&trip.passengers+used.filter(t=>t.providerPlantId===trip.providerPlantId).reduce((n,t)=>n+t.passengers,0)<=worldPassengerCarrierCapacity(s,p,route,trip.providerPlantId)
    &&Number.isSafeInteger(acc(p,'cash')+trip.fare)));
-  worldSettlePassengerTrip(s,trip,delivered);
-  if(delivered)availableStaff.set(firm.id,employees-trip.passengers);
-  events.push((delivered?'鉄道出張完了 ':'鉄道出張返金 ')+trip.id);
+  const metered=worldPassengerPowerRequired(s,trip);
+  const fulfilled=delivered&&(!metered||(trip.passengers+used.reduce((n,t)=>n+t.passengers,0)<=worldPassengerFleetSeats(p)&&worldPassengerActualPower(s,p,trip.providerPlantId)>=trip.passengers));
+  if(fulfilled&&metered){
+   const budget=s.worldExpansion.powerAllocations[trip.providerPlantId];
+   Object.assign(trip,{powerReceiptId:budget.receiptId,powerUseAt:budget.usedKwh,powerKwh:trip.passengers,
+    powerCost:worldConsumePower(s,trip.providerPlantId,trip.passengers,null,true)});
+  }
+  worldSettlePassengerTrip(s,trip,fulfilled);
+  if(fulfilled)availableStaff.set(firm.id,employees-trip.passengers);
+  events.push((fulfilled?'鉄道出張完了 ':'鉄道出張返金 ')+trip.id);
  }
 }
 function worldFinishStorageServices(s,events=[]){
@@ -27180,7 +27210,7 @@ function worldValidateTelephoneCalls(s){
  if(!exchanges||typeof exchanges!=='object'||Array.isArray(exchanges)||!Array.isArray(calls))
   throw Error('電話交換機・通話の台帳が不正です');
  const month=ym(s.year,s.month),matches=worldServiceJournalMatcher(s),installed=new Set();
- const powers=new Map(calls.length||Object.values(w.powerAllocations??{}).some(b=>b.manufacturingDraws!==undefined)?[...(w.energyReceipts??[]),...(w.powerTransfers??[])].map(t=>[t.id,t]):[]);
+ const powers=new Map(calls.length||(w.passengerTrips??[]).some(t=>t.powerReceiptId!==undefined)||Object.values(w.powerAllocations??{}).some(b=>b.manufacturingDraws!==undefined)?[...(w.energyReceipts??[]),...(w.powerTransfers??[])].map(t=>[t.id,t]):[]);
  for(const [id,t] of Object.entries(exchanges)){
   const owner=company(t?.ownerCompanyId,s),seq=Number(id.split('-')[1]);
   if(!t||t.id!==id||!/^WTX-\d+$/.test(id)||!Number.isSafeInteger(seq)||seq>=s.seq||t.journal!==seq-1
@@ -27227,6 +27257,12 @@ function worldValidateTelephoneCalls(s){
   const a=ranges.get(t.powerReceiptId)??[];a.push([t.powerUseAt,t.powerUseAt+t.powerKwh]);ranges.set(t.powerReceiptId,a);
   fuelCostByReceipt.set(t.powerReceiptId,(fuelCostByReceipt.get(t.powerReceiptId)??0)+t.powerCost);
  }
+ for(const t of w.passengerTrips??[]){
+  if(t.powerReceiptId===undefined)continue;
+  if(typeof t.powerReceiptId!=='string'||!Number.isSafeInteger(t.powerUseAt)||t.powerUseAt<0||!Number.isSafeInteger(t.powerKwh)||t.powerKwh<1||!Number.isSafeInteger(t.powerCost)||t.powerCost<0)throw Error('旅客実電力明細が不正');
+  const a=ranges.get(t.powerReceiptId)??[];a.push([t.powerUseAt,t.powerUseAt+t.powerKwh]);ranges.set(t.powerReceiptId,a);
+  fuelCostByReceipt.set(t.powerReceiptId,(fuelCostByReceipt.get(t.powerReceiptId)??0)+t.powerCost);
+ }
  // Audit current metered manufacturing draws alongside service draws.
  for(const b of Object.values(w.powerAllocations??{})){
   if(b.manufacturingDraws===undefined)continue;
@@ -27265,6 +27301,7 @@ function worldValidatePassengerTrips(s){
  const rows=s.worldExpansion.passengerTrips??[];
  if(!Array.isArray(rows))throw Error('鉄道出張台帳が不正です');
  const month=ym(s.year,s.month),advances=new Map(),seats=new Map(),matches=worldServiceJournalMatcher(s),claimed=new Set();
+ const w=s.worldExpansion,powers=new Map(rows.some(t=>t.powerReceiptId!==undefined)?[...(w.energyReceipts??[]),...(w.powerTransfers??[])].map(t=>[t.id,t]):[]);
  let sequence=0;
  for(const trip of rows){
   const id=Number(trip?.id?.split('-')[1]),firm=company(trip?.firmId,s),
@@ -27287,6 +27324,15 @@ function worldValidatePassengerTrips(s){
     throw Error('法人旅客輸送の提供者・履行仕訳が不正：'+trip.id);
    if(trip.status==='ARRIVED')claimed.add(trip.providerJournal);
   }else if(trip.providerPlantId!==undefined||trip.unitFare!==undefined||trip.providerJournal!==undefined)throw Error('外部旅客予約に法人収益参照があります');
+  const metered=worldPassengerPowerRequired(s,trip),fields=['powerReceiptId','powerUseAt','powerKwh','powerCost'];
+  if((metered&&trip.status==='ARRIVED')||fields.some(k=>Object.hasOwn(trip,k))){
+   const p=powers.get(trip.powerReceiptId),budget=w.powerAllocations?.[trip.providerPlantId];
+   const basis=p?.amount??p?.fuelBookCost;
+   if(trip.providerId===undefined||trip.status!=='ARRIVED'||!p||p.ownerCompanyId!==trip.providerId||(p.targetPlantId??p.plantId)!==trip.providerPlantId||p.month!==trip.month
+    ||!Number.isSafeInteger(trip.powerUseAt)||trip.powerUseAt<0||trip.powerKwh!==trip.passengers||trip.powerUseAt+trip.powerKwh>p.deliveredKwh||!Number.isSafeInteger(basis)||basis<0
+    ||trip.powerCost!==Number(BigInt(trip.powerUseAt+trip.powerKwh)*BigInt(basis)/BigInt(p.deliveredKwh))-Number(BigInt(trip.powerUseAt)*BigInt(basis)/BigInt(p.deliveredKwh))
+    ||(budget?.receiptId===p.id&&budget.usedKwh<trip.powerUseAt+trip.powerKwh))throw Error('旅客輸送の実電力・原価明細が不正：'+trip.id);
+  }
   if(trip.status!=='REFUNDED'){
    const key=trip.routeId+'|'+trip.month,capacity=(seats.get(key)??0)+trip.passengers;
    if(capacity>route.seats)throw Error('鉄道出張の同月予約枠超過：'+trip.id);

@@ -33,32 +33,43 @@ def main():
   p.plants[0].siteId=route.from;syncPlant(p);client.staff.sales=8;p.staff.sales=3;syncWorldIdentities(s);
   const book=n=>worldBookPassengerTrip(s,client.id,routeId,origin.id,dest.id,n,p.id,p.plants[0].id);
   const reject=fn=>{try{fn();return false}catch{return true}};
+  const noVehicle=reject(()=>book(1));
+  const put=(id,q,v)=>{post(p,{materials:v},{cash:v},'検証用旅客現物','operating',s);p.stock[id]={q,v};};
+  put('PRD-E16',1,1200);const noInfrastructure=reject(()=>book(1));
+  put('PRD-E04',1,600);put('PRD-R04',2,180);p.research.tree.done=[...new Set([...p.research.tree.done,'energy-1'])];
+  worldInstallGenerator(s,p.id,p.plants[0].id);const power=worldGeneratePower(s,p.id,p.plants[0].id,2),budget=s.worldExpansion.powerAllocations[p.plants[0].id];
+  const operatingFuel=acc(p,'otherExpense');
   const start=acc(client,'cash'),pc=acc(p,'cash'),before=consolidate(s).pl.intercompanySales;
   const trip=book(2),advance=trip.status==='BOOKED'&&acc(p,'cash')===pc&&acc(client,'worldTravelAdvance')===trip.fare&&!worldServiceActivity(s,route.productId).length;
   const snap=JSON.stringify(s),capacity=reject(()=>book(2))&&snap===JSON.stringify(s);
   const blocked=worldDomesticBlocksReorganization(s,p.id,p.plants[0]);
   const savedPending=parsePayload(savePayload(s)),pending=!check(savedPending).length&&savedPending.worldExpansion.passengerTrips[0].providerId===p.id;
+  const old=structuredClone(s);delete old.worldExpansion.passengerPowerFromSeq;const migrated=parsePayload(savePayload(old)),legacy=migrated.worldExpansion.passengerPowerFromSeq===old.seq&&!check(migrated).length;
   const cancel=book(1);worldCancelPassengerTrip(s,client.id,cancel.id);
   const refunded=cancel.status==='REFUNDED'&&cancel.providerJournal===null&&acc(p,'cash')===pc&&acc(client,'cash')===start-trip.fare;
   worldFinishPassengerTrips(s);const activity=worldServiceActivity(s,route.productId)[0];
   const revenue=trip.status==='ARRIVED'&&activity.providerId===p.id&&activity.quantity===2&&acc(p,'cash')===pc+trip.fare&&-acc(p,'serviceRevenue')===trip.fare&&acc(client,'worldTravelAdvance')===0;
   const eliminated=consolidate(s).pl.intercompanySales-before===baseFromLocal(trip.fare,country,s);
+  const metered=trip.powerReceiptId===power.id&&trip.powerUseAt===0&&trip.powerKwh===2&&trip.powerCost===Math.floor(2*power.fuelBookCost/power.deliveredKwh)&&budget.usedKwh===2&&budget.expensedFuelCost===trip.powerCost&&p.stock['PRD-E16'].q===1&&acc(p,'otherExpense')===operatingFuel;
   const once=JSON.stringify(s);worldFinishPassengerTrips(s);const replay=once===JSON.stringify(s);
   const clean=()=>!check(parsePayload(savePayload(s))).length&&!consolidate(s).errors.length;
   const restored=clean();
   const bad=structuredClone(s);bad.worldExpansion.passengerTrips[0].providerJournal++;
   const tamper=reject(()=>parsePayload(savePayload(bad)));
+  const tamperPower=['powerReceiptId','powerUseAt','powerKwh','powerCost'].every(k=>{const x=structuredClone(s);delete x.worldExpansion.passengerTrips[0][k];return reject(()=>parsePayload(savePayload(x)));});
   post(p,{labor:100},{cash:100},'検証用旅客労務','operating',s);
   s.month=4;s.monthCommitted=ym(2020,4)-1;applyWorldHistory(s);syncWorldIdentities(s);worldRefreshCatalogDesiredPrices(s);
   const op=worldCurrentQuarterCatalogOperatingPrice(s,p,route.productId),idx=worldPhase3ServiceMarketIndex(s,ym(2020,3),ym(2020,1)),fee=idx.fees.get(idx.key(country,route.productId));
-  const pricing=op?.cost===100&&op.quantity===2&&op.price===worldCatalogDesiredPrice(100,2,worldCatalogMarkupAt(p,ym(2020,4)))&&fee?.amount===trip.fare;
-  const stopped=book(1);p.staff.sales=0;worldFinishPassengerTrips(s);const failure=stopped.status==='REFUNDED'&&stopped.providerJournal===null&&clean();
-  results.push({country,checks:{advance,capacity,blocked,pending,refunded,revenue,eliminated,replay,restored,tamper,pricing,failure}});
+  const cost=100+operatingFuel;
+  const pricing=op?.cost===cost&&op.quantity===2&&op.price===worldCatalogDesiredPrice(cost,2,worldCatalogMarkupAt(p,ym(2020,4)))&&fee?.amount===trip.fare;
+  const stopped=book(1);worldFinishPassengerTrips(s);const failure=stopped.status==='REFUNDED'&&stopped.providerJournal===null&&stopped.powerReceiptId===undefined&&clean();
+  const staffStopped=book(1);p.staff.sales=0;worldFinishPassengerTrips(s);const staffFailure=staffStopped.status==='REFUNDED'&&clean();
+  results.push({country,checks:{advance,capacity,blocked,pending,refunded,revenue,eliminated,replay,restored,tamper,pricing,failure,noVehicle,noInfrastructure,legacy,metered,tamperPower,staffFailure}});
  }
  return results;
 }""")
         assert len(carrier_cases)==2 and all(all(c["checks"].values()) for c in carrier_cases),carrier_cases
-        print("PASS corporate domestic and international passenger carrier: 24/24",flush=True)
+        print("PASS corporate domestic and international passenger carrier, physical vehicle and real power: 36/36",flush=True)
         page.evaluate("""() => {
           S=newWorldGame({country:'JP',name:'Rail trips'});
           VIEW_FIRM=S.playerId;PAGE='facilityProduction';
