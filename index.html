@@ -8647,6 +8647,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.freightRateFromSeq??=s.seq;
   s.worldExpansion.corridorQueueFromSeq??=s.seq;
   s.worldExpansion.distanceTransitFromSeq??=s.seq;
+  s.worldExpansion.domesticCorridorQueueFromSeq??=s.seq;
   s.worldExpansion.corporateTaxFromSeq??=s.seq;
   s.worldExpansion.corporateTaxJPFromSeq??=s.seq;
   s.worldExpansion.corporateTaxUKEarlyFromSeq??=s.seq;
@@ -17205,6 +17206,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.freightRateFromSeq=1;
  state.worldExpansion.corridorQueueFromSeq=1;
  state.worldExpansion.distanceTransitFromSeq=1;
+ state.worldExpansion.domesticCorridorQueueFromSeq=1;
  state.worldExpansion.catalogFreightAccrualFrom=ym(era,1);
  // Existing saves keep their booked exchange-rate histories. New games share the EUR rate.
  state.worldExpansion.euroFxUnified=true;
@@ -17340,6 +17342,7 @@ function validateWorldExpansion(s){
   ||world.uniformDutyFromSeq<1||world.uniformDutyFromSeq>s.seq))throw Error('国別一律関税の適用開始が不正');
  if(Object.hasOwn(world,'corridorQueueFromSeq')&&(!Number.isSafeInteger(world.corridorQueueFromSeq)||world.corridorQueueFromSeq<1||world.corridorQueueFromSeq>s.seq))throw Error('国際共通輸送枠の適用開始が不正');
  if(Object.hasOwn(world,'distanceTransitFromSeq')&&(!Number.isSafeInteger(world.distanceTransitFromSeq)||world.distanceTransitFromSeq<1||world.distanceTransitFromSeq>s.seq))throw Error('国際距離所要月数の適用開始が不正');
+ if(Object.hasOwn(world,'domesticCorridorQueueFromSeq')&&(!Number.isSafeInteger(world.domesticCorridorQueueFromSeq)||world.domesticCorridorQueueFromSeq<1||world.domesticCorridorQueueFromSeq>s.seq))throw Error('国内共通輸送枠の適用開始が不正');
  if(Object.hasOwn(world,'freightRateFromSeq')&&(!Number.isSafeInteger(world.freightRateFromSeq)
   ||world.freightRateFromSeq<1||world.freightRateFromSeq>s.seq))throw Error('方式別運賃の適用開始が不正');
  if(Object.hasOwn(world,'routeDistanceVersion')&&![1,2].includes(world.routeDistanceVersion))throw Error('路線距離の版が不正');
@@ -22922,10 +22925,26 @@ function worldDomesticPrepaymentMemo(terms){
  return terms?'国内貨物の月末支払・発注 '+terms.placedDate+'・原期限 '+terms.dueDate:
   '未着貨物代金と実燃料運賃の前払';
 }
+// The same nominal corridor is shared by independently owned domestic routes.
+// Legacy dispatches keep their original dates and still occupy their booked slots.
+function worldDomesticCorridorIndex(w,from){
+ const index={used:new Map(),last:new Map()};
+ for(const t of w.domesticShipments??[]){
+  const slot=t.corridorQueue?.slot??t.dispatchedAt,id=w.domesticRoutes?.[t.routeId]?.profileId;
+  if(id&&slot>=from)worldInternationalCorridorQueueAdd(index,id,slot,t.quantity);
+ }
+ return index;
+}
+function worldDomesticCorridorSlot(index,id,profile,month,quantity){
+ return worldInternationalCorridorSlot(index,id,{capacityKg:profile.capacity},month,quantity);
+}
 function worldPostDomesticShipment(s,cargo,quote,order){
  const {w,route,seller,buyer,from,to,productId,profile,warehouse,month}=cargo;
  const {quantity,unitPrice,bookCost,amount,prepay,fuelId,fuelRequired}=quote;
  const ledgerStart=s.seq,cargoOrigins={},fuelOrigins={};
+ const queueEnabled=profile&&s.seq>=w.domesticCorridorQueueFromSeq;
+ const corridorQueue=queueEnabled?worldDomesticCorridorSlot(worldDomesticCorridorIndex(w,month),route.profileId,profile,month,quantity):null;
+ if(queueEnabled&&!corridorQueue)throw Error('国内共通経路の輸送枠が不足しています');
  consume(seller,productId,quantity,cargoOrigins);
  const fuelBookCost=consume(seller,fuelId,fuelRequired,fuelOrigins);
  post(seller,{worldShipmentStock:bookCost},{materials:bookCost},'国内貨物の所有権留保・輸送中在庫','operating',s);
@@ -22939,7 +22958,7 @@ function worldPostDomesticShipment(s,cargo,quote,order){
   sellerPlantId:from.id,buyerPlantId:to.id,
   productId,quantity,unitPrice,amount,freightCost:quote.freight,...(quote.fuelBookCost!==undefined?{fuelBookCost}:{}),prepaid:prepay,bookCost,
   fromSiteId:route.fromSiteId,toSiteId:route.toSiteId,
-  dispatchedAt:month,dueAt:month+route.transitMonths,status:'IN_TRANSIT',
+  dispatchedAt:month,dueAt:month+route.transitMonths+(corridorQueue?.delay??0),...(corridorQueue?{corridorQueue}:{}),status:'IN_TRANSIT',
   receivedAt:null,refundedAt:null};
  if(cargoOrigins.domesticCostLayers)t.domesticCostLayers=cargoOrigins.domesticCostLayers;
  if(cargoOrigins.internationalCostLayers)t.internationalCostLayers=cargoOrigins.internationalCostLayers;
@@ -27409,13 +27428,16 @@ function worldValidateDomesticLogistics(s){
  }
  const orderIndex=new Map((w.domesticOrders??[]).map(o=>[o.id,o]));
  const ids=new Set(),routeMonth=new Map(),reservations=new Map(),outstanding=new Map(),
-  advanceOut=new Map(),advanceIn=new Map(),domesticReceivable=new Map(),domesticPayable=new Map();
+  advanceOut=new Map(),advanceIn=new Map(),domesticReceivable=new Map(),domesticPayable=new Map(),corridors={used:new Map(),last:new Map()};
+ let lastShipmentSequence=0;
  for(const t of shipments){
   const route=routes[t.routeId],seller=company(t.sellerId,s),buyer=company(t.buyerId,s),currentSeller=company(phase8CargoSellerAt(s,t),s),currentBuyer=company(phase8CargoBuyerAt(s,t),s),
    sp=currentSeller?.plants.find(p=>p.id===t.sellerPlantId),
    bp=currentBuyer?.plants.find(p=>p.id===t.buyerPlantId),item=WORLD_PRODUCT_BY_ID.get(t.productId);
   const profile=worldDomesticProfile(WORLD_DOMESTIC_CORRIDORS,route?.profileId),warehouse=warehouses[t.warehouseId];
   const receiving=profile&&WORLD_DOMESTIC_WAREHOUSE_PROFILES[profile.warehouse];
+  const shipmentSequence=Number(t.id?.slice(3)),queueEnabled=!!profile&&shipmentSequence>=w.domesticCorridorQueueFromSeq;
+  const expectedQueue=queueEnabled?worldDomesticCorridorSlot(corridors,route.profileId,profile,t.dispatchedAt,t.quantity):null;
   const warehouseChain=warehouse?(transferByAsset.get(warehouse.id)??[]):[];
   const nextWarehouseTransfer=warehouseChain.find(event=>Number(event.id.split('-')[1])>Number(t.id?.split('-')[1]));
   if(!/^DS-\d+$/.test(t.id)||ids.has(t.id)||!route||!seller||!buyer||!currentSeller||!currentBuyer
@@ -27446,7 +27468,8 @@ function worldValidateDomesticLogistics(s){
    ||t.prepaid!==t.amount+t.freightCost
    ||!Number.isSafeInteger(t.bookCost)||t.bookCost<1
    ||!Number.isSafeInteger(t.dispatchedAt)||t.dispatchedAt<route.installedAt
-   ||t.dueAt!==t.dispatchedAt+route.transitMonths
+   ||t.dueAt!==t.dispatchedAt+route.transitMonths+(t.corridorQueue?.delay??0)
+   ||(queueEnabled?(!Number.isSafeInteger(shipmentSequence)||shipmentSequence<=lastShipmentSequence||shipmentSequence>=s.seq||!expectedQueue||!t.corridorQueue||Object.keys(t.corridorQueue).length!==3||Object.keys(expectedQueue).some(k=>t.corridorQueue[k]!==expectedQueue[k])):Object.hasOwn(t,'corridorQueue'))
    ||!['IN_TRANSIT','DELIVERED','REFUND_PENDING','REFUNDED'].includes(t.status)
    ||(t.refund!=null&&(!t.accounting||!t.orderId||!['REFUND_PENDING','REFUNDED'].includes(t.status)))
    ||(t.status==='REFUND_PENDING'&&(!t.refund||!worldDomesticFunded(t)||t.receivedAt!==null||t.refundedAt!==null))
@@ -27457,6 +27480,8 @@ function worldValidateDomesticLogistics(s){
      ||t.refundedAt<=t.dueAt||t.receivedAt!=null)))
    throw Error('国内貨物の仕入・前払・検収・所有権不一致：'+t?.id);
   worldValidateDomesticAcceptances(s,t,orderIndex);
+  lastShipmentSequence=Math.max(lastShipmentSequence,shipmentSequence);
+  if(profile)worldInternationalCorridorQueueAdd(corridors,route.profileId,t.corridorQueue?.slot??t.dispatchedAt,t.quantity);
   ids.add(t.id);
   const routeKey=t.routeId+'@'+t.dispatchedAt;
   routeMonth.set(routeKey,(routeMonth.get(routeKey)??0)+t.quantity);

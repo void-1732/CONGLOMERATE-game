@@ -20,6 +20,48 @@ def main():
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.set_content((ROOT / "index.html").read_text(encoding="utf-8"))
         page.wait_for_function("STORAGE_READY")
+        shared_queue=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Shared domestic rail queue'}),w=s.worldExpansion,root=s.playerId;
+ s.year=1970;s.month=1;s.monthCommitted=ym(1970,1)-1;applyWorldHistory(s);syncWorldIdentities(s);
+ const routeId='JP-SHIMBASHI-YOKOHAMA',routes=[],warehouses=[],buyers=[],sellers=[];
+ const put=(f,id,q,v)=>{post(f,{materials:v},{cash:v},'検証用有償現物','operating',s);f.stock[id]={q,v};};
+ for(let i=0;i<3;i++){
+  const b=initFirm(s,{country:'JP',name:'Buyer '+i,seedBase:1900000}),f=initFirm(s,{country:'JP',name:'Seller '+i,seedBase:1900000});
+  b.plants[0].siteId='JP-YOK';f.plants[0].siteId='JP-TOK';
+  for(const p of [b,f]){p.auto=false;p.research.tree.done=[...new Set([...p.research.tree.done,'production-1'])];}
+  put(f,'PRD-E16',1,1200);put(f,'PRD-E17',1,300);put(f,'PRD-R04',20,100);put(f,'PRD-R19',20,100);put(b,'PRD-E20',1,200);
+  buyers.push(b);sellers.push(f);
+ }
+ syncWorldIdentities(s);
+ for(let i=0;i<3;i++){
+  s.playerId=sellers[i].id;routes.push(worldRegisterDomesticRoute(s,sellers[i].id,'JP-TOK','JP-YOK',29,'VERIFIED',routeId));
+  s.playerId=buyers[i].id;warehouses.push(worldInstallDomesticWarehouse(s,buyers[i].id,buyers[i].plants[0].id,'JP-YOKOHAMA-SHINKO'));
+ }
+ s.playerId=root;syncWorldIdentities(s);
+ const place=(i,q)=>{s.playerId=buyers[i].id;const o=worldPlaceDomesticOrder(s,buyers[i].id,{routeId:routes[i].id,warehouseId:warehouses[i].id,productId:'PRD-R19',quantity:q,unitPrice:100,maxFreight:1000000});s.playerId=sellers[i].id;worldActOnDomesticOrder(s,sellers[i].id,o.id,'approve');s.playerId=root;return o;};
+ const orders=[place(0,6),place(1,5),place(2,5)];
+ const date=m=>{s.month=m;s.monthCommitted=ym(1970,m)-1;applyWorldHistory(s);syncWorldIdentities(s);};
+ date(2);worldResolvePhysicalOrders(s);
+ const [x,y,z]=w.domesticShipments,m=ym(1970,2);
+ if(!z)throw Error(JSON.stringify(orders));
+ const first=x.corridorQueue.slot===m&&x.dueAt===m+1;
+ const queued=y.corridorQueue.slot===m+1&&z.corridorQueue.slot===m+1&&y.dueAt===m+2&&z.dueAt===m+2;
+ const orderFifo=[x,y,z].every((t,i)=>t.orderId===orders[i].id&&orders[i].status==='FILLED');
+ const prepaid=buyers.every((b,i)=>acc(b,'worldSupplierAdvances')===[x,y,z][i].prepaid)&&sellers.every((f,i)=>acc(f,'worldShipmentStock')===[x,y,z][i].bookCost);
+ const restore=!check(parsePayload(savePayload(s))).length;
+ const reject=fn=>{const bad=structuredClone(s);fn(bad.worldExpansion.domesticShipments);try{parsePayload(savePayload(bad));return false}catch{return true}};
+ const tamper=reject(ts=>ts[1].corridorQueue.slot--)&&reject(ts=>{delete ts[1].corridorQueue})&&reject(ts=>ts[1].dueAt--)&&reject(ts=>ts.reverse());
+ const future=worldDomesticCorridorSlot(worldDomesticCorridorIndex(w,m+1),routeId,WORLD_DOMESTIC_CORRIDORS[routeId],m+1,1)?.slot===m+2;
+ date(3);worldReceiveDomesticShipments(s);const arrival=x.status==='DELIVERED'&&y.status==='IN_TRANSIT'&&z.status==='IN_TRANSIT'&&buyers[0].stock['PRD-R19'].q===6&&!buyers[1].stock['PRD-R19'];
+ const before=JSON.stringify(s);worldReceiveDomesticShipments(s);const replay=before===JSON.stringify(s);
+ date(4);worldReceiveDomesticShipments(s);const final=y.status==='DELIVERED'&&z.status==='DELIVERED'&&buyers[1].stock['PRD-R19'].q===5&&buyers[2].stock['PRD-R19'].q===5&&buyers.every(b=>acc(b,'worldSupplierAdvances')===0)&&sellers.every(f=>acc(f,'worldShipmentStock')===0);
+ const saved=!check(parsePayload(savePayload(s))).length&&!consolidate(s).errors.length;
+ const old=structuredClone(s);delete old.worldExpansion.domesticCorridorQueueFromSeq;for(const t of old.worldExpansion.domesticShipments){delete t.corridorQueue;t.dueAt=t.dispatchedAt+1;}
+ const legacy=!check(parsePayload(savePayload(old))).length;
+ return {first,queued,orderFifo,prepaid,restore,tamper,future,arrival,replay,final,saved,legacy};
+}""")
+        assert len(shared_queue)==12 and all(shared_queue.values()),shared_queue
+        print("PASS shared domestic rail corridor FIFO, settlement, save and tamper: 12/12",flush=True)
         page.evaluate("""() => {
           S=newWorldGame({country:'JP',name:'Phase 2-H'});
           // Historical exact-amount fixture; new tariff is covered by the monthly freight audit.
