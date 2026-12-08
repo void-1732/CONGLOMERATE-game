@@ -8648,6 +8648,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.distanceTransitFromSeq??=s.seq;
   s.worldExpansion.domesticCorridorQueueFromSeq??=s.seq;
   s.worldExpansion.passengerPowerFromSeq??=s.seq;
+  s.worldExpansion.passengerFleetFromSeq??=s.seq;
   s.worldExpansion.corporateTaxFromSeq??=s.seq;
   s.worldExpansion.corporateTaxJPFromSeq??=s.seq;
   s.worldExpansion.corporateTaxUKEarlyFromSeq??=s.seq;
@@ -17208,6 +17209,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.distanceTransitFromSeq=1;
  state.worldExpansion.domesticCorridorQueueFromSeq=1;
  state.worldExpansion.passengerPowerFromSeq=1;
+ state.worldExpansion.passengerFleetFromSeq=1;
  state.worldExpansion.catalogFreightAccrualFrom=ym(era,1);
  // Existing saves keep their booked exchange-rate histories. New games share the EUR rate.
  state.worldExpansion.euroFxUnified=true;
@@ -17345,6 +17347,7 @@ function validateWorldExpansion(s){
  if(Object.hasOwn(world,'distanceTransitFromSeq')&&(!Number.isSafeInteger(world.distanceTransitFromSeq)||world.distanceTransitFromSeq<1||world.distanceTransitFromSeq>s.seq))throw Error('国際距離所要月数の適用開始が不正');
  if(Object.hasOwn(world,'domesticCorridorQueueFromSeq')&&(!Number.isSafeInteger(world.domesticCorridorQueueFromSeq)||world.domesticCorridorQueueFromSeq<1||world.domesticCorridorQueueFromSeq>s.seq))throw Error('国内共通輸送枠の適用開始が不正');
  if(Object.hasOwn(world,'passengerPowerFromSeq')&&(!Number.isSafeInteger(world.passengerPowerFromSeq)||world.passengerPowerFromSeq<1||world.passengerPowerFromSeq>s.seq))throw Error('法人旅客実電力の適用開始が不正');
+ if(Object.hasOwn(world,'passengerFleetFromSeq')&&(!Number.isSafeInteger(world.passengerFleetFromSeq)||world.passengerFleetFromSeq<1||world.passengerFleetFromSeq>s.seq))throw Error('旅客専用車両の適用開始が不正');
  if(Object.hasOwn(world,'freightRateFromSeq')&&(!Number.isSafeInteger(world.freightRateFromSeq)
   ||world.freightRateFromSeq<1||world.freightRateFromSeq>s.seq))throw Error('方式別運賃の適用開始が不正');
  if(Object.hasOwn(world,'routeDistanceVersion')&&![1,2].includes(world.routeDistanceVersion))throw Error('路線距離の版が不正');
@@ -20444,11 +20447,12 @@ function worldDepreciateAsset(s,asset,owner,month,desc){
  const expense=Math.min(asset.assetValue-old,(asset.monthlyDepreciation??Math.ceil(asset.assetValue/120)));
  if(expense)post(owner,{depreciation:expense},{accdep:expense},desc,'operating',s);
  worldMoveCostLayers(asset,null,expense,asset.assetValue-old);
- if(asset.constructionReceiptId||/^(CM|PPL)-/.test(asset.id??'')||(/^WMT-/.test(asset.id??'')&&asset.internationalBasisVersion===1))worldMoveInternationalLayers(asset,null,expense,asset.assetValue-old);
+ if(asset.constructionReceiptId||/^(CM|PPL)-/.test(asset.id??'')||(/^WMT-/.test(asset.id??'')&&asset.internationalBasisVersion===1)||/^WPF-/.test(asset.id??''))worldMoveInternationalLayers(asset,null,expense,asset.assetValue-old);
  const powerUpkeep=worldPowerInfrastructureMaintenance(s,asset,owner);
  if(powerUpkeep)spendExpense(owner,'maintenance',powerUpkeep,'電力インフラの固定維持費 '+asset.id,'operating',s);
  else if(asset.id?.startsWith('WTX-'))spendExpense(owner,'maintenance',worldTelephoneInfrastructureMaintenance(s,asset,owner),'通信インフラの固定維持費 '+asset.id,'operating',s);
  else if(asset.id?.startsWith('WMC-'))spendExpense(owner,'maintenance',worldMedicalInfrastructureMaintenance(s,asset,owner),'医療インフラの固定維持費 '+asset.id,'operating',s);
+ else if(asset.id?.startsWith('WPF-'))spendExpense(owner,'maintenance',Math.max(1,localFromBase(6,owner.country,s)),'旅客車両の固定維持費 '+asset.id,'operating',s);
  else if(asset.constructionReceiptId)spendExpense(owner,'maintenance',asset.constructionMaintenance,'請負建設インフラの固定維持費 '+asset.id,'operating',s);
  else {const upkeep=worldDirectFreightMaintenance(s,asset,owner);if(upkeep)spendExpense(owner,'maintenance',upkeep,'直接取得物流設備の固定維持費 '+asset.id,'operating',s);}
  asset.accumulatedDepreciation=old+expense;
@@ -20475,6 +20479,7 @@ function worldDepreciateInfrastructure(s){
   if(clinic.retiredAt!=null)continue;
   worldDepreciateAsset(s,clinic,company(clinic.ownerCompanyId,s),month,'医療機器の月次償却');
  }
+ for(const fleet of Object.values(w.passengerFleets??{}))worldDepreciateAsset(s,fleet,company(fleet.ownerCompanyId,s),month,'旅客専用車両の月次償却');
  for(const exchange of Object.values(w.telephoneExchanges??{})){
   if(exchange.retiredAt!=null)continue;
   worldDepreciateAsset(s,exchange,company(exchange.ownerCompanyId,s),month,'電話交換機の月次償却');
@@ -22655,6 +22660,27 @@ function worldPassengerEndpoint(s,firm,plantId,siteId){
 // E16 is the existing physical rail vehicle catalog proxy, not a passenger
 // coach or a dedicated installed fleet. Six game seats per vehicle and one
 // metered game kWh per passenger are provisional capacity coefficients.
+// Dedicated passenger vehicle fixed asset using the existing E16 catalogue
+// proxy. The confirmed 150-product registry is not expanded.
+function worldCanInstallPassengerFleet(s,p,plant){
+ return !!s.worldExpansion&&isActiveCorporateFirm(p)&&p.industry==='service'&&!!plant
+  &&worldDomesticSiteActive(plant,plant.siteId)&&p.country===findSite(plant.siteId)?.country
+  &&Object.values(WORLD_PASSENGER_ROUTES).some(r=>r.from===plant.siteId&&ym(s.year,s.month)>=r.opensAt)
+  &&p.stock?.['PRD-E16']?.q>=1&&p.stock['PRD-E16'].v>=1;
+}
+function worldInstallPassengerFleet(s,firmId,plantId){
+ const p=company(firmId,s),plant=p?.plants.find(x=>x.id===plantId);
+ if(!controller(s,firmId)||!worldCanInstallPassengerFleet(s,p,plant))throw Error('旅客車両の現物・稼働拠点・運行年代を確認してください');
+ const journal=s.seq,asset=worldCapitalizeDomesticEquipment(s,p,['PRD-E16'],'旅客専用車両の現物取得');
+ const row={...asset,id:'WPF-'+s.seq++,ownerCompanyId:firmId,plantId,siteId:plant.siteId,productId:'PRD-E16',journal};
+ (s.worldExpansion.passengerFleets??={})[row.id]=row;
+ return row;
+}
+function worldPassengerFleetRequired(s,trip){return trip.providerId!==undefined&&trip.journal>=s.worldExpansion.passengerFleetFromSeq;}
+function worldPassengerFleetChoices(s,p,plantId,used){
+ return Object.values(s.worldExpansion.passengerFleets??{}).filter(a=>a.ownerCompanyId===p.id&&a.plantId===plantId&&a.retiredAt==null)
+  .map(a=>({id:a.id,limit:Math.max(0,Math.floor(6*a.condition/100)-used.filter(t=>t.fleetId===a.id).reduce((n,t)=>n+t.passengers,0))})).filter(a=>a.limit>0);
+}
 function worldPassengerFleetSeats(p){
  const stock=p?.stock?.['PRD-E16'];
  return stock&&Number.isSafeInteger(stock.q)&&stock.q>0&&Number.isSafeInteger(stock.v)&&stock.v>=stock.q
@@ -22685,16 +22711,18 @@ function worldPassengerCarrierChoices(s,client,routeId){
   const staff=used.reduce((n,t)=>n+t.passengers,0),unitFare=worldCatalogAutonomousDesiredPrice(s,p,route.productId)??worldPassengerFare(route,s.year,client.country,s);
   const metered=s.seq>=s.worldExpansion.passengerPowerFromSeq;
   return p.plants.flatMap(a=>{
+   const dedicated=s.seq>=s.worldExpansion.passengerFleetFromSeq;
+   const fleets=dedicated?worldPassengerFleetChoices(s,p,a.id,used):[];
    const limit=Math.min(worldPassengerCarrierCapacity(s,p,route,a.id)-used.filter(t=>t.providerPlantId===a.id).reduce((n,t)=>n+t.passengers,0),p.staff.sales-staff,
-    metered?(worldPassengerPowerInfrastructure(s,p,a.id)?worldPassengerFleetSeats(p)-staff:0):Infinity);
-   return limit>0?[{providerId:p.id,providerPlantId:a.id,unitFare,limit}]:[];
+    metered?(worldPassengerPowerInfrastructure(s,p,a.id)?(dedicated?Math.max(0,...fleets.map(x=>x.limit)):worldPassengerFleetSeats(p)-staff):0):Infinity);
+   return limit>0?[{providerId:p.id,providerPlantId:a.id,unitFare,limit,fleets}]:[];
   });
  });
 }
 function worldPassengerCashPairs(s){
  return (s.worldExpansion?.passengerTrips??[]).filter(t=>t.status==='ARRIVED'&&t.providerId!==undefined).map(t=>({kind:'domesticTradeCash',seller:t.providerId,buyer:t.firmId,yearMonth:t.month,fromJournal:t.providerJournal,toJournal:t.journal,fee:t.fare}));
 }
-function worldPassengerBookingMemo(t){return '法人旅客予約 '+t.providerId+' '+t.providerPlantId+' '+t.routeId+' '+t.passengers+' × '+t.unitFare;}
+function worldPassengerBookingMemo(t){return '法人旅客予約 '+t.providerId+' '+t.providerPlantId+' '+t.routeId+' '+t.passengers+' × '+t.unitFare+(t.fleetId?' '+t.fleetId:'');}
 function worldBookPassengerTrip(s,firmId,routeId,fromPlantId,toPlantId,passengers,providerId=null,providerPlantId=null){
  const w=s.worldExpansion,firm=company(firmId,s),route=worldDomesticProfile(WORLD_PASSENGER_ROUTES,routeId),
   month=ym(s.year,s.month);
@@ -22707,7 +22735,7 @@ function worldBookPassengerTrip(s,firmId,routeId,fromPlantId,toPlantId,passenger
  if(providerId!==null&&(!c||c.limit<passengers))throw Error('提供法人の稼働設備・乗務員・予約枠が不足しています');
  const fare=passengers*(c?.unitFare??worldPassengerFare(route,s.year,firm.country,s)),journal=s.seq;
  if(!Number.isSafeInteger(fare)||fare<1||phase7AvailableCash(s,firm)<fare)throw Error('運賃を支払う利用可能な現金が不足しています');
- const terms={firmId,routeId,fromPlantId,toPlantId,passengers,fare,month,...(c?{providerId,providerPlantId,unitFare:c.unitFare,providerJournal:null}:{})};
+ const terms={firmId,routeId,fromPlantId,toPlantId,passengers,fare,month,...(c?{providerId,providerPlantId,unitFare:c.unitFare,providerJournal:null,...(s.seq>=w.passengerFleetFromSeq?{fleetId:c.fleets.find(a=>a.limit>=passengers).id}:{})}:{})};
  post(firm,{worldTravelAdvance:fare},{cash:fare},c?worldPassengerBookingMemo(terms):'営業・管理部門の鉄道出張前払','operating',s);
  const trip={...terms,id:'WTR-'+s.seq++,status:'BOOKED',journal,finishJournal:null};
  (w.passengerTrips??=[]).push(trip);
@@ -22748,7 +22776,9 @@ function worldFinishPassengerTrips(s,events=[]){
    &&trip.passengers+used.filter(t=>t.providerPlantId===trip.providerPlantId).reduce((n,t)=>n+t.passengers,0)<=worldPassengerCarrierCapacity(s,p,route,trip.providerPlantId)
    &&Number.isSafeInteger(acc(p,'cash')+trip.fare)));
   const metered=worldPassengerPowerRequired(s,trip);
-  const fulfilled=delivered&&(!metered||(trip.passengers+used.reduce((n,t)=>n+t.passengers,0)<=worldPassengerFleetSeats(p)&&worldPassengerActualPower(s,p,trip.providerPlantId)>=trip.passengers));
+  const dedicated=worldPassengerFleetRequired(s,trip);
+  const fleetOk=dedicated?!!p&&worldPassengerFleetChoices(s,p,trip.providerPlantId,used).some(a=>a.id===trip.fleetId&&a.limit>=trip.passengers):!!p&&trip.passengers+used.reduce((n,t)=>n+t.passengers,0)<=worldPassengerFleetSeats(p);
+  const fulfilled=delivered&&(!metered||(fleetOk&&worldPassengerActualPower(s,p,trip.providerPlantId)>=trip.passengers));
   if(fulfilled&&metered){
    const budget=s.worldExpansion.powerAllocations[trip.providerPlantId];
    Object.assign(trip,{powerReceiptId:budget.receiptId,powerUseAt:budget.usedKwh,powerKwh:trip.passengers,
@@ -25408,6 +25438,7 @@ function worldInternationalCostHoldings(s){
   out.push({owner:phase8StorageClientAt(s,t),layers:t.internationalCostLayers,quantity:t.quantity});
  for(const c of w?.constructionContracts??[])if(c.status==='ACTIVE'&&c.internationalCostLayers)out.push({owner:phase8ConstructionSellerAt(s,c),layers:c.internationalCostLayers,quantity:c.bookCost});
  for(const assets of [w?.domesticRoutes,w?.domesticWarehouses,w?.internationalRoutes,w?.internationalWarehouses,w?.powerGenerators,w?.constructionMachines,w?.publicPowerLines])for(const a of Object.values(assets??{}))if((a.constructionReceiptId||/^(CM|PPL)-/.test(a.id??''))&&a.retiredAt==null&&a.internationalCostLayers)out.push({owner:a.ownerCompanyId,layers:a.internationalCostLayers,quantity:a.assetValue-(a.accumulatedDepreciation??0)});
+ for(const a of Object.values(w?.passengerFleets??{}))if(a.retiredAt==null&&a.internationalCostLayers)out.push({owner:a.ownerCompanyId,layers:a.internationalCostLayers,quantity:a.assetValue-(a.accumulatedDepreciation??0)});
  for(const a of Object.values(w?.manufacturingTools??{}))if(a.internationalBasisVersion===1&&a.retiredAt==null&&a.internationalCostLayers)out.push({owner:a.ownerCompanyId,layers:a.internationalCostLayers,quantity:a.assetValue-(a.accumulatedDepreciation??0)});
  return out;
 }
@@ -26709,7 +26740,7 @@ function worldDomesticOwnedAssets(s,ownerId){
  const w=s.worldExpansion;
  return [...Object.values(w?.domesticRoutes??{}),...Object.values(w?.domesticWarehouses??{}),
   ...Object.values(w?.manufacturingTools??{}),...Object.values(w?.constructionMachines??{}),...Object.values(w?.telephoneExchanges??{}),
-  ...Object.values(w?.medicalClinics??{}),...Object.values(w?.internationalRoutes??{}),
+  ...Object.values(w?.medicalClinics??{}),...Object.values(w?.passengerFleets??{}),...Object.values(w?.internationalRoutes??{}),
   ...Object.values(w?.internationalWarehouses??{}),...Object.values(w?.publicPowerLines??{})]
   .filter(asset=>asset.ownerCompanyId===ownerId&&asset.retiredAt==null);
 }
@@ -26783,8 +26814,9 @@ function worldRetireDomesticAsset(s,ownerId,kind,assetId){
  const asset=kind==='route'?w?.domesticRoutes?.[assetId]:
   kind==='warehouse'?w?.domesticWarehouses?.[assetId]:
   kind==='telephone'?w?.telephoneExchanges?.[assetId]:
-  kind==='medical'?w?.medicalClinics?.[assetId]:null;
+  kind==='medical'?w?.medicalClinics?.[assetId]:kind==='passenger-fleet'?w?.passengerFleets?.[assetId]:null;
  if(!asset||!owner||asset.ownerCompanyId!==ownerId||asset.retiredAt!=null
+  ||(kind==='passenger-fleet'&&(!controller(s,ownerId)||(w.passengerTrips??[]).some(t=>t.fleetId===assetId&&t.status==='BOOKED')))
   ||(kind==='medical'&&(w.medicalRequests??[]).some(r=>r.clinicId===assetId&&['OPEN','PARTIAL'].includes(r.status)))
   ||(kind==='warehouse'&&worldDomesticWarehouseReservations(w,assetId))
   ||(w.domesticShipments??[]).some(t=>t.status==='IN_TRANSIT'
@@ -26798,7 +26830,7 @@ function worldRetireDomesticAsset(s,ownerId,kind,assetId){
  const retirementJournal=s.seq;
  post(owner,{accdep:dep,otherExpense:asset.assetValue-dep},{ppe:asset.assetValue},
    '国内物流の現物設備廃止・残存簿価損失','investing',s);
- if(asset.constructionReceiptId||kind==='medical')asset.retirementJournal=retirementJournal;
+ if(asset.constructionReceiptId||kind==='medical'||kind==='passenger-fleet')asset.retirementJournal=retirementJournal;
  asset.retiredAt=ym(s.year,s.month);
  return asset;
 }
@@ -26840,7 +26872,7 @@ function* worldDomesticCostHoldings(s){
    yield {owner:phase8StorageClientAt(s,t),layers:t.domesticCostLayers,remaining:t.quantity};
  }
  for(const c of w.constructionContracts??[])if(c.status==='ACTIVE'&&c.domesticCostLayers)yield {owner:phase8ConstructionSellerAt(s,c),layers:c.domesticCostLayers,remaining:c.bookCost};
- for(const assets of [w.domesticRoutes,w.domesticWarehouses,w.internationalRoutes,w.internationalWarehouses,w.powerGenerators,w.powerLines,w.publicPowerLines,w.manufacturingTools,w.constructionMachines,w.telephoneExchanges]){
+ for(const assets of [w.domesticRoutes,w.domesticWarehouses,w.internationalRoutes,w.internationalWarehouses,w.powerGenerators,w.powerLines,w.publicPowerLines,w.manufacturingTools,w.constructionMachines,w.telephoneExchanges,w.passengerFleets]){
   for(const a of Object.values(assets??{})){
    if((assets===w.internationalRoutes||assets===w.internationalWarehouses)&&!a.constructionReceiptId)continue;
    if(a.retiredAt==null&&a.domesticCostLayers)
@@ -27302,6 +27334,15 @@ function worldValidatePassengerTrips(s){
  if(!Array.isArray(rows))throw Error('鉄道出張台帳が不正です');
  const month=ym(s.year,s.month),advances=new Map(),seats=new Map(),matches=worldServiceJournalMatcher(s),claimed=new Set();
  const w=s.worldExpansion,powers=new Map(rows.some(t=>t.powerReceiptId!==undefined)?[...(w.energyReceipts??[]),...(w.powerTransfers??[])].map(t=>[t.id,t]):[]);
+ const fleets=w.passengerFleets??{},fleetSeats=new Map(),fleetJournals=new Set();
+ if(typeof fleets!=='object'||Array.isArray(fleets))throw Error('旅客車両台帳が不正');
+ for(const [id,a] of Object.entries(fleets)){
+  const p=company(a?.ownerCompanyId,s),seq=Number(id.slice(4));
+  if(!a||id!==a.id||!/^WPF-\d+$/.test(id)||!Number.isSafeInteger(seq)||seq>=s.seq||a.journal!==seq-1||!p||p.industry!=='service'||a.productId!=='PRD-E16'||p.country!==findSite(a.siteId)?.country||!Object.values(WORLD_PASSENGER_ROUTES).some(r=>r.from===a.siteId&&a.installedAt>=r.opensAt)||(a.retiredAt==null&&!p.plants.some(x=>x.id===a.plantId&&x.siteId===a.siteId))||!matches(p,a.journal,a.installedAt,a.assetValue,'ppe','materials','investing','旅客専用車両の現物取得'))throw Error('旅客車両の取得仕訳・所在地が不正');
+  worldValidateEnergyAsset(a,s);fleetJournals.add(a.journal);
+  if(a.retiredAt!=null){const j=phase8PMIJournal(p,a.retirementJournal),dep=a.accumulatedDepreciation;if(!Number.isSafeInteger(a.retirementJournal)||a.retirementJournal<=seq||a.retirementJournal>=s.seq||(!j&&!(p.journals.length===10000&&a.retirementJournal<p.journals[0].id))||(j&&!phase8PMIJournalMatches(j,a.retiredAt,'国内物流の現物設備廃止・残存簿価損失','investing',{accdep:dep,otherExpense:a.assetValue-dep},{ppe:a.assetValue})))throw Error('旅客車両の除却仕訳が不正');}
+ }
+ for(const p of s.firms)for(const j of p.journals)if(j.text==='旅客専用車両の現物取得'&&!fleetJournals.has(j.id))throw Error('旅客車両取得記録がありません');
  let sequence=0;
  for(const trip of rows){
   const id=Number(trip?.id?.split('-')[1]),firm=company(trip?.firmId,s),
@@ -27324,6 +27365,12 @@ function worldValidatePassengerTrips(s){
     throw Error('法人旅客輸送の提供者・履行仕訳が不正：'+trip.id);
    if(trip.status==='ARRIVED')claimed.add(trip.providerJournal);
   }else if(trip.providerPlantId!==undefined||trip.unitFare!==undefined||trip.providerJournal!==undefined)throw Error('外部旅客予約に法人収益参照があります');
+  const dedicated=worldPassengerFleetRequired(s,trip);
+  if(dedicated||Object.hasOwn(trip,'fleetId')){
+   const a=fleets[trip.fleetId],key=trip.fleetId+'|'+trip.month;
+   if(!trip.providerId||!a||a.ownerCompanyId!==trip.providerId||a.plantId!==trip.providerPlantId||a.siteId!==route.from||a.journal>=trip.journal||a.installedAt>trip.month||(a.retiredAt!=null&&(trip.status==='BOOKED'||a.retiredAt<trip.month)))throw Error('旅客車両の予約参照が不正');
+   if(trip.status!=='REFUNDED'){const n=(fleetSeats.get(key)??0)+trip.passengers;if(n>6)throw Error('旅客車両の予約枠超過');fleetSeats.set(key,n);}
+  }
   const metered=worldPassengerPowerRequired(s,trip),fields=['powerReceiptId','powerUseAt','powerKwh','powerCost'];
   if((metered&&trip.status==='ARRIVED')||fields.some(k=>Object.hasOwn(trip,k))){
    const p=powers.get(trip.powerReceiptId),budget=w.powerAllocations?.[trip.providerPlantId];
@@ -28168,6 +28215,10 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
    +' / '+nfmt(o.requestedQty)+' kg / 単価 '+fnum(firm,o.unitPrice)+' / 運賃上限 '+fnum(firm,o.maxFreight))).join('');
   if(choices)actions.push(form(action,label,select('order','発注',choices)));
  }
+ const fleetSites=firm.plants.filter(p=>worldCanInstallPassengerFleet(S,firm,p));
+ if(fleetSites.length)actions.push(form('passenger-fleet-install','旅客専用車両を固定資産化',select('plant','運行拠点',fleetSites.map(p=>option(p.id,p.name)).join(''))));
+ const fleets=Object.values(w.passengerFleets??{}).filter(a=>a.ownerCompanyId===firm.id&&a.retiredAt==null);
+ if(fleets.length)actions.push('<h4>旅客専用車両</h4>'+fleets.map(a=>'<p>'+esc(a.id)+' / '+esc(company(a.ownerCompanyId).plants.find(p=>p.id===a.plantId)?.name??a.plantId)+' / 簿価 '+fnum(firm,a.assetValue-a.accumulatedDepreciation)+' / 状態 '+a.condition+'%</p>').join('')+form('passenger-fleet-retire','旅客車両を除却',select('fleet','所有車両',fleets.map(a=>option(a.id,a.id)).join(''))));
  const availableTrips=Object.entries(WORLD_PASSENGER_ROUTES).flatMap(([id,route])=>{
   const from=firm.plants.filter(p=>worldPassengerEndpoint(S,firm,p.id,route.from));
   const to=firm.plants.filter(p=>worldPassengerEndpoint(S,firm,p.id,route.to));
@@ -28378,6 +28429,8 @@ document.addEventListener('submit',event=>{
     worldPlaceTelephoneCall(S,firm.id,exchangeId,from,to);
     break;
    }
+   case 'passenger-fleet-install':worldInstallPassengerFleet(S,firm.id,values.get('plant'));break;
+   case 'passenger-fleet-retire':worldRetireDomesticAsset(S,firm.id,'passenger-fleet',values.get('fleet'));break;
    case 'trip-book':{
     const [routeId,from,to,provider=null,plant=null]=values.get('trip').split('|');
     worldBookPassengerTrip(S,firm.id,routeId,from,to,Number(values.get('people')),provider,plant);
