@@ -17,6 +17,36 @@ def main(observe_receipts=None):
         page.wait_for_function("STORAGE_READY")
         if observe_receipts is not None:
             observe_receipts(page)
+        distance_schedule=page.evaluate("""()=>{
+ const s=newWorldGame({country:'UK',name:'Distance scheduling'}),w=s.worldExpansion;
+ const modeCases=Object.entries(WORLD_INTERNATIONAL_KM_PER_MONTH).map(([mode,rate])=>{
+  const p={mode,distanceKm:rate,transitMonths:1};
+  return worldInternationalDistanceMonths(p)===1&&worldInternationalDistanceMonths({...p,distanceKm:rate+1})===2
+   &&worldInternationalDistanceMonths({...p,distanceKm:2*rate+1})===3
+   &&worldInternationalDistanceMonths({...p,transitMonths:4})===4;
+ });
+ const ids=Object.keys(WORLD_INTERNATIONAL_ROUTE_EVIDENCE);
+ const supported=ids.every(id=>{
+  const p=worldInternationalProfile(id,s),base=worldInternationalTransitMonths(s,id,s.seq);
+  return Number.isSafeInteger(base)&&base>=p.transitMonths&&(p.transfer||
+   base>=Math.ceil(p.distanceKm/WORLD_INTERNATIONAL_KM_PER_MONTH[p.mode]));
+ });
+ const mixedId='JP-US-YOKOHAMA-TRANSFER',p=worldInternationalProfile(mixedId,s),rail=WORLD_DOMESTIC_CORRIDORS[p.transfer.railId];
+ const mixed=worldInternationalTransitMonths(s,mixedId,s.seq)>=Math.max(1,Math.ceil(rail.km/400))+
+  p.transfer.dwellMonths+worldInternationalTransitMonths(s,p.transfer.seaId,s.seq);
+ const dateBefore=ids.map(id=>worldInternationalTransitMonths(s,id,s.seq));
+ w.distanceTransitFromSeq=s.seq;
+ const legacy=ids.every(id=>worldInternationalTransitMonths(s,id,s.seq-1)===worldInternationalProfile(id,s).transitMonths);
+ const prospective=ids.every((id,i)=>worldInternationalTransitMonths(s,id,s.seq)===dateBefore[i]);
+ const restored=parsePayload(savePayload(s)),restore=restored.worldExpansion.distanceTransitFromSeq===s.seq&&!check(restored).length;
+ const old=structuredClone(s);delete old.worldExpansion.distanceTransitFromSeq;
+ const migrated=parsePayload(savePayload(old)),migration=migrated.worldExpansion.distanceTransitFromSeq===old.seq&&!check(migrated).length;
+ const bad=structuredClone(s);bad.worldExpansion.distanceTransitFromSeq=s.seq+1;
+ let tamper=false;try{parsePayload(savePayload(bad))}catch{tamper=true;}
+ return {sea:modeCases[0],rail:modeCases[1],air:modeCases[2],shuttle:modeCases[3],supported:ids.length===53&&supported,mixed,legacy,prospective,restore,migration,tamper};
+}""")
+        assert len(distance_schedule)==11 and all(distance_schedule.values()),distance_schedule
+        print("PASS international distance schedule, modal thresholds, transfer and prospective save compatibility: 11/11",flush=True)
         corridor_queue=page.evaluate("""()=>{
  const s=newWorldGame({country:'UK',name:'Shared corridor queue'}),root=s.playerId,profileId='FR-UK-CHANNEL-1994',profile=WORLD_INTERNATIONAL_CORRIDORS[profileId],w=s.worldExpansion;
  const buyers=[],sellers=[],routes=[],warehouses=[];
@@ -38,7 +68,7 @@ def main(observe_receipts=None):
  const order=(i,q)=>{s.playerId=buyers[i].id;const o=worldInternationalPlaceOrder(s,buyers[i].id,{routeId:routes[i].id,warehouseId:warehouses[i].id,productId:'PRD-R19',quantity:q,unitPriceSeller:100,maxPaymentBuyer:1000000});s.playerId=sellers[i].id;worldInternationalActOrder(s,sellers[i].id,o.id,'approve');s.playerId=root;return o;};
  const a=order(0,6),b=order(1,5),c=order(2,5);
  date(2);worldInternationalResolveOrders(s);
- const [x,y,z]=w.internationalShipments,m=ym(2000,2),base=profile.transitMonths;
+ const [x,y,z]=w.internationalShipments,m=ym(2000,2),base=worldInternationalTransitMonths(s,profileId,x.journals.dispatch);
  if(!z)throw Error(JSON.stringify({orders:[a,b,c],shipments:w.internationalShipments.length,cash:buyers.map(f=>acc(f,'cash'))}));
  const first=x.corridorQueue.slot===m&&x.dueAt===m+base;
  const queued=y.corridorQueue.slot===m+1&&z.corridorQueue.slot===m+1&&y.dueAt===m+base+1&&z.dueAt===y.dueAt;
@@ -53,8 +83,8 @@ def main(observe_receipts=None):
  date(4);worldInternationalReceiveShipments(s);
  const settled=y.status==='DELIVERED'&&z.status==='DELIVERED'&&buyers[1].stock['PRD-R19'].q===5&&buyers[2].stock['PRD-R19'].q===5&&sellers.every(f=>acc(f,'worldShipmentStock')===0);
  const final=!check(s).length&&!check(parsePayload(savePayload(s))).length;
- const old=structuredClone(s);delete old.worldExpansion.corridorQueueFromSeq;
- for(const t of old.worldExpansion.internationalShipments){delete t.corridorQueue;t.dueAt=t.dispatchedAt+base;}
+ const old=structuredClone(s);delete old.worldExpansion.corridorQueueFromSeq;delete old.worldExpansion.distanceTransitFromSeq;
+ for(const t of old.worldExpansion.internationalShipments){delete t.corridorQueue;t.dueAt=t.dispatchedAt+profile.transitMonths;}
  const legacy=!check(parsePayload(savePayload(old))).length;
  const future=worldInternationalCorridorSlot(worldInternationalCorridorQueueIndex(w,m+1),profileId,profile,m+1,1);
  return {first,queued,noEarly,intact,restore,tamper,arrival,replay,settled,final,legacy,futureSlot:future.slot===m+2};
