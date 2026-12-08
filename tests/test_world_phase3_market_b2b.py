@@ -575,6 +575,39 @@ def main():
 }""")
         assert len(service_operating_costs)==17 and all(service_operating_costs.values()),service_operating_costs
         print("PASS quarterly service operating cost allocation and frozen desired price ledger: 17/17",flush=True)
+        independent_property=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',era:2020,name:'Independent property clearing'}),buyer=company(s.playerId,s);
+ const p=initFirm(s,{name:'Independent property provider',country:'JP',industry:'service',seedBase:600000});
+ p.auto=true;p.staff.sales=3;p.plants[0].siteId='JP-TOK';syncPlant(p);syncWorldIdentities(s);
+ const plant=p.plants[0];s.month=4;s.monthCommitted=ym(s.year,4)-1;applyWorldHistory(s);
+ const quarter=ym(s.year,4),bps=worldCatalogMarkupAt(p,quarter);
+ // Isolated price-policy fixture: complete prior-quarter cost reference, not a synthetic sale.
+ const make=(q,cost,basis='OPERATING_ALLOCATION')=>({quarter,month:quarter,currency:firmCurrency(p,s),basis,sourceFrom:quarter-3,sourceTo:quarter-1,costValue:cost,costQuantity:q,marginBps:bps,price:worldCatalogDesiredPrice(cost,q,bps)});
+ p.serviceDesiredPrices={'PRD-S12':make(1,100),'PRD-S14':make(1,100),'PRD-S04':make(1,100),'PRD-S10':make(1,100,'METERED_COST')};
+ const quote=worldCatalogAutonomousDesiredPrice(s,p,'PRD-S12'),eligibility=quote===worldCatalogDesiredPrice(100,1,bps)&&!controller(s,p.id);
+ const noPartial=worldCatalogAutonomousDesiredPrice(s,p,'PRD-S10')===null;
+ const offer=(id,q,fee)=>worldOfferPropertyService(s,buyer.id,p.id,plant.id,id,q,fee);
+ const low=offer('PRD-S14',1,quote-1),first=offer('PRD-S12',2,quote),large=offer('PRD-S12',2,quote),last=offer('PRD-S14',1,quote);
+ const before=acc(buyer,'cash'),seller=acc(p,'cash'),revenue=acc(p,'serviceRevenue');
+ const noPremature=[low,first,large,last].every(x=>x.status==='OFFERED'&&x.amount===0)&&!worldServiceActivity(s,'PRD-S12').length;
+ const unauthorized=(()=>{try{worldActOnPropertyService(s,p.id,first.id,'accept');return false}catch{return true}})();
+ worldSettlePropertyServices(s,[]);
+ const fifo=first.status==='FULFILLED'&&large.status==='EXPIRED'&&last.status==='FULFILLED'&&first.accepted<last.accepted;
+ const minimum=low.status==='EXPIRED'&&low.journal===null;
+ const cash=acc(buyer,'cash')===before-quote*3&&acc(p,'cash')===seller+quote*3&&acc(p,'serviceRevenue')===revenue-quote*3;
+ const actual=worldServiceActivity(s,'PRD-S12').some(x=>x.ref===first.id&&x.quantity===2&&x.amount===quote*2)&&worldServiceActivity(s,'PRD-S14').some(x=>x.ref===last.id&&x.quantity===1);
+ const snapshot=JSON.stringify(s);worldSettlePropertyServices(s,[]);const replay=snapshot===JSON.stringify(s);
+ s.monthCommitted=quarter;s.month=5;applyWorldHistory(s);syncWorldIdentities(s);
+ const frozen=worldCatalogAutonomousDesiredPrice(s,p,'PRD-S12')===quote;
+ const restored=parsePayload(savePayload(s)),r=company(p.id,restored);
+ const save=worldCatalogAutonomousDesiredPrice(restored,r,'PRD-S12')===quote&&!check(restored).length;
+ const manual=(p.auto=false,worldCatalogAutonomousDesiredPrice(s,p,'PRD-S12')===null);p.auto=true;
+ s.month=7;s.monthCommitted=ym(s.year,7)-1;applyWorldHistory(s);
+ const expiry=worldCatalogAutonomousDesiredPrice(s,p,'PRD-S12')===null;
+ return {eligibility,noPartial,noPremature,unauthorized,fifo,minimum,cash,actual,replay,frozen,save,manual,expiry};
+}""")
+        assert len(independent_property)==13 and all(independent_property.values()),independent_property
+        print("PASS independent property FIFO, real cash, quarterly price, no partial tariff and save: 13/13",flush=True)
         mixed_catalog_operating=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',era:2020,name:'Mixed catalog realized operating cost'}),root=company(s.playerId,s);
  const amount=60000000,payer=s.seq;

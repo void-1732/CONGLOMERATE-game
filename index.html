@@ -19319,10 +19319,10 @@ function worldOfferPropertyService(s,clientId,providerId,plantId,productId,quant
  (ledger.propertyContracts??=[]).push(contract);
  return contract;
 }
-function worldActOnPropertyService(s,actorId,id,action){
+function worldActOnPropertyService(s,actorId,id,action,ai=false){
  const contracts=s.worldExpansion?.propertyContracts??[],contract=contracts.find(t=>t.id===id);
  const month=ym(s.year,s.month);
- if(!contract||contract.month!==month||!controller(s,actorId)||!isActiveCorporateFirm(company(actorId,s)))
+ if(!contract||contract.month!==month||(!controller(s,actorId)&&!(ai&&action==='accept'&&worldAutonomousServiceProvider(s,company(actorId,s))))||!isActiveCorporateFirm(company(actorId,s)))
   throw Error('現在の契約を操作する権限がありません');
  if(action==='cancel'&&contract.clientId===actorId&&contract.status==='OFFERED'){
   contract.status='CANCELLED';
@@ -19331,6 +19331,7 @@ function worldActOnPropertyService(s,actorId,id,action){
  if(action!=='accept'||contract.providerId!==actorId||contract.status!=='OFFERED')
   throw Error('提供会社だけが未承諾の申込を承諾できます');
  const provider=company(actorId,s),plant=provider.plants.find(p=>p.id===contract.plantId);
+ if(ai){const quote=worldCatalogAutonomousDesiredPrice(s,provider,contract.productId);if(quote===null||contract.unitFee<quote)throw Error('独立法人の四半期希望価格を満たしていません');}
  const held=contracts.filter(t=>t.month===month&&t.providerId===actorId&&t.status==='ACCEPTED');
  const plantUsed=held.filter(t=>t.plantId===contract.plantId).reduce((sum,t)=>sum+worldPropertyUsage(t),0);
  const staffUsed=held.reduce((sum,t)=>sum+worldPropertyUsage(t),0);
@@ -19343,8 +19344,18 @@ function worldActOnPropertyService(s,actorId,id,action){
 }
 function worldSettlePropertyServices(s,events){
  const month=ym(s.year,s.month),contracts=s.worldExpansion?.propertyContracts??[];
- const usage=new Map(),staffUsage=new Map();
- for(const t of contracts.filter(t=>t.status==='OFFERED'&&t.month===month))t.status='EXPIRED';
+ const usage=new Map(),staffUsage=new Map(),reserved=new Map();
+ // Manual acceptances retain precedence. Independent providers admit actual
+ // same-month offers in receipt order, without inventing demand or price.
+ for(const t of contracts)if(t.month===month&&t.status==='ACCEPTED')reserved.set(t.clientId,(reserved.get(t.clientId)??0)+t.quantity*t.unitFee);
+ for(const t of contracts.filter(t=>t.status==='OFFERED'&&t.month===month)){
+  const p=company(t.providerId,s),client=company(t.clientId,s),amount=t.quantity*t.unitFee;
+  const already=reserved.get(t.clientId)??0,quote=worldCatalogAutonomousDesiredPrice(s,p,t.productId);
+  if(worldAutonomousServiceProvider(s,p)&&quote!==null&&t.unitFee>=quote&&isActiveCorporateFirm(client)&&Number.isSafeInteger(already+amount)&&phase7AvailableCash(s,client)>=already+amount){
+   try{worldActOnPropertyService(s,p.id,t.id,'accept',true);reserved.set(t.clientId,already+amount);}catch(e){if(!String(e.message).includes('容量'))throw e;}
+  }
+  if(t.status==='OFFERED')t.status='EXPIRED';
+ }
  for(const t of contracts.filter(t=>t.status==='ACCEPTED'&&t.month===month).sort((a,b)=>a.accepted-b.accepted)){
   const provider=company(t.providerId,s),client=company(t.clientId,s),plant=provider?.plants.find(p=>p.id===t.plantId);
   const needed=worldPropertyUsage(t),amount=t.quantity*t.unitFee;
@@ -22626,7 +22637,7 @@ function worldStartStorageService(s,clientId,plantId,warehouseId,productId,quant
  if(!Number.isSafeInteger(quantity)||quantity<1||!Number.isSafeInteger(months)||months<1||months>12
   ||!Number.isSafeInteger(unitFee)||unitFee<1||unitFee>10000000)
   throw Error('数量、保管期間または単価が不正です');
- if(!controller(s,provider.id)&&unitFee<Math.ceil(localFromBase(profile.capacity*11,provider.country,s)/profile.capacity))
+ if(!controller(s,provider.id)&&unitFee<Math.max(Math.ceil(localFromBase(profile.capacity*11,provider.country,s)/profile.capacity),worldCatalogAutonomousDesiredPrice(s,provider,'PRD-S04')??0))
   throw Error('倉庫会社の保管料金を満たしていません');
  if(quantity+profile.reserved()>worldWarehouseEffectiveCapacity(warehouse,profile.capacity))
   throw Error('倉庫の保管余力が不足しています');
@@ -24266,9 +24277,15 @@ function worldCatalogCurrentDesiredPrice(s,f,id){
 // Only autonomous independent firms may apply the quarterly reference as
 // an executable quote input. Ownership or auto-policy changes take effect
 // immediately without erasing the firm's quarterly reference ledger.
+function worldAutonomousServiceProvider(s,f){return isActiveCorporateFirm(f)&&!!f.auto&&!f.player&&!(f.distress?.stage>=3)&&!controller(s,f.id);}
 function worldCatalogAutonomousDesiredPrice(s,f,id){
- if(!isActiveCorporateFirm(f)||!f.auto||f.player||f.distress?.stage>=3||controlSet(s).has(f.id))return null;
+ if(!worldAutonomousServiceProvider(s,f))return null;
  const operating=worldCurrentQuarterCatalogOperatingPrice(s,f,id);
+ if(WORLD_PRODUCT_SERVICE_IDS.has(id)){
+  // Partial metered/direct cost is never a complete executable tariff.
+  const service=worldCurrentServiceDesiredPrice(s,f,id);
+  return operating?.price??(service?.basis==='OPERATING_ALLOCATION'?service.price:null);
+ }
  return operating?.price??worldCatalogCurrentDesiredPrice(s,f,id);
 }
 function worldValidateCatalogDesiredPrices(s){
@@ -28290,7 +28307,7 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
  const ownMedicalRequests=(w.medicalRequests??[]).filter(r=>phase8MedicalClientAt(S,r)===firm.id&&['OPEN','PARTIAL'].includes(r.status));
  if(ownMedicalRequests.length)actions.push(form('medical-cancel','未実施の診療依頼を取消',
   select('request','依頼',ownMedicalRequests.map(r=>option(r.id,r.id+' / 未実施'+(r.quantity-r.performedQuantity)+'件')).join(''))));
- const propertySites=S.firms.filter(f=>f!==firm&&f.country===firm.country&&canEdit(f)).flatMap(f=>
+ const propertySites=S.firms.filter(f=>f!==firm&&f.country===firm.country&&(canEdit(f)||(worldAutonomousServiceProvider(S,f)&&[...WORLD_PROPERTY_SERVICE_IDS].some(id=>worldCatalogAutonomousDesiredPrice(S,f,id)!==null)))).flatMap(f=>
   f.plants.filter(p=>worldPropertyCapacity(S,f,p)>0).map(p=>option(f.id+'|'+p.id,f.name+' / '+p.name))).join('');
  if(propertySites)actions.push('<h4>不動産賃貸・宿泊</h4>'
   +form('property-offer','利用を申し込む',select('facility','提供施設',propertySites)
@@ -28298,7 +28315,7 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
     option(id,WORLD_PRODUCT_BY_ID.get(id).name+'（'+WORLD_VERIFIED_SERVICE_PATHS[id].unit+'）')).join(''))
    +number('quantity','数量',100000)
    +'<label>単価（'+esc(firmCurrency(firm,S))+'） <input name="unitFee" type="number" min="0.01" step="0.01" required></label>')
-  +'<p class="hint">提供会社が承諾した当月分を、月次確定時に容量と支払可能額を確認して精算します。</p>');
+  +'<p class="hint">管理下法人は手動承諾、独立AIは原価に基づく当四半期の希望価格・受付順・容量・支払余力で月次承諾します。原価未算定の独立法人は自動承諾しません。</p>');
  const propertyStatuses={OFFERED:'承諾待ち',ACCEPTED:'予約済み',CANCELLED:'取消',EXPIRED:'期限切れ',
   UNFULFILLED:'未履行・請求なし',FULFILLED:'履行・精算済み'};
  const propertyContracts=(w.propertyContracts??[]).filter(t=>t.providerId===firm.id||t.clientId===firm.id);
