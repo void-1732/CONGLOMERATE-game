@@ -163,6 +163,41 @@ def main():
               &&worldServiceActivity(saved,'PRD-S08').reduce((n,t)=>n+t.quantity,0)===8};
         }""")
         assert all(partial.values()), partial
+        independent_metered=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',era:2020,name:'Independent metered services'}),client=company(s.playerId,s);
+ const p=initFirm(s,{name:'Independent clinic and telephone',country:'JP',industry:'service',seedBase:600000});
+ p.auto=true;p.staff.sales=4;client.staff.sales=6;
+ const plant=p.plants[0],source=client.plants[0];plant.siteId=source.siteId='JP-TOK';
+ client.plants.push({...structuredClone(source),id:'P-INDEPENDENT-YOK',name:'横浜支店',siteId:'JP-YOK'});syncPlant(client);syncPlant(p);syncWorldIdentities(s);
+ p.research.tree.done=[...new Set([...p.research.tree.done,'electronics-1','energy-1','production-1'])];
+ for(const [id,q,v] of [['PRD-E23',1,1400],['PRD-E27',1,1400],['PRD-E04',1,600],['PRD-R04',2,2]]){post(p,{materials:v},{cash:v},'検証用有償現物','operating',s);p.stock[id]={q,v};}
+ // Independently owned firm installs its own equipment through normal API;
+ // switch the test operator, not the legal ownership or journal history.
+ const root=s.playerId;s.playerId=p.id;
+ const g=worldInstallGenerator(s,p.id,plant.id),clinic=worldInstallMedicalClinic(s,p.id,plant.id,2),exchange=worldInstallTelephone(s,p.id,plant.id);
+ s.playerId=root;worldGeneratePower(s,p.id,plant.id,2);
+ const independent=!controller(s,p.id)&&worldAutonomousServiceProvider(s,p);
+ const power=s.worldExpansion.powerAllocations[plant.id],used=power.usedKwh,before=acc(client,'cash'),seller=acc(p,'cash');
+ const a=worldRequestMedicalService(s,client.id,clinic.id,source.id,3),b=worldRequestMedicalService(s,client.id,clinic.id,source.id,2);
+ const noCharge=acc(client,'cash')===before&&acc(p,'cash')===seller&&power.usedKwh===used;
+ let denied=false;try{worldPerformMedicalService(s,p.id,a.id,1)}catch(e){denied=true;}
+ const call=worldPlaceTelephoneCall(s,client.id,exchange.id,source.id,'P-INDEPENDENT-YOK');
+ worldFinishIndependentMedicalServices(s,[]);
+ const fee=5*worldMedicalFee(s)+worldTelephoneFee(s),receipts=s.worldExpansion.medicalTreatments;
+ const actual=a.status==='COMPLETE'&&b.status==='COMPLETE'&&receipts.length===2&&receipts[0].requestId===a.id&&receipts[1].requestId===b.id;
+ const cash=acc(client,'cash')===before-fee&&acc(p,'cash')===seller+fee&&-acc(p,'serviceRevenue')===fee;
+ const metered=power.usedKwh===used+6&&call.powerUseAt===used&&receipts[0].powerUseAt===used+1&&receipts[1].powerUseAt===used+4;
+ const snap=JSON.stringify(s);worldFinishIndependentMedicalServices(s,[]);const replay=snap===JSON.stringify(s);
+ const restored=parsePayload(savePayload(s)),save=!check(restored).length&&!consolidate(restored).errors.length;
+ const market=worldServiceActivity(s,'PRD-S08').reduce((n,x)=>n+x.quantity,0)===5&&worldServiceActivity(s,'PRD-S10').length===1;
+ const pcopy=company(p.id,restored);pcopy.auto=false;const noManual=worldIndependentMeteredFeeAllowed(restored,pcopy,'PRD-S10',worldTelephoneFee(restored),restored.worldExpansion.powerAllocations[plant.id],1)===false;
+ const expensive=structuredClone(s),ep=company(p.id,expensive),budget=expensive.worldExpansion.powerAllocations[plant.id],receipt=expensive.worldExpansion.energyReceipts.find(t=>t.id===budget.receiptId);receipt.fuelBookCost=1000000;
+ const costGate=!worldIndependentMeteredFeeAllowed(expensive,ep,'PRD-S10',worldTelephoneFee(expensive),budget,1);
+ const fake={...power,source:'TEST_FIXTURE'},noFake=!worldIndependentMeteredFeeAllowed(s,p,'PRD-S10',worldTelephoneFee(s),fake,1);
+ return {independent,noCharge,denied,actual,cash,metered,replay,save,market,noManual,costGate,noFake};
+}""")
+        assert len(independent_metered)==12 and all(independent_metered.values()),independent_metered
+        print("PASS independent medical and telephone actual meter, FIFO, cash and cost gate: 12/12",flush=True)
         final=page.evaluate("""async () => {
           const id=window.medicalFixture.clinicId,providerId=window.medicalFixture.providerId;
           await runMonth();

@@ -638,7 +638,7 @@ currency:WORLD_EURO_MEMBERS.every(code=>!b.world[code]||b.world[code].fx===b.wor
             ['PEOPLE','processHumanResources'],
             ['WORLD_INFRA_DEPRECIATION','worldDepreciateInfrastructure'],
             ['RESOURCE_PRODUCTION','worldFulfillLocalSupplyPlans'],
-            ['DOMESTIC_WORLD_DELIVERIES','worldFinishPassengerTrips'],
+            ['DOMESTIC_WORLD_DELIVERIES','worldFinishStorageServices'],
             ['BANKING_SERVICE','worldReturnClosedBankDeposits'],
             ['NPC_PRODUCTION','produceNpcV033'],
             ['PROCUREMENT','procureNetwork'],
@@ -647,6 +647,8 @@ currency:WORLD_EURO_MEMBERS.every(code=>!b.world[code]||b.world[code].fx===b.wor
             ['MODULE_RECEIPTS','deliverModulesV21'],
             ['BOM_RECEIPTS','acceptPartOrders'],
             ['WORLD_GRID_DISPATCH','worldDispatchGrid'],
+            ['WORLD_GRID_DISPATCH','worldFinishPassengerTrips'],
+            ['WORLD_GRID_DISPATCH','worldFinishIndependentMedicalServices'],
             ['BOM_PARTS','produceBomParts'],
             ['LEGACY_PARTS','produceSupportParts'],
             ['MODULE_PRODUCTION','produceModulesV21'],
@@ -702,8 +704,8 @@ currency:WORLD_EURO_MEMBERS.every(code=>!b.world[code]||b.world[code].fx===b.wor
             &&!consolidate(saved).errors.length&&consolidate(saved).cf.reconciled;
           return {count:stages.length,failures,storageFailure};
         }""")
-        assert fault_matrix == {"count": 40, "failures": [], "storageFailure": True}, fault_matrix
-        print("PASS monthly rollback: 40 precommit faults and one committed month after autosave failure")
+        assert fault_matrix == {"count": 42, "failures": [], "storageFailure": True}, fault_matrix
+        print("PASS monthly rollback: 42 precommit faults and one committed month after autosave failure")
         assert not errors and not external,(errors,external)
         browser.close()
     print("PASS Phase 9 offline world replay, catalog and accounting")
