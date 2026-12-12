@@ -296,10 +296,27 @@ def test_world_manual_restart(browser, origin):
           const stale=structuredClone(S);stale.npcSupplyV033.markets[f.country][last].stock--;
           const broken=structuredClone(S);company(f.id,broken).stock[last].v=Number.MAX_SAFE_INTEGER;
           const delayed=structuredClone(S);delayed.supplyRisk.active[npcIdV033(f.country,first)]={delay:1};
+          // SPEC-096: the production forecast is a suggestion, not an order cap.
+          // Reuse real available market stock; do not create any stock or cash.
+          const prebuy=structuredClone(S),prep=company(f.id,prebuy);
+          for(const key of Object.keys(prep.plans))prep.plans[key]=0;
+          const prequote=worldManualSupplyQuote(prebuy,prep);
+          const row=prequote.rows.find(r=>r.available>=1&&r.short===0&&r.target===0&&
+            localFromBase(r.price,prep.country,prebuy)<=prequote.cash);
+          if(!row)throw Error('No real stock available for advance manual procurement fixture');
+          const zero=Object.fromEntries(SUPPLY_TYPES.map(t=>[t,0]));
+          const advance={...zero,[row.type]:1},priorPrep=JSON.stringify(prebuy);
+          const bought=worldSubmitManualSupply(prebuy,prequote,advance),afterPrep=company(prep.id,bought);
+          const cost=localFromBase(row.price,prep.country,prebuy);
+          const advancePurchase=priorPrep===JSON.stringify(prebuy)&&afterPrep.stock[row.type].q===prep.stock[row.type].q+1&&
+            afterPrep.stock[row.type].v===prep.stock[row.type].v+cost&&acc(prep,'cash')-acc(afterPrep,'cash')===cost&&
+            bought.npcSupplyV033.markets[prep.country][row.type].stock===row.available-1&&!check(bought).length;
+          const marketCap=refused(prebuy,prequote,{...zero,[row.type]:Math.floor(row.available)+1});
+          const formLimits=q.rows.every(r=>Number(document.querySelector('[data-manual-supply]').elements.namedItem(r.type).max)===Math.floor(r.available));
           const oldForm=worldSubmitManualSupply(S,q,quantities);
           window.expected={lines,total,cash:acc(f,'cash'),stock:structuredClone(f.stock),market:structuredClone(S.npcSupplyV033.markets[f.country])};
           window.original=before;
-          return {multiple:lines.length>=2,readOnly:before===JSON.stringify(S),eta:eta.arriving===1&&eta.short===quantities[first]-1,
+          return {advancePurchase,marketCap,formLimits,multiple:lines.length>=2,readOnly:before===JSON.stringify(S),eta:eta.arriving===1&&eta.short===quantities[first]-1,
             invalid:refused(S,q,{...quantities,[last]:-1})&&refused(S,q,{...quantities,[last]:1.5}),
             cash:refused(reserved,worldManualSupplyQuote(reserved,company(f.id,reserved)),quantities),
             stale:refused(stale,q,quantities),atomic:refused(broken,q,quantities),duplicate:refused(oldForm,q,quantities),
@@ -338,7 +355,7 @@ def test_world_manual_restart(browser, origin):
         assert result['produced']==12 and result['units']>0 and result['cogs']==result['actual']>0,result
         assert all(result.values()) and not errors,(result,errors)
         assert "売上原価" in page.locator("#content").inner_text()
-        print("PASS SPEC-096 UI stop, resume, ETA, atomic manual orders, cash, IDB, COGS and sales",result,flush=True)
+        print("PASS SPEC-096 UI stop, resume, advance procurement, market cap, ETA, atomic manual orders, cash, IDB, COGS and sales",result,flush=True)
 
 
 def main():

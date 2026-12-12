@@ -14036,9 +14036,9 @@ function worldManualSupplyQuote(s,f){
 function worldManualSupplyTotal(s,f,quote,quantities){
  let total=0;
  const lines=[];
- for(const {type,price,available,short,target} of quote.rows){
+ for(const {type,price,available} of quote.rows){
   const qty=quantities[type];
-  if(!Number.isSafeInteger(qty)||qty<0||qty>Math.min(available,Math.max(short,target)))throw Error(SUPPLY_LABELS[type]+'の発注可能数を確認してください');
+  if(!Number.isSafeInteger(qty)||qty<0||qty>Math.floor(available))throw Error(SUPPLY_LABELS[type]+'の発注可能数を確認してください');
   if(!qty)continue;
   const amount=localFromBase(price*qty,f.country,s);
   if(!Number.isSafeInteger(price*qty)||!Number.isSafeInteger(amount)||amount<=0||!Number.isSafeInteger(total+amount))throw Error('発注額が不正です');
@@ -14064,11 +14064,11 @@ function worldManualSupplyForm(s,f){
  if(!worldLegacyManualOnly(s,f)||!isActiveCorporateFirm(f))return '';
  const quote=worldManualSupplyQuote(s,f);
  const rows=quote.rows.map(r=>{
-  const max=Math.min(r.available,Math.max(r.target,r.short)),qty=Math.min(r.short,max);
+  const max=Math.floor(r.available),qty=Math.min(r.short,max);
   return '<tr><td>'+esc(SUPPLY_LABELS[r.type])+'</td><td>'+nfmt(r.demand)+'</td><td>'+nfmt(r.stock)+'</td><td>'+nfmt(r.arriving)+'</td><td>'+nfmt(r.short)+'</td><td>'+nfmt(r.target)+'</td><td>'+(r.delay?'遅延中':nfmt(r.available))+'</td><td>'+fnum(f,localFromBase(r.price,f.country,s))+'</td><td><input type="number" required aria-label="'+esc(SUPPLY_LABELS[r.type])+'の発注数" name="'+r.type+'" min="0" max="'+max+'" step="1" value="'+qty+'" style="width:7em" '+(max?'':'readonly')+'></td></tr>';
  }).join('');
  const totals=worldManualSupplyTotal(s,f,quote,Object.fromEntries(quote.rows.map(r=>[r.type,Math.min(r.short,r.available)])));
- return '<section class="panel span12"><h2>生産計画から手動発注</h2><p class="hint">当月の必要量から手持ちと当月到着予定を引き、国内地域市場の在庫までを表示します。目標補充には安全在庫と納期中の需要を含みます。数量を調整してから発注してください。</p>'+
+ return '<section class="panel span12"><h2>生産計画から手動発注</h2><p class="hint">当月の必要量から手持ちと当月到着予定を引き、国内地域市場の在庫までを表示します。目標補充には安全在庫と納期中の需要を含みます。不足・目標補充は入力の目安です。市場在庫と利用可能額の範囲で、生産予定がなくても任意の数量を指定できます。</p>'+
   '<form data-manual-supply="'+esc(JSON.stringify(quote))+'"><div class="scroll"><table><thead><tr><th>資材</th><th>当月必要</th><th>手持ち</th><th>当月到着</th><th>当月不足</th><th>目標補充</th><th>市場在庫</th><th>参考単価</th><th>発注数</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
   '<div class="row"><button type="button" class="btn sm" data-fill-supply="short">当月不足分を入力</button><button type="button" class="btn sm" data-fill-supply="target">目標補充分を入力</button><span>利用可能額 '+fnum(f,quote.cash)+'</span><output aria-live="polite">'+worldManualSupplySummary(f,quote,totals)+'</output>'+
   '<button class="btn primary" type="submit" '+(!totals.total||totals.total>quote.cash?'disabled':'')+'>選択した資材を発注</button></div></form></section>';
