@@ -54,8 +54,10 @@ WORLD_FREIGHT_FIXTURE = """() => {
   if(capital<500000)throw Error('Insufficient fixture formation budget');
   const payer=S.seq;
   post(buyer,{investment:capital},{cash:capital},'長期回帰用・米国法人設立','investing',S);
-  const seedBase=Math.round(baseFromLocal(capital,'UK')/100);
+  // Match createSub at the transaction spot rate, including local rounding.
+  const {seedBase,local}=worldFoundationCapital(S,buyer,'US',capital);
   const seller=initFirm(S,{name:'New Orleans freight fixture',country:'US',seedBase,publicOwnership:false});
+  if(-acc(seller,'capital')!==local||acc(seller,'cash')<0)throw Error('Invalid paid-in freight capital');
   seller.owners=[{id:buyer.id,econ:1,vote:1}];
   registerEquityLink(S,{parentId:buyer.id,childId:seller.id,ratio:1,kind:'foundation',
     considerationLocal:capital,buyerJournal:payer,childJournal:seller.journals.find(j=>j.text==='創業資本').id,
@@ -211,6 +213,11 @@ def run(era, scenario='baseline', world=False, months=MONTHS):
                             stage: LAST_MONTH_DIAGNOSTIC?.stage,
                             why: LAST_MONTH_DIAGNOSTIC?.message
                           };
+                        }
+                        if (S.worldExpansion && S.equityLinks.some(link=>link.kind==='foundation'&&link.month===S.monthCommitted)
+                            && !S.consoHistory.at(-1).cf.reconciled) {
+                          return {completed, failure:'formation cash flow did not reconcile',
+                            cashFlow:S.consoHistory.at(-1).cf};
                         }
                         if (S.worldExpansion?.internationalShipments.some(t=>t.credit?.paidAt===S.monthCommitted
                               ||t.credit?.remittance?.sentAt===S.monthCommitted)

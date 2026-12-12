@@ -1517,6 +1517,19 @@ def main():
  const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));};
  const reject=fn=>{try{fn();return false}catch{return true}};
  const linked=route.transferWarehouseId===depot.id&&phase8InfrastructureMoves(S,source).length===2;
+ const transferTrial=structuredClone(S),tw=transferTrial.worldExpansion,wh=tw.domesticWarehouses[depot.id],terms=worldStorageTerms(tw,wh);
+ const full=worldInternationalPlaceOrder(transferTrial,importer.id,{routeId:route.id,warehouseId:warehouse.id,
+  productId:'PRD-M14',quantity:4,cargoLitres:16,unitPriceSeller:1200,maxPaymentBuyer:100000,orderDay:1,paymentDays:0});
+ worldInternationalActOrder(transferTrial,source.id,full.id,'approve');worldResolvePhysicalOrders(transferTrial);
+ if(worldDomesticWarehouseReservations(tw,depot.id)!==8||!worldInfrastructureWarehouseSaturated(tw,wh,terms,ym(1920,2)))
+  throw Error('Intermodal rail capacity omitted from warehouse investment history');
+ for(let m=2;m<=3;m++){
+  transferTrial.month=m;transferTrial.monthCommitted=ym(1920,m)-1;applyWorldHistory(transferTrial);syncWorldIdentities(transferTrial);
+  worldInternationalReceiveShipments(transferTrial);
+ }
+ if(worldDomesticWarehouseReservations(tw,depot.id)!==0||worldInfrastructureWarehouseSaturated(tw,wh,terms,ym(1921,3))
+  ||!worldInfrastructureWarehouseSaturated(tw,wh,terms,ym(1921,2))||check(parsePayload(savePayload(transferTrial))).length)
+  throw Error('Intermodal capacity after boarding or rolling year');
  const unsafe=structuredClone(S);unsafe.worldExpansion.domesticWarehouses[depot.id].retiredAt=ym(S.year,S.month);
  const noPartial=phase8InfrastructureMoves(unsafe,company(source.id,unsafe)).length===0;
  const opts={routeId:route.id,warehouseId:warehouse.id,productId:'PRD-M14',quantity:1,cargoLitres:2,unitPriceSeller:1200,maxPaymentBuyer:100000,paymentDays:60};
@@ -1966,6 +1979,48 @@ def main():
           const order=(routeId,quantity)=>worldPlaceDomesticOrder(S,bid,{routeId,warehouseId:wid,
             productId:'PRD-R22',quantity,unitPrice:300,maxFreight:1000000});
           const close=async()=>{const m=S.monthCommitted;await runMonth();if(S.monthCommitted!==m+1)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC))};
+          // Real calendar credit sale with two receipt dates. The carrier
+          // cannot fund expansion on uncollected revenue. A paid partial lot
+          // does count, even if the outstanding cargo is later refunded.
+          const creditCase=split=>{
+            const g=structuredClone(S),w=g.worldExpansion;
+            const date=m=>{g.month=m;g.monthCommitted=ym(g.year,m)-1;applyWorldHistory(g);syncWorldIdentities(g);};
+            const o=worldPlaceDomesticOrder(g,bid,{routeId:route.id,warehouseId:wid,productId:'PRD-R22',
+              quantity:8,unitPrice:300,maxFreight:1000000,orderDay:15,paymentDays:90});
+            worldDepreciateInfrastructure(g);worldResolvePhysicalOrders(g);
+            const t=w.domesticShipments[0],c={buyerId:cid,kind:'DR',profileId:corridor,fee:100000};
+            if(o.status!=='PARTIAL'||t.quantity!==5)throw Error('Missing capacity pressure '+JSON.stringify(o));
+            const h=w.domesticWarehouses[wid],terms=worldStorageTerms(w,h);
+            date(2);
+            worldAcceptDomesticShipment(g,bid,t.id,split?4:5);
+            date(3);
+            const snapshot=JSON.stringify(g);
+            if(worldConstructionPayback(g,c)!==null||worldPlanAiInfrastructure(g).length||snapshot!==JSON.stringify(g))
+              throw Error('Investment on unpaid domestic freight');
+            date(4);worldSettleDomesticCredit(g);
+            if(!worldDomesticFunded(t)||worldConstructionPayback(g,c)!==null)throw Error('Unclosed funding month');
+            worldPlaceDomesticOrder(g,bid,{routeId:route.id,warehouseId:wid,productId:'PRD-R22',
+              quantity:4,unitPrice:300,maxFreight:1000000,orderDay:15,paymentDays:0});
+            worldResolvePhysicalOrders(g);
+            const extra=w.domesticShipments[1];
+            date(5);worldAcceptDomesticShipment(g,bid,extra.id,4);
+            const paid=split?worldDomesticCargoPortion(t,0,4):t;
+            if(worldConstructionPayback(g,c)?.gross!==paid.freightCost/12||worldPlanAiInfrastructure(g).length)
+              throw Error('Unprofitable expansion or unclosed receipt');
+            date(6);
+            const pb=worldConstructionPayback(g,c),created=worldPlanAiInfrastructure(g);
+            if(!(pb?.gross===(paid.freightCost+extra.freightCost)/12&&pb.fuel===(paid.fuelBookCost+extra.fuelBookCost)/12&&pb.months>0
+              &&created.length===1&&created[0].buyerId===cid&&created[0].status==='ACTIVE'
+              &&!worldPlanAiInfrastructure(g).length))throw Error('Missing paid lot investment '+JSON.stringify({pb,created}));
+            if(split){
+              if(worldInfrastructureWarehouseSaturated(w,h,terms,ym(1981,5)))throw Error('Released cargo still counted');
+              worldRefundDomesticShipment(g,t.id);
+              date(7);
+              if(JSON.stringify(pb)!==JSON.stringify(worldConstructionPayback(g,c)))throw Error('Refund displaced paid lot');
+            }
+            if(check(parsePayload(savePayload(g))).length||consolidate(g).errors.length)throw Error('Credit investment restore');
+          };
+          creditCase(false);creditCase(true);
           order(route.id,6);await close();
           order(route.id,6);for(let i=0;i<6;i++)await close();
           const w=S.worldExpansion,job=(w.constructionContracts??[]).find(x=>x.buyerId===cid&&x.sellerId===sid&&x.profileId===corridor);
@@ -1984,6 +2039,7 @@ def main():
           return {realDemand,autoBuild,used,clean};
         }""")
         assert len(autonomous)==4 and all(autonomous.values()),autonomous
+        print("PASS Phase 6 AI freight investment: unpaid, paid, split and residual refund, capacity release, save")
         print("PASS Phase 6 autonomous infrastructure: prior partial orders, actual freight receipts, AI construction and operation")
         cash_construction_dr=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'Infrastructure borrower succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
  const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});

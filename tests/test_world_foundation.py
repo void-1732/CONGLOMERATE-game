@@ -246,6 +246,101 @@ def test_explicit_legacy_import(browser, origin):
     print("PASS explicit legacy v1 JSON import, unchanged books and original file, v2 IndexedDB cold reload and real monthly close")
 
 
+def test_world_manual_restart(browser, origin):
+    """Use the actual plan, market, IDB and close controls after a production stop."""
+    with browser.new_context() as context:
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(origin + "/index.html")
+        page.wait_for_function("STORAGE_READY")
+        page.evaluate("""() => {
+          S=newWorldGame({era:1900,country:'UK',name:'Manual production restart'});
+          VIEW_FIRM=S.playerId;PAGE='product';PRODUCT_VIEW='production';render();
+        }""")
+        plan = page.locator('[id^="plan_"]').first
+        apply = page.locator('[data-action="setPlan"]')
+        plan.fill("0")
+        apply.click()
+        assert page.evaluate("Object.values(current().plans).every(q=>q===0)")
+        page.evaluate("runMonth()")
+        reminder=page.locator("[data-production-reminder]")
+        assert "0台" in reminder.inner_text()
+        reminder.get_by_role("button",name="生産計画を確認").click()
+        plan.fill("12")
+        apply.click()
+        page.get_by_role("button", name="反映済み計画の資材を発注").click()
+        form=page.locator("form[data-manual-supply]")
+        submit=form.locator('[type="submit"]')
+        # The finite market is sold out after the opening close. An active
+        # plan must not grant stock or order anything while supply recovers.
+        assert submit.is_disabled()
+        for _ in range(3):
+            page.evaluate("runMonth()")
+            assert page.evaluate("""()=>!LAST_MONTH_DIAGNOSTIC&&current()._produced===0&&
+               SUPPLY_TYPES.every(t=>current().supply.lastAttempt[t].ordered===0)""")
+        page.locator('[data-production-reminder] [data-page="supply"]').click()
+        assert submit.is_enabled(), (form.inner_text(),page.evaluate("current().plans"), errors)
+        checks=page.evaluate("""()=>{
+          const f=current(),q=worldManualSupplyQuote(S,f),quantities=worldSupplyQuantities(document.querySelector('[data-manual-supply]'));
+          const {lines,total}=worldManualSupplyTotal(S,f,q,quantities),first=lines[0].type,last=lines.at(-1).type;
+          const before=JSON.stringify(S),month=q.month;
+          const refused=(s,quote,amounts)=>{
+            const snapshot=JSON.stringify(s);
+            try{worldSubmitManualSupply(s,quote,amounts);return false;}catch{return snapshot===JSON.stringify(s);}
+          };
+          const pending=structuredClone(S),buyer=company(f.id,pending);
+          buyer.supply.inbound.push({type:first,qty:1,due:month},{type:first,qty:3,due:month+5});
+          const eta=worldManualSupplyQuote(pending,buyer).rows.find(r=>r.type===first);
+          const reserved=structuredClone(S);reserved.worldExpansion.maReservations=[{buyerId:f.id,amountLocal:q.cash-total+1}];
+          const stale=structuredClone(S);stale.npcSupplyV033.markets[f.country][last].stock--;
+          const broken=structuredClone(S);company(f.id,broken).stock[last].v=Number.MAX_SAFE_INTEGER;
+          const delayed=structuredClone(S);delayed.supplyRisk.active[npcIdV033(f.country,first)]={delay:1};
+          const oldForm=worldSubmitManualSupply(S,q,quantities);
+          window.expected={lines,total,cash:acc(f,'cash'),stock:structuredClone(f.stock),market:structuredClone(S.npcSupplyV033.markets[f.country])};
+          window.original=before;
+          return {multiple:lines.length>=2,readOnly:before===JSON.stringify(S),eta:eta.arriving===1&&eta.short===quantities[first]-1,
+            invalid:refused(S,q,{...quantities,[last]:-1})&&refused(S,q,{...quantities,[last]:1.5}),
+            cash:refused(reserved,worldManualSupplyQuote(reserved,company(f.id,reserved)),quantities),
+            stale:refused(stale,q,quantities),atomic:refused(broken,q,quantities),duplicate:refused(oldForm,q,quantities),
+            delay:worldManualSupplyQuote(delayed,company(f.id,delayed)).rows.find(r=>r.type===first).available===0};
+        }""")
+        assert all(checks.values()),checks
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        submit.click()
+        assert page.evaluate("JSON.stringify(S)===window.original")
+        page.once("dialog", lambda dialog: dialog.accept())
+        submit.click()
+        snapshot=page.evaluate("""()=>{
+          const f=current(),v=window.expected;
+          if(!v.lines.every(x=>f.stock[x.type].q===v.stock[x.type].q+x.qty&&f.stock[x.type].v===v.stock[x.type].v+x.amount
+           &&S.npcSupplyV033.markets[f.country][x.type].stock===v.market[x.type].stock-x.qty)
+           ||v.cash-acc(f,'cash')!==v.total||check(S).length)throw Error('Purchase settlement');
+          return [acc(f,'cash'),f.supply.history.length,S.monthCommitted];
+        }""")
+        assert submit.is_disabled()
+        page.wait_for_function("OPERATION_SAVE_TIMER_V037===null&&!SAVE_BUSY")
+        page.add_init_script("localStorage.removeItem('conglomerate.emergency.latest')")
+        page.reload()
+        page.wait_for_function("STORAGE_READY")
+        assert page.evaluate("[acc(current(),'cash'),current().supply.history.length,S.monthCommitted]")==snapshot
+        page.evaluate("runMonth()")
+        result=page.evaluate("""()=>{
+          const f=current(),r=S.lastReport,c=consolidate(S);
+          const ledger=f.journals.filter(j=>j.when===S.monthCommitted&&j.kind==='operating');
+          const sum=(side,key)=>ledger.flatMap(j=>j[side]).reduce((v,[a,n])=>v+(a===key?n:0),0);
+          const actual=sum('dr','cogs')-sum('cr','cogs');
+          return {produced:r.produced,units:r.units,cogs:r.cogs,actual,spent:r.spent===sum('cr','cash'),
+            booked:r.bookedSales===sum('cr','sales')&&r.bookedSales>0,
+            manual:SUPPLY_TYPES.every(t=>f.supply.lastAttempt[t].ordered===0),
+            clean:!LAST_MONTH_DIAGNOSTIC&&!check(S).length&&!c.errors.length&&c.cf.reconciled};
+        }""")
+        assert result['produced']==12 and result['units']>0 and result['cogs']==result['actual']>0,result
+        assert all(result.values()) and not errors,(result,errors)
+        assert "売上原価" in page.locator("#content").inner_text()
+        print("PASS SPEC-096 UI stop, resume, ETA, atomic manual orders, cash, IDB, COGS and sales",result,flush=True)
+
+
 def main():
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=ROOT))
     thread = Thread(target=server.serve_forever, daemon=True)
@@ -256,6 +351,7 @@ def main():
                 executable_path=os.getenv("CHROMIUM_EXECUTABLE") or shutil.which("chromium") or None,
                 args=["--no-sandbox"]
             )
+            test_world_manual_restart(browser, f"http://127.0.0.1:{server.server_port}")
             test_explicit_legacy_import(browser, f"http://127.0.0.1:{server.server_port}")
             with browser.new_context() as context:
                 page = context.new_page()

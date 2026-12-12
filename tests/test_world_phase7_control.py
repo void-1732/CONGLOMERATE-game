@@ -114,6 +114,73 @@ try{
 }""")
         assert len(liquidation)==9 and all(liquidation.values()),liquidation
         print("PASS Phase 7 SPEC-056/117/120: whole share liquidation, cash only, quarter review")
+        estate_plants=page.evaluate("""async()=>{
+ const s=newWorldGame({country:'JP',name:'Liquidation plant'}),f=initFirm(s,{name:'Estate',country:'JP',industry:'manufacturing',seedBase:2000000}),b=initFirm(s,{name:'Buyer',country:'JP',industry:'manufacturing',seedBase:2000000});
+ for(const q of [f,b]){ensureV09Firm(q,s);ensureCompetitionPolicy(q,s);q.factoryOps.staffAssignments={};q.step4OrgV1=undefined;}
+ const p=f.plants[0];
+ f.lifecycle.phase='withdrawn';f.lifecycle.exited=ym(s.year,s.month);f.auto=false;
+ f.plans=Object.fromEntries(Object.keys(f.plans).map(id=>[id,0]));syncPlant(f);ensureFactoryV21(f);
+ b.monthly.profit=1000;b.staff.production=200;
+ b.plans=Object.fromEntries(Object.keys(b.plans).map(id=>[id,b.plant.capacity]));
+ b.competitive.annualCapexBudgetBase=100000000;b.competitive.reserveBase=0;
+ post(b,{cash:1000000000},{capital:1000000000},'検証資本','financing',s);
+ for(const q of s.firms)if(q!==b)q.auto=false;
+ post(f,{labor:5000},{wagesDue:5000},'未払給与','operating',s);
+ post(f,{depreciation:1234},{accdep:1234},'償却','operating',s);
+
+ const debtor=initFirm(s,{name:'Cash only',country:'JP',industry:'service',seedBase:2000000});
+ ensureV09Firm(debtor,s);debtor.lifecycle.phase='withdrawn';debtor.auto=false;
+ const due=ym(s.year,s.month)+1;
+ post(debtor,{otherExpense:10000},{payable:10000},'未払費用','operating',s);
+ debtor.payables.push({account:'payable',due,amount:10000});
+ post(debtor,{labor:2500},{wagesDue:2500},'未払給与','operating',s);
+ const spend=acc(debtor,'cash')-4000;
+ post(debtor,{otherExpense:spend},{cash:spend},'現金支出','operating',s);
+ syncWorldIdentities(s);
+ const cash=acc(f,'cash'),buyerCash=acc(b,'cash'),gross=acc(f,'ppe'),buyerPpe=acc(b,'ppe'),macro=worldMacroInputs(s).JP.investment;
+ const expected=Math.round((gross-1234)*.8*p.condition/100);
+ const blocked=structuredClone(s),bf=company(f.id,blocked),bb=company(b.id,blocked);
+ bb.staff.production=0;processBankruptcyLiquidations(blocked,[]);
+ const events=[];processBankruptcyLiquidations(s,events);
+ const estate=s.bankruptcyLiquidations.find(e=>e.firmId===f.id),sale=estate.plantSales[0];
+ const snapshot=JSON.stringify(s);processBankruptcyLiquidations(s,events);
+ const once=snapshot===JSON.stringify(s);
+ const restored=parsePayload(savePayload(s));
+ const reject=change=>{const x=structuredClone(s);change(x,x.bankruptcyLiquidations.find(e=>e.firmId===f.id));try{parsePayload(savePayload(x));return false}catch(e){return true}};
+ const archived=structuredClone(s);
+ for(const [id,jid] of [[f.id,sale.sellerJournal],[b.id,sale.buyerJournal]]){
+  const firm=company(id,archived);post(firm,{cash:1},{capital:1},'繰越','financing',archived);
+  phase7ArchiveFunding(archived,firm,firm.journals.splice(0,firm.journals.findIndex(j=>j.id===jid)+1));
+ }
+ phase7ValidateLiquidationPlants(archived);
+ const rollover=!check(archived).length;
+ delete company(f.id,archived).phase7FundingArchive.pmiJournals[sale.sellerJournal];
+ S=blocked;const waiting=bankruptcyLiquidationPanel();
+ S=restored;const panel=bankruptcyLiquidationPanel();
+ VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';saveAuto=async()=>true;
+ const m=S.monthCommitted;await runMonth();
+ if(S.monthCommitted!==m+1)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));
+ return {panel:waiting.includes('工場1件')&&panel.includes('最近の工場売却')&&panel.includes(p.id)&&panel.includes(b.name),
+  next:!company(f.id,S).plants.length&&!check(S).length&&S.bankruptcyLiquidations.find(e=>e.firmId===f.id).disposals===1,
+  stopped:bf.plants[0].paused&&bf.plant.capacity===0,
+  noSale:acc(bf,'ppe')===gross&&acc(bb,'cash')===buyerCash&&blocked.bankruptcyLiquidations.find(e=>e.firmId===f.id).remainingPlants===1,
+  buyer:sale.buyerId===b.id&&sale.id===p.id&&sale.price===expected,
+  cash:acc(f,'cash')===cash+expected-5000&&acc(b,'cash')===buyerCash-expected,
+  ppe:acc(f,'ppe')===0&&acc(f,'accdep')===0&&acc(b,'ppe')===buyerPpe+expected,
+  loss:acc(f,'otherExpense')===gross-1234-expected,
+  asset:!f.plants.length&&b.plants.some(q=>q.id===p.id&&!q.paused&&q.assetTracked===expected)&&s.worldExpansion.facilities['FAC-'+p.id].ownerCompanyId===b.id,
+  macro:worldMacroInputs(s).JP.investment===macro,
+  claims:estate.disposals===1&&estate.proceedsLocal===expected&&estate.remainingPlants===0&&estate.repaidLocal===5000&&acc(f,'wagesDue')===0,
+  partial:acc(debtor,'cash')===0&&acc(debtor,'wagesDue')===0&&acc(debtor,'payable')===-8500&&debtor.payables[0].amount===8500&&s.bankruptcyLiquidations.find(e=>e.firmId===debtor.id).repaidLocal===4000,
+  once,rollover,archivedMissing:check(archived).length>0,
+  clean:!check(s).length&&!check(restored).length&&!consolidate(restored).errors.length&&!consolidate(restored,b.id).errors.length,
+  forged:reject((x,e)=>e.plantSales[0].price++),deleted:reject((x,e)=>delete e.plantSales),
+  duplicate:reject((x,e)=>e.plantSales.push({...sale})),
+  journal:reject(x=>company(b.id,x).journals.find(j=>j.id===sale.buyerJournal).cr[0][0]='capital')};
+}""")
+        assert len(estate_plants)==20 and all(estate_plants.values()),estate_plants
+        print("PASS Phase 7 SPEC-026/060: ordinary plant liquidation, paired sale, partial claims, archive and next close: 20/20")
+
         multi_lot_liquidation=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Multi-lot liquidation'}),root=company(s.playerId,s);
  ensureBankruptcyLiquidationState(s);
