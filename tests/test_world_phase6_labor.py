@@ -71,15 +71,31 @@ def main():
           S=newWorldGame({country:'JP',name:'AI labor test'});VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';
           const rival=S.firms.find(f=>f.country==='JP'&&!controller(S,f.id)&&['auto','manufacturing'].includes(f.industry)
             &&f.lifecycle?.phase==='active'&&f.plants.some(p=>!p.construction&&['integrated','assembly'].includes(p.kind)));
-          const rp=rival.plants.find(p=>!p.construction&&['integrated','assembly'].includes(p.kind)),staff=rival.staff.production,capacity=rp.capacity;
+          const staff=rival.staff.production;
           const used=worldLaborEmployed(S,'JP');worldLaborCapacity=(s,code)=>code==='JP'?used+2:realCap(s,code);
           for(const f of S.firms){f.lifecycle.growthStreak=0;f.monthly.profit=0}
           rival.lifecycle.growthStreak=5;rival.lifecycle.investmentMonth=-1;rival.monthly.profit=100;
           const policy=ensureCompetitionPolicy(rival,S);policy.annualCapexBudgetBase=100000000;policy.reserveBase=0;policy.spentThisYearBase=0;
           const reserve=localFromBase(3000000,rival.country,S);
           if(acc(rival,'cash')<reserve)post(rival,{cash:reserve},{capital:reserve},'検証用追加資本','financing',S);
+          // Match the production expansion gate: actual sales, utilization and payback.
+          // Two vacancies must block the five-person expansion; five vacancies must permit it.
+          const eligiblePlants=rival.plants.filter(p=>factoryStatus(p)==='active'&&['integrated','assembly'].includes(p.kind));
+          for(const p of eligiblePlants)p.lastProduced=Math.ceil(p.capacity*p.condition/100*.8);
+          const produced=eligiblePlants.reduce((n,p)=>n+p.lastProduced,0);
+          rival.plans=Object.fromEntries(rival.models.filter(m=>m.status==='active').map((m,i)=>[m.id,i===0?produced:0]));
+          const capex=localFromBase(Math.round(120000*eraCostFactor(S.year)),rival.country,S);
+          rival.monthly.units=produced;rival.monthly.bookedSales=capex*4;rival.monthly.cogs=capex*2;rival.monthly.profit=capex;
+          const capacityBefore=eligiblePlants.reduce((n,p)=>n+p.capacity,0),cashBefore=acc(rival,'cash'),ppeBefore=acc(rival,'ppe');
           S.competition.lastEntry=ym(S.year,S.month);competitorEvolution(S,[]);
-          const aiExpansion=rp.capacity===capacity+8&&rival.staff.production===staff+2&&worldLaborAvailable(S,'JP')===0;
+          const deniedExpansion=eligiblePlants.reduce((n,p)=>n+p.capacity,0)===capacityBefore
+            &&rival.staff.production===staff&&acc(rival,'cash')===cashBefore&&acc(rival,'ppe')===ppeBefore
+            &&worldLaborAvailable(S,'JP')===2;
+          worldLaborCapacity=(s,code)=>code==='JP'?used+5:realCap(s,code);
+          competitorEvolution(S,[]);
+          const aiExpansion=deniedExpansion&&eligiblePlants.reduce((n,p)=>n+p.capacity,0)===capacityBefore+8
+            &&rival.staff.production===staff+5&&worldLaborAvailable(S,'JP')===0
+            &&acc(rival,'cash')===cashBefore-capex&&acc(rival,'ppe')===ppeBefore+capex;
           const n=S.firms.length,entries=S.competition.entryCount??0,caps=Object.fromEntries(Object.keys(S.world).map(code=>[code,worldLaborEmployed(S,code)]));
           worldLaborCapacity=(s,code)=>caps[code]??realCap(s,code);
           S.competition.lastEntry=ym(S.year,S.month)-20;S.competition.maxFirms=S.firms.length+10;
