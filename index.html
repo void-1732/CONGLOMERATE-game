@@ -3106,6 +3106,29 @@ function chargeGroupAdministration(s,events){
  spendExpense(root,'otherExpense',localFromBase(monthlyBase,root.country,s),'グループ統治・共通管理費（外部支出）','operating',s);
  if(activeChildren.length>=3)events.push(`企業グループ：傘下${activeChildren.length}社の統治・調整費 ${nfmt(monthlyBase)}円相当を計上`);
 }
+// SPEC-045: ordinary vehicle/manufacturing expansion must be justified by
+// observed sales, capacity use and positive realized margin. The existing
+// eight-unit increment and the component-line 60-month hurdle are retained.
+// This is a conservative proportional estimate, not a forecast of guaranteed demand.
+function worldIndependentPlantExpansionQuote(s,f,p,cost){
+ if(!s.worldExpansion||!f.auto||f.player||controller(s,f.id)||!isActiveCorporateFirm(f)
+  ||!p||factoryStatus(p)!=='active'||!Number.isSafeInteger(cost)||cost<=0
+  ||!Number.isSafeInteger(p.capacity)||p.capacity<1)return null;
+ const monthly=f.monthly??{},capacity=f.plant.capacity,actual=(f.plants??[]).filter(x=>factoryStatus(x)==='active'&&['integrated','assembly'].includes(x.kind)).reduce((n,x)=>n+Math.max(0,x.lastProduced??0),0);
+ const effective=(f.plants??[]).filter(x=>factoryStatus(x)==='active'&&['integrated','assembly'].includes(x.kind)).reduce((n,x)=>n+Math.floor(x.capacity*x.condition/100),0);
+ const planned=f.models.filter(m=>m.status==='active').reduce((n,m)=>n+Math.max(0,f.plans[m.id]??0),0);
+ const stock=f.models.reduce((n,m)=>n+Math.max(0,f.goods[m.id]?.q??0),0);
+ if(![capacity,actual,effective,planned,stock,monthly.units,monthly.bookedSales,monthly.cogs,monthly.profit].every(Number.isFinite)
+  ||capacity<=0||effective<=0||actual<Math.max(1,Math.ceil(effective*.8))||planned<actual
+  ||monthly.units<actual||stock>capacity||!(p.lastProduced>0)||p.lastProduced<Math.ceil(p.capacity*p.condition/100*.8)
+  ||monthly.bookedSales<=0||monthly.cogs<0||monthly.profit<=0||worldLaborAvailable(s,f.country)<5)return null;
+ const margin=Math.min(monthly.profit,monthly.bookedSales-monthly.cogs);
+ const expectedUnits=Math.min(8,Math.floor(8*Math.min(actual,monthly.units)/capacity));
+ const expectedMonthlyProfit=Math.floor(margin*expectedUnits/monthly.units);
+ if(expectedUnits<1||!Number.isSafeInteger(expectedMonthlyProfit)||expectedMonthlyProfit<=0)return null;
+ const months=Math.ceil(cost/expectedMonthlyProfit);
+ return months<=60?{expectedUnits,expectedMonthlyProfit,months}:null;
+}
 function competitorEvolution(s,events){
  ensureV09(s);const month=ym(s.year,s.month);
  for(const f of s.firms){
@@ -3117,6 +3140,7 @@ function competitorEvolution(s,events){
     f.marketPresence=[];f.plans=Object.fromEntries(Object.keys(f.plans).map(k=>[k,0]));f.auto=false;
     f.staff.production=0;f.staff.research=0;f.staff.sales=0;
     if(engineers(f))f.staff.designEngineers=0;
+    if(s.worldExpansion)phase7StopLiquidationPlants(s,f);
     for(const p of f.partOperations?.engineering.projects??[])if(!engineeringFinished(p))p.status='CANCELLED';
     for(const m of f.models)if(m.status==='active')m.status='legacy';
     events.push(`${f.name}が市場から撤退（法人・負債・所有権台帳は保全）`);
@@ -3126,10 +3150,12 @@ function competitorEvolution(s,events){
   h.growthStreak=f.monthly.profit>0?h.growthStreak+1:Math.max(0,h.growthStreak-1);
   if((s.month===1||s.month===7)&&h.growthStreak>=5&&h.investmentMonth<month-10&&['auto','manufacturing'].includes(f.industry)){
    const indexedCapex=Math.round(120000*eraCostFactor(s.year)),capex=localFromBase(indexedCapex,f.country,s);
-   const plant=f.plants?.find(p=>!p.construction&&['integrated','assembly'].includes(p.kind)&&(!s.worldExpansion||(!p.paused&&!p.renovation)));
+   const plants=(f.plants??[]).filter(p=>!p.construction&&['integrated','assembly'].includes(p.kind)&&(!s.worldExpansion||(!p.paused&&!p.renovation)));
+   const quotes=s.worldExpansion?plants.map(p=>({p,quote:worldIndependentPlantExpansionQuote(s,f,p,capex)})).filter(x=>x.quote).sort((a,b)=>a.quote.months-b.quote.months||b.p.lastProduced-a.p.lastProduced||a.p.id.localeCompare(b.p.id)):[];
+   const plant=s.worldExpansion?quotes[0]?.p:plants[0];
    if(plant&&(!s.worldExpansion||f.auto&&phase7AvailableCash(s,f)>=capex)&&capitalBudgetAvailable(s,f,indexedCapex)&&acc(f,'cash')>capex+localFromBase(Math.round(140000*eraCostFactor(s.year)),f.country,s)){
     post(f,{ppe:capex},{cash:capex},'競合企業の設備投資・能力拡大','investing',s);
-    if(plant){plant.capacity+=8;f.staff.production+=Math.min(5,worldLaborAvailable(s,f.country));syncPlant(f);h.investmentMonth=month;h.lastAction='設備能力を増強';f.competitive.spentThisYearBase+=indexedCapex;recordRivalAction(s,f,'capex','設備投資で月産能力を8増強');
+    if(plant){plant.capacity+=8;f.staff.production+=Math.min(5,worldLaborAvailable(s,f.country));syncPlant(f);h.investmentMonth=month;h.lastAction='設備能力を増強';f.competitive.spentThisYearBase+=indexedCapex;recordRivalAction(s,f,'capex','設備投資で月産能力を8増強'+(quotes[0]?'（試算回収'+quotes[0].quote.months+'か月）':''));
       events.push(`${f.name}：利益を再投資し月産能力を8増強`);s.competition.history.push({month,company:f.id,type:'growth',text:f.name+'が工場増強'});}
    }
   }
@@ -13236,7 +13262,7 @@ function validateFactoryV21(f,errs,s){
 }
 function advanceFactoryJobsV21(s,events){for(const f of s.firms){ensureFirmGameplay(f,s);for(const p of f.plants){if(!p.renovation)continue;p.renovation.monthsLeft--;if(p.renovation.monthsLeft<=0){const job=p.renovation;
   if(job.kind==='extend')p.capacity+=job.delta;if(job.kind==='upgrade')p.equipmentTier=Math.min(4,p.equipmentTier+1);
-  p.condition=100;if(job.resumeAfter===true)p.paused=false;p.renovation=null;events.push(f.name+'：'+p.name+'の'+(job.kind==='extend'?'拡張':'設備更新')+'が完了');}}
+  p.condition=100;if(s.worldExpansion&&f.lifecycle?.phase==='withdrawn')p.paused=true;else if(job.resumeAfter===true)p.paused=false;p.renovation=null;events.push(f.name+'：'+p.name+'の'+(job.kind==='extend'?'拡張':'設備更新')+'が完了');}}
  syncPlant(f);}}
 function manageFactoryV21(id,actionOverride=null){let backup=null;try{const f=current();if(!canEdit(f))throw Error('操作権限がありません');ensureFactoryV21(f);const p=f.plants.find(x=>x.id===id);if(!p)throw Error('工場がありません');const a=actionOverride||inputValue('v21Action_'+id),site=ensurePlantLocation(f,p);backup=structuredClone(S);
  if(p.construction||p.renovation||lineSiteJobs(S,p).some(lineUnderConstruction))throw Error('建設・工事中は操作できません');
@@ -22167,6 +22193,39 @@ function worldInfrastructureWarehouseSaturated(w,h,terms,now){
  }
  return false;
 }
+// SPEC-069: both a rejected/partially filled saturated route and an actual
+// recorded FIFO delay can establish congestion. A fully filled order may
+// still have waited for a shared departure. Require realized paid delivery
+// by the current owner in either case; never treat forecasts as revenue.
+function worldInfrastructureRoutePressure(s,kind,month){
+ const w=s.worldExpansion,domestic=kind==='DR';
+ const shipments=domestic?w.domesticShipments:w.internationalShipments;
+ const routes=domestic?w.domesticRoutes:w.internationalRoutes;
+ const orders=domestic?w.domesticOrders:w.internationalOrders;
+ const loads=new Map(),saturated=new Set(),result=new Map();
+ for(const t of shipments??[]){
+  if(t.dispatchedAt<month-12||t.dispatchedAt>=month)continue;
+  const key=t.routeId+'|'+t.dispatchedAt;
+  loads.set(key,(loads.get(key)??0)+(domestic?t.quantity:(t.loadKg??t.quantity)));
+  const r=routes?.[t.routeId],queue=t.corridorQueue;
+  if(r?.profileId&&queue?.delay>0&&queue.slot===t.dispatchedAt+queue.delay)
+   saturated.add(r.ownerCompanyId+'|'+r.profileId);
+ }
+ for(const o of orders??[]){
+  const r=routes?.[o.routeId],nominal=domestic?r?.capacityQty:r?.capacityKg;
+  if(!r?.profileId||!nominal||o.closedAt<month-12||o.closedAt>=month
+   ||!(o.status==='PARTIAL'||o.result==='NO_ALLOCATION'))continue;
+  const capacity=worldInfrastructureCapacityAt(r,nominal,o.closedAt);
+  if(capacity>0&&(loads.get(o.routeId+'|'+o.closedAt)??0)>=capacity)saturated.add(o.sellerId+'|'+r.profileId);
+ }
+ for(const t of shipments??[]){
+  const r=routes?.[t.routeId],key=r?.ownerCompanyId+'|'+r?.profileId;
+  if(!r?.profileId||r.retiredAt!=null||!saturated.has(key)||result.has(key)
+   ||!worldInfrastructureFreightReceipts(s,t,domestic,month).some(x=>x.sellerId===r.ownerCompanyId))continue;
+  result.set(key,{buyerId:r.ownerCompanyId,profileId:r.profileId});
+ }
+ return [...result.values()];
+}
 function worldPlanAiInfrastructure(s,events=[]){
  const w=s.worldExpansion,month=ym(s.year,s.month);
  if(!w)return [];
@@ -22178,30 +22237,9 @@ function worldPlanAiInfrastructure(s,events=[]){
  }
  if(!machines.length)return [];
  const contracts=w.constructionContracts??[],byBuyer=new Map();
- // Only recorded, delivered freight can establish a route's investment case.
- for(const [kind,shipments,routes,orders] of [['DR',w.domesticShipments,w.domesticRoutes,w.domesticOrders],['IR',w.internationalShipments,w.internationalRoutes,w.internationalOrders]]){
-  // Specification 069: do not expand solely because a route was profitable.
-  // Require a recorded unfilled order in a month with saturated nominal capacity.
-  const loads=new Map(),saturated=new Set();
-  for(const t of shipments??[]){
-   if(t.dispatchedAt<month-12||t.dispatchedAt>=month)continue;
-   const key=t.routeId+'|'+t.dispatchedAt;
-   loads.set(key,(loads.get(key)??0)+(kind==='IR'?(t.loadKg??t.quantity):t.quantity));
-  }
-  for(const o of orders??[]){
-   const r=routes?.[o.routeId],nominal=kind==='IR'?r?.capacityKg:r?.capacityQty;
-   if(!r?.profileId||!nominal||o.closedAt<month-12||o.closedAt>=month
-    ||!(o.status==='PARTIAL'||o.result==='NO_ALLOCATION'))continue;
-   const capacity=worldInfrastructureCapacityAt(r,nominal,o.closedAt);
-   if(capacity>0&&(loads.get(o.routeId+'|'+o.closedAt)??0)>=capacity)saturated.add(o.sellerId+'|'+r.profileId);
-  }
-  for(const t of shipments??[]){
-   const r=routes?.[t.routeId];
-   if(!r?.profileId||r.retiredAt!=null||!saturated.has(r.ownerCompanyId+'|'+r.profileId)
-    ||!worldInfrastructureFreightReceipts(s,t,kind==='DR',month).some(x=>x.sellerId===r.ownerCompanyId))continue;
-   const profiles=byBuyer.get(r.ownerCompanyId)??new Map();
-   profiles.set(kind+'|'+r.profileId,{kind,profileId:r.profileId});byBuyer.set(r.ownerCompanyId,profiles);
-  }
+ for(const kind of ['DR','IR'])for(const {buyerId,profileId} of worldInfrastructureRoutePressure(s,kind,month)){
+  const profiles=byBuyer.get(buyerId)??new Map();
+  profiles.set(kind+'|'+profileId,{kind,profileId});byBuyer.set(buyerId,profiles);
  }
  for(const [kind,warehouses] of [['DW',w.domesticWarehouses],['IW',w.internationalWarehouses]]){
   for(const h of Object.values(warehouses??{})){

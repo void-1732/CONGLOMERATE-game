@@ -54,14 +54,17 @@ def main():
  const future=worldDomesticCorridorSlot(worldDomesticCorridorIndex(w,m+1),routeId,WORLD_DOMESTIC_CORRIDORS[routeId],m+1,1)?.slot===m+2;
  date(3);worldReceiveDomesticShipments(s);const arrival=x.status==='DELIVERED'&&y.status==='IN_TRANSIT'&&z.status==='IN_TRANSIT'&&buyers[0].stock['PRD-R19'].q===6&&!buyers[1].stock['PRD-R19'];
  const before=JSON.stringify(s);worldReceiveDomesticShipments(s);const replay=before===JSON.stringify(s);
+ const noPrematureInvestment=worldInfrastructureRoutePressure(s,'DR',ym(1970,4)).length===0;
  date(4);worldReceiveDomesticShipments(s);const final=y.status==='DELIVERED'&&z.status==='DELIVERED'&&buyers[1].stock['PRD-R19'].q===5&&buyers[2].stock['PRD-R19'].q===5&&buyers.every(b=>acc(b,'worldSupplierAdvances')===0)&&sellers.every(f=>acc(f,'worldShipmentStock')===0);
  const saved=!check(parsePayload(savePayload(s))).length&&!consolidate(s).errors.length;
+ const pressure=worldInfrastructureRoutePressure(s,'DR',ym(1970,5));
+ const filledQueueInvestment=pressure.length===2&&pressure.every(r=>r.profileId===routeId&&[sellers[1].id,sellers[2].id].includes(r.buyerId));
  const old=structuredClone(s);delete old.worldExpansion.domesticCorridorQueueFromSeq;for(const t of old.worldExpansion.domesticShipments){delete t.corridorQueue;t.dueAt=t.dispatchedAt+1;}
  const legacy=!check(parsePayload(savePayload(old))).length;
- return {first,queued,orderFifo,prepaid,restore,tamper,future,arrival,replay,final,saved,legacy};
+ return {first,queued,orderFifo,prepaid,restore,tamper,future,arrival,replay,final,saved,legacy,noPrematureInvestment,filledQueueInvestment};
 }""")
-        assert len(shared_queue)==12 and all(shared_queue.values()),shared_queue
-        print("PASS shared domestic rail corridor FIFO, settlement, save and tamper: 12/12",flush=True)
+        assert len(shared_queue)==14 and all(shared_queue.values()),shared_queue
+        print("PASS shared domestic rail corridor FIFO, settlement, save, tamper and paid congestion investment evidence: 14/14",flush=True)
         page.evaluate("""() => {
           S=newWorldGame({country:'JP',name:'Phase 2-H'});
           // Historical exact-amount fixture; new tariff is covered by the monthly freight audit.

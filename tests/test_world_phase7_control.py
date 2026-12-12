@@ -147,6 +147,9 @@ try{
  const pendingEstate=specialized.bankruptcyLiquidations.find(e=>e.firmId===sf.id);
  const specialistStopped=sp.paused&&sf.plant.capacity===0&&pendingEstate.status==='auction'&&pendingEstate.remainingPlants===1;
  const specialistHeld=sf.plants[0].id===p.id&&acc(sf,'ppe')===gross&&pendingEstate.disposals===0&&specialized.worldExpansion.facilities['FAC-'+sp.id].ownerCompanyId===sf.id;
+ sp.renovation={kind:'upgrade',delta:0,monthsLeft:1,resumeAfter:true};
+ advanceFactoryJobsV21(specialized,[]);
+ const noRestart=sp.paused&&sp.renovation===null&&sf.plant.capacity===0;
  const specialistRestore=parsePayload(savePayload(specialized));
  const specialistRoundtrip=company(sf.id,specialistRestore).plants[0].paused&&specialistRestore.bankruptcyLiquidations.find(e=>e.firmId===sf.id).remainingPlants===1&&!check(specialistRestore).length;
  const events=[];processBankruptcyLiquidations(s,events);
@@ -183,15 +186,15 @@ try{
   macro:worldMacroInputs(s).JP.investment===macro,
   claims:estate.disposals===1&&estate.proceedsLocal===expected&&estate.remainingPlants===0&&estate.repaidLocal===5000&&acc(f,'wagesDue')===0,
   partial:acc(debtor,'cash')===0&&acc(debtor,'wagesDue')===0&&acc(debtor,'payable')===-8500&&debtor.payables[0].amount===8500&&s.bankruptcyLiquidations.find(e=>e.firmId===debtor.id).repaidLocal===4000,
-  specialistStopped,specialistHeld,specialistRoundtrip,serviceStopped,claimsOperating,
+  specialistStopped,specialistHeld,specialistRoundtrip,serviceStopped,claimsOperating,noRestart,
   once,rollover,archivedMissing:check(archived).length>0,
   clean:!check(s).length&&!check(restored).length&&!consolidate(restored).errors.length&&!consolidate(restored,b.id).errors.length,
   forged:reject((x,e)=>e.plantSales[0].price++),deleted:reject((x,e)=>delete e.plantSales),
   duplicate:reject((x,e)=>e.plantSales.push({...sale})),
   journal:reject(x=>company(b.id,x).journals.find(j=>j.id===sale.buyerJournal).cr[0][0]='capital')};
 }""")
-        assert len(estate_plants)==25 and all(estate_plants.values()),estate_plants
-        print("PASS Phase 7 SPEC-026/060: ordinary plant liquidation, paired sale, partial claims, archive, specialist/service suspension, claim CF and next close: 25/25")
+        assert len(estate_plants)==26 and all(estate_plants.values()),estate_plants
+        print("PASS Phase 7 SPEC-026/060: ordinary plant liquidation, paired sale, partial claims, archive, specialist/service suspension, claim CF, no renovation restart and next close: 26/26")
 
         multi_lot_liquidation=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Multi-lot liquidation'}),root=company(s.playerId,s);

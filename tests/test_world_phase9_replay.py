@@ -544,7 +544,22 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
  f.plants[0].paused=false;syncPlant(f);f.auto=false;competitorEvolution(s,[]);
  const manual=acc(f,'cash')===cash&&acc(f,'ppe')===ppe;
  f.auto=true;competitorEvolution(s,[]);
- return {paused,manual,active:acc(f,'cash')<cash&&acc(f,'ppe')>ppe&&f.plants.reduce((n,p)=>n+p.capacity,0)===capacity+8};
+ const idle=acc(f,'cash')===cash&&acc(f,'ppe')===ppe;
+ const p=f.plants[0],produced=Math.ceil(p.capacity*p.condition/100*.8);
+ p.lastProduced=produced;p.lastUtilization=produced/p.capacity;
+ f.plans=Object.fromEntries(f.models.filter(m=>m.status==='active').map((m,i)=>[m.id,i===0?produced:0]));
+ f.monthly.units=produced;
+ const cost=localFromBase(Math.round(120000*eraCostFactor(s.year)),f.country,s);
+ f.monthly.bookedSales=cost*4;f.monthly.cogs=cost*2;f.monthly.profit=1;
+ competitorEvolution(s,[]);
+ const lowReturn=acc(f,'cash')===cash&&acc(f,'ppe')===ppe;
+ f.monthly.profit=cost;
+ const quote=worldIndependentPlantExpansionQuote(s,f,p,cost);
+ f.monthly.units=0;competitorEvolution(s,[]);
+ const unsold=acc(f,'cash')===cash&&acc(f,'ppe')===ppe;
+ f.monthly.units=produced;
+ competitorEvolution(s,[]);
+ return {paused,manual,idle,lowReturn,unsold,payback:quote?.months>0&&quote.months<=60,active:acc(f,'cash')===cash-cost&&acc(f,'ppe')===ppe+cost&&f.plants.reduce((n,p)=>n+p.capacity,0)===capacity+8};
 }""")
         assert all(ai_investment.values()),ai_investment
         print("PASS AI investment preflight:",len(ai_investment),flush=True)
