@@ -196,6 +196,28 @@ try{
         assert len(estate_plants)==26 and all(estate_plants.values()),estate_plants
         print("PASS Phase 7 SPEC-026/060: ordinary plant liquidation, paired sale, partial claims, archive, specialist/service suspension, claim CF, no renovation restart and next close: 26/26")
 
+        estate_stock=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Estate catalog stock'}),f=initFirm(s,{name:'Estate stock',country:'JP',industry:'manufacturing',seedBase:2000000}),b=initFirm(s,{name:'Stock buyer',country:'JP',industry:'manufacturing',seedBase:2000000});
+ for(const q of [f,b]){ensureV09Firm(q,s);ensureCompetitionPolicy(q,s);}
+ for(const q of s.firms)q.auto=q===b;
+ const p=b.plants[0],key=WIRE_RECIPE.inputProductId;
+ f.plants[0].siteId=p.siteId;p.wirePlan=5;p.wireInputStockKey=key;p.worldPlan=null;
+ f.lifecycle.phase='withdrawn';f.lifecycle.exited=ym(s.year,s.month);
+ f.stock[key]={q:12,v:1200};post(f,{materials:1200},{capital:1200},'検証在庫','financing',s);
+ b.stock[key]={q:0,v:0};post(b,{cash:100000},{capital:100000},'検証資本','financing',s);
+ const cash=acc(f,'cash'),bc=acc(b,'cash'),entry={firmId:f.id,startedMonth:ym(s.year,s.month),proceedsLocal:0,disposals:0};
+ s.bankruptcyLiquidations=[entry];
+ const moved=phase7SellEstateStock(s,f,entry,[],2),r=entry.stockSales?.[0];
+ if(!r)throw Error('stock liquidation fixture: no sale');
+ phase7ValidateEstateStock(s);
+ const clean=acc(f,'cash')===cash+400&&acc(b,'cash')===bc-400&&f.stock[key].q===7&&f.stock[key].v===700&&b.stock[key].q===5&&b.stock[key].v===400&&r.cost===500&&entry.proceedsLocal===400;
+ const once=phase7SellEstateStock(s,f,entry,[],2)===0;
+ r.price++;let rejected=false;try{phase7ValidateEstateStock(s)}catch(e){rejected=true}r.price--;
+ return {moved:moved===1,clean,once,rejected};
+}""")
+        assert all(estate_stock.values()),estate_stock
+        print("PASS Phase 7 SPEC-026/060: local catalog estate stock cash sale and receipt")
+
         multi_lot_liquidation=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Multi-lot liquidation'}),root=company(s.playerId,s);
  ensureBankruptcyLiquidationState(s);

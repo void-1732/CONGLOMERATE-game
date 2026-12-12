@@ -5493,6 +5493,72 @@ function phase7CloseWithdrawnContracts(s,firm,events=[]){
  if(closed)events.push(firm.name+'：市場退出に伴う未履行契約 '+closed+' 件を終了');
  return closed;
 }
+// SPEC-026/060: cash liquidation of unencumbered local catalog stock.
+function phase7SellEstateStock(s,seller,entry,events,limit){
+ if(!s.worldExpansion||seller.player||seller.lifecycle?.phase!=='withdrawn'||limit<=0)return 0;
+ const sites=[...new Set(seller.plants.filter(p=>!p.construction).map(p=>p.siteId).filter(Boolean))];
+ if(sites.length!==1)return 0;
+ const site=sites[0],month=ym(s.year,s.month);
+ const buyers=s.firms.filter(b=>b!==seller&&b.auto&&!b.player&&isActiveCorporateFirm(b)&&
+  !controller(s,b.id)&&!controller(s,b.id,seller.id)&&worldLocalPhysicalPartiesCompatible(s,seller,b,site)&&
+  b.plants.some(p=>worldDomesticSiteActive(p,site)));
+ let moved=0;
+ for(const [key,lot] of Object.entries(seller.stock??{}).sort(([a],[b])=>a.localeCompare(b))){
+  if(moved>=limit)break;
+  if(!WORLD_PRODUCT_BY_ID.has(key)||worldProductUnitClass(key)==='service'||!Number.isSafeInteger(lot.q)||lot.q<=0||
+   !Number.isSafeInteger(lot.v)||lot.v<=0||lot.domesticCostLayers||lot.internationalCostLayers)continue;
+  const unitPrice=Math.max(1,Math.floor(lot.v/lot.q*.8));
+  const bids=buyers.map(b=>{
+   const dest=b.stock[key]??{q:0,v:0};
+   if(!Number.isSafeInteger(dest.q)||dest.q<0||!Number.isSafeInteger(dest.v)||dest.v<0)return null;
+   const capacity=b.plants.filter(p=>worldDomesticSiteActive(p,site)).reduce((n,p)=>n+p.capacity*10,0);
+   if(b.plants.some(p=>worldDomesticSiteActive(p,p.siteId)&&p.siteId!==site))return null;
+   const demand=Math.max(0,worldDomesticPlannedInput(s,b,key)-dest.q);
+   const quantity=Math.floor(Math.min(lot.q,demand,Math.max(0,capacity-dest.q),Math.floor(phase7AvailableCash(s,b)/unitPrice)));
+   return Number.isSafeInteger(quantity)&&quantity>0?{b,dest,quantity}:null;
+  }).filter(Boolean).sort((a,b)=>b.quantity-a.quantity||a.b.id.localeCompare(b.b.id));
+  const bid=bids[0];if(!bid)continue;
+  const {b:buyer,dest,quantity}=bid,price=unitPrice*quantity,cost=worldStockBookPortion(lot,quantity);
+  if(!Number.isSafeInteger(price)||!Number.isSafeInteger(cost)||cost<0||acc(seller,'materials')<cost||
+   !Number.isSafeInteger(price+cost)||!Number.isSafeInteger(dest.q+quantity)||!Number.isSafeInteger(dest.v+price)||
+   [[seller,'cash',price],[seller,'sales',-price],[seller,'materials',-cost],[seller,'cogs',cost],
+    [buyer,'materials',price],[buyer,'cash',-price]].some(([f,k,d])=>!Number.isSafeInteger(acc(f,k)+d)))continue;
+  const sellerJournal=s.seq,actual=consume(seller,key,quantity);
+  post(seller,{cash:price,cogs:actual},{sales:price,materials:actual},'倒産清算在庫売却：'+key,'operating',s);
+  const buyerJournal=s.seq;
+  post(buyer,{materials:price},{cash:price},'倒産清算在庫取得：'+key,'operating',s);
+  buyer.stock[key]=dest;dest.q+=quantity;dest.v+=price;
+  (entry.stockSales??=[]).push({key,site,month,buyerId:buyer.id,quantity,unitPrice,price,cost:actual,sellerJournal,buyerJournal});
+  entry.proceedsLocal+=price;entry.disposals++;moved++;
+  events.push(seller.name+'：倒産在庫清算 '+key+' '+quantity+' → '+buyer.name);
+ }
+ return moved;
+}
+function phase7ValidateEstateStock(s){
+ const receipts=new Set(),now=ym(s.year,s.month);
+ for(const e of s.bankruptcyLiquidations??[]){
+  if(e.stockSales===undefined)continue;
+  const seller=company(e.firmId,s);
+  if(!seller||seller.lifecycle?.phase!=='withdrawn'||!Array.isArray(e.stockSales))throw Error('清算在庫台帳が不正');
+  for(const r of e.stockSales){
+   const buyer=company(r.buyerId,s),positive=n=>Number.isSafeInteger(n)&&n>0;
+   if(!buyer||buyer===seller||buyer.country!==seller.country||findSite(r.site)?.country!==seller.country||
+    !WORLD_PRODUCT_BY_ID.has(r.key)||worldProductUnitClass(r.key)==='service'||!positive(r.quantity)||!positive(r.unitPrice)||
+    !positive(r.price)||r.price!==r.quantity*r.unitPrice||!Number.isSafeInteger(r.cost)||r.cost<0||
+    !Number.isSafeInteger(r.month)||r.month<e.startedMonth||r.month>now||!positive(r.sellerJournal)||
+    r.buyerJournal!==r.sellerJournal+1||receipts.has(r.sellerJournal)||receipts.has(r.buyerJournal)||
+    !phase8PMIJournalMatches(phase8PMIJournal(seller,r.sellerJournal),r.month,'倒産清算在庫売却：'+r.key,'operating',{cash:r.price,cogs:r.cost},{sales:r.price,materials:r.cost})||
+    !phase8PMIJournalMatches(phase8PMIJournal(buyer,r.buyerJournal),r.month,'倒産清算在庫取得：'+r.key,'operating',{materials:r.price},{cash:r.price}))
+    throw Error('清算在庫の売買証憑が不正');
+   receipts.add(r.sellerJournal);receipts.add(r.buyerJournal);
+  }
+ }
+ for(const f of s.firms){
+  const verify=j=>{if(/^倒産清算在庫(?:売却|取得)：/.test(j.text)&&!receipts.has(j.id))throw Error('清算在庫の売買証憑がありません');};
+  for(const j of f.journals)verify(j);
+  for(const j of Object.values(f.phase7FundingArchive?.pmiJournals??{}))verify(j);
+ }
+}
 function phase7EstateInventory(f){
  const lots=Object.values(f.stock??{}).concat(Object.values(f.goods??{}));
  return {lots:lots.filter(x=>x?.q>0).length,book:lots.reduce((n,x)=>n+(x?.q>0?Math.max(0,x.v??0):0),0)};
@@ -5569,6 +5635,7 @@ function processBankruptcyLiquidations(s,events){
    entry.proceedsLocal+=x.amount;entry.disposals++;moved++;
    events.push(seller.name+'：倒産採掘用地清算 '+title.siteId+' → '+buyer.name);
   }
+  moved+=phase7SellEstateStock(s,seller,entry,events,2-moved);
   for(const plant of plants){
    if(moved>=2)break;
    // Avoid scanning historical world ledgers when no eligible buyer has demand.
@@ -10158,12 +10225,14 @@ function corporateMergerPage(){
 function bankruptcyLiquidationPanel(){
  const cases=(S.bankruptcyLiquidations||[]).slice(-12).reverse();
  const sales=(S.bankruptcyLiquidationSales||[]).slice(0,16);
+ const stockSales=cases.flatMap(e=>(e.stockSales??[]).map(r=>({...r,sellerId:e.firmId}))).sort((a,b)=>b.sellerJournal-a.sellerJournal).slice(0,16);
  const plantSales=cases.flatMap(e=>(e.plantSales??[]).map(r=>({...r,sellerId:e.firmId}))).sort((a,b)=>b.sellerJournal-a.sellerJournal).slice(0,16);
  if(!cases.length)return '<section class="panel span12"><h2>倒産企業の資産清算</h2><p class="hint">現在、清算の記録はありません。市場退出した独立企業は翌月以降の月末処理で売却・債務弁済の対象になります。</p></section>';
- return '<section class="panel span12"><h2>倒産企業の資産清算</h2><p class="hint">倒産した会社の持分は実際の買い手企業の現金で取得します。'+(S.worldExpansion?'世界経済では代物弁済による株式取得を行いません。採掘用地のほか、権利や契約に支障のない通常の休止工場も売却対象です。専門工場・サービス施設など売却未対応の施設は休止し、未清算として表示します。':'旧版では外部銀行への代物弁済も可能です。')+'売却先がいない場合は未清算のまま残し、翌月再判定します。廃止企業の法人・会計履歴は削除しません。</p>'+
+ return '<section class="panel span12"><h2>倒産企業の資産清算</h2><p class="hint">倒産した会社の持分は実際の買い手企業の現金で取得します。'+(S.worldExpansion?'世界経済では代物弁済による株式取得を行いません。採掘用地のほか、権利や契約に支障のない通常の休止工場も売却対象です。同一拠点で実需のある買手には原価追跡義務のない商品在庫も現金で売却します。専門工場・サービス施設など売却未対応の施設は休止し、未清算として表示します。':'旧版では外部銀行への代物弁済も可能です。')+'売却先がいない場合は未清算のまま残し、翌月再判定します。廃止企業の法人・会計履歴は削除しません。</p>'+
  '<div class="scroll"><table><thead><tr><th>倒産企業</th><th>処理</th><th>売却待ち</th><th>売却収入（円相当）</th><th>債務弁済等（円相当）</th><th>備考</th></tr></thead><tbody>'+
  cases.map(x=>{const firm=company(x.firmId),country=firm?.country||'JP';return '<tr><td>'+esc(firm?.name||x.firmId)+'</td><td>'+((x.remaining||x.remainingLand||x.remainingPlants||x.remainingStockLots)?'売却継続':'売却待ちなし')+'</td><td class="num">'+(x.remaining||0)+'社・用地'+(x.remainingLand||0)+'件・工場'+(x.remainingPlants||0)+'件・在庫'+(x.remainingStockLots||0)+'品目</td><td class="num">'+baseMoney(baseFromLocal(x.proceedsLocal||0,country))+'</td><td class="num">'+baseMoney(baseFromLocal((x.repaidLocal||0)+(x.debtOffsetLocal||0),country))+'</td><td>'+esc(x.note||'—')+'</td></tr>';}).join('')+
  '</tbody></table></div>'+
+ (stockSales.length?'<h3>最近の在庫売却</h3><div class="scroll"><table><thead><tr><th>商品</th><th>売却元</th><th>買手</th><th>数量</th><th>売却額</th></tr></thead><tbody>'+stockSales.map(r=>'<tr><td>'+esc(r.key)+'</td><td>'+esc(company(r.sellerId).name)+'</td><td>'+esc(company(r.buyerId).name)+'</td><td>'+r.quantity+'</td><td>'+fnum(company(r.sellerId),r.price)+'</td></tr>').join('')+'</tbody></table></div>':'')+
  (plantSales.length?'<h3>最近の工場売却</h3><div class="scroll"><table><thead><tr><th>月</th><th>工場</th><th>売却元</th><th>移転先</th><th>簿価</th><th>売却額</th></tr></thead><tbody>'+
  plantSales.map(r=>{const f=company(r.sellerId);return '<tr><td>'+Math.floor(r.month/12)+'年'+(r.month%12+1)+'月</td><td>'+esc(r.id)+'</td><td>'+esc(f.name)+'</td><td>'+esc(company(r.buyerId).name)+'</td><td>'+fnum(f,r.gross-r.dep)+'</td><td>'+fnum(f,r.price)+'</td></tr>';}).join('')+
  '</tbody></table></div>':'')+
@@ -10668,7 +10737,7 @@ function phase7ArchiveFunding(s,f,removed){
  let mergerAccounts=f.phase7FundingArchive?.mergerAccounts,pmiJournals=f.phase7FundingArchive?.pmiJournals;
  for(const j of removed){
   phase7FundingAfter(state,j,deposits.get(j.id));
-  if(j.text.startsWith('倒産清算中古工場売却：')||j.text.startsWith('倒産清算中古工場取得：')||j.text.startsWith('合併後中古工場売却：')||j.text.startsWith('合併後中古工場取得：')||j.text==='合併後人員再編・退職補償'||j.text.startsWith('承継ブランド維持費：')){
+  if(j.text.startsWith('倒産清算在庫売却：')||j.text.startsWith('倒産清算在庫取得：')||j.text.startsWith('倒産清算中古工場売却：')||j.text.startsWith('倒産清算中古工場取得：')||j.text.startsWith('合併後中古工場売却：')||j.text.startsWith('合併後中古工場取得：')||j.text==='合併後人員再編・退職補償'||j.text.startsWith('承継ブランド維持費：')){
    (pmiJournals??={})[j.id]=structuredClone({id:j.id,when:j.when,text:j.text,kind:j.kind,amount:j.amount,dr:j.dr,cr:j.cr});
   }
   // Preserve each firm's original posting independently of the merger plan.
@@ -10768,6 +10837,7 @@ function phase7RestrictedCash(s,f){
 function phase7AcquisitionCash(s,f){return Math.max(0,phase7AvailableCash(s,f)-phase7RestrictedCash(s,f));}
 function phase7ValidateFundingArchive(s){
  phase7ValidateLiquidationPlants(s);
+ phase7ValidateEstateStock(s);
  for(const f of s.firms){
   const a=f.phase7FundingArchive;
   if(a!==undefined&&(!a||!Number.isSafeInteger(a.through)||a.through<1||a.through>=s.seq||!Number.isSafeInteger(a.restricted)||a.restricted<0||!f.journals.length||a.through>=f.journals[0].id))throw Error('買収資金の繰越監査台帳が不正：'+f.id);
