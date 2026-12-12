@@ -23538,14 +23538,90 @@ function worldSharedRailSchedule(w){
   return rail&&{slot:rail.slot,delay:rail.slot-month,capacity:Math.min(booking.capacity,rail.capacity)};
  };
 }
+// Read-only planning quote: use the same corridor slot calculation as dispatch.
+function worldDomesticDepartureQuote(s,cargo,quantity,month=cargo.month){
+ const {w,route,profile}=cargo;
+ const enabled=profile&&s.seq>=w.domesticCorridorQueueFromSeq;
+ const nominal=enabled?worldDomesticCorridorSlot(worldDomesticCorridorIndex(w,month),route.profileId,profile,month,quantity):null;
+ const booking=worldSharedRailSchedule(w)(s.seq,route.profileId,month,quantity,nominal);
+ if(enabled&&!booking)return null;
+ return {booking,months:route.transitMonths+(booking?.delay??0)};
+}
+function worldFreightChoiceCompare(a,b){
+ const lhs=BigInt(a.total)*BigInt(b.quantity),rhs=BigInt(b.total)*BigInt(a.quantity);
+ return lhs<rhs?-1:lhs>rhs?1:a.months-b.months||a.key.localeCompare(b.key);
+}
+// Compare alternatives for the same seller, product and receiving site.
+// No order, inventory reservation, cash posting or save is created by preview.
+function worldFreightAlternatives(s,buyer,international,routeId,warehouseId,productId,quantity,unitPrice,limit,paymentDays,cargoLitres=0){
+ const w=s.worldExpansion,routes=international?w.internationalRoutes:w.domesticRoutes,
+  warehouses=international?w.internationalWarehouses:w.domesticWarehouses;
+ const original=routes?.[routeId],destination=warehouses?.[warehouseId];
+ if(!original||!destination||destination.ownerCompanyId!==buyer.id||!controller(s,buyer.id)
+  ||!Number.isSafeInteger(quantity)||quantity<1||!Number.isSafeInteger(unitPrice)||unitPrice<1
+  ||!Number.isSafeInteger(limit)||limit<1)throw Error('比較する経路・数量・単価・上限を確認してください');
+ const seller=company(original.ownerCompanyId,s),month=ym(s.year,s.month);
+ const target=buyer.plants.find(p=>p.id===destination.plantId)?.siteId;
+ if(!target||!isActiveCorporateFirm(seller)||!isActiveCorporateFirm(buyer))throw Error('比較対象の稼働法人・受入拠点がありません');
+ const rows=[];
+ for(const route of Object.values(routes??{})){
+  if(route.retiredAt!=null||route.ownerCompanyId!==seller.id)continue;
+  const profile=international?WORLD_INTERNATIONAL_CORRIDORS[route.profileId]:WORLD_DOMESTIC_CORRIDORS[route.profileId];
+  if(!profile)continue;
+  for(const h of Object.values(warehouses??{})){
+   if(h.retiredAt!=null||h.ownerCompanyId!==buyer.id||buyer.plants.find(p=>p.id===h.plantId)?.siteId!==target)continue;
+   const key=route.id+'|'+h.id;
+   if(international){
+    if(h.profileId!==route.profileId||!worldInternationalRouteAvailable(s,route.profileId)
+     ||!worldInternationalCargoAllowed(productId,route.profileId)
+     ||!worldDomesticSiteActive(seller.plants.find(p=>p.id===route.plantId),profile.from)
+     ||!worldDomesticSiteActive(buyer.plants.find(p=>p.id===h.plantId),profile.to))continue;
+    const transfer=profile.transfer?worldInternationalTransferWarehouse(s,seller,profile,route.transferWarehouseId):null;
+    if(profile.transfer&&!transfer)continue;
+    const q=worldInternationalQuote(s,route,productId,quantity,unitPrice,buyer.id,paymentDays,cargoLitres);
+    if(q.problem||q.totalBuyer>limit||q.goodsSeller<q.bookCost)continue;
+    const room=Math.min(worldRouteCapacityForMonth(route,w.internationalShipments,month,true).remaining,
+     worldWarehouseEffectiveCapacity(h,profile.warehouseCapacityKg)-worldInternationalWarehouseReservations(w,h.id),
+     transfer?worldWarehouseEffectiveCapacity(transfer,WORLD_DOMESTIC_WAREHOUSE_PROFILES[transfer.profileId].capacity)-worldDomesticWarehouseReservations(w,transfer.id):Infinity);
+    if(q.loadKg>room)continue;
+    rows.push({key,routeId:route.id,warehouseId:h.id,mode:profile.mode,quantity,total:q.totalBuyer,
+     freight:q.freightSeller??q.fuelCost,months:worldInternationalTransitMonths(s,route.profileId,s.seq)+(q.corridorQueue?.delay??0),
+     selected:route.id===routeId&&h.id===warehouseId});
+   }else{
+    if(profile.warehouse!==h.profileId||quantity>10)continue;
+    const from=seller.plants.find(p=>worldDomesticSiteActive(p,route.fromSiteId));
+    const cargo=worldDomesticCargo(s,route.id,seller.id,from?.id,buyer.id,h.plantId,productId);
+    if(cargo.problem||cargo.warehouse?.id!==h.id)continue;
+    const room=worldDomesticRemainingCapacity(cargo);
+    if(quantity>Math.min(room.storage,room.transport))continue;
+    const q=worldDomesticQuote(cargo,quantity,unitPrice,s,paymentDays>0);
+    const eta=worldDomesticDepartureQuote(s,cargo,quantity);
+    if(q.problem||q.freight>limit||!eta)continue;
+    rows.push({key,routeId:route.id,warehouseId:h.id,mode:profile.mode,quantity,total:q.prepay,
+     freight:q.freight,months:eta.months,selected:route.id===routeId&&h.id===warehouseId});
+   }
+  }
+ }
+ return rows.sort(worldFreightChoiceCompare);
+}
+function worldShowFreightAlternatives(form,firm,international,data){
+ const [route,warehouse,product]=String(data.get(international?'choice':'request')).split('|');
+ const rows=worldFreightAlternatives(S,firm,international,route,warehouse,product,Number(data.get('quantity')),
+  Number(data.get('price')),Number(data.get(international?'limit':'freight')),Number(data.get('paymentDays')),international?Number(data.get('cargoLitres')):0);
+ const output=form.querySelector('[data-world-freight-preview]');
+ const modes={rail:'鉄道',road:'道路',sea:'海運',air:'航空','road+rail-shuttle':'道路・鉄道'};
+ output.innerHTML='<p>同じ売手・受入地点の全量見積（支払額順、同額は到着が早い順）。未成立注文・承諾・将来の混雑は未確定です。国際運賃は売手通貨、支払総額は買手通貨です。</p>'
+  +(rows.length?'<table><thead><tr><th>経路・倉庫</th><th>方式</th><th>運賃</th><th>支払総額</th><th>出荷後の所要月数</th></tr></thead><tbody>'
+   +rows.map((r,i)=>'<tr><td>'+esc(r.routeId+' / '+r.warehouseId)+(r.selected?'（選択中）':'')+(i===0?'（最安）':'')+'</td><td>'+esc(modes[r.mode]??r.mode)+'</td><td>'+nfmt(r.freight)+'</td><td>'+nfmt(r.total)+'</td><td>'+nfmt(r.months)+'</td></tr>').join('')
+   +'</tbody></table>':'<p>現在の条件で全量を満たす候補がありません。数量・価格・利用可能資金を確認してください。</p>');
+}
 function worldPostDomesticShipment(s,cargo,quote,order){
  const {w,route,seller,buyer,from,to,productId,profile,warehouse,month}=cargo;
  const {quantity,unitPrice,bookCost,amount,prepay,fuelId,fuelRequired}=quote;
  const ledgerStart=s.seq,cargoOrigins={},fuelOrigins={};
- const queueEnabled=profile&&s.seq>=w.domesticCorridorQueueFromSeq;
- const nominal=queueEnabled?worldDomesticCorridorSlot(worldDomesticCorridorIndex(w,month),route.profileId,profile,month,quantity):null;
- const corridorQueue=worldSharedRailSchedule(w)(s.seq,route.profileId,month,quantity,nominal);
- if(queueEnabled&&!corridorQueue)throw Error('国内共通経路の輸送枠が不足しています');
+ const departure=worldDomesticDepartureQuote(s,cargo,quantity);
+ if(!departure)throw Error('国内共通経路の輸送枠が不足しています');
+ const corridorQueue=departure.booking;
  consume(seller,productId,quantity,cargoOrigins);
  const fuelBookCost=consume(seller,fuelId,fuelRequired,fuelOrigins);
  post(seller,{worldShipmentStock:bookCost},{materials:bookCost},'国内貨物の所有権留保・輸送中在庫','operating',s);
@@ -26500,7 +26576,8 @@ function worldInternationalTradePanel(firm,editable){
    approve:'売り手として承諾',reject:'売り手として辞退',cancel:'買い手として取り消す',refund:'未納終了・返金',
    retire:'国際物流設備を除却',accept:'国際貨物を数量指定で検収'};
   const make=(kind,fields)=>'<form data-world-international="'+kind+'" class="row">'+fields
-   +'<button type="submit" class="btn sm">'+labels[kind]+'</button></form>';
+   +'<button type="submit" class="btn sm">'+labels[kind]+'</button>'
+   +(kind==='order'?'<button type="submit" data-freight-preview="1" class="btn sm">国際経路を比較</button><div data-world-freight-preview role="status"></div>':'')+'</form>';
   const from=options.filter(([id,p])=>findSite(p.from).country===firm.country
    &&firm.plants.some(plant=>worldDomesticSiteActive(plant,p.from))
    &&(!p.transfer||worldInternationalTransferWarehouse(S,firm,p))
@@ -26520,7 +26597,7 @@ function worldInternationalTradePanel(firm,editable){
    }));
   if(choices.length)forms.push(make('order','<select name="choice">'
    +choices.map(([r,h,p,profileId])=>{
-    const value=r+'|'+h+'|'+p,label=esc(WORLD_PRODUCT_BY_ID.get(p).name);
+    const value=r+'|'+h+'|'+p,label=esc((company(routes.find(x=>x.id===r)?.ownerCompanyId)?.name??r)+' / '+profileId+' / '+h+' / '+WORLD_PRODUCT_BY_ID.get(p).name);
     const bank=WORLD_INTERNATIONAL_REMITTANCE[profileId];
     return '<option value="'+value+'">'+label+'</option>'
      +(bank?.selectable?'<option value="'+value+'|'+esc(bank.id)+'">'+label+' / '+esc(bank.name)
@@ -26589,6 +26666,7 @@ document.addEventListener('submit',event=>{
    const [id,plant]=data.get('target').split('|');
    worldInternationalInstallWarehouse(S,firm.id,plant,id);
   }else if(form.dataset.worldInternational==='order'){
+   if(event.submitter?.dataset.freightPreview){worldShowFreightAlternatives(form,firm,true,data);return;}
    const [routeId,warehouseId,productId,bankId]=data.get('choice').split('|');
    worldInternationalPlaceOrder(S,firm.id,{routeId,warehouseId,productId,bankId,
     quantity:Number(data.get('quantity')),cargoLitres:Number(data.get('cargoLitres')),unitPriceSeller:Number(data.get('price')),
@@ -27037,13 +27115,15 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
     for(const [index,{cargo,capacity}] of sources.entries()){
      const unitPrice=worldPhase3RegionalB2BUnitPrice(s,cargo.seller,productId,cargo.to.siteId,pressure,receipts);
      if(!Number.isSafeInteger(unitPrice)||unitPrice<1||unitPrice>10000000)continue;
-     for(let quantity=Math.min(missing,sites.get(cargo.to.siteId)??0,capacity,pathCapacity(cargo),free(cargo.seller,productId));quantity>=1;quantity--){
+     for(let quantity=Math.min(10,missing,sites.get(cargo.to.siteId)??0,capacity,pathCapacity(cargo),free(cargo.seller,productId));quantity>=1;quantity--){
       const quote=worldDomesticQuote(cargo,quantity,unitPrice,s);
       if(quote.problem||quote.prepay>budget||quote.freight>100000000)continue;
       if(free(cargo.seller,quote.fuelId)<quote.fuelRequired+(quote.fuelId===productId?quantity:0))continue;
-      // Compare the actual total per delivered unit, inclusive of freight.
-      if(!best||BigInt(quote.prepay)*BigInt(best.quote.quantity)<BigInt(best.quote.prepay)*BigInt(quote.quantity))
-       best={index,cargo,quote};
+      // Price including freight stays primary; congestion-aware delivery and stable IDs break ties.
+      const eta=worldDomesticDepartureQuote(s,cargo,quantity);
+      if(!eta)continue;
+      const rank={total:quote.prepay,quantity,months:eta.months,key:cargo.route.id+'|'+cargo.warehouse.id};
+      if(!best||worldFreightChoiceCompare(rank,best.rank)<0)best={index,cargo,quote,rank};
       break;
      }
     }
@@ -27062,7 +27142,7 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
     commit.commitment+=quote.prepay;orderedByProduct.set(productId,(orderedByProduct.get(productId)??0)+quote.quantity);
     worldRecordProcurementDestination(commit,productId,cargo.to.siteId,quote.quantity);
     budget-=quote.prepay;missing-=quote.quantity;
-    sources.splice(best.index,1);
+    // A larger available route can accept another executable lot; holds prevent overbooking.
     events.push('国内B2B '+order.id+' 生産用原料を発注');
    }
   }
@@ -27128,15 +27208,16 @@ function worldPlanInternationalPurchases(s,events=[],plans=null,observations=nul
      for(let q=max;q>=1;q--){
       const quote=worldInternationalQuote(s,r,id,q,price,buyerId);
       if(quote.problem||quote.totalBuyer>budget||quote.totalBuyer>1000000000||quote.goodsSeller<quote.bookCost||free(f,p.fuel)<quote.fuelRequired+(p.fuel===id?q:0))continue;
-      const tie=r.id+'|'+h.id;
-      if(!best||BigInt(quote.totalBuyer)*BigInt(best.quote.quantity)<BigInt(best.quote.totalBuyer)*BigInt(q)||(BigInt(quote.totalBuyer)*BigInt(best.quote.quantity)===BigInt(best.quote.totalBuyer)*BigInt(q)&&tie<best.tie))best={r,h,f,p,quote,tie};
+      const rank={total:quote.totalBuyer,quantity:q,months:worldInternationalTransitMonths(s,r.profileId,s.seq)+(quote.corridorQueue?.delay??0),key:r.id+'|'+h.id};
+      if(quote.loadKg>Math.min(room,capacity,transferRoom))continue;
+      if(!best||worldFreightChoiceCompare(rank,best.rank)<0)best={r,h,f,p,quote,rank};
       break;
      }
     }
     if(!best)break;
     const {r,h,f,p,quote}=best,q=quote.quantity;
     const order=worldInternationalPlaceOrder(s,buyerId,{routeId:r.id,warehouseId:h.id,productId:id,quantity:q,unitPriceSeller:quote.unitPriceSeller,maxPaymentBuyer:quote.totalBuyer},true);
-    reservePath(r,h,q);add(holds,f.id+'|'+id,q);add(holds,f.id+'|'+p.fuel,quote.fuelRequired);
+    reservePath(r,h,quote.loadKg);add(holds,f.id+'|'+id,q);add(holds,f.id+'|'+p.fuel,quote.fuelRequired);
     worldUseProcurementBudget(observations,buyerId,quote.totalBuyer);
     worldUseProcurementSiteNeed(sites,p.to,q);
     commit.commitment+=quote.totalBuyer;add(commit.ordered,id,q);worldRecordProcurementDestination(commit,id,p.to,q);
@@ -28737,7 +28818,8 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
   select=(name,label,options)=>'<label>'+label+' <select name="'+name+'" required>'+options+'</select></label>',
   number=(name,label,max)=>'<label>'+label+' <input type="number" name="'+name+'" min="1" max="'+max+'" required></label>',
   form=(key,label,fields)=>'<form class="row" data-world-domestic="'+key+'">'+fields
-   +'<button class="btn sm" type="submit">'+label+'</button></form>';
+   +'<button class="btn sm" type="submit">'+label+'</button>'
+   +(key==='order'?'<button type="submit" data-freight-preview="1" class="btn sm">国内経路を比較</button><div data-world-freight-preview role="status"></div>':'')+'</form>';
  const month=ym(S.year,S.month),usage=worldRegionalSupplyUsage(w);
  const supplies=Object.entries(WORLD_REGIONAL_SUPPLY).flatMap(([id,offer])=>{
   if(!worldRegionalSupplyOpen(offer,month)||firm.country!==findSite(offer.siteId)?.country)return [];
@@ -29056,6 +29138,7 @@ document.addEventListener('submit',event=>{
     break;
    }
    case 'order':{
+    if(event.submitter?.dataset.freightPreview){worldShowFreightAlternatives(form,firm,false,values);return;}
     const [routeId,warehouseId,productId]=values.get('request').split('|');
     const paymentDays=values.get('paymentDays');
     worldPlaceDomesticOrder(S,firm.id,{routeId,warehouseId,productId,quantity:Number(values.get('quantity')),
