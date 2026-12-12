@@ -454,7 +454,8 @@
  overflow:hidden;background:#102d45}
 .phase5-world-svg{width:100%;height:auto;display:block;max-height:650px}
 @media(max-width:680px){.phase5-map-frame{overflow-x:auto}
- .phase5-world-svg{min-width:780px;max-width:none}}
+ .phase5-world-svg{min-width:780px;max-width:none}
+ .phase5-selectors label,.phase5-selectors select{display:block;width:100%;min-width:0;max-width:100%}}
 
 </style>
 </head>
@@ -14777,7 +14778,7 @@ function worldMapTransportPanel(s){
   +'</div><div class="row" role="group" aria-label="経路の実稼働台帳で絞り込む">'
   +activity.map(([id,label])=>'<button type="button" class="btn sm" data-world-map-activity="'+id
     +'" aria-pressed="'+(WORLD_MAP_ACTIVITY===id?'true':'false')+'">'+label+'</button>').join('')
-  +'</div><div class="row"><label>都市・法域を照合 <select data-world-map-city-select aria-label="都市と法域の照合">'
+  +'</div><div class="row phase5-selectors"><label>都市・法域を照合 <select data-world-map-city-select aria-label="都市と法域の照合">'
   +'<option value="">都市を選択（155地点）</option>'
   +network.cities.map(c=>'<option value="'+esc(c.id)+'"'+(c.id===WORLD_MAP_SELECTED_CITY_ID?' selected':'')+'>'
    +esc(c.name)+' / '+esc(c.id)+' / '+esc(WORLD_MAP_CITY_FACILITY_LABELS[facilityByCity.get(c.id).status])+'</option>').join('')
@@ -14962,7 +14963,7 @@ logisticsHubsPage=function(){
 
 function worldMapPage(){
  const c=worldSelectedCode(),w=S.world[c];
- if(S.worldExpansion)return titlePage('世界地図・国際物流','実在のゲーム拠点IDと路線IDを参照したオフライン輸送地図です。')+'<div class="grid">'+worldMapTransportPanel(S)+'</div>'+worldMarketPanel(S);
+ if(S.worldExpansion)return titlePage('世界地図・国際物流','実在のゲーム拠点IDと路線IDを参照したオフライン輸送地図です。')+'<div class="grid">'+worldMapTransportPanel(S)+'</div>'+worldMarketPanel(S,true);
  const cards=Object.entries(S.world).map(([code,v])=>`<section class="panel span4"><h2>${esc(NAMES[code]||code)}</h2><p class="hint">人口 ${nfmt(v.pop)}百万人 ／ 経済循環 ${nfmt(100+v.cycle*100)}</p><div class="vlist">${rowstat('推計自動車需要',nfmt(v.demand)+'台/月')}${rowstat('政策金利',nfmt(v.rate*100)+'%')}${rowstat('物価上昇率',nfmt(v.inflation*100)+'%')}</div><div class="row"><button class="btn sm primary" data-mk-region="${code}">地域市場を分析</button></div></section>`).join('');
  return titlePage('世界地図・国別概要','ゲーム内の対象国を一覧で確認し、国別経済・市場分析へ移動できます。',tag('地図描画・地理上の道路網は未実装','warn'))+`<p class="note">現在は国別データの比較・選択画面です。位置関係を描く世界地図、国境、港湾、交通路の地理表示は未実装です。</p>${worldRegionSelector()}<div class="grid">${cards}<section class="panel span12"><h2>選択国：${esc(NAMES[c])}</h2>${rowstat('人口',nfmt(w.pop)+'百万人')}${rowstat('所得係数',nfmt(w.wealth))}${rowstat('推計需要',nfmt(w.demand)+'台/月')}<div class="row"><button class="btn primary" data-mk-region="${c}">地域経済・市場分析へ</button><button class="btn" data-page="market">人口・都市を見る</button><button class="btn" data-page="worldInfrastructure">工業地域を見る</button></div></section></div>`;
 }
@@ -18447,7 +18448,7 @@ document.addEventListener('submit',event=>{
   requestOperationSaveV037();render();toast('次四半期の商品希望価格方針を保存しました');
  }catch(e){toast(e.message)}
 });
-function worldMarketPanel(s){
+function worldMarketIndexes(s){
  const end=Math.floor(ym(s.year,s.month)/3)*3;
  const indexes={pressure:worldPhase3MarketPressureIndex(s),planned:worldPhase3PlannedInputIndex(s),
   landed:worldCatalogLandedInputIndex(s),domestic:worldPhase3DomesticReceiptIndex(s),domesticQuarter:worldPhase3DomesticReceiptIndex(s,end-1,end-3),
@@ -18456,6 +18457,12 @@ function worldMarketPanel(s){
   legacyQuarter:worldPhase3LegacyMarketIndex(s,end-1,end-3),
   international:worldPhase3InternationalProductIndex(s),importQuarter:worldPhase3InternationalProductIndex(s,end-1,end-3,true)};
  indexes.netInput=worldPhase3NetInputIndex(s,indexes.planned);
+ return indexes;
+}
+// Keep the complete report available outside the live map. The map builds
+// its 150-row tables only for expanded markets, using current state on open.
+function worldMarketPanel(s,deferDetails=false){
+ const indexes=deferDetails?null:worldMarketIndexes(s);
  const rows=WORLD_MARKETS.map(m=>{
   const active=s.worldExpansion.openMarkets[m.id]!==null;
   const codes=active?worldMarketEngineCodes(s,m):[];
@@ -18467,7 +18474,7 @@ function worldMarketPanel(s){
   return `<details class="panel span4" data-market-id="${m.id}"><summary><strong>${esc(m.name)}</strong> · ${esc(m.region)}</summary>
    <p>${active?(playable?'試作経済で稼働中':'開放確認用・経済計算は未接続'):'開放データの史実照合待ち'}</p><p>${territories.join('、')}</p>
    <h3>都市・工業地域候補</h3><ul>${m.cities.map(c=>`<li>${esc(c.name)}</li>`).join('')}</ul>
-   ${worldPhase3Preview(s,m,playable,indexes)}
+   ${deferDetails?'<div data-market-preview></div>':worldPhase3Preview(s,m,playable,indexes)}
    ${codes.map(code=>`<button class="btn sm" data-mk-region="${code}">${codes.length>1?esc(NAMES[code])+'の':''}地域経済を開く</button>`).join('')}</details>`;
  });
  return `<section aria-label="40経済市場" class="grid" style="margin-bottom:16px">
@@ -18475,6 +18482,25 @@ function worldMarketPanel(s){
    <p>40市場。都市・工業地域と歴史上の管轄は検証用です。取引可能な市場では既存の試作経済を使います。</p></section>
   ${s===S?worldCatalogPricingPanel(s,current(),canEdit(current())):''}${rows.join('')}</section>`;
 }
+function worldLoadMarketDetails(details,open){
+ if(!details?.matches?.('details[data-market-id]')||!details.isConnected)return;
+ const preview=details.querySelector(':scope > [data-market-preview]');
+ if(!preview||!S?.worldExpansion)return;
+ if(!open){preview.replaceChildren();return;}
+ if(preview.hasChildNodes())return;
+ const market=WORLD_MARKETS.find(m=>m.id===details.dataset.marketId);
+ if(!market)return;
+ const playable=S.worldExpansion.openMarkets[market.id]!==null&&worldMarketEngineCodes(S,market).length>0;
+ preview.innerHTML=worldPhase3Preview(S,market,playable,worldMarketIndexes(S));
+}
+// Native toggle is queued after the click. Populate before the first
+// visible frame, and also handle programmatic opening and closing.
+document.addEventListener('click',event=>{
+ const details=event.target.closest?.('details[data-market-id] > summary')?.parentElement;
+ if(details&&!details.open)worldLoadMarketDetails(details,true);
+},true);
+document.addEventListener('toggle',event=>worldLoadMarketDetails(event.target,event.target.open),true);
+
 
 const WORLD_PRODUCTS=JSON.parse(document.getElementById('world-product-catalog').textContent);
 const WORLD_PRODUCT_BY_ID=new Map(WORLD_PRODUCTS.map(product=>[product.id,product]));

@@ -316,6 +316,14 @@ def main():
                 market = page.locator('details[data-market-id="MKT-01"]')
                 heading = market.locator(":scope > summary")
                 assert market.count() == heading.count() == 1
+                assert page.locator("[data-market-preview]").count() == 40
+                assert page.locator("[data-market-preview] [data-catalog-product]").count() == 0
+                original_viewport = page.viewport_size
+                page.set_viewport_size({"width":390,"height":844})
+                assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+                for selector in ("[data-world-map-city-select]", "[data-world-map-site-select]"):
+                    assert page.locator(selector).evaluate("e=>e.getBoundingClientRect().right<=innerWidth")
+                page.set_viewport_size(original_viewport)
                 heading.click()
                 assert market.get_by_text("ダブリン", exact=True).is_visible()
                 # Nested catalog expansion must not compete with the market heading.
@@ -327,10 +335,41 @@ def main():
                 assert len(ids) == len(set(ids)) == 150
                 assert rows.first.is_visible() and rows.last.is_visible()
                 assert market.evaluate("(element)=>element.open")
+                heading.click()
+                page.wait_for_function("!document.querySelector('[data-market-preview] [data-catalog-product]')")
+                heading.click()
+                market.locator("[data-catalog-product]").first.wait_for(state="attached")
+                assert market.locator("[data-catalog-product]").evaluate_all("rs=>rs.map(r=>r.dataset.catalogProduct)") == ids
+                print("PASS 390px map, 40 deferred markets, 150 product IDs on open and reopen",flush=True)
                 test_saves(page)
                 context.set_offline(True)
                 page.evaluate("runMonth()")
                 assert page.evaluate("S.month") == 3
+                coverage = page.evaluate("""async () => {
+                  S=newWorldGame({country:'JP',era:2020,name:'Offline market coverage'});
+                  VIEW_FIRM=S.playerId;VIEW_COUNTRY='JP';PAGE='worldMap';render();
+                  const before=JSON.stringify(S),seen=new Set(),marketIds=new Set();
+                  const toggle=(element,open)=>new Promise(resolve=>{
+                    element.addEventListener('toggle',resolve,{once:true});element.open=open;
+                  });
+                  const expected=WORLD_PRODUCTS.map(p=>p.id).sort().join('|');
+                  for(const market of document.querySelectorAll('details[data-market-id]')){
+                    await toggle(market,true);
+                    const reports=market.querySelectorAll('[data-phase3-country]');
+                    if(!reports.length)throw Error('Missing market '+market.dataset.marketId);
+                    marketIds.add(market.dataset.marketId);
+                    for(const report of reports){
+                      const ids=[...report.querySelectorAll('[data-catalog-product]')].map(e=>e.dataset.catalogProduct);
+                      if(ids.sort().join('|')!==expected)throw Error('Incomplete product list '+report.dataset.phase3Country);
+                      seen.add(report.dataset.phase3Country);
+                    }
+                    await toggle(market,false);
+                    if(market.querySelector('[data-catalog-product]'))throw Error('Retained closed rows');
+                  }
+                  return [marketIds.size,seen.size,JSON.stringify(S)===before];
+                }""")
+                assert coverage == [40,46,True], coverage
+                print("PASS offline expansion of 40 markets, 46 jurisdictions x 150 products, state unchanged",flush=True)
                 assert not errors and not external, (errors, external)
             browser.close()
     finally:
