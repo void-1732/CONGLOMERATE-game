@@ -170,7 +170,7 @@ def main():
  const plant=p.plants[0],source=client.plants[0];plant.siteId=source.siteId='JP-TOK';
  client.plants.push({...structuredClone(source),id:'P-INDEPENDENT-YOK',name:'横浜支店',siteId:'JP-YOK'});syncPlant(client);syncPlant(p);syncWorldIdentities(s);
  p.research.tree.done=[...new Set([...p.research.tree.done,'electronics-1','energy-1','production-1'])];
- for(const [id,q,v] of [['PRD-E23',1,1400],['PRD-E27',1,1400],['PRD-E04',1,600],['PRD-R04',2,2]]){post(p,{materials:v},{cash:v},'検証用有償現物','operating',s);p.stock[id]={q,v};}
+ for(const [id,q,v] of [['PRD-E23',1,1400],['PRD-E27',1,1400],['PRD-E04',1,600],['PRD-R04',2,180]]){post(p,{materials:v},{cash:v},'検証用有償現物','operating',s);p.stock[id]={q,v};}
  // Independently owned firm installs its own equipment through normal API;
  // switch the test operator, not the legal ownership or journal history.
  const root=s.playerId;s.playerId=p.id;
@@ -178,6 +178,12 @@ def main():
  s.playerId=root;worldGeneratePower(s,p.id,plant.id,2);
  const independent=!controller(s,p.id)&&worldAutonomousServiceProvider(s,p);
  const power=s.worldExpansion.powerAllocations[plant.id],used=power.usedKwh,before=acc(client,'cash'),seller=acc(p,'cash');
+ const preview=JSON.stringify(s),estimate=worldMeteredPriceReference(s,p,'PRD-S08');
+ const cleanPreview=worldCatalogPricingPanel(s,p,false).includes('初期見積（試算）')&&JSON.stringify(s)===preview;
+ const forecast=estimate.capacity===8&&estimate.costQuantity===12&&estimate.price===worldCatalogDesiredPrice(
+   3*(estimate.payroll+estimate.depreciation+estimate.research),12,500)&&estimate.depreciation>0&&estimate.payroll>0&&estimate.research>0;
+ const noSupply=structuredClone(s);noSupply.worldExpansion.powerAllocations[plant.id].usedKwh=18;
+ const noQuote=worldMeteredPriceReference(noSupply,company(p.id,noSupply),'PRD-S08')===null;
  const a=worldRequestMedicalService(s,client.id,clinic.id,source.id,3),b=worldRequestMedicalService(s,client.id,clinic.id,source.id,2);
  const noCharge=acc(client,'cash')===before&&acc(p,'cash')===seller&&power.usedKwh===used;
  let denied=false;try{worldPerformMedicalService(s,p.id,a.id,1)}catch(e){denied=true;}
@@ -190,13 +196,54 @@ def main():
  const snap=JSON.stringify(s);worldFinishIndependentMedicalServices(s,[]);const replay=snap===JSON.stringify(s);
  const restored=parsePayload(savePayload(s)),save=!check(restored).length&&!consolidate(restored).errors.length;
  const market=worldServiceActivity(s,'PRD-S08').reduce((n,x)=>n+x.quantity,0)===5&&worldServiceActivity(s,'PRD-S10').length===1;
+ const locked=JSON.stringify(p.meteredLaunchPrices['PRD-S08'])===JSON.stringify(estimate)&&p.meteredLaunchPrices['PRD-S10'].costQuantity===15;
+ const frozenCopy=structuredClone(restored),fp=company(p.id,frozenCopy);fp.rnd.budgetBase*=2;
+ const launchFrozen=worldMeteredPriceReference(frozenCopy,fp,'PRD-S08').price===estimate.price&&worldMeteredTariffPanel(frozenCopy,fp).includes('初期見積（固定）');
+ fp.meteredLaunchPrices['PRD-S10'].costQuantity++;
+ let launchTamper=false;try{worldValidateCatalogDesiredPrices(frozenCopy)}catch(e){launchTamper=true;}
+ delete fp.meteredLaunchPrices;worldValidateCatalogDesiredPrices(frozenCopy);
+ const oldCompatible=worldMeteredPriceReference(frozenCopy,fp,'PRD-S08').price>estimate.price;
  const pcopy=company(p.id,restored);pcopy.auto=false;const noManual=worldIndependentMeteredFeeAllowed(restored,pcopy,'PRD-S10',worldTelephoneFee(restored),restored.worldExpansion.powerAllocations[plant.id],1)===false;
  const expensive=structuredClone(s),ep=company(p.id,expensive),budget=expensive.worldExpansion.powerAllocations[plant.id],receipt=expensive.worldExpansion.energyReceipts.find(t=>t.id===budget.receiptId);receipt.fuelBookCost=1000000;
  const costGate=!worldIndependentMeteredFeeAllowed(expensive,ep,'PRD-S10',worldTelephoneFee(expensive),budget,1);
  const fake={...power,source:'TEST_FIXTURE'},noFake=!worldIndependentMeteredFeeAllowed(s,p,'PRD-S10',worldTelephoneFee(s),fake,1);
+ // Close the price observation period with different unit usage and tariff weights.
+ post(p,{labor:9000},{cash:9000},'営業人件費','operating',s);
+ s.month=4;s.monthCommitted=ym(s.year,4)-1;applyWorldHistory(s);
+ const history=JSON.stringify(p.journals),startCash=acc(p,'cash');
+ worldRefreshCatalogDesiredPrices(s);
+ const record=p.catalogOperatingPrices,med=record.rows['PRD-S08'],tel=record.rows['PRD-S10'];
+ const shares=phase7LiquidationApportion(9120,[5*worldMedicalFee(s),worldTelephoneFee(s)]);
+ const replaced=worldMeteredPriceReference(s,p,'PRD-S08').price===med.price&&worldMeteredTariffPanel(s,p).includes('前四半期の営業原価');
+ window.qaLaunch={cleanPreview,forecast,noQuote,locked,launchFrozen,launchTamper,oldCompatible,replaced};
+ const unitCosts=med.directOperatingCost===50&&tel.directOperatingCost===10;
+ const conserved=record.overhead===9180&&record.directOperatingCost===60&&med.cost===50+shares[0]&&tel.cost===10+shares[1]&&med.cost+tel.cost===9180;
+ const prices=[['PRD-S08',med],['PRD-S10',tel]].every(([id,r])=>worldCurrentServiceDesiredPrice(s,p,id).costValue===r.cost
+  &&worldCatalogAutonomousDesiredPrice(s,p,id)===Math.ceil(r.cost*1.05/r.quantity));
+ const readOnly=JSON.stringify(p.journals)===history&&startCash===acc(p,'cash')&&call.fee===worldTelephoneFee(s)&&a.unitFee===worldMedicalFee(s);
+ const roundTrip=parsePayload(savePayload(s)),copy=company(p.id,roundTrip);
+ const persisted=!check(roundTrip).length&&JSON.stringify(copy.catalogOperatingPrices)===JSON.stringify(record);
+ // Swap the measured costs and repair the arithmetic. Receipt matching must still reject the forgery.
+ const forged=copy.catalogOperatingPrices;
+ for(const [id,delta] of [['PRD-S08',-1],['PRD-S10',1]]){
+  const row=forged.rows[id];row.directOperatingCost+=delta;row.cost+=delta;
+  row.price=worldCatalogDesiredPrice(row.cost,row.quantity,forged.marginBps);
+ }
+ let rejected=false;try{worldValidateCatalogDesiredPrices(roundTrip)}catch(e){rejected=true;}
+ const legacy=structuredClone(s);delete legacy.worldExpansion.medicalTreatments[0].powerCost;
+ const legacyPooled=worldQuarterCatalogOperatingCosts(legacy).get(p.id).rows['PRD-S08'].directOperatingCost===0;
+ const original=JSON.stringify(record);s.month=5;s.monthCommitted++;applyWorldHistory(s);worldRefreshCatalogDesiredPrices(s);
+ const frozen=original===JSON.stringify(p.catalogOperatingPrices);
+ window.qaMetered={unitCosts,conserved,prices,readOnly,persisted,rejected,legacyPooled,frozen};
  return {independent,noCharge,denied,actual,cash,metered,replay,save,market,noManual,costGate,noFake};
 }""")
         assert len(independent_metered)==12 and all(independent_metered.values()),independent_metered
+        launch=page.evaluate("window.qaLaunch")
+        assert len(launch)==8 and all(launch.values()),launch
+        print("PASS metered launch forecast, tariff comparison, freeze and transition: 8/8",flush=True)
+        metered_costs=page.evaluate("window.qaMetered")
+        assert len(metered_costs)==8 and all(metered_costs.values()),metered_costs
+        print("PASS direct service power, residual allocation, price freeze, save, tamper and legacy: 8/8",flush=True)
         print("PASS independent medical and telephone actual meter, FIFO, cash and cost gate: 12/12",flush=True)
         final=page.evaluate("""async () => {
           const id=window.medicalFixture.clinicId,providerId=window.medicalFixture.providerId;

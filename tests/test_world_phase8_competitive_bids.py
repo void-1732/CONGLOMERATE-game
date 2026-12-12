@@ -820,6 +820,51 @@ const s=newWorldGame({country:'JP',name:'Treasury survivor',era:2020});
         assert len(treasury_exchange)==14 and all(treasury_exchange.values()),treasury_exchange
         print("PASS surviving treasury shares, two corporate holders and public share classes:",len(treasury_exchange),flush=True)
 
+        inherited_treasury=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Treasury survivor',era:2020});
+ const b=initFirm(s,{name:'Survivor',country:'JP',industry:'service',seedBase:2000000});
+ const t=initFirm(s,{name:'Target',country:'JP',industry:'service',seedBase:2000000});
+ const h=initFirm(s,{name:'Holder A',country:'JP',industry:'manufacturing',seedBase:2000000});
+ for(const f of [b,h])post(f,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
+ post(t,{cash:300000000},{capital:300000000},'検証用資本','financing',s);
+ syncWorldIdentities(s);ensureMAState(s);b.monthly.profit=20000;
+ executeShareBuybackV0271(s,b.id,5,1.5);
+ executeMADeal(s,h.id,b.id,10,2.5,'ai');executeMADeal(s,h.id,t.id,10,2.5,'ai');
+ executeMADeal(s,t.id,b.id,.5,2.5,'ai');executeMADeal(s,t.id,b.id,.5,2.5,'ai');executeMADeal(s,b.id,t.id,70,2.5,'ai');
+
+ const before=b.treasuryCostLocal,cost=acc(t,'investment'),cash=acc(b,'cash')+acc(t,'cash'),inv=acc(b,'investment');
+ const plan=startGroupMerger(s,b.id,t.id,b.id,'ai'),q=plan.exchange;
+ const advance=x=>{for(let n=0;n<plan.duration;n++){const m=ym(x.year,x.month)+1;x.year=Math.floor(m/12);x.month=m%12+1;x.monthCommitted=m-1;applyWorldHistory(x);processGroupMergers(x,[]);}};
+ const blocked=structuredClone(s),bad=blocked.equityLinks.find(l=>l.parentId===t.id&&l.childId===b.id);
+ bad.remainingShares++;
+ const snapshot=x=>JSON.stringify([x.equityLinks,...[b,t,h].map(f=>{const y=company(f.id,x);return [y.shareRegistry,y.ledger,y.journals]})]);
+ const frozen=snapshot(blocked);advance(blocked);
+ const saved=parsePayload(savePayload(s));advance(saved);
+ const p=saved.groupMergerPlans.find(p=>p.id===plan.id),nb=company(b.id,saved),nt=company(t.id,saved);
+ if(p.status!=='completed')throw Error('Treasury merger refused: '+p.issue);
+ const r=nb.shareRegistry,move=p.succession.treasuryMove;
+ const links=x=>x.equityLinks.filter(l=>l.parentId===t.id&&l.childId===b.id);
+ const reject=change=>{const x=structuredClone(saved);change(x,x.groupMergerPlans.find(y=>y.id===p.id));try{parsePayload(savePayload(x));return false}catch(e){return true}};
+ const restored=parsePayload(savePayload(saved)),cancel=cancelTreasurySharesV0271(restored,b.id);
+ const done=snapshot(saved);advance(saved);
+ return {blocked:blocked.groupMergerPlans.find(p=>p.id===plan.id).status==='blocked'&&snapshot(blocked)===frozen,
+  issued:r.issued===q.postShares&&r.treasury===59500&&move.quantity===9500,
+  ordinary:r.owners.every(o=>o.id!==t.id&&o.id!==b.id&&o.count===o.votes)&&r.owners.reduce((n,o)=>n+o.votes,0)===r.issued-59500,
+  corporate:r.owners.find(o=>o.id===h.id).count===95000+q.corporateAllocations[0].newShares,
+  basis:nb.treasuryCostLocal===before+cost&&acc(nb,'treasuryStock')===before+cost&&move.cost===cost,
+  noDouble:acc(nt,'investment')===0&&acc(nb,'investment')===inv+p.exchangeReceipt.considerationLocal,
+  cash:acc(nb,'cash')===cash&&acc(nt,'cash')===0,
+  lots:links(saved).length===2&&links(saved).every(l=>l.remainingShares===0&&l.remainingRatio===0&&l.remainingConsiderationLocal===0&&l.mergerTreasury.quantity===4750),
+  audit:!check(saved).length&&!consolidate(saved,b.id).errors.length&&!consolidate(saved,h.id).errors.length,
+  once:snapshot(saved)===done,cancellation:cancel.qty===59500&&cancel.cost===before+cost&&!check(restored).length,
+  forgedLot:reject(x=>links(x)[0].mergerTreasury.quantity++),
+  forgedReceipt:reject((x,p)=>p.succession.treasuryMove.cost++),
+  forgedJournal:reject(x=>company(b.id,x).journals.find(j=>j.id===move.journal).cr[0][0]='cash'),
+  deleted:reject((x,p)=>{delete p.succession.treasuryMove;for(const l of links(x))delete l.mergerTreasury})};
+}""")
+        assert len(inherited_treasury)==15 and all(inherited_treasury.values()),inherited_treasury
+        print("PASS minority exchange with cross-held survivor shares, two lots, treasury stock and atomic refusal: 15/15",flush=True)
+
         price_succession=page.evaluate("""()=>{
  const initial=newWorldGame({country:'JP',name:'Price policy succession',era:2020}),root=company(initial.playerId,initial);
  const make=name=>initFirm(initial,{name,country:'JP',industry:'manufacturing',seedBase:650000,publicOwnership:true});

@@ -118,6 +118,54 @@ def main(observe_receipts=None):
             const intl=()=>worldInternationalPlaceOrder(trial,buyer.id,{...options,quantity:7,cargoLitres:14,paymentDays:60,...(explicit?{orderDay:31}:{})});
             const domestic=()=>worldPlaceDomesticOrder(trial,local.id,{routeId:dr.id,warehouseId:dw.id,productId:'PRD-M14',
               quantity:7,unitPrice:1200,maxFreight:100000,...(explicit?{orderDay:31,paymentDays:60}:{})});
+            // Ten units of stock fit the nominal rail capacity, but the
+            // four-unit export's 16 litres take eight slots on the same train.
+            if(!explicit){
+              const run=legacy=>{
+                const game=structuredClone(trial),w=game.worldExpansion;
+                if(legacy)delete w.sharedIntermodalFromSeq;
+                const ship=()=>worldInternationalPlaceOrder(game,buyer.id,{...options,quantity:4,cargoLitres:16,paymentDays:0});
+                const send=()=>worldPlaceDomesticOrder(game,local.id,{routeId:dr.id,warehouseId:dw.id,productId:'PRD-M14',
+                  quantity:6,unitPrice:1200,maxFreight:100000});
+                const foreignFirst=firstKind==='international';
+                const a=foreignFirst?ship():send(),b=foreignFirst?send():ship();
+                for(const o of [b,a]){
+                  if(o.id.startsWith('DO-'))worldActOnDomesticOrder(game,producer.id,o.id,'approve');
+                  else worldInternationalActOrder(game,producer.id,o.id,'approve');
+                }
+                const date=m=>{game.month=m;game.monthCommitted=ym(1920,m)-1;applyWorldHistory(game);syncWorldIdentities(game);};
+                date(2);worldResolvePhysicalOrders(game);
+                const d=w.domesticShipments[0],i=w.internationalShipments[0],month=ym(1920,2);
+                const [early,late]=foreignFirst?[i,d]:[d,i];
+                const delay=legacy?0:1,railDate=month+1+(foreignFirst?0:delay);
+                if(!(a.status==='FILLED'&&b.status==='FILLED'&&early.corridorQueue.slot===month
+                  &&late.corridorQueue.slot===month+delay&&late.corridorQueue.delay===delay
+                  &&i.loadKg===8&&d.quantity===6&&i.transfer.railDueAt===railDate
+                  &&i.dueAt===railDate+4&&d.dueAt===month+1+(foreignFirst?delay:0)
+                  &&!acc(company(producer.id,game),'sales')))
+                  throw Error('Cross-channel shared rail booking '+JSON.stringify({firstKind,legacy,d,i}));
+                const saved=parsePayload(savePayload(game));
+                if(check(saved).length||legacy&&saved.worldExpansion.sharedIntermodalFromSeq!==game.seq)
+                  throw Error('Rail booking save migration');
+                if(legacy)return;
+                const changed=structuredClone(game),cw=changed.worldExpansion;
+                const forged=foreignFirst?cw.domesticShipments[0]:cw.internationalShipments[0];
+                forged.corridorQueue.slot--;forged.corridorQueue.delay--;forged.dueAt--;
+                if(forged.transfer)forged.transfer.railDueAt--;
+                if(!rejects(()=>parsePayload(savePayload(changed))))throw Error('Forged cross-channel date accepted');
+                date(3);worldReceiveDomesticShipments(game);worldInternationalReceiveShipments(game);
+                if((d.status==='DELIVERED')===foreignFirst||(i.transfer.arrivedAt===month+1)!==foreignFirst)
+                  throw Error('Shared railway early delivery');
+                for(let m=4;m<=8;m++){
+                  date(m);worldReceiveDomesticShipments(game);worldInternationalReceiveShipments(game);
+                }
+                if(!(d.status==='DELIVERED'&&i.status==='DELIVERED'&&i.receivedAt===railDate+4
+                  &&company(local.id,game).stock['PRD-M14'].q===6&&company(buyer.id,game).stock['PRD-M14'].q===4
+                  &&!acc(company(producer.id,game),'worldShipmentStock')&&!check(parsePayload(savePayload(game))).length
+                  &&!consolidate(game).errors.length))throw Error('Shared rail settlement');
+              };
+              run(false);run(true);
+            }
             const first=firstKind==='international'?intl():domestic(),second=firstKind==='international'?domestic():intl();
             const approve=o=>o.id.startsWith('DO-')?worldActOnDomesticOrder(trial,producer.id,o.id,'approve'):worldInternationalActOrder(trial,producer.id,o.id,'approve');
             approve(second);approve(first);
@@ -140,6 +188,53 @@ def main(observe_receipts=None):
               domesticCash:acc(local,'cash'),domesticQuantity:dt?.quantity,foreignQuantity:it?.quantity}});
           }
           if(!fifo.every(x=>x.exact&&x.terms&&x.clean&&x.replay&&x.tamper))throw Error('Cross-channel FIFO '+JSON.stringify(fifo));
+          // A 28 kg direct consignment competes with an 8 kg-equivalent
+          // handoff for the same 32 kg Yokohama-Seattle sailing.
+          for(const transferFirst of [true,false]){
+            const g=structuredClone(S),w=g.worldExpansion,producer=company(seller.id,g);
+            const importer=initFirm(g,{country:'US',name:'Seattle direct buyer',seedBase:1900000});
+            importer.plants[0].siteId='US-SEA';importer.auto=false;
+            importer.research.tree.done=[...new Set([...importer.research.tree.done,'production-1'])];
+            syncWorldIdentities(g);
+            for(const [f,id,q,v] of [[producer,'PRD-E18',1,3600],[producer,'PRD-R19',28,2800],
+              [importer,'PRD-E20',1,700],[importer,'PRD-E21',1,900]]){
+              post(f,{materials:v},{cash:v},'検証用現物調達','operating',g);f.stock[id]={q,v};
+            }
+            post(producer,{materials:1200},{cash:1200},"検証用石炭調達","operating",g);
+            producer.stock["PRD-R04"].q+=10;producer.stock["PRD-R04"].v+=1200;
+            const sea='JP-US-SEATTLE-STEAM',r=worldInternationalRegisterRoute(g,producer.id,sea);
+            g.playerId=importer.id;
+            const h=worldInternationalInstallWarehouse(g,importer.id,importer.plants[0].id,sea);
+            g.playerId=producer.id;
+            const order=worldInternationalPlaceOrder(g,buyer.id,{...options,paymentDays:0});
+            worldInternationalActOrder(g,producer.id,order.id,'approve');
+            const move=m=>{g.month=m;g.monthCommitted=ym(1920,m)-1;applyWorldHistory(g);syncWorldIdentities(g);};
+            move(2);worldInternationalResolveOrders(g);
+            move(3);worldInternationalReceiveShipments(g);
+            g.playerId=importer.id;
+            const direct=worldInternationalPlaceOrder(g,importer.id,{routeId:r.id,warehouseId:h.id,productId:'PRD-R19',
+              quantity:28,unitPriceSeller:1200,maxPaymentBuyer:100000});
+            g.playerId=producer.id;worldInternationalActOrder(g,producer.id,direct.id,'approve');
+            move(4);
+            if(transferFirst)worldInternationalReceiveShipments(g);
+            worldInternationalResolveOrders(g);worldInternationalReceiveShipments(g);
+            const [x,y]=w.internationalShipments,april=ym(1920,4);
+            if(!(x.loadKg===8&&y?.loadKg===28&&x.transfer.boardedAt===(transferFirst?april:null)
+              &&y.corridorQueue.slot===april+(transferFirst?1:0)
+              &&worldDomesticWarehouseReservations(w,depot.id)===(transferFirst?0:8)
+              &&!check(parsePayload(savePayload(g))).length))throw Error('Shared sailing '+JSON.stringify({x,y,direct}));
+            move(5);worldInternationalReceiveShipments(g);
+            if(x.transfer.boardedAt!==april+(transferFirst?0:1))throw Error('Missed next sailing');
+            const forged=structuredClone(g),fx=forged.worldExpansion.internationalShipments[0];
+            delete fx.transfer.seaSequence;
+            if(!rejects(()=>parsePayload(savePayload(forged))))throw Error('Missing sea booking');
+            move(7);worldInternationalReceiveShipments(g);
+            if((x.status==='DELIVERED')!==transferFirst||(y.status==='DELIVERED')===transferFirst)throw Error('Sea early delivery');
+            move(8);worldInternationalReceiveShipments(g);
+            if(!(x.status==='DELIVERED'&&y.status==='DELIVERED'&&importer.stock['PRD-R19'].q===28
+              &&!acc(producer,'worldShipmentStock')&&!check(parsePayload(savePayload(g))).length&&!consolidate(g).errors.length))
+              throw Error('Sea final receipt');
+          }
           // Phase 4 regression: a damaged transfer depot must cap new
           // international allocation, not merely the unchanged route capacity.
           const damaged=structuredClone(S),d=damaged.worldExpansion.domesticWarehouses[depot.id];
@@ -205,6 +300,8 @@ def main(observe_receipts=None):
         assert all(result.values()), result
         assert not errors, errors
         browser.close()
+    print("PASS direct and transferred sea freight in both booking orders, depot retention, receipts and save")
+    print("PASS shared rail FIFO in both order directions, volume, delayed receipts, migration and tamper rejection")
     print("PASS cross-channel domestic/international FIFO: four real shared-stock and order-date cases, original terms, no replay, save and tamper rejection")
     print("PASS Phase 4 Tokyo–Yokohama–Seattle: rail, finite transfer warehouse, steamship, title, journals and save")
 
