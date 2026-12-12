@@ -5389,7 +5389,7 @@ function bankruptcyPayClaims(s,seller,entry){
  let repaid=0;
  const pay=(account,amount,label)=>{
   const n=Math.min(Math.max(0,Math.round(amount)),Math.max(0,acc(seller,'cash')),Math.max(0,-acc(seller,account)));
-  if(n){post(seller,{[account]:n},{cash:n},'倒産清算・'+label,'financing',s);repaid+=n;}
+  if(n){post(seller,{[account]:n},{cash:n},'倒産清算・'+label,s.worldExpansion&&account!=='debt'?'operating':'financing',s);repaid+=n;}
   return n;
  };
  pay('wagesDue',-acc(seller,'wagesDue'),'未払賃金弁済');
@@ -5417,17 +5417,17 @@ function bankruptcyPayClaims(s,seller,entry){
  entry.repaidLocal=(entry.repaidLocal||0)+repaid;
  return repaid;
 }
-// SPEC-026/060. Preserve the two-disposal limit across shares, land and plants.
-// Stop ordinary capacity even when no independent, cash-funded buyer is ready.
+// SPEC-026/060. Stop operating capacity independently of the narrower
+// sale eligibility rule. Existing work, titles, stock and asset books survive.
 function phase7StopLiquidationPlants(s,seller){
- if(!s.worldExpansion||seller.player||!['auto','manufacturing'].includes(seller.industry))return [];
- const plants=seller.plants.filter(phase8PostMergerLegacyPlant);
+ if(!s.worldExpansion||seller.player)return [];
+ const plants=seller.plants;
  for(const p of plants){
   p.paused=true;
   if(seller.lifecycle.exited<ym(s.year,s.month)){p.lastProduced=0;p.lastUtilization=0;}
  }
  if(plants.length)syncPlant(seller);
- return plants;
+ return ['auto','manufacturing'].includes(seller.industry)?plants.filter(phase8PostMergerLegacyPlant):[];
 }
 function phase7ValidateLiquidationPlants(s){
  const receipts=new Set();
@@ -5455,8 +5455,9 @@ function processBankruptcyLiquidations(s,events){
   const holdings=bankruptcyHeldShares(s,seller);
   const lands=Object.values(s.worldExpansion?.miningLandTitles??{}).filter(t=>t.firmId===seller.id);
   const plants=phase7StopLiquidationPlants(s,seller);
+  const retainedFacilities=s.worldExpansion&&!seller.player?seller.plants.length:0;
   const claims=s.worldExpansion&&acc(seller,'cash')>0&&(acc(seller,'wagesDue')<0||seller.payables.some(x=>['payable','taxDue'].includes(x.account??'payable'))||seller.loans.some(l=>!l.parent&&!l.closed));
-  if(!entry&&!holdings.length&&!lands.length&&!plants.length&&!claims)continue;
+  if(!entry&&!holdings.length&&!lands.length&&!retainedFacilities&&!claims)continue;
   if(!entry){
    entry={firmId:seller.id,startedMonth:month,lastProcessedMonth:-1,status:'auction',
     disposals:0,proceedsLocal:0,debtOffsetLocal:0,repaidLocal:0,remaining:holdings.length,note:''};
@@ -5505,9 +5506,9 @@ function processBankruptcyLiquidations(s,events){
   entry.status=(entry.remaining||entry.remainingLand)?'auction':'shares-cleared';
   entry.note=(entry.remaining||entry.remainingLand)?reason||'継続売却中':
    (entry.unpaidLiabilitiesLocal>0?'保有株式の処分完了・未払債務あり':'保有株式の処分完了');
-  if(plants.length||entry.plantSales){
-   entry.remainingPlants=seller.plants.filter(phase8PostMergerLegacyPlant).length;
-   if(entry.remainingPlants){entry.status='auction';entry.note='休止中の工場 '+entry.remainingPlants+'件・売却条件待ち';}
+  if(retainedFacilities||entry.plantSales||entry.remainingPlants!==undefined){
+   entry.remainingPlants=seller.plants.length;
+   if(entry.remainingPlants){entry.status='auction';entry.note='休止中の工場・施設 '+entry.remainingPlants+'件・売却または承継条件待ち';}
   }
   if(entry.remaining&&!moved&&reason&&entry.startedMonth===month)events.push(seller.name+'：株式清算は買い手等の条件が整うまで保留');
  }
@@ -10074,7 +10075,7 @@ function bankruptcyLiquidationPanel(){
  const sales=(S.bankruptcyLiquidationSales||[]).slice(0,16);
  const plantSales=cases.flatMap(e=>(e.plantSales??[]).map(r=>({...r,sellerId:e.firmId}))).sort((a,b)=>b.sellerJournal-a.sellerJournal).slice(0,16);
  if(!cases.length)return '<section class="panel span12"><h2>倒産企業の資産清算</h2><p class="hint">現在、清算の記録はありません。市場退出した独立企業は翌月以降の月末処理で売却・債務弁済の対象になります。</p></section>';
- return '<section class="panel span12"><h2>倒産企業の資産清算</h2><p class="hint">倒産した会社の持分は実際の買い手企業の現金で取得します。'+(S.worldExpansion?'世界経済では代物弁済による株式取得を行いません。採掘用地のほか、権利や契約に支障のない通常の休止工場も売却対象です。':'旧版では外部銀行への代物弁済も可能です。')+'売却先がいない場合は未清算のまま残し、翌月再判定します。廃止企業の法人・会計履歴は削除しません。</p>'+
+ return '<section class="panel span12"><h2>倒産企業の資産清算</h2><p class="hint">倒産した会社の持分は実際の買い手企業の現金で取得します。'+(S.worldExpansion?'世界経済では代物弁済による株式取得を行いません。採掘用地のほか、権利や契約に支障のない通常の休止工場も売却対象です。専門工場・サービス施設など売却未対応の施設は休止し、未清算として表示します。':'旧版では外部銀行への代物弁済も可能です。')+'売却先がいない場合は未清算のまま残し、翌月再判定します。廃止企業の法人・会計履歴は削除しません。</p>'+
  '<div class="scroll"><table><thead><tr><th>倒産企業</th><th>処理</th><th>売却待ち</th><th>売却収入（円相当）</th><th>債務弁済等（円相当）</th><th>備考</th></tr></thead><tbody>'+
  cases.map(x=>{const firm=company(x.firmId),country=firm?.country||'JP';return '<tr><td>'+esc(firm?.name||x.firmId)+'</td><td>'+((x.remaining||x.remainingLand||x.remainingPlants)?'売却継続':'売却待ちなし')+'</td><td class="num">'+(x.remaining||0)+'社・用地'+(x.remainingLand||0)+'件・工場'+(x.remainingPlants||0)+'件</td><td class="num">'+baseMoney(baseFromLocal(x.proceedsLocal||0,country))+'</td><td class="num">'+baseMoney(baseFromLocal((x.repaidLocal||0)+(x.debtOffsetLocal||0),country))+'</td><td>'+esc(x.note||'—')+'</td></tr>';}).join('')+
  '</tbody></table></div>'+

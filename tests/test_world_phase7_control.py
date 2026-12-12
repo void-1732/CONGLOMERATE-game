@@ -141,8 +141,19 @@ try{
  const expected=Math.round((gross-1234)*.8*p.condition/100);
  const blocked=structuredClone(s),bf=company(f.id,blocked),bb=company(b.id,blocked);
  bb.staff.production=0;processBankruptcyLiquidations(blocked,[]);
+ const specialized=structuredClone(s),sf=company(f.id,specialized),sp=sf.plants[0];
+ sp.kind='components';syncPlant(sf);
+ processBankruptcyLiquidations(specialized,[]);
+ const pendingEstate=specialized.bankruptcyLiquidations.find(e=>e.firmId===sf.id);
+ const specialistStopped=sp.paused&&sf.plant.capacity===0&&pendingEstate.status==='auction'&&pendingEstate.remainingPlants===1;
+ const specialistHeld=sf.plants[0].id===p.id&&acc(sf,'ppe')===gross&&pendingEstate.disposals===0&&specialized.worldExpansion.facilities['FAC-'+sp.id].ownerCompanyId===sf.id;
+ const specialistRestore=parsePayload(savePayload(specialized));
+ const specialistRoundtrip=company(sf.id,specialistRestore).plants[0].paused&&specialistRestore.bankruptcyLiquidations.find(e=>e.firmId===sf.id).remainingPlants===1&&!check(specialistRestore).length;
  const events=[];processBankruptcyLiquidations(s,events);
  const estate=s.bankruptcyLiquidations.find(e=>e.firmId===f.id),sale=estate.plantSales[0];
+ const serviceEstate=s.bankruptcyLiquidations.find(e=>e.firmId===debtor.id);
+ const serviceStopped=debtor.plants.every(p=>p.paused)&&debtor.plant.capacity===0&&serviceEstate.status==='auction'&&serviceEstate.remainingPlants===debtor.plants.length;
+ const claimsOperating=debtor.journals.filter(j=>j.text.startsWith('倒産清算・')).length===2&&debtor.journals.filter(j=>j.text.startsWith('倒産清算・')).every(j=>j.kind==='operating');
  const snapshot=JSON.stringify(s);processBankruptcyLiquidations(s,events);
  const once=snapshot===JSON.stringify(s);
  const restored=parsePayload(savePayload(s));
@@ -172,14 +183,15 @@ try{
   macro:worldMacroInputs(s).JP.investment===macro,
   claims:estate.disposals===1&&estate.proceedsLocal===expected&&estate.remainingPlants===0&&estate.repaidLocal===5000&&acc(f,'wagesDue')===0,
   partial:acc(debtor,'cash')===0&&acc(debtor,'wagesDue')===0&&acc(debtor,'payable')===-8500&&debtor.payables[0].amount===8500&&s.bankruptcyLiquidations.find(e=>e.firmId===debtor.id).repaidLocal===4000,
+  specialistStopped,specialistHeld,specialistRoundtrip,serviceStopped,claimsOperating,
   once,rollover,archivedMissing:check(archived).length>0,
   clean:!check(s).length&&!check(restored).length&&!consolidate(restored).errors.length&&!consolidate(restored,b.id).errors.length,
   forged:reject((x,e)=>e.plantSales[0].price++),deleted:reject((x,e)=>delete e.plantSales),
   duplicate:reject((x,e)=>e.plantSales.push({...sale})),
   journal:reject(x=>company(b.id,x).journals.find(j=>j.id===sale.buyerJournal).cr[0][0]='capital')};
 }""")
-        assert len(estate_plants)==20 and all(estate_plants.values()),estate_plants
-        print("PASS Phase 7 SPEC-026/060: ordinary plant liquidation, paired sale, partial claims, archive and next close: 20/20")
+        assert len(estate_plants)==25 and all(estate_plants.values()),estate_plants
+        print("PASS Phase 7 SPEC-026/060: ordinary plant liquidation, paired sale, partial claims, archive, specialist/service suspension, claim CF and next close: 25/25")
 
         multi_lot_liquidation=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Multi-lot liquidation'}),root=company(s.playerId,s);
