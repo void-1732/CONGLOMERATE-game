@@ -105,6 +105,40 @@ def main(observe_receipts=None):
             registerEquityLink(trial,{parentId:producer.id,childId:local.id,ratio:1,kind:'foundation',considerationLocal:capital,buyerJournal:payer,
               childJournal:local.journals.find(j=>j.text==='創業資本').id,bookEquityBase:baseFromLocal(capital,'JP',trial),
               cashAcquiredBase:baseFromLocal(acc(local,'cash'),'JP',trial)});
+            // Two distinct sellers compete for the same depot. Reverse the
+            // approval order so that only the original order IDs can set FIFO.
+            if(!explicit){
+              const g=structuredClone(trial),w=g.worldExpansion,source=company(local.id,g);
+              source.plants[0].siteId='JP-TOK';source.auto=false;
+              source.research.tree.done=[...new Set([...source.research.tree.done,'production-1'])];
+              syncPlant(source);syncWorldIdentities(g);
+              for(const [id,q,v] of [['PRD-E16',1,4200],['PRD-E17',1,1200],['PRD-M14',10,1000],['PRD-R04',15,1800]]){
+                post(source,{materials:v},{cash:v},'検証用国内物流設備・現物','operating',g);
+                source.stock[id]={q,v};
+              }
+              const rail=worldRegisterDomesticRoute(g,source.id,'JP-TOK','JP-YOK',29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
+              const send=()=>worldPlaceDomesticOrder(g,producer.id,{routeId:rail.id,warehouseId:depot.id,productId:'PRD-M14',
+                quantity:6,unitPrice:1200,maxFreight:100000});
+              const ship=()=>worldInternationalPlaceOrder(g,buyer.id,{...options,quantity:3,cargoLitres:12,paymentDays:0});
+              const foreignFirst=firstKind==='international';
+              const a=foreignFirst?ship():send(),b=foreignFirst?send():ship();
+              for(const o of [b,a]){
+                if(o.id.startsWith('DO-'))worldActOnDomesticOrder(g,source.id,o.id,'approve');
+                else worldInternationalActOrder(g,producer.id,o.id,'approve');
+              }
+              const date=m=>{g.month=m;g.monthCommitted=ym(1920,m)-1;applyWorldHistory(g);syncWorldIdentities(g);};
+              date(2);worldResolvePhysicalOrders(g);
+              const d=w.domesticShipments[0],i=w.internationalShipments[0];
+              if(a.status!=='FILLED'||b.status!=='PARTIAL'||worldDomesticWarehouseReservations(w,depot.id)!==8
+                ||i.loadKg!==(foreignFirst?6:2)||d.quantity!==(foreignFirst?2:6)||check(parsePayload(savePayload(g))).length)
+                throw Error('Domestic receipt and export competing for one Yokohama depot: '+firstKind);
+              for(let m=3;m<=8;m++){
+                date(m);worldReceiveDomesticShipments(g);worldInternationalReceiveShipments(g);
+                if(worldDomesticWarehouseReservations(w,depot.id)!==(m===3?i.loadKg:0))throw Error('Depot release month');
+              }
+              if(d.status!=='DELIVERED'||i.status!=='DELIVERED'||check(g).length||consolidate(g).errors.length)
+                throw Error('Shared depot settlement');
+            }
             local.plants[0].siteId='JP-YOK';local.auto=false;
             local.research.tree.done=[...new Set([...local.research.tree.done,'production-1'])];
             syncPlant(local);syncWorldIdentities(trial);
@@ -301,6 +335,7 @@ def main(observe_receipts=None):
         assert not errors, errors
         browser.close()
     print("PASS direct and transferred sea freight in both booking orders, depot retention, receipts and save")
+    print("PASS domestic receipt and international transshipment competing for one depot, both priorities and release")
     print("PASS shared rail FIFO in both order directions, volume, delayed receipts, migration and tamper rejection")
     print("PASS cross-channel domestic/international FIFO: four real shared-stock and order-date cases, original terms, no replay, save and tamper rejection")
     print("PASS Phase 4 Tokyo–Yokohama–Seattle: rail, finite transfer warehouse, steamship, title, journals and save")

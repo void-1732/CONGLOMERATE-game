@@ -89,11 +89,13 @@ WORLD_FREIGHT_FIXTURE = """() => {
 WORLD_DOCUMENTED_FREIGHT_FIXTURE = """profileId => {
   const root=company(S.playerId);
   const isAir=profileId==='UK-FR-HOUNSLOW-LEATHER';
-  function form(name,country,seedBase){
-    const capital=localFromBase(seedBase,root.country),payer=S.seq;
+  function form(name,country,budgetBase){
+    const capital=localFromBase(budgetBase,root.country,S),payer=S.seq;
+    const {seedBase,local}=worldFoundationCapital(S,root,country,capital);
     if(acc(root,'cash')<capital)throw Error('Insufficient freight fixture formation budget');
     post(root,{investment:capital},{cash:capital},'長期回帰用・国際売買法人設立','investing',S);
     const firm=initFirm(S,{name,country,seedBase,size:isAir ? 0.25 : 0.6,publicOwnership:false});
+    if(-acc(firm,'capital')!==local||acc(firm,'cash')<0)throw Error('Invalid paid-in international capital');
     firm.owners=[{id:root.id,econ:1,vote:1}];
     registerEquityLink(S,{parentId:root.id,childId:firm.id,ratio:1,kind:'foundation',
       considerationLocal:capital,buyerJournal:payer,childJournal:firm.journals.find(j=>j.text==='創業資本').id,
