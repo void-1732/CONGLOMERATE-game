@@ -1860,3 +1860,92 @@ Phase 6 earlier fixed evidence: 6a278f68 development #45399058949, IndexedDB #45
 - Baseline 142e07538f76b8a3e793353a348425430416dcf8; both Studios loaded, PR #29 Draft; #48041436246 raw log failure: DOMESTIC_WORLD_DELIVERIES injection used worldFinishPassengerTrips after move to WORLD_GRID_DISPATCH. Fixed anchor to worldFinishStorageServices, added two fault cases for passenger and independent medical dispatch; 42 precommit faults + autosave, same assertions, no new stages. Exact Chromium fault matrix pending. Phase 4 successful, SPEC-053 retained.
 - Independent S08/S10 providers can accept real controlled-client requests/calls under existing historical tariff; actual clinic/worker capacity, cash, power, FIFO medical completion and known full operating reference/direct marginal energy cost gates. No invented demand; fixed-tariff direct-cost gate is not full launch pricing. New 12 checks, 470 total full-source substitute DOM; exact Chromium pending.
 - Existing medical and replay tests extended, regression {"reserved_service":{"count":40,"fail":[]},"fixed_medical":{"count":7,"fail":[]},"asking_prices":{"count":10,"fail":[]},"manual_catalog":{"count":7,"fail":[]},"full_physical_trade":{"count":8,"fail":[]},"service_operating_costs":{"count":17,"fail":[]},"independent_property":{"count":13,"fail":[]},"launch_property":{"count":13,"fail":[]},"mixed_catalog_operating":{"count":21,"fail":[]},"cross_quarter_fuel":{"count":12,"fail":[]},"international_quarter_fuel":{"count":9,"fail":[]},"carrier_cases":{"count":48,"fail":[]},"distance_schedule":{"count":11,"fail":[]},"corridor_queue":{"count":12,"fail":[]},"auto_import":{"count":9,"fail":[]},"result":{"count":16,"fail":[]},"multimodal":{"count":17,"fail":[]},"shared_queue":{"count":12,"fail":[]},"minority":{"count":25,"fail":[]},"corporate_minority":{"count":36,"fail":[]},"foreign_minority":{"count":63,"fail":[]},"treasury_exchange":{"count":14,"fail":[]},"price_succession":{"count":15,"fail":[]},"staff_succession":{"count":12,"fail":[]},"corporate_training":{"count":11,"fail":[]}}. Syntax 3/3; substitute DOM no actual browser/IndexedDB IO. Formal 106/38/30 unchanged.
+
+## 2026-12-12　共用輸送枠・固定料金と営業原価・吸収合併
+
+開始時は PR #29 Draft、`98300069f1e399df2e7141745c182f56e6f090a4`。実装は `52ddca8665f128236f5dd8fba09a17e0e54c2f51`。台帳は正式受入106、候補38、未充足30を維持し、SPEC-053の判定を保持した。対象ブランチと履歴に AGENTS.md、確定仕様台帳174項目の原本は見つからなかった。本書の174行の要約、以前の原本照合メモ、実装計画と既存テストを使用した。原文の再照合が必要なため、今回の回帰成功をもって昇格させていない。
+
+- SPEC-048・098　国内鉄道6と複合輸送の換算負荷8で10を超えるケース、積替8と直航28で32を超えるケースを再現。別々に管理されていた出発枠を照合し、先に確保した枠を維持する。乗船できるまで積替倉庫の現物を残す。旧保存の予定日は維持し、読込後の新規予約に共用判定を適用する。全インフラと未発送受注の優先順位の網羅性は未確定。
+- SPEC-052・089　医療・通信の計量電力費を当該事業の直接費に帰属し、法人の営業費用からその分を控除して残額だけを売上比で配賦する。仕訳や固定料金を変えない。計量不明の旧明細は従来の配賦を維持。初期は賃貸と同じ給与・償却・研究費の計算と50%稼働を使い、各事業の単独運営を仮定した試算として表示する。初回依頼・通話で固定し、次四半期の実績原価を優先する。独立法人の実行条件は既知の営業原価と追加電力費であり、初期見積だけでは提供を止めない。全サービスの価格形成は未完。
+- SPEC-129・131・137　消滅会社が保有する存続会社の普通株を数量・取得履歴・簿価に基づいて無議決権の自己株式に振り替える。追加購入・現金移動なし。支配権変化と証憑の不整合を検査し、合併履歴に振替株数を表示する。直接親会社の事例を検証。少数株主を伴う兄弟会社間・越境合併の網羅は未確認。
+
+ローカルは Debian、Chromium 156.0.8078.79、Playwright 1.62.0。単一HTMLの構文3/3。実ブラウザで既存の医療・通信12条件、初期見積8条件、原価帰属8条件、鉄道と海運それぞれ両予約順、少数株主交換と存続会社株の振替15条件を確認した。個別試験には実装中の版を含む。代替DOMの過去470件を今回の実績に転記しない。以下のCI証跡は開始時の版に限る。更新後の Actions は対象SHA、各ジョブのcheckoutと実行ログを確認するまで未認定とする。
+
+### 2026-12-08 UTC 実行分の再確認（作業開始時の比較用）
+
+PR #29 の `98300069f1e399df2e7141745c182f56e6f090a4` で GitHub Actions の pull_request 実行を検索。11/11 ワークフロー、15/15 ジョブ、173/173 ステップが成功。全ジョブの生ログで checkout と試験出力を確認。総合と耐久は上記 HEAD を直接検証、他9本は PR のテスト用マージ `7178ce80354043b928b6e3416cbd1874538bdcbb` を検証。以下の実行数はログ中の Python 試験コマンド数で、個々のアサーション数や正式受入数とは別。
+
+|試験|Run|Job|実行数|
+|---|---|---|---:|
+|world-regression|[48046855673](https://github.com/void-1732/CONGLOMERATE-game/actions/runs/48046855673)|147410131663|45|
+|1200 closes (1900 / world and international cargo)|[48046855790](https://github.com/void-1732/CONGLOMERATE-game/actions/runs/48046855790)|147410131449|1|
+|1200 closes (2020 / specialists)|[48046855790](https://github.com/void-1732/CONGLOMERATE-game/actions/runs/48046855790)|147410131906|1|
+|1200 closes (1900 / specialists)|[48046855790](https://github.com/void-1732/CONGLOMERATE-game/actions/runs/48046855790)|147410131931|1|
+|1200 closes (2020 / baseline)|[48046855790](https://github.com/void-1732/CONGLOMERATE-game/actions/runs/48046855790)|147410131947|1|
+|1200 closes (1900 / baseline)|[48046855790](https://github.com/void-1732/CONGLOMERATE-game/actions/runs/48046855790)|147410132119|1|
+|real-browser-large-save|[48046855508](https://github.com/void-1732/CONGLOMERATE-game/actions/runs/48046855508)|147410130752|1|
+|foundation|[48046855732](https://github.com/void-1732/CONGLOMERATE-game/actions/runs/48046855732)|147410131187|10|
+|supply-forecast|[48046855548](https://github.com/void-1732/CONGLOMERATE-game/actions/runs/48046855548)|147410131005|11|
+|browser-regression|[48046855532](https://github.com/void-1732/CONGLOMERATE-game/actions/runs/48046855532)|147410130459|7|
+|integration|[48046855719](https://github.com/void-1732/CONGLOMERATE-game/actions/runs/48046855719)|147410131156|1|
+|real-browser|[48046856015](https://github.com/void-1732/CONGLOMERATE-game/actions/runs/48046856015)|147410132049|11|
+|factory-full-flow|[48046855820](https://github.com/void-1732/CONGLOMERATE-game/actions/runs/48046855820)|147410132110|9|
+|four-issues|[48046855496](https://github.com/void-1732/CONGLOMERATE-game/actions/runs/48046855496)|147410130534|7|
+|main-bom-hotfix|[48046855747](https://github.com/void-1732/CONGLOMERATE-game/actions/runs/48046855747)|147410132194|6|
+
+- 総合の Chromium 試験では月次確定前の障害42件と確定後の自動保存失敗1件、オフライン再現、37画面×4条件、120か月×3条件（1900世界87.30秒、1900通常47.92秒、2020通常33.32秒）が成功。旅客48/48、独立医療・通信12/12、賃貸・宿泊の初期価格13/13、サービス原価17/17、国内と国際の共用経路FIFO各12/12、国際距離11/11、少数株交換の一般25/25・法人混合36件・国外63件を確認。
+- 実IndexedDBは300か月、62,566,217 B、再読込と前世代復旧に成功。v0.32の旧データ移行と車両・人事の旧保存読込も確認。全世代の全形式に対する保証はない。
+- 耐久は5条件とも300/600/900/1,200か月でJSON保存整合、CF一致、仕訳ID重複・状態異常・連結異常0。1900世界は1,200か月時点で40市場、77法人、仕訳520,559件、国際貨物3件が到着済み。試験内プレイヤーは活動中で現金・売上0、利益−41,743。完走だけで経営の持続可能性は判断できない。
+
+|耐久条件|秒|最長10か月（秒）|標本最大JSヒープ（B）|1,200か月保存（B）|
+|---|---:|---:|---:|---:|
+|1900 世界・国際貨物|2270|24.07|1386208196|132428034|
+|2020 specialists|2127.5|23.42|1179117720|106486759|
+|1900 specialists|1626.7|17.99|880217932|112146057|
+|2020 baseline|2577|27.83|1423574884|106383909|
+|1900 baseline|1535.5|17.72|777228524|115508300|
+
+### 受入候補38件の照合（開始時点 98300069）
+
+対象はこの版の `WORLD_ECONOMY_ACCEPTANCE.json` の候補全件。台帳の原本照合記録、進捗履歴、`index.html` とテスト定義を突き合わせた。リポジトリ履歴に原本ファイルはなく、右欄は再照合・追加検証の論点である。新しい必須条件の追加や実行結果の認定は行っていない。中央欄の英字はコード、テスト変数またはテストファイルの識別子。各項目の試験ファイルは台帳の `evidence` から辿れる。
+
+| SPEC | 実装・試験の対象 | 昇格前に確認する差分 |
+|---|---|---|
+| 005 | 家計販売と取引経路別の前四半期シェア `worldPhase3ObservedFirmQuarterShares` | 150行の表示と各市場での実需・取引シェアの成立を区別する |
+| 010 | 地域・仕向地別の成約価格と受注圧力 `regional_receipts`、`destination_pressure` | 商品・地域別に需給が実際の約定価格へ反映される範囲 |
+| 011 | `carrier_cases` の国内外旅客法人、倉庫・貨物の実処理 | 港湾・配送の独立事業者と各サービスの取扱範囲 |
+| 012 | `WORLD_INFRASTRUCTURE_POLICIES` は日英米仏の制度開始月と助成率を定義 | 他の国・年代に必要な官民の負担区分 |
+| 013 | `broad_stop` の生産制約と投入拒否 | 製造時の環境制約・品質判定の品目別範囲 |
+| 017 | `ordered`、`credit` の数量・先着順・支払期限 | 品質や契約期間を交渉できる取引経路 |
+| 021 | `banking`、`losses`、国別与信上限と預金払戻し | 銀行の株式保有、資金流出時の流動性、制度の適用年代 |
+| 022 | `diffusion`、`research_index` で研究普及と工数補正 | 特許期限・模倣と研究取得の関係 |
+| 026 | `liquidation` の保有株処分、事業承継の個別試験 | 再建から清算・債権者分配・事業譲渡までの資産別整合 |
+| 029 | `worldReplaceManufacturingTool` は同一製品向けの設備を入替 | 研究による性能向上と単なる摩耗回復の区別 |
+| 032 | `broad_stop`、`servicing`、発電・旅客の制約 | 保守、燃料、人員、電力が同時に不足する場合の経路別処理 |
+| 033 | `landed_cost`、`auto_import` の着地原価による調達 | プレイヤーの調達方針と複数輸送手段間の比較 |
+| 034 | 海外法人設立と `local_currency` の異国・異通貨取引拒否 | 同一拠点の外国法人間で可能な取引と為替決済の扱い |
+| 035 | `phase5_map` の拠点・倉庫、家計販売の都市別配分 | 店舗・配送能力と実際の販売上限の都市別対応 |
+| 045 | `worldRankInfrastructureInvestments` の実収益と投資回収順 | 物流以外の業種での設備投資判断 |
+| 048 | `shared_queue`、`corridor_queue` で複数運営者の共用区間に待ち月を加算 | 異なる経路が同じ積替施設を使う場合の容量と遅延 |
+| 049 | 建設の取消・不履行、輸送の一部検収と返金 | 未履行契約ごとの残債、在庫、前払金の最終状態 |
+| 052 | `cost_policy`、`launch_property`、`service_operating_costs` の目標利益率と原価 | 固定料金で全原価不明の開業時やサービス別に希望価格を実際に使える範囲 |
+| 060 | `multi_lot_liquidation`、`f49_liquidation` の持株売却 | 残る事業資産の換価・営業停止時の契約処理 |
+| 061 | 地域別B2B価格、内部消去、`worldLocalPhysicalPartiesCompatible` の制約 | 地域別移転価格を適用できるグループ内取引の範囲 |
+| 062 | `worldInfrastructurePolicy` の時期別事業支援 | インフラ以外の産業政策の対象国・年代 |
+| 069 | `worldPlanAiInfrastructure` の検収済み運賃と容量不足に基づく投資 | 各種ボトルネックが実際に増強判断へ届く範囲 |
+| 072 | BOM検査、手直し・廃棄、一般品の投入制約 | BOM以外の品目の品質判定と不良時の会計 |
+| 089 | `vehicle_quarter`、`manual_catalog`、`worldRefreshServiceDesiredPrices` の暦四半期固定 | 取引履歴のないサービスを含む初回価格・実績移行と手動設定の境界 |
+| 090 | `direct_upkeep`、`international_upkeep`、医療・通信・発電・旅客の固定維持費 | 建設機械・製造専用設備などの規模比例費と修理費の適用範囲 |
+| 093 | `worldDomesticWarehouseReservations`、`multimodal` の倉庫・積替 | 資源拠点から倉庫を経て消費地点へ至る実物流の品目別範囲 |
+| 096 | `manual_legacy`、`delayed_manual`、`demand` の手動計画保護 | 委任切替前後の補充、発注残、予約済み資金の扱い |
+| 098 | 受注在庫の先着割当、`shared_queue`、`corridor_queue` の発送順 | 同一施設へ異なる輸送経路から同時に予約したときの優先順 |
+| 100 | `dividend`、`legacy_reserved_supply` の法人別資金・予約保護 | 旧処理・内部融資を含む資金移動に必ず相手方の負担があるか |
+| 129 | `corporate_minority`、`foreign_minority`、`treasury_exchange` の少数株主への株式割当 | `phase8MinorityExchangeQuote` は同国・同業種・直接支配の組合せに限定。外国株主と越境合併を区別する |
+| 142 | `foundation` の40市場・155都市、都市選択と所在地ID | 都市選定の根拠となる史実人口・経済的重要度 |
+| 143 | `joint` の副産物・連産原価、設備更新とレシピ | 技術世代の品目別対応と切替時の旧製品の取扱い |
+| 149 | `worldInternationalLoad` は実重量と容積換算重量の大きい方を採用 | 国際一般貨物は乾燥した重量単位の資源・素材に限定。その他の単位、荷姿、輸送手段の対応 |
+| 152 | 地域別価格、運賃、初期在庫原価、`launch_property` の開業見積 | 取引実績・在庫原価がない時点での初期価格の根拠 |
+| 153 | `phase6_known_deposits` は10か国18鉱種、`phase6_exploration` は有料探鉱と枯渇 | 原本が求める年代別鉱床分布と収録データの対応 |
+| 154 | `audit_world_freight_coverage.py` は登録路線の実検収と40市場到達を照合 | 登録されていない史実初期路線の有無を外部原典と照合 |
+| 170 | 120・1,200か月試験、`phase9_replay` の復元、障害注入 | 最終版の全項目、性能、長期保存の証跡を同一の対象版で確認 |
+| 174 | `opening`、`opening_sectors`、`mining_era` の1900年初期配置 | 史実の企業・施設・技術と暫定配分の一致範囲 |
