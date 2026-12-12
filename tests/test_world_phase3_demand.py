@@ -417,12 +417,17 @@ def main():
         assert merchant.get_by_label('月間販売上限').input_value()=='4'
         resale=page.evaluate("""async(id)=>{
  const f=company(id,S),plan=f.plants[0].householdOutlet,saved=parsePayload(savePayload(S));
+ // Force the old abstract stock below its reorder point; world-mode controlled merchants must not buy it automatically.
+ f.staff.sales=Math.max(f.staff.sales,Math.ceil((f.goods.TRADE?.q??0)/3)+1);
+ const legacyTrial=structuredClone(S),legacyMerchant=company(id,legacyTrial),legacyQty=legacyMerchant.goods.TRADE?.q??0,legacyPurchases=legacyMerchant.journals.filter(j=>j.text==='商品仕入').length;
+ laborAndPlant(legacyTrial,[],'trade');
+ const manualTrade=(legacyMerchant.goods.TRADE?.q??0)===legacyQty&&legacyMerchant.journals.filter(j=>j.text==='商品仕入').length===legacyPurchases;
  const enabled=company(id,saved).plants[0].householdOutlet.quantity===4&&plan.productId==='PRD-C02'&&!f.plants[0].worldPlan;
  const p=structuredClone(S);company(id,p).plants[0].paused=true;worldClearHouseholdMarkets(p,[]);
  const paused=!(p.worldExpansion.householdSales??[]).some(r=>r.sellerId===id);
  const old=S.monthCommitted;render=()=>{};await runMonth();
  const firm=company(id,S),receipt=S.worldExpansion.householdSales?.find(r=>r.sellerId===id),delivery=S.worldExpansion.physicalDeliveries.find(r=>r.buyerId===id);
- return {enabled,paused,close:S.monthCommitted===old+1&&!LAST_MONTH_DIAGNOSTIC,
+ return {enabled,paused,manualTrade,close:S.monthCommitted===old+1&&!LAST_MONTH_DIAGNOSTIC,
   sold:receipt?.quantity===4&&receipt.bookCost===8&&firm.stock['PRD-C02']?.q===2&&!firm._produced,
   linked:delivery?.quantity===6&&firm.stock['PRD-C02']?.domesticCostLayers?.[delivery.id]===2,
   restored:!check(parsePayload(savePayload(S))).length};

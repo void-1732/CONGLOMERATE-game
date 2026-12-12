@@ -4976,7 +4976,7 @@ function laborAndPlant(s,events,industry=null,payroll=null){for(const f of s.fir
    const byType=rawSplitV032(f,produced);let rest=cost;
    for(let i=0;i<RAW_TYPES_V032.length;i++){const t=RAW_TYPES_V032[i],q=byType[t],v=i===RAW_TYPES_V032.length-1?rest:produced?Math.round(cost*q/produced):0,bin=rawBinV032(f,t);bin.q+=q;bin.v+=v;rest-=v}
    f.rawOpsV032.lastProduction={month:ym(s.year,s.month),byType};
- }else if(f.industry==='trade'){const cur=f.goods.TRADE||{q:0,v:0};const q=Math.max(0,Math.floor(f.staff.sales*3)-cur.q);if(q){const amount=localFromBase(q*900,f.country,s);post(f,{goods:amount},{payable:amount},'商品仕入','operating',s);cur.q+=q;cur.v+=amount;f.goods.TRADE=cur;f.payables.push({due:ym(s.year,s.month)+1,amount,note:'商業仕入',account:'payable'});}}
+ }else if(f.industry==='trade'&&!worldLegacyManualOnly(s,f)){const cur=f.goods.TRADE||{q:0,v:0};const q=Math.max(0,Math.floor(f.staff.sales*3)-cur.q);if(q){const amount=localFromBase(q*900,f.country,s);post(f,{goods:amount},{payable:amount},'商品仕入','operating',s);cur.q+=q;cur.v+=amount;f.goods.TRADE=cur;f.payables.push({due:ym(s.year,s.month)+1,amount,note:'商業仕入',account:'payable'});}}
  // Factory fixed costs are real operating expenses even when production is zero.
  if(['auto','manufacturing'].includes(f.industry)){
   for(const p of f.plants){if(p.construction)continue;ensurePlantLocation(f,p);const base=payroll?payroll.fixedCost(f,p):worldFactoryFixedCostBase(s,f,p);spendExpense(f,'otherExpense',localFromBase(base,f.country,s),'工場維持固定費：'+p.name,'operating',s);}
