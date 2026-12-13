@@ -240,6 +240,50 @@ def main(observe_receipts=None):
             g.playerId=importer.id;
             const h=worldInternationalInstallWarehouse(g,importer.id,importer.plants[0].id,sea);
             g.playerId=producer.id;
+            // With four slots left, a two-slot lot must not jump a six-slot
+            // lot in the same depot. Both keep title and reserve the depot.
+            if(!transferFirst){
+              const game=structuredClone(g),world=game.worldExpansion;
+              const moveTo=m=>{game.month=m;game.monthCommitted=ym(1920,m)-1;applyWorldHistory(game);syncWorldIdentities(game);};
+              for(const quantity of [3,1]){
+                const x=worldInternationalPlaceOrder(game,buyer.id,{...options,quantity,cargoLitres:quantity*4,paymentDays:0});
+                worldInternationalActOrder(game,producer.id,x.id,'approve');
+              }
+              moveTo(2);worldResolvePhysicalOrders(game);
+              moveTo(3);worldInternationalReceiveShipments(game);
+              game.playerId=importer.id;
+              const order=worldInternationalPlaceOrder(game,importer.id,{routeId:r.id,warehouseId:h.id,productId:'PRD-R19',
+                quantity:28,unitPriceSeller:1200,maxPaymentBuyer:100000});
+              game.playerId=producer.id;worldInternationalActOrder(game,producer.id,order.id,'approve');
+              moveTo(4);worldResolvePhysicalOrders(game);
+              const [first,last,priority]=world.internationalShipments,april=ym(1920,4),before=JSON.stringify(game);
+              const plan=worldSharedSailingPlan(game,Infinity);
+              const closes=structuredClone(game);
+              closes.year=1922;closes.month=11;
+              if(worldInternationalPlannedMonths(closes,route,{loadKg:2})!==null
+                ||worldInternationalPlannedMonths(game,route,{loadKg:2})!==5)throw Error('Transfer must board before route closes');
+              if(priority.loadKg!==28||first.loadKg!==6||last.loadKg!==2
+                ||plan.get(first.id)!==april+1||plan.get(last.id)!==april+1||before!==JSON.stringify(game))
+                throw Error('Sailing projection bypasses the front of the queue or mutates state');
+              worldInternationalReceiveShipments(game);
+              if(first.transfer.boardedAt!==null||last.transfer.boardedAt!==null
+                ||worldDomesticWarehouseReservations(world,depot.id)!==8||acc(company(producer.id,game),'sales'))
+                throw Error('Smaller lot skipped first transfer or premature revenue');
+              const restored=parsePayload(savePayload(game));
+              restored.month=5;restored.monthCommitted=april;applyWorldHistory(restored);syncWorldIdentities(restored);
+              worldInternationalReceiveShipments(restored);
+              const [a,b]=restored.worldExpansion.internationalShipments;
+              if(a.transfer.boardedAt!==april+1||b.transfer.boardedAt!==april+1||!(a.transfer.seaSequence<b.transfer.seaSequence)
+                ||worldDomesticWarehouseReservations(restored.worldExpansion,depot.id)!==0)
+                throw Error('FIFO departure after save and load');
+              for(let m=6;m<=8;m++){
+                restored.month=m;restored.monthCommitted=ym(1920,m)-1;applyWorldHistory(restored);syncWorldIdentities(restored);
+                worldInternationalReceiveShipments(restored);
+              }
+              if(a.receivedAt!==april+4||b.receivedAt!==april+4||company(buyer.id,restored).stock['PRD-M14'].q!==4
+                ||acc(company(producer.id,restored),'worldShipmentStock')||check(parsePayload(savePayload(restored))).length
+                ||consolidate(restored).errors.length)throw Error('Shared depot FIFO settlement');
+            }
             const order=worldInternationalPlaceOrder(g,buyer.id,{...options,paymentDays:0});
             worldInternationalActOrder(g,producer.id,order.id,'approve');
             const move=m=>{g.month=m;g.monthCommitted=ym(1920,m)-1;applyWorldHistory(g);syncWorldIdentities(g);};
@@ -334,6 +378,7 @@ def main(observe_receipts=None):
         assert all(result.values()), result
         assert not errors, errors
         browser.close()
+    print("PASS shared sailing queue: smaller lot waits behind blocked cargo, save, departure and revenue")
     print("PASS direct and transferred sea freight in both booking orders, depot retention, receipts and save")
     print("PASS domestic receipt and international transshipment competing for one depot, both priorities and release")
     print("PASS shared rail FIFO in both order directions, volume, delayed receipts, migration and tamper rejection")
