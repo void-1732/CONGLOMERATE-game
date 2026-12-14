@@ -276,6 +276,9 @@ def main(observe_receipts=None):
               if(a.transfer.boardedAt!==april+1||b.transfer.boardedAt!==april+1||!(a.transfer.seaSequence<b.transfer.seaSequence)
                 ||worldDomesticWarehouseReservations(restored.worldExpansion,depot.id)!==0)
                 throw Error('FIFO departure after save and load');
+              const pressure=month=>worldInfrastructureRoutePressure(restored,'IR',month)
+                .some(x=>x.buyerId===producer.id&&x.profileId===route.profileId);
+              if(pressure(april+2))throw Error('Unpaid transfer counted as realized income');
               for(let m=6;m<=8;m++){
                 restored.month=m;restored.monthCommitted=ym(1920,m)-1;applyWorldHistory(restored);syncWorldIdentities(restored);
                 worldInternationalReceiveShipments(restored);
@@ -283,6 +286,7 @@ def main(observe_receipts=None):
               if(a.receivedAt!==april+4||b.receivedAt!==april+4||company(buyer.id,restored).stock['PRD-M14'].q!==4
                 ||acc(company(producer.id,restored),'worldShipmentStock')||check(parsePayload(savePayload(restored))).length
                 ||consolidate(restored).errors.length)throw Error('Shared depot FIFO settlement');
+              if(!pressure(april+5)||pressure(april+13))throw Error('Paid sea-leg congestion window');
             }
             const order=worldInternationalPlaceOrder(g,buyer.id,{...options,paymentDays:0});
             worldInternationalActOrder(g,producer.id,order.id,'approve');

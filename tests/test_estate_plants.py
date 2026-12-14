@@ -35,6 +35,10 @@ def main():
    post(seller,{cogs:used},{materials:used},"材料使用","operating",s);
    p.kind=kind;ensureFactoryV21(seller);seller.factoryOps.plans[p.id]=3;
    buyer.factoryOps.mode='detailed';
+   seller.factoryOps.routes[p.id].enabled=true;
+  }else{
+   const c=worldOfferPropertyService(s,s.playerId,seller.id,p.id,'PRD-S14',1,100);
+   worldActOnPropertyService(s,s.playerId,c.id,'cancel');
   }
   seller.lifecycle.phase='withdrawn';seller.lifecycle.exited=ym(s.year,s.month);
   buyer.monthly.profit=10000;buyer.staff.production=200;
@@ -56,7 +60,7 @@ def main():
   if(acc(seller,'cash')!==cash+expected||acc(buyer,'cash')!==funds-expected||
      acc(seller,'ppe')||acc(seller,'accdep')||acc(buyer,'ppe')!==ppe+expected||
      acc(seller,'otherExpense')!==book-1234-expected)throw Error('posting: '+kind);
-  if(specialist&&(seller.factoryOps.plans[p.id]!==undefined||
+  if(specialist&&(seller.factoryOps.plans[p.id]!==undefined||seller.factoryOps.routes[p.id]!==undefined||
      buyer.factoryOps.plans[p.id]!==defaultSpecialistPlanV036(p)||
      buyer.factoryOps.routes[p.id]?.to!==buyer.plants[0].id))throw Error('routing: '+kind);
   const invalid=structuredClone(s);
@@ -107,6 +111,7 @@ def main():
    acc(buyer,'cash')!==funds-price||route.ownerCompanyId!==buyer.id||depot.ownerCompanyId!==buyer.id||
    depot.plantId!==buyer.plants[1].id||phase7EstateInfrastructure(s,seller)!==0)
    throw Error('freight auction '+JSON.stringify(e));
+ const formerDepot=seller.plants[1].id;
  const invalid=structuredClone(s);
  invalid.bankruptcyLiquidations.find(x=>x.firmId===seller.id).logisticsSales.pop();
  let rejected=false;try{parsePayload(savePayload(invalid))}catch{rejected=true}
@@ -114,13 +119,72 @@ def main():
  S=parsePayload(savePayload(s));
  const m=S.monthCommitted;await runMonth();
  if(S.monthCommitted!==m+1)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));
+ company(buyer.id,S).monthly.profit=10000;
+ processBankruptcyLiquidations(S,[]);
+ const after=company(buyer.id,S);
+ if(!after.plants.some(p=>p.id===formerDepot)||check(S).length)
+   throw Error('former depot sale '+JSON.stringify(S.bankruptcyLiquidations)+' '+check(S));
+ S=parsePayload(savePayload(S));await runMonth();
+ if(S.monthCommitted!==m+2)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));
  return S.worldExpansion.domesticRoutes[route.id].ownerCompanyId===buyer.id&&
   S.worldExpansion.domesticWarehouses[depot.id].ownerCompanyId===buyer.id&&!check(S).length;
 }""")
         assert logistics, "route and depot roundtrip"
+        machinery = page.evaluate("""async()=>{
+ S=newWorldGame({country:'JP',era:2020,name:'Used machinery'});VIEW_FIRM=S.playerId;saveAuto=async()=>true;
+ const s=S,add=name=>initFirm(s,{name,country:'JP',industry:'manufacturing',seedBase:2000000});
+ const seller=add('Equipment owner'),buyer=add('Product maker'),source=seller.plants[0],dest=buyer.plants[0];
+ const id='PRD-E09',product='PRD-M25',month=ym(s.year,s.month);
+ for(const f of s.firms)f.auto=f===buyer;
+ for(const f of [seller,buyer]){
+  ensureV09Firm(f,s);ensureCompetitionPolicy(f,s);
+  f.competitive.annualCapexBudgetBase=100000000;f.competitive.reserveBase=0;
+  post(f,{cash:1000000000},{capital:1000000000},'検証資本','financing',s);
+  f.plants[0].kind='integrated';f.plants[0].siteId='JP-TOK';syncPlant(f);
+  for(const k of [id,product]){
+   const tech=WORLD_SUPPLEMENTAL_BY_ID.get(k).tech;
+   if(!f.research.tree.done.includes(tech))f.research.tree.done.push(tech);
+  }
+ }
+ syncWorldIdentities(s);ensureMAState(s);
+ post(current(),{cash:5000000000},{capital:5000000000},'検証用資本','financing',s);
+ executeMADeal(s,s.playerId,seller.id,100,2.5);
+ post(seller,{materials:12000},{cash:12000},'設備仕入','operating',s);seller.stock[id]={q:1,v:12000};
+ const old=worldInstallManufacturingTool(s,seller.id,source.id,id);
+ worldDepreciateAsset(s,old,seller,month,'設備償却');
+ buyer.monthly.profit=10000;
+ seller.lifecycle.phase='withdrawn';seller.lifecycle.exited=month;
+ const idle=structuredClone(s);
+ processBankruptcyLiquidations(idle,[]);
+ if(idle.worldExpansion.manufacturingTools[old.id].retiredAt!=null)throw Error('no unmet order');
+ worldPlanSave(buyer,dest,product,12);
+ const price=old.assetValue-old.accumulatedDepreciation,cash=acc(seller,'cash'),funds=acc(buyer,'cash');
+ const ppe=acc(buyer,'ppe'),sellerPpe=acc(seller,'ppe'),dep=-acc(seller,'accdep');
+ processBankruptcyLiquidations(s,[]);
+ const e=s.bankruptcyLiquidations.find(x=>x.firmId===seller.id),sale=e.toolSales?.[0];
+ const tool=worldManufacturingTool(s,buyer.id,dest.id,id);
+ if(!sale||sale.id!==tool?.id||sale.price!==price||old.retiredAt!==month||tool.condition!==old.condition||
+   acc(seller,'cash')!==cash+price||acc(buyer,'cash')!==funds-price||acc(buyer,'ppe')!==ppe+price||
+   acc(seller,'ppe')!==sellerPpe-old.assetValue||-acc(seller,'accdep')!==dep-old.accumulatedDepreciation||
+   tool.monthlyDepreciation!==100||e.remainingInfrastructure||check(s).length)
+   throw Error('machine auction '+JSON.stringify(e)+' '+check(s));
+ const forged=structuredClone(s);
+ forged.worldExpansion.manufacturingTools[tool.id].previousTitle='WMT-0';
+ let rejected=false;try{parsePayload(savePayload(forged))}catch{rejected=true}
+ if(!rejected)throw Error('forged machine title');
+ S=parsePayload(savePayload(s));
+ const m=S.monthCommitted;await runMonth();
+ if(S.monthCommitted!==m+1)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));
+ const acquired=worldManufacturingTool(S,buyer.id,dest.id,id);
+ if(acquired?.id!==tool.id||acquired.accumulatedDepreciation!==0)throw Error('duplicate depreciation');
+ await runMonth();
+ return S.monthCommitted===m+2&&worldManufacturingTool(S,buyer.id,dest.id,id)?.accumulatedDepreciation===100&&
+  !check(S).length&&!consolidate(S).errors.length;
+}""")
+        assert machinery, "manufacturing machine auction and following close"
         assert not errors, errors
         browser.close()
-        print("PASS estate purchases, budget, PPE, ownership, plans, journals, save and next close", result, "route + depot")
+        print("PASS estate purchases, budget, PPE, ownership, plans, journals, save and next close", result, "route + depot, dedicated machine")
 
 
 if __name__ == "__main__":

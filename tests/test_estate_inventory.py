@@ -100,6 +100,82 @@ def main():
 }""")
         assert all(result.values()), result
         print('PASS estate inventory:', result)
+        parts = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Estate BOM'});
+ const root=company(s.playerId,s);
+ const firm=name=>{
+  const f=initFirm(s,{name,country:'JP',industry:'auto',seedBase:3000000});
+  ensureV09Firm(f,s);ensureCompetitionPolicy(f,s);f.plants[0].siteId='JP-TOK';syncPlant(f);return f;
+ };
+ const ai=firm('Assembler'),f=firm('Reseller');
+ post(root,{cash:1000000000},{capital:1000000000},'検証資本','financing',s);
+ syncWorldIdentities(s);executeMADeal(s,root.id,f.id,100,2.5);
+ const tick=()=>{nextMonthDate(s);s.monthCommitted=ym(s.year,s.month)-1;};
+ const clean=state=>{
+  const errors=[...check(state),...consolidate(state).errors];
+  if(errors.length)throw Error(errors.join('/'));
+  parsePayload(savePayload(state));
+ };
+ const p=ai.plants[0],model=ai.models[0];
+ ai.staff.production=110;ai.staff.designEngineers=10;ai.auto=true;
+ for(const family of ['engine','transmission','chassis','body','electronics']){
+  const values={...PART_FAMILIES[family].defaults};if(family==='engine')values.cost=7500;
+  submitPartProject(s,ai,{family,name:family,values,parent:null,output:null});
+  const project=ai.partOperations.engineering.projects.at(-1);
+  project.status='APPROVED';project.budget=project.estimate;
+ }
+ for(let i=0;i<3;i++){processEngineering(s,ai);tick();}
+ const specs=s.partEconomy.specs.filter(x=>x.ownerFirmId===ai.id);
+ const bom={id:'BOM-'+s.partEconomy.nextSerial++,name:'BOM',approvedAt:ym(s.year,s.month),
+  lines:Object.fromEntries(specs.map(x=>[x.family,partKey(x)]))};
+ ai.partOperations.designBoms=[bom];
+ ai.partOperations.approvedModels=[{modelId:model.id,bomId:bom.id,plantId:p.id}];
+ model.componentMode='detailed';ai.plans[model.id]=18;
+ ai.competitive.annualCapexBudgetBase=100000000;ai.competitive.reserveBase=0;
+ const key=bom.lines.engine,spec=partRecord(s,key),review=reviewLineInvestment(s,ai,p,spec,null,true);
+ if(review.reason)throw Error(review.reason);
+ const job=proposeLineJob(s,ai,p,review.kind,review.lineId,key,review.delta,'ai',review);
+ startIndependentLineJob(s,ai,job,[]);
+ for(let i=0;i<4;i++){tick();advanceComponentLines(s,[]);}
+ for(const type of SUPPLY_TYPES){
+  post(ai,{materials:2000},{cash:2000},'検証用資材','operating',s);
+  const st=ai.stock[type]??={q:0,v:0};st.q+=200;st.v+=2000;
+ }
+ produceBomParts(s);
+ const available=ai.partOperations.inventoryLots.reduce((n,l)=>n+l.quantity,0);
+ if(available<7)throw Error(JSON.stringify(ai.partOperations.productionPlans));
+ const bid=externalPartUnitPrice(s,ai,spec)*2;
+ const place=q=>placePartOrder(s,f,ai,p,f.plants[0],key,q,bid,{orderDay:1,paymentDays:0});
+ const received=place(4);dispatchPartOrder(s,received);
+ while(ym(s.year,s.month)<received.arrivalDue)tick();
+ acceptPartOrders(s);
+ const first=place(1),second=place(1);dispatchPartOrder(s,second);
+ const cash=acc(f,'cash'),counter=acc(ai,'cash'),baseQty=available-4;
+ ai.plans[model.id]=baseQty+2;
+ f.lifecycle.phase='withdrawn';f.lifecycle.exited=ym(s.year,s.month);
+ processBankruptcyLiquidations(s,[]);
+ const e=s.bankruptcyLiquidations.find(x=>x.firmId===f.id);
+ if(!e?.partSales?.length)throw Error(JSON.stringify([e,independentLineMarket(s,ai,spec)]));
+ const sale=s.partEconomy.orders.find(x=>x.orderId===e.partSales[0]);
+ const value=partOrderValue(sale),retained=f.partOperations.inventoryLots.find(l=>l.lotId===received.lotId),
+  acquired=ai.partOperations.inventoryLots.find(l=>l.lotId===sale.lotId);
+ const refund=[first,second].every(x=>x.state==='CANCELLED'&&x.refund.paidAt===e.startedMonth)&&
+  received.state==='SETTLED'&&!acc(ai,'componentTransit')&&!acc(f,'partSupplierAdvances')&&!acc(ai,'partCustomerAdvances');
+ const paid=acc(f,'cash')===cash+bid*2+value&&acc(ai,'cash')===counter-bid*2-value&&value===2*externalPartUnitPrice(s,ai,spec);
+ const lineage=sale.inputs[0].id===retained.lotId&&retained.quantity===2&&retained.cost===bid*2&&
+  acquired.origin.orderId===sale.orderId&&acquired.quantity===2&&acquired.cost===value&&e.remainingStockLots>0;
+ clean(s);
+ const reject=fn=>{const copy=structuredClone(s);fn(copy);try{parsePayload(savePayload(copy));return false;}catch{return true;}};
+ const tamper=reject(x=>x.partEconomy.orders.at(-1).estateSite='JP-YOK')&&
+  reject(x=>x.bankruptcyLiquidations.find(z=>z.firmId===f.id).partSales.pop())&&
+  reject(x=>x.partEconomy.orders.at(-1).inputs[0].cost++);
+ const snapshot=JSON.stringify(s.partEconomy.orders);
+ processBankruptcyLiquidations(s,[]);
+ const stable=JSON.stringify(s.partEconomy.orders)===snapshot&&e.partSales.length===1;
+ return {refund,paid,lineage,tamper,stable};
+}""")
+        assert all(parts.values()), parts
+        print('PASS estate component order refunds, sale, lot provenance and save:', parts)
         browser.close()
 
 

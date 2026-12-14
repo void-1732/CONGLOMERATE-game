@@ -59,6 +59,35 @@ def main():
  return [isActiveCorporateFirm(company(c.id)),controller(S,c.id),check(S)];
 }""", case)
         assert result == [True, True, []], result
+        mixed = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Mixed estate'}),buyer=company(s.playerId,s);
+ const [f,a,b]=s.firms.filter(x=>x!==buyer&&x.country==='JP'&&x.owners.every(o=>o.id==='PUBLIC')&&x.plants.length);
+ for(const x of [buyer,a,b])post(x,{cash:1000000000},{capital:1000000000},'検証資本','financing',s);
+ for(const x of [buyer,a,b])executeMADeal(s,x.id,f.id,10,2.5);
+ f.distress={stage:3,months:4};
+ post(f,{labor:acc(f,'cash')+100000},{wagesDue:acc(f,'cash')+100000},'未払賃金','operating',s);
+ post(f,{labor:acc(f,'cash')-1000},{cash:acc(f,'cash')-1000},'賃金支払','operating',s);
+ competitorEvolution(s,[]);
+ const q=phase7RescueQuote(s,buyer.id,f.id);
+ const bad=structuredClone(s);
+ bad.equityLinks=bad.equityLinks.filter(l=>l.parentId!==b.id||l.childId!==f.id);
+ const raw=JSON.stringify(bad);
+ let blocked=false;
+ try{phase7RescueEstate(bad,buyer.id,f.id)}catch(e){blocked=e.message.includes('取得原価')}
+ if(!blocked||JSON.stringify(bad)!==raw)throw Error('late seller failure not atomic');
+ const next=phase7RescueEstate(s,buyer.id,f.id);
+ const restored=parsePayload(savePayload(next));
+ const r=restored.bankruptcyLiquidations.find(e=>e.firmId===f.id).rescue;
+ const cash=x=>acc(company(x.id,restored),'cash')-acc(x,'cash');
+ if(!isDirectWhollyOwnedChild(company(buyer.id,restored),company(f.id,restored))||
+   cash(buyer)!==-q.total||r.blocks.length!==3||r.blocks.reduce((n,x)=>n+x.shares,0)!==f.sharesOutstanding*.90||
+   [a,b].some(seller=>cash(seller)!==q.offers.find(o=>o.sellerId===seller.id).amount)||
+   check(restored).length||consolidate(restored).errors.length)throw Error('mixed consideration mismatch');
+ r.blocks[1].shares++;
+ try{parsePayload(savePayload(restored))}catch{return true}
+ return false;
+}""")
+        assert mixed
         assert not errors, errors
         browser.close()
         print("PASS rescue purchase, working capital, debt discharge, hiring, audit, restore and close")

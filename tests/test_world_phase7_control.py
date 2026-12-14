@@ -909,7 +909,21 @@ try{
  post(lender,{cash:own},{otherRevenue:own},'検証用営業収入','operating',S);
  VIEW_FIRM=lender.id;render();
  document.querySelector('#loanSubs').value=borrower.id;
+ // The subsidiary has cash, but the parent cannot use it to make an oversized loan.
+ const preCash=acc(borrower,'cash'),preParent=acc(lender,'cash'),draws=borrower.loans.length;
+ document.querySelector('#loanAmount').value='20000';groupLoan();
+ const separate=preCash===acc(borrower,'cash')&&preParent===acc(lender,'cash')&&borrower.loans.length===draws;
  document.querySelector('#loanAmount').value='10000';groupLoan();
+ const pair=S.intercompanyTx.findLast(x=>x.groupDraw);
+ const balanced=acc(lender,'cash')===preParent-pair.groupDraw.amount&&acc(borrower,'cash')===preCash+pair.groupDraw.recv;
+ const rejectsPair=change=>{
+  const bad=structuredClone(S),row=bad.intercompanyTx.find(t=>t.id===pair.id);
+  change(bad,row);
+  try{parsePayload(savePayload(bad))}catch(e){return e.message.includes('会社間貸付')}
+  return false;
+ };
+ const rejected=rejectsPair((s,t)=>t.groupDraw.recv++)&&rejectsPair((s,t)=>t.buyer=t.seller)&&
+  rejectsPair((s,t)=>s.intercompanyTx.splice(s.intercompanyTx.indexOf(t),1));
  const loan=borrower.loans.find(l=>l.parent===lender.id),id=loan.id;
  const opened=loan.acquisitionFunding.remaining===restricted&&phase7AcquisitionCash(S,lender)===0;
  const asLegacy=save=>{
@@ -948,7 +962,7 @@ try{
   &&phase7RestrictedCash(partial,partialLender)===previousRestricted-taxDue+cashOfJournal(partialReceipt)
   &&!check(parsePayload(savePayload(partial))).length;
  const clean=!check(loaded).length&&!consolidate(loaded).errors.length&&phase7RestrictedCash(loaded,company(lender.id,loaded))===41667;
- return {opened,repaid,audited,tamper,recoveredOrigin,recoveredCash,fallback,clean};
+ return {opened,repaid,audited,tamper,recoveredOrigin,recoveredCash,fallback,clean,separate,balanced,rejected};
 }""")
         assert all(loan_funding.values()),loan_funding
         print("PASS Phase 7 SPEC-117: audited loan repayment, legacy origin recovery and restriction of unproven principal")
