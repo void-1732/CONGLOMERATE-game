@@ -53,6 +53,35 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
 }""")
         assert all(opening.values()), opening
         print("PASS initial world firm and facility allocation:", len(opening), flush=True)
+        protection = page.evaluate("""()=>{
+ const s=newWorldGame({country:'US',name:'Technology history'}),owner=company(s.playerId,s);
+ const peer=s.firms.find(f=>f!==owner&&f.country==='US');
+ const t=TECH_NODES.find(n=>n.year<=1900&&!n.prereq.length&&!owner.research.tree.done.includes(n.id));
+ if(!t||!peer)throw Error('missing independent research target');
+ owner.staff.research=5;owner.rnd.budgetBase=10000;
+ owner.research.tree.active=[{id:t.id,progress:t.cost-.0001}];
+ progressTechTree(s,owner,[]);
+ const r=s.worldExpansion.techReferences.US[t.id],empty=new Map();
+ const baseline={...s,year:1916,month:12},expiry={...s,year:1917,month:1};
+ const held=worldTechResearchMultiplier(baseline,peer,t,empty);
+ const after=worldTechResearchMultiplier(expiry,peer,t,empty);
+ const unsigned={...expiry,worldExpansion:{...s.worldExpansion,techReferences:{}}};
+ const reference=worldTechResearchMultiplier(unsigned,peer,t,empty);
+ const issued=owner.research.completed.find(x=>x.techId===t.id);
+ worldRetainResearchHistory(s,owner,0);
+ const loaded=parsePayload(savePayload(s)),firm=company(owner.id,loaded);
+ const tampered=structuredClone(loaded);tampered.worldExpansion.techReferences.US[t.id].expiresAt--;
+ let rejected=false;try{parsePayload(savePayload(tampered))}catch{rejected=true}
+ return {retained:worldResearchHistory(firm).some(x=>x.techId===t.id&&x.month===issued.month),
+   dates:r.month===ym(1900,1)&&r.expiresAt===ym(1917,1)&&worldTechReferenceYears('JP',ym(1995,7))===20&&
+     worldTechReferenceYears('US',ym(1995,6))===0&&worldTechReferenceYears('FR',ym(2020,1))===0,
+   active:held===worldTechResearchMultiplier({...unsigned,year:1916,month:12},peer,t,empty),
+   imitation:after<reference&&worldTechResearchMultiplier(expiry,owner,t,empty)===worldTechResearchMultiplier(unsigned,owner,t,empty),
+   display:worldTechReferencePanel(expiry,peer,t).includes('満了'),rejected,
+   catalog:TECH_NODES.length===800,clean:!check(loaded).length};
+}""")
+        assert all(protection.values()), protection
+        print("PASS dated imitation effort, retention, save and tamper", protection, flush=True)
         diffusion = page.evaluate("""()=>{
 const s=newWorldGame({country:'JP',name:'Knowledge diffusion'}),f=company(s.playerId,s);
 const n=TECH_NODES.find(x=>x.year<=1900&&!x.prereq.length);
@@ -381,7 +410,9 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
   storage:at(1900,1,'JP','PRD-S04')===1&&at(1912,1,'JP','PRD-S04')===1,
   storageDomestic:!worldSectorStoragePaths({...s,year:1911,month:12},'JP').domestic.includes('JP-YOKOHAMA-SHINKO')&&worldSectorStoragePaths({...s,year:1912,month:1},'JP').domestic.includes('JP-YOKOHAMA-SHINKO'),
   storageInternational:worldSectorStoragePaths({...s,year:1900,month:1},'JP').international.includes('US-JP-SEATTLE-STEAM')&&!worldSectorStoragePaths({...s,year:1941,month:8},'JP').international.includes('US-JP-SEATTLE-STEAM'),
-  cargoInsurance:at(1911,12,'JP','PRD-S07')===0&&at(1912,1,'JP','PRD-S07')===1&&at(2020,1,'US','PRD-S07')===0,
+  cargoInsurance:at(1911,12,'JP','PRD-S07')===0&&at(1912,1,'JP','PRD-S07')===1
+   &&at(1949,12,'US','PRD-S07')===0&&at(1950,1,'US','PRD-S07')===1&&at(2020,1,'US','PRD-S07')===1
+   &&at(2020,1,'UK','PRD-S07')===0,
   other:at(1900,1,'JP','PRD-S12')===1,
   scores:Object.values(worldIndependentSectorScores(s,'JP')).every(Number.isFinite)};
 }""")
