@@ -263,7 +263,27 @@ def test_world_manual_restart(browser, origin):
         plan.fill("0")
         apply.click()
         assert page.evaluate("Object.values(current().plans).every(q=>q===0)")
-        page.evaluate("runMonth()")
+        # Hold a real operation save at its first IndexedDB write. Starting a
+        # close twice must publish the newer generation exactly once.
+        overlapping = page.evaluate("""async()=>{
+          const write=idbWrite,month=S.monthCommitted;
+          let release,started;
+          const gate=new Promise(resolve=>{release=resolve}),begin=new Promise(resolve=>{started=resolve});
+          try{
+            idbWrite=async(...args)=>{started();await gate;return write(...args)};
+            if(pendingSnapshotWrite)await pendingSnapshotWrite;
+            const prior=saveAuto();await begin;
+            const closing=runMonth(),duplicate=runMonth();
+            const queued=MONTH_RUNNING&&SAVE_BUSY&&S.monthCommitted===month;
+            release();
+            await Promise.all([prior,closing,duplicate]);
+            const meta=await idbRead('meta','active');
+            const latest=parsePayload((await idbRead('snapshots','auto:'+meta.slot)).serialized);
+            return [queued,!LAST_MONTH_DIAGNOSTIC,!SAVE_BUSY&&!MONTH_RUNNING,
+                    S.monthCommitted===month+1,latest.monthCommitted===S.monthCommitted];
+          }finally{release();idbWrite=write}
+        }""")
+        assert overlapping == [True] * 5, overlapping
         reminder=page.locator("[data-production-reminder]")
         assert "0台" in reminder.inner_text()
         reminder.get_by_role("button",name="生産計画を確認").click()

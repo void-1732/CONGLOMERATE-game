@@ -741,6 +741,26 @@ try{
  try{worldLegacyManualPurchase(S,buyer,'steel',2,'primary');out.overbook=false}catch{out.overbook=buyer.supply.inbound.filter(x=>x.id===order.id).length===1}
  deliverMaterials(S,buyer,[]);out.early=buyer.stock.steel.q===q0&&buyer.supply.inbound.some(x=>x.id===order.id);
  const restored=parsePayload(savePayload(S));out.restore=company(buyer.id,restored).supply.inbound.some(x=>x.id===order.id&&x.manualGroup===true&&x.qty===3);
+ const switched=structuredClone(restored),sb=company(buyer.id,switched);
+ ensureV10Delegation(sb);
+ const keep=JSON.stringify(sb.supply.inbound);
+ for(const mode of ['delegated','manual']){
+  sb.delegate.mode=mode;sb.auto=mode==='delegated';
+  sb.delegate.automation={procurement:true,price:false,marketing:false,maintenance:false,limitBase:100000};
+  for(const type of SUPPLY_TYPES)sb.supply.contracts[type].autoOrder=true;
+  autoOperations(switched,sb);procureNetwork(switched,[]);
+  out[mode]=JSON.stringify(sb.supply.inbound)===keep&&acc(sb,'cash')===c0&&sb.stock.steel.q===q0&&
+    SUPPLY_TYPES.every(t=>sb.supply.lastAttempt[t].ordered===0);
+ }
+ // Existing purchase reservations protect cash even at a delayed delivery.
+ switched.worldExpansion.maReservations=[{buyerId:sb.id,amountLocal:c0}];
+ sb.supply.inbound.find(x=>x.id===order.id).due=month;
+ deliverMaterials(switched,sb,[]);
+ out.held=sb.stock.steel.q===q0&&acc(sb,'cash')===c0&&sb.supply.inbound.some(x=>x.id===order.id&&x.qty===3&&x.due===month+1);
+ switched.worldExpansion.maReservations=[];
+ sb.supply.inbound.find(x=>x.id===order.id).due=month;
+ deliverMaterials(switched,sb,[]);
+ out.released=sb.stock.steel.q===q0+3&&acc(sb,'cash')===c0-cost&&!sb.supply.inbound.some(x=>x.id===order.id);
  const lost=structuredClone(S),lb=company(buyer.id,lost),ls=company(seller.id,lost);
  lb.supply.inbound.find(x=>x.id===order.id).due=month;
  lost.supplyNetwork.nodes=lost.supplyNetwork.nodes.filter(x=>x.id!==node);
@@ -752,8 +772,8 @@ try{
  delete S.supplyRisk.active[node];out.clean=!check(S).length&&!check(parsePayload(savePayload(S))).length;
  return out;
 }""")
-        assert len(delayed_manual)==8 and all(delayed_manual.values()),delayed_manual
-        print("PASS SPEC-096/100 delayed domestic group procurement and cancellation: 8/8")
+        assert len(delayed_manual)==12 and all(delayed_manual.values()),delayed_manual
+        print("PASS SPEC-096/100 delegation, protected cash, delayed procurement and cancellation: 12/12")
         shareholder_premium=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Individual shareholder thresholds'}),buyer=company(s.playerId,s);
  const target=s.firms.find(f=>f.id!==buyer.id&&f.country==='JP'&&f.owners.every(o=>o.id==='PUBLIC')&&f.shareBlocks?.length===5);

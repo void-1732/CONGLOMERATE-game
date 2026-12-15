@@ -104,6 +104,35 @@ def main():
  return [run('JP'),run('UK'),check(parsePayload(savePayload(s)))];
 }""")
         assert result == [[], [], []], result
+        brand = page.evaluate("""()=>{
+ const state=year=>newWorldGame({country:'US',name:'Brand',era:year});
+ const s=state(1900),us=company(s.playerId,s),later=state(2020),other=company(later.playerId,later);
+ const basis=us.brandOrigin,model=us.models[0],score=()=>segmentCompatibility(us,model,'mass',s,'US');
+ const reference=score();
+ us.brand.US+=10;
+ const raised=score();
+ const advertised=basis.bps===worldBrandWeight(us)&&raised>reference;
+ model.mergerBrandOrigin=other.brandOrigin;
+ const retained=Math.abs(score()/raised-other.brandOrigin.bps/basis.bps)<1e-9;
+ delete model.mergerBrandOrigin;
+ const year=worldBrandOrigin('US',2050);
+ const legacy=structuredClone(s);delete legacy.worldExpansion.brandOriginVersion;
+ for(const f of legacy.firms)delete f.brandOrigin;
+ const old=parsePayload(savePayload(legacy));
+ const offers=[{id:'a',f:us,target:10000},{id:'b',f:other,target:10000}];
+ const demand=worldAllocateBrandedOffers(offers,10000);
+ offers[0].target=1;
+ const limited=worldAllocateBrandedOffers(offers,10001);
+ const bad=structuredClone(s);company(us.id,bad).brandOrigin.bps++;
+ let rejected=false;try{parsePayload(savePayload(bad))}catch(e){rejected=e.message.includes('ブランド')}
+ const restored=parsePayload(savePayload(s)),f=company(us.id,restored);
+ return {advertised,retained,rejected,legacy:worldBrandWeight(company(us.id,old))===10000,
+  dated:basis.bps!==other.brandOrigin.bps&&basis.referenceYear===1900&&year.referenceYear<=2022,
+  demand:demand.get('a')+demand.get('b')===10000&&demand.get('a')!==demand.get('b')&&limited.get('a')===1,
+  history:worldBrandPanel(f).includes('1900')&&worldBrandWeight(f)===basis.bps&&!check(restored).length};
+}""")
+        assert all(brand.values()), brand
+        print("PASS fixed founding-market brand weight, recognition, sales and legacy saves", brand)
         assert not errors, errors
         browser.close()
         print("PASS quarterly training, passenger and storage offers, trade terms and city retail settlement")

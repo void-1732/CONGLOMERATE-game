@@ -21,9 +21,9 @@ def main():
         page.wait_for_function("STORAGE_READY")
         result = page.evaluate("""async()=>{
  const outcomes=[];
- for(const kind of ['engine','body','components','service']){
+ for(const kind of ['engine','body','components','service','wire','depreciated']){
   const s=newWorldGame({country:'JP',name:'Estate '+kind});
-  const specialist=kind!=='service',industry=specialist?'manufacturing':'service';
+  const specialist=['engine','body','components'].includes(kind),industry=specialist||kind==='wire'?'manufacturing':'service';
   const setup=name=>{
    const f=initFirm(s,{name,country:'JP',industry,seedBase:2000000});
    ensureV09Firm(f,s);ensureCompetitionPolicy(f,s);return f;
@@ -36,6 +36,10 @@ def main():
    p.kind=kind;ensureFactoryV21(seller);seller.factoryOps.plans[p.id]=3;
    buyer.factoryOps.mode='detailed';
    seller.factoryOps.routes[p.id].enabled=true;
+  }else if(kind==='wire'){
+   for(const f of [seller,buyer])setWireProductionPlan(f,f.plants[0],1,WIRE_RECIPE.inputProductId);
+   const used=['steel','rubber'].reduce((n,key)=>n+consume(seller,key,seller.stock[key].q),0);
+   post(seller,{cogs:used},{materials:used},'材料使用','operating',s);
   }else{
    const c=worldOfferPropertyService(s,s.playerId,seller.id,p.id,'PRD-S14',1,100);
    worldActOnPropertyService(s,s.playerId,c.id,'cancel');
@@ -44,10 +48,11 @@ def main():
   buyer.monthly.profit=10000;buyer.staff.production=200;
   buyer.competitive.annualCapexBudgetBase=100000000;buyer.competitive.reserveBase=0;
   post(buyer,{cash:1000000000},{capital:1000000000},'検証資金','financing',s);
-  post(seller,{depreciation:1234},{accdep:1234},'償却','operating',s);
+  const dep=kind==='depreciated'?acc(seller,'ppe'):1234;
+  post(seller,{depreciation:dep},{accdep:dep},'償却','operating',s);
   syncPlant(seller);syncWorldIdentities(s);
   const cash=acc(seller,'cash'),funds=acc(buyer,'cash'),book=acc(seller,'ppe'),ppe=acc(buyer,'ppe');
-  const expected=Math.round((book-1234)*.8*p.condition/100);
+  const expected=Math.max(1,Math.round((book-dep)*.8*p.condition/100));
   const blocked=structuredClone(s);
   company(buyer.id,blocked).competitive.annualCapexBudgetBase=0;
   processBankruptcyLiquidations(blocked,[]);
@@ -59,7 +64,7 @@ def main():
    throw Error('sale: '+kind+' '+JSON.stringify(e));
   if(acc(seller,'cash')!==cash+expected||acc(buyer,'cash')!==funds-expected||
      acc(seller,'ppe')||acc(seller,'accdep')||acc(buyer,'ppe')!==ppe+expected||
-     acc(seller,'otherExpense')!==book-1234-expected)throw Error('posting: '+kind);
+     acc(seller,'otherExpense')!==Math.max(0,book-dep-expected)||-acc(seller,'otherRevenue')!==Math.max(0,expected-book+dep))throw Error('posting: '+kind);
   if(specialist&&(seller.factoryOps.plans[p.id]!==undefined||seller.factoryOps.routes[p.id]!==undefined||
      buyer.factoryOps.plans[p.id]!==defaultSpecialistPlanV036(p)||
      buyer.factoryOps.routes[p.id]?.to!==buyer.plants[0].id))throw Error('routing: '+kind);
@@ -76,11 +81,12 @@ def main():
     S.worldExpansion.facilities['FAC-'+p.id]?.ownerCompanyId!==buyer.id||
     S.bankruptcyLiquidations.find(x=>x.firmId===seller.id).plantSales.length!==1||
     check(S).length)throw Error('following month: '+kind+' '+JSON.stringify(check(S)));
+  if(kind==='wire'&&(acquired.wirePlan!==undefined||acquired.wireInputStockKey!==undefined))throw Error('inherited instruction');
   outcomes.push(kind);
  }
  return outcomes;
 }""")
-        assert result == ["engine", "body", "components", "service"], result
+        assert result == ["engine", "body", "components", "service", "wire", "depreciated"], result
         logistics = page.evaluate("""async()=>{
  S=newWorldGame({country:'JP',name:'Logistics auction'});VIEW_FIRM=S.playerId;
  const s=S,add=name=>initFirm(s,{name,country:'JP',industry:'service',seedBase:2000000});

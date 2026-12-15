@@ -1556,6 +1556,58 @@ function segmentMarketMix(s,code){const w=s.world[code],p=MARKET_SEGMENTS,wealth
 function segmentedDemandUnits(s,code,total){const mixes=segmentMarketMix(s,code),keys=Object.keys(MARKET_SEGMENTS),target=keys.map(k=>({id:k,raw:total*mixes[k],units:Math.floor(total*mixes[k])}));
  let left=total-target.reduce((a,b)=>a+b.units,0);target.sort((a,b)=>(b.raw-b.units)-(a.raw-a.units));for(let i=0;i<left;i++)target[i%target.length].units++;
  return Object.fromEntries(target.map(x=>[x.id,x.units]));}
+// SPEC-071. A brand keeps its founding market's economic reach even when
+// recognition changes. The five percent ceiling is a game balance parameter,
+// not an observed brand valuation. No interpolation with future GDP data.
+const worldBrandYears=new Map();
+function worldBrandOrigin(country,year){
+ const referenceYear=Math.min(year,1900+(WORLD_REFERENCE_GDP[country]?.length??0)-1);
+ const gdp=worldReferenceGdp(country,referenceYear);
+ if(!(gdp>0))return {country,year,referenceYear:null,bps:10000};
+ if(!worldBrandYears.has(referenceYear)){
+  const total=Object.keys(WORLD_REFERENCE_GDP).reduce((sum,c)=>sum+(worldReferenceGdp(c,referenceYear)??0),0);
+  worldBrandYears.set(referenceYear,total);
+ }
+ return {country,year,referenceYear,bps:10000+Math.round(500*gdp/worldBrandYears.get(referenceYear))};
+}
+function worldBrandWeight(f,m){
+ return (m?.mergerBrandOrigin??f?.brandOrigin)?.bps??10000;
+}
+function worldValidateBrandOrigin(s,f){
+ const verify=b=>{
+  if(!b||!Object.hasOwn(COUNTRIES,b.country)||!Number.isSafeInteger(b.year)||b.year<1900||b.year>s.year)
+    throw Error('ブランド創業記録が不正');
+  const basis=worldBrandOrigin(b.country,b.year);
+  if(b.bps!==basis.bps||b.referenceYear!==basis.referenceYear)throw Error('ブランド基礎係数が不正');
+ };
+ if(f.brandOrigin!==undefined||s.worldExpansion.brandOriginVersion===1)verify(f.brandOrigin);
+ for(const m of f.models)if(m.mergerBrandOrigin!=null)verify(m.mergerBrandOrigin);
+}
+function worldBrandPanel(f){
+ const b=f.brandOrigin;
+ if(!b)return '';
+ return '<p class="mk-sub">ブランド基礎係数 ×'+(b.bps/10000).toFixed(4)+' ／ '+esc(NAMES[b.country])+'・'+b.year+
+  '年創業。'+(b.referenceYear?b.referenceYear+'年の収録国GDP構成比で補正（最大5%）':'GDP資料なし・補正なし')+
+  '。広告や品質による認知度の変化は別に反映します。</p>';
+}
+// Weight competing, available offers only. A recognised name cannot sell
+// more than its real stock, or capture demand beyond the city's limit.
+function worldAllocateBrandedOffers(rows,demand){
+ const total=rows.reduce((n,o)=>n+o.target,0);
+ if(total<=demand||rows.every(o=>worldBrandWeight(o.f)===worldBrandWeight(rows[0].f)))
+  return worldAllocatePlannedDemand(rows,demand);
+ const result=new Map(rows.map(o=>[o.id,0]));
+ let remaining=demand,pool=rows.filter(o=>o.target>0);
+ while(remaining>0&&pool.length){
+  const weights=pool.map(o=>({id:o.id,target:BigInt(o.target)*BigInt(worldBrandWeight(o.f))}));
+  const shares=worldAllocatePlannedDemand(weights,remaining);
+  const capped=pool.filter(o=>shares.get(o.id)>o.target);
+  if(!capped.length){for(const [id,q] of shares)result.set(id,q);break;}
+  for(const o of capped){result.set(o.id,o.target);remaining-=o.target;}
+  pool=pool.filter(o=>!result.get(o.id));
+ }
+ return result;
+}
 function segmentCompatibility(f,m,seg,s,code){const def=MARKET_SEGMENTS[seg],d=m.design||DESIGN_DEFAULT,grade=m.gradeKey||d.grade||'standard',parts=m.optionPacks||d.packs||[],derived=designAnalysis(d,f.tech,f.research?.levels||{},techBenefits(f));
  let affinity=def.audience.includes(d.audience)?1.65:.76;
  if(seg==='premium')affinity*=grade==='luxury'?2.05:grade==='touring'?1.42:grade==='economy'?.47:1;
@@ -1579,7 +1631,7 @@ function segmentCompatibility(f,m,seg,s,code){const def=MARKET_SEGMENTS[seg],d=m
  };
  affinity*=appearance[d.exterior||'balanced']?.[seg]||1;
  const priceTerm=Math.pow(7500/Math.max(100,m.priceBase),def.elasticity);
- const score=(.36+derived.performance/100*def.performance+derived.quality/100*def.quality)*derived.desirability*affinity*priceTerm*modelAgeFactor(m)*(.2+Math.max(f.brand[code]||0,code===f.country?(m.mergerBrandRecognition??0):0)/100)*(.2+(f.dealers[code]||0)/100);
+ const score=(.36+derived.performance/100*def.performance+derived.quality/100*def.quality)*derived.desirability*affinity*priceTerm*modelAgeFactor(m)*(worldBrandWeight(f,m)/10000)*(.2+Math.max(f.brand[code]||0,code===f.country?(m.mergerBrandRecognition??0):0)/100)*(.2+(f.dealers[code]||0)/100);
  return Math.max(.0001,score);
 }
 function segmentMarketPanel(){const code=VIEW_COUNTRY,w=S.world[code],f=current(),count=Math.max(0,Math.round(w.demand*(1+w.cycle)*(w.war?.6:1))),groups=segmentedDemandUnits(S,code,count),last=f?.marketHistory?.at(-1),segments=last?.markets?.[code]?.segments||{};
@@ -2620,6 +2672,7 @@ function worldValidateLabor(s){
 function initFirm(s,{name,country,industry='auto',player=false,strategy='growth',seedBase=1900000,size=1,publicOwnership=true}){
  worldRequireInitialLabor(s,country,size);
  const id='F'+s.seq++,fx=worldReferenceFx(country,s), f={id,name,country,industry,player,strategy,owners:publicOwnership?[{id:'PUBLIC',econ:1,vote:1}]:[],ledger:{},journals:[],payables:[],receivables:[],loans:[],stock:{steel:{q:0,v:0},rubber:{q:0,v:0}},goods:{},models:[],projects:[],rnd:{progress:0,target:'engine',budgetBase:12000},tech:1,plant:{capacity:Math.max(5,Math.round(45*size)),condition:92,assetCost:localFromBase(420000*size*eraCostFactor(s.year),country,s),construction:null},staff:worldInitialStaff(size),staffTarget:{},brand:{},dealers:{},adBudgets:{},plans:{},researchRights:['basic-engine'],distress:{stage:0,months:0},reserveUnits:4000,resourceStock:0,marketPresence:[country],monthly:{sales:0,cogs:0,profit:0,units:0,spent:0},history:[],auto:!player,contractPriority:'standard'};
+ if(s.worldExpansion||s.config?.scenario==='world')f.brandOrigin=worldBrandOrigin(country,s.year);
  s.firms.push(f);post(f,{cash:localFromBase(seedBase,country,s)},{capital:localFromBase(seedBase,country,s)},'創業資本','financing',s);const factoryCost=f.plant.assetCost;post(f,{ppe:factoryCost},{cash:factoryCost},'事業設備・施設の取得','investing',s);f.brand[country]=35;f.dealers[country]=45;
  if(industry==='auto'||industry==='manufacturing'){
  const modelId='M'+s.seq++;f.models.push({id:modelId,name:industry==='auto'?'ツーリング 01':'標準製品',priceBase:Math.round(7500*eraCostFactor(s.year)),performance:58,quality:61,segment:'標準',status:'active',months:0});f.goods[modelId]={q:0,v:0};f.plans[modelId]=Math.round(f.plant.capacity*0.86);const steel= Math.round(95*size),rubber=Math.round(95*size),initialMat=eraCostFactor(s.year),val=localFromBase((steel*COUNTRIES[country].steel+rubber*COUNTRIES[country].rubber)*initialMat,country,s);post(f,{materials:val},{cash:val},'創業時の実材料仕入','operating',s);f.stock.steel={q:steel,v:localFromBase(steel*COUNTRIES[country].steel*initialMat,country,s)};f.stock.rubber={q:rubber,v:val-f.stock.steel.v};
@@ -4526,7 +4579,8 @@ function phase8PostMergerSaleReceiptValid(s,p,q,r){
 }
 function phase7UsedPlantReceiptValid(s,sellerId,earliest,r,prefix){
  if(!r||typeof r.id!=='string'||!Number.isSafeInteger(r.month)||r.month<earliest
-  ||r.month>ym(s.year,s.month)||![r.gross,r.dep,r.price].every(Number.isSafeInteger)||r.price<=0||r.dep<0||r.gross<=r.dep
+  ||r.month>ym(s.year,s.month)||![r.gross,r.dep,r.price].every(Number.isSafeInteger)||r.price<=0||r.dep<0||r.gross<=0||
+    (r.gross<=r.dep&&!(prefix==='倒産清算'&&r.gross===r.dep&&r.price===1))
   ||!Number.isSafeInteger(r.sellerJournal)||r.buyerJournal!==r.sellerJournal+1)return false;
  const seller=company(sellerId,s),buyer=company(r.buyerId,s),gain=r.price-(r.gross-r.dep);
  return !!seller&&!!buyer&&seller!==buyer
@@ -4565,8 +4619,8 @@ function phase8PostMergerWorkforceReceiptValid(s,p,q){
 // Ordinary pooled PPE only; separately tracked world assets or historical plant links are excluded.
 function phase8PostMergerSaleBasis(s,f,p,liquidation=false){
  if(!phase8PostMergerPlantCandidate(s,f,p,true,liquidation)||(!liquidation&&f.plants.length<2))return null;
- if(f.plants.some(q=>(!liquidation&&!['integrated','assembly'].includes(q.kind))||q.construction||q.renovation||(q.componentLines??[]).length))return null;
- if((!liquidation&&worldDomesticOwnedAssets(s,f.id).length)||Object.values(s.worldExpansion.powerGenerators??{}).some(a=>a.ownerCompanyId===f.id)
+ if(f.plants.some(q=>(!liquidation&&(!['integrated','assembly'].includes(q.kind)||(q.componentLines??[]).length))||q.construction||q.renovation))return null;
+ if((!liquidation&&worldDomesticOwnedAssets(s,f.id).length)||Object.values(s.worldExpansion.powerGenerators??{}).some(a=>a.ownerCompanyId===f.id&&(!liquidation||!a.nextTitle))
   ||Object.values(s.worldExpansion.powerLines??{}).some(a=>a.ownerCompanyId===f.id))return null;
  // No plant-specific historical shipment, equipment, title or contract may be orphaned.
  const needle=JSON.stringify(p.id),facility=JSON.stringify('FAC-'+p.id);
@@ -4575,6 +4629,8 @@ function phase8PostMergerSaleBasis(s,f,p,liquidation=false){
   // Settled receipts retain historical IDs independently of present facility ownership.
   // Outstanding transport, storage and installed equipment were checked above.
   if(liquidation&&key==='domesticAssetTransfers')continue;
+  if(liquidation&&['medicalClinics','telephoneExchanges','passengerFleets','powerGenerators','constructionMachines'].includes(key)&&
+    Object.values(data).every(a=>a.plantId!==p.id||(a.nextTitle&&a.retiredAt!=null)))continue;
   if(liquidation&&key==='propertyContracts'&&!data.some(c=>c.plantId===p.id&&['OFFERED','ACCEPTED'].includes(c.status)))continue;
   if(liquidation&&['manufacturingTools','toolRepairReceipts','toolServiceReceipts'].includes(key))continue;
   const json=JSON.stringify(data)??'';
@@ -4588,7 +4644,9 @@ function phase8PostMergerSaleBasis(s,f,p,liquidation=false){
  const grossTotal=acc(f,'ppe')-dedicated.gross,depTotal=-acc(f,'accdep')-dedicated.dep;
  if(!Number.isSafeInteger(grossTotal)||!Number.isSafeInteger(depTotal)||grossTotal<=0||depTotal<0||depTotal>grossTotal)return null;
  const gross=Math.round(grossTotal*p.capacity/total),dep=Math.min(gross,Math.round(depTotal*p.capacity/total)),net=gross-dep;
- if(net<=0)return null;
+ // A fully depreciated but operational plant can still be auctioned at
+ // the existing minimum price. Its entire proceeds are a disposal gain.
+ if(gross<=0||net<0||(!net&&(!liquidation||phase8PostMergerCapacity(p)<=0)))return null;
  // Same pooled basis convention as ordinary plant business transfer. Provisional used-plant discount.
  const price=Math.max(1,Math.round(net*.8*clamp(p.condition/100,.2,1)));
  return {gross,dep,net,price};
@@ -4642,7 +4700,13 @@ function phase7SellUsedPlant(s,seller,p,events,reopenReserves,liquidation){
  for(const key of ['plans','routes','siteModules','staffAssignments','planExplicit'])if(seller.factoryOps?.[key])delete seller.factoryOps[key][p.id];
  for(const key of ['partPlans','siteComponents'])if(seller.interplant?.[key])delete seller.interplant[key][p.id];
  for(const route of Object.values(seller.factoryOps?.routes??{}))if(route.to===p.id){route.to='';route.enabled=false;}
- buyer.plants.push({...p,paused:false,assetTracked:price});
+ const acquired={...p,paused:false,assetTracked:price};
+ if(liquidation){
+  // The purchaser buys physical capacity and installed lines. It does not
+  // adopt the bankrupt company's procurement and outlet instructions.
+  for(const key of ['wirePlan','wireInputStockKey','worldPlan','householdOutlet'])delete acquired[key];
+ }
+ buyer.plants.push(acquired);
  ensureFactoryV21(buyer);syncPlant(seller);syncPlant(buyer);syncWorldIdentities(s);
  if(type==='specialist'){
   // Start a buyer-owned plan; never inherit the old firm's destinations.
@@ -4734,7 +4798,11 @@ function phase8ReviewPostMerger(s,events){
   if(Array.isArray(review.brandReviews))review.brandReviews.push({month,sales,cost,affordable,decision,journal});
   review.decision=decision;review.lastReview=month;
   for(const id of review.modelIds){
-   const m=f.models.find(x=>x.id===id);if(m)m.mergerBrandRecognition=decision==='retain'?review.recognition:null;
+   const m=f.models.find(x=>x.id===id);
+   if(m){
+    m.mergerBrandRecognition=decision==='retain'?review.recognition:null;
+    m.mergerBrandOrigin=decision==='retain'?company(p.fromId,s)?.brandOrigin??null:null;
+   }
   }
   const reopened=phase8ReopenPostMergerPlant(s,f,review,events,reopenReserves);
   if(!reopened&&(f.monthly?.profit??0)<0){
@@ -6082,17 +6150,27 @@ function phase7EstateInventory(f){
 }
 function phase7EstateFacilities(f){return f.plants.length;}
 function phase7EstateFacilityType(f,p){
- if(!p||p.construction||p.renovation||(p.focus&&p.focus!=='all')||p.worldPlan?.quantity>0||
-  p.wirePlan>0||(p.componentLines??[]).length||p.worldExplorationFacility)return null;
- if(['auto','manufacturing'].includes(f.industry)&&v21ModuleType(p))return 'specialist';
- return ['service','trade','resource'].includes(f.industry)&&phase8PostMergerLegacyPlant(p)?f.industry:null;
+ if(!p||p.construction||p.renovation||(p.focus&&p.focus!=='all')||p.worldExplorationFacility)return null;
+ if(['auto','manufacturing'].includes(f.industry)){
+  if(v21ModuleType(p))return 'specialist';
+  if(canPlanWireProduction(p)&&(p.worldPlan?.quantity>0||p.wirePlan>0||p.componentLines?.length))return 'production';
+ }
+ return ['service','trade','resource'].includes(f.industry)&&canPlanWireProduction(p)?f.industry:null;
 }
 function phase7EstateFacilityBuyer(s,seller,b,p,type,price){
  if(b===seller||!b.auto||b.player||!isActiveCorporateFirm(b)||b.country!==seller.country||
   b.industry!==seller.industry||!(b.monthly?.profit>0)||b.distress?.stage>=3||
   controller(s,b.id)||controller(s,b.id,seller.id)||b.plants.some(q=>q.id===p.id)||
   groupMergerPlans(s).some(q=>mergerPlanActive(q)&&[q.fromId,q.toId].includes(b.id)))return false;
- if(type==='specialist'){
+ // Production rights stay with their holders. Only transfer a line to
+ // a bidder that can operate its precise revision with its existing rights.
+ if((p.componentLines??[]).some(l=>lineSpecIssue(s,b,p,partRecord(s,l.specKey))))return false;
+ if(type==='production'){
+  const demand=b.plants.some(q=>worldDomesticSiteActive(q,p.siteId)&&
+   ((p.wirePlan>0&&q.wirePlan>0)||(p.worldPlan?.quantity>0&&q.worldPlan?.quantity>0&&q.worldPlan.productId===p.worldPlan.productId)));
+  if(!demand&&!phase8PostMergerSaleBuyer(s,seller,b,p,price))return false;
+  if(b.staff.production<Math.ceil((b.plant.capacity+p.capacity)*40/54))return false;
+ }else if(type==='specialist'){
   // Legacy buyers must already use this production chain. Detailed assemblers can
   // instead consume the module directly at a co-located operating plant.
   const installed=supportPartFactories(b).some(q=>q.kind===p.kind);
@@ -6153,10 +6231,19 @@ const ESTATE_EQUIPMENT={
  WMT:['manufacturingTools','製造専用設備'],
  WTX:['telephoneExchanges','電話交換機','PRD-E23'],
  WMC:['medicalClinics','医療機器','PRD-E27'],
- WPF:['passengerFleets','旅客車両','PRD-E16']
+ WPF:['passengerFleets','旅客車両','PRD-E16'],
+ GEN:['powerGenerators','発電機','PRD-E04'],
+ CM:['constructionMachines','建設機械','PRD-E14']
 };
 function phase7ServiceBuyerPlant(s,b,kind,tools,tool,site){
  const equipment=ESTATE_EQUIPMENT[kind][2];
+ if(kind==='CM')return b.staff.production>0&&b.plants.find(p=>p.siteId===site&&worldConstructionMachineReady(s,b,p));
+ if(kind==='GEN'){
+  const w=s.worldExpansion;
+  if(!(b.stock?.[tool.fuelProductId]?.q>0))return null;
+  return b.plants.find(p=>p.siteId===site&&worldGeneratorSiteReady(s,b,p,tool.generationKind)&&
+   !w.powerLines?.[p.id]&&!(w.constructionContracts??[]).some(c=>c.kind==='PG'&&c.buyerPlantId===p.id&&['ACTIVE','OFFERED'].includes(c.status)));
+ }
  if(b.industry!=='service'||!b.staff.sales||
   (kind!=='WPF'&&!worldRecipeUnlocked(b,WORLD_SUPPLEMENTAL_BY_ID.get(equipment),s.year))||
   (kind==='WMC'&&b.staff.sales-worldMedicalAssignedWorkers(s,b.id)<tool.workers))return null;
@@ -6169,6 +6256,16 @@ function phase7SellEstateTools(s,seller,entry,events,limit,kind='WMT'){
  for(const tool of Object.values(tools)){
   if(moved>=limit)break;
   if(tool.ownerCompanyId!==seller.id||tool.retiredAt!=null)continue;
+  if(kind==='GEN'){
+   const w=s.worldExpansion;
+   if(!tool.acquisitionJournal||tool.constructionReceiptId||worldInfrastructurePublicLock(s,tool)||
+    Object.values(w.powerLines??{}).some(l=>l.sourcePlantId===tool.plantId&&l.retiredAt==null)||
+    Object.values(w.publicPowerLines??{}).some(l=>l.plantId===tool.plantId&&l.retiredAt==null)||
+    (w.powerSupplyContracts??[]).some(c=>c.sourcePlantId===tool.plantId&&['OFFERED','ACTIVE'].includes(c.status))||
+    (w.energyReceipts??[]).some(r=>r.plantId===tool.plantId&&r.month===month))continue;
+  }
+  if(kind==='CM'&&(s.worldExpansion.constructionContracts??[]).some(c=>
+    c.sellerPlantId===tool.plantId&&['ACTIVE','OFFERED'].includes(c.status)))continue;
   if(kind==='WPF'&&(s.worldExpansion.passengerTrips??[]).some(t=>t.fleetId===tool.id&&t.status==='BOOKED'))continue;
   if(kind==='WMC'&&(s.worldExpansion.medicalRequests??[]).some(t=>t.clinicId===tool.id&&['OPEN','PARTIAL'].includes(t.status)))continue;
   const source=seller.plants.find(p=>p.id===tool.plantId),dep=tool.accumulatedDepreciation??0,price=tool.assetValue-dep;
@@ -6203,12 +6300,18 @@ function phase7SellEstateTools(s,seller,entry,events,limit,kind='WMT'){
    lastDepreciatedAt:tool.lastDepreciatedAt===month?month:null,internationalBasisVersion:1,
    productionTech:[...(tool.productionTech??[])]};
   if(kind!=='WMT')acquired.journal=buyerJournal;
+  // Generators are indexed by plant. The sale ID identifies a cost layer,
+  // while a generator ID continues to identify one installation.
+  if(kind==='CM')r.sourcePlant=tool.plantId;
+  if(kind==='GEN')Object.assign(acquired,worldGeneratorRecord(b.id,plant.id,tool.generationKind),
+   {acquisitionJournal:buyerJournal,transferId:id});
   if(kind==='WPF')acquired.siteId=source.siteId;
   if(kind==='WMC'){acquired.workers=tool.workers;acquired.powerRequired=true;}
   worldMergeCostLayers(acquired,tool.domesticCostLayers,id);
   worldMergeInternationalLayers(acquired,tool.internationalCostLayers,id);
   if(kind!=='WMT')tool.retirementJournal=sellerJournal;
-  tool.retiredAt=month;tool.nextTitle=id;tools[id]=acquired;
+  tool.retiredAt=month;tool.nextTitle=acquired.id;
+  tools[kind==='GEN'||kind==='CM'?plant.id:id]=acquired;
   (entry.toolSales??=[]).push(r);entry.disposals++;entry.proceedsLocal+=price;moved++;
   b.competitive.spentThisYearBase+=cost;
   events.push(seller.name+'：'+ESTATE_EQUIPMENT[kind][1]+' '+tool.id+' を '+b.name+' に簿価譲渡');
@@ -6226,7 +6329,11 @@ function phase7ValidateEstateTools(s){
   if(!Array.isArray(e.toolSales)||!phase7EstateSellerValid(seller,e))throw Error('清算専用設備の処分履歴が不正');
   for(const r of e.toolSales){
    const kind=r.toolId.split('-')[0],tools=s.worldExpansion?.[ESTATE_EQUIPMENT[kind]?.[0]]??{};
-   const t=tools[r.toolId],q=tools[r.id],b=company(r.buyerId,s);
+   const t=tools[kind==='GEN'?r.toolId.slice(4):kind==='CM'?r.sourcePlant:r.toolId];
+   const q=tools[kind==='GEN'||kind==='CM'?r.plantId:r.id],b=company(r.buyerId,s);
+   if(kind==='CM'&&(t?.id!==r.toolId||q?.id!==r.id))throw Error('清算建設機械の所有履歴が不正');
+   if(kind==='GEN'&&(!t||!q||t.id!==r.toolId||q.transferId!==r.id||q.acquisitionJournal!==r.buyerJournal||
+     q.generationKind!==t.generationKind||q.fuelProductId!==t.fuelProductId))throw Error('清算発電機の履歴が不正');
    if(!t||!q||!b||b===seller||b.country!==seller.country||t.ownerCompanyId!==seller.id||q.ownerCompanyId!==b.id||
     t.nextTitle!==q.id||q.previousTitle!==t.id||sold.has(t.id)||acquired.has(q.id)||q.productId!==t.productId||
     r.month!==t.retiredAt||r.month!==q.installedAt||r.month<e.startedMonth||r.month>e.lastProcessedMonth||
@@ -7022,6 +7129,10 @@ async function runMonth(){
  MONTH_RUNNING=true;const prev=S,events=[];let trial=null,stage='CHECK_BEFORE',committed=false;
  const step=(id,fn)=>{stage=id;return fn()};
  try{
+  // Set MONTH_RUNNING before yielding, so a second close cannot pass
+  // the guard while an IndexedDB write is completing.
+  while(pendingSnapshotWrite)await pendingSnapshotWrite;
+  if(S!==prev)return;
   trial=structuredClone(prev);
   step('CHECK_BEFORE',()=>{const errs=check(trial);if(errs.length)throw Error('処理前検算：'+errs.slice(0,15).join(' / '))});
   step('WORLD',()=>{if(trial.worldExpansion&&trial.worldExpansion.appliedEvents.length<worldHistoryThrough(ym(trial.year,trial.month),trial.worldExpansion.marketRegistryVersion??0).length){applyWorldHistory(trial);syncWorldIdentities(trial);}phase7ExpireMAReservations(trial);maybeWar(trial);ensureV11(trial);ensureV20(trial);if(!trial.worldExpansion)recoverLegacyFormalMergerShares(trial);refreshPartContracts(trial)});
@@ -9890,6 +10001,14 @@ function readSafetySnapshotV037(){
  try{const s=parsePayload(raw);return {s,raw,savedAt:JSON.parse(raw).savedAt||''}}
  catch(e){saveWarning='緊急保存データの検証に失敗しました：'+e.message;console.warn(saveWarning);return null}
 }
+// A month close must publish a newer snapshot than any in-flight edit.
+let pendingSnapshotWrite=null;
+function beginSnapshotWrite(){
+ let done;
+ SAVE_BUSY=true;
+ pendingSnapshotWrite=new Promise(resolve=>{done=resolve});
+ return ()=>{SAVE_BUSY=false;pendingSnapshotWrite=null;done()};
+}
 let OPERATION_SAVE_TIMER_V037=null;
 function requestOperationSaveV037(){
  if(!S||MONTH_RUNNING)return;
@@ -10002,7 +10121,7 @@ async function loadManualArchiveV014(key){
 function slotRecord(key,raw){const s=parsePayload(raw),o=JSON.parse(raw);return {key,serialized:raw,savedAt:o.savedAt,year:s.year,month:s.month,name:company(s.playerId,s)?.name||'不明'}}
 function inspectRecord(rec){if(!rec)return null;try{const s=parsePayload(rec.serialized);return {date:`${s.year}年${s.month}月`,name:company(s.playerId,s)?.name||'不明',savedAt:rec.savedAt}}catch(e){return {error:String(e.message)}}}
 async function refreshSaveIndex(){if(!IDB)return;const meta=await idbRead('meta','active');SAVE_INDEX.active=meta?.slot??null;SAVE_INDEX.previous=meta?.previousSlot??null;SAVE_INDEX.activeChecksum=meta?.checksum??null;SAVE_INDEX.previousChecksum=meta?.previousChecksum??null;for(let i=0;i<3;i++)SAVE_INDEX.auto[i]=await idbRead('snapshots','auto:'+i);for(let i=0;i<3;i++)SAVE_INDEX.manual[i]=await idbRead('snapshots','manual:'+i);const archiveIndex=await idbRead('meta',MANUAL_ARCHIVE_META);SAVE_INDEX.manualArchive=Array.isArray(archiveIndex?.entries)?archiveIndex.entries:[]}
-async function saveAuto(){if(!IDB){const ok=!!S&&writeSafetySnapshotV037();if(S)S.autosaveState=ok?'保存成功':'保存失敗';saveWarning=ok?'IndexedDBが利用できないため、同一ブラウザの簡易バックアップを利用しています。JSON保存も推奨します。':'IndexedDBと簡易バックアップを利用できません。JSONで保存してください。';return ok}if(SAVE_BUSY){saveWarning='保存処理が重複しています';return false}SAVE_BUSY=true;
+async function saveAuto(){if(!IDB){const ok=!!S&&writeSafetySnapshotV037();if(S)S.autosaveState=ok?'保存成功':'保存失敗';saveWarning=ok?'IndexedDBが利用できないため、同一ブラウザの簡易バックアップを利用しています。JSON保存も推奨します。':'IndexedDBと簡易バックアップを利用できません。JSONで保存してください。';return ok}if(SAVE_BUSY){saveWarning='保存処理が重複しています';return false}const finishSave=beginSnapshotWrite();
  try{const meta=await idbRead('meta','active');const slot=[0,1,2].find(i=>i!==meta?.slot&&i!==meta?.previousSlot);if(slot===undefined)throw Error('保存用の予備世代がありません');
   const safetyAtCapture=storageGet(EMERGENCY_KEY);
   const snapshot=structuredClone(S);snapshot.autosaveState='保存成功';const raw=savePayload(snapshot);const rec=slotRecord('auto:'+slot,raw);
@@ -10013,12 +10132,12 @@ async function saveAuto(){if(!IDB){const ok=!!S&&writeSafetySnapshotV037();if(S)
   // An operation may have written a fresher synchronous backup while IDB was pending.
   if(storageGet(EMERGENCY_KEY)===safetyAtCapture)writeSafetySnapshotV037(raw);
   return true;
- }catch(e){S.autosaveState='保存失敗';saveWarning=String(e?.message||e);try{await refreshSaveIndex()}catch(_){}if(S&&writeSafetySnapshotV037()){S.autosaveState='保存成功';saveWarning='IndexedDBへの保存失敗。再読込用の簡易バックアップに保存しました。JSONバックアップも出力してください。';return true}return false}finally{SAVE_BUSY=false}}
+ }catch(e){S.autosaveState='保存失敗';saveWarning=String(e?.message||e);try{await refreshSaveIndex()}catch(_){}if(S&&writeSafetySnapshotV037()){S.autosaveState='保存成功';saveWarning='IndexedDBへの保存失敗。再読込用の簡易バックアップに保存しました。JSONバックアップも出力してください。';return true}return false}finally{finishSave()}}
 async function saveManual(){
  if(!IDB){toast('IndexedDBを使えません。JSONでバックアップしてください。');return}
  if(!S){toast('ゲームが開始されていません');return}
  if(SAVE_BUSY){toast('保存中です。重複書込みを回避しました。');return}
- SAVE_BUSY=true;
+ const finishSave=beginSnapshotWrite();
  try{
   const raw=savePayload(S),key=MANUAL_ARCHIVE_PREFIX+Date.now()+':'+Math.random().toString(36).slice(2,12),rec=slotRecord(key,raw);
   await appendManualArchiveV014(rec,{key,savedAt:rec.savedAt,year:rec.year,month:rec.month,name:rec.name});
@@ -10027,7 +10146,7 @@ async function saveManual(){
   parsePayload(verified.serialized);
   await refreshSaveIndex();MANUAL_SAVE_PAGE=0;
   toast('新しい手動保存を追加しました（古い手動保存は削除しません）');render();
- }catch(e){toast('手動保存失敗：'+e.message)}finally{SAVE_BUSY=false}
+ }catch(e){toast('手動保存失敗：'+e.message)}finally{finishSave()}
 }
 // Only an explicit JSON-file import may migrate a legacy non-world save envelope.
 function normalizeExplicitImport(raw){
@@ -12495,7 +12614,24 @@ function phase8PowerJournalAt(f,id){
  while(lo<=hi){const mid=(lo+hi)>>1,j=rows[mid];if(j.id===id)return j;if(j.id<id)lo=mid+1;else hi=mid-1;}
  return null;
 }
+function phase7GeneratorTransferJournal(s,g,sale){
+ const id=sale?g.retirementJournal:g.acquisitionJournal;
+ const f=company(worldDomesticAssetOwnerAt(g,[],'J-'+id,s),s);
+ const j=phase8PMIJournal(f,id),dep=g.accumulatedDepreciation??0;
+ if(!j||g.id!=='GEN-'+g.plantId)return null;
+ const t=sale?g:s.worldExpansion.powerGenerators?.[g.previousTitle.slice(4)];
+ const q=sale?s.worldExpansion.powerGenerators?.[g.nextTitle.slice(4)]:g;
+ if(!t||!q||t.nextTitle!==q.id||q.previousTitle!==t.id||t.retirementJournal+1!==q.acquisitionJournal||
+   q.assetValue!==t.assetValue-(t.accumulatedDepreciation??0))return null;
+ const buyerId=worldDomesticAssetOwnerAt(q,[],'J-'+q.acquisitionJournal,s);
+ const label=phase7ToolSaleLabel({toolId:t.id,id:q.transferId,buyerId,plantId:q.plantId},t);
+ const ok=sale?phase8PMIJournalMatches(j,t.retiredAt,'清算専用設備譲渡 '+label,'investing',
+  {cash:q.assetValue,accdep:dep},{ppe:t.assetValue}):
+  phase8PMIJournalMatches(j,q.installedAt,'清算専用設備取得 '+label,'investing',{ppe:q.assetValue},{cash:q.assetValue});
+ return ok?id:null;
+}
 function phase8DirectPowerAcquisition(s,g,memo){
+ if(g?.previousTitle&&g.id.startsWith('GEN-'))return phase7GeneratorTransferJournal(s,g,false);
  if(!g||!Number.isSafeInteger(g.assetValue)||g.assetValue<1)return null;
  const matches=(f,j)=>j.when===g.installedAt&&j.kind==='investing'&&j.text===memo
   &&j.dr.length===1&&j.cr.length===1&&journalAccountFlow(j,'ppe')===g.assetValue&&journalAccountFlow(j,'materials')===-g.assetValue
@@ -12509,6 +12645,7 @@ function phase8DirectPowerAcquisition(s,g,memo){
  return ids.length===1?ids[0]:null;
 }
 function phase8PowerRetirementJournal(s,asset,memo,acquired){
+ if(asset?.nextTitle&&asset.id.startsWith('GEN-'))return phase7GeneratorTransferJournal(s,asset,true);
  if(!asset||asset.retiredAt==null||!Number.isSafeInteger(acquired))return null;
  const dep=asset.accumulatedDepreciation??0,gross=asset.assetValue;
  const matches=(f,j)=>j.id>acquired&&j.when===asset.retiredAt&&j.kind==='investing'&&j.text===memo
@@ -15618,7 +15755,7 @@ function marketOverviewV025(){const country=current().country,d=mkDemandV025(cou
  const warning=sold===0&&h?`<div class="mk-banner"><div class="mk-main"><div class="mk-symbol">!</div><div><b>確認事項：国内の販売実績がありません</b><p>${esc(mkPeriodV025(h))}の国内販売は0台です。製品在庫、地域の販路、価格、出荷上限を確認してください。</p></div></div><button class="btn sm" data-page="distribution">販売網を確認 →</button></div>`:'';
  return `<div class="mk-v25">${mkHeadV025('MARKET INTELLIGENCE / EXECUTIVE VIEW','市場・競合分析センター','市場の変化と自社の位置を、実際の販売データと推計需要に分けて確認します。',`<button class="btn" data-page="marketRegion">地域を比較する →</button><button class="btn primary" data-page="marketRivals">競合を見る →</button>`)}${warning}
  <div class="mk-grid"><div class="mk-span-3">${mkKpiV025('国内の推計需要',nfmt(d)+' 台/月','今月のゲーム内需要計算')}</div><div class="mk-span-3">${mkKpiV025('国内のグループ販売',mkQtyV025(sold),sold===null?'月末処理後に実績確定':'グループ自動車部門の直近実売',sold===0?'mk-critical':'')}</div><div class="mk-span-3">${mkKpiV025('国内の観測販売総数',obs.hasRecord?nfmt(obs.qty)+' 台':'未確定','記録がある自動車企業の販売合算')}</div><div class="mk-span-3">${mkKpiV025('現役の自社車種',nfmt(active)+' 車種','表示法人の販売可能な車種')}</div></div>
- <div class="mk-grid">${mkAllocationPanelV031(country)}<section class="mk-panel mk-span-7"><h2>地域別 自動車市場の需要比較</h2><p class="mk-sub">主要5市場の今月の潜在需要（確定販売実績ではありません）</p>${Object.keys(S.world).map(code=>mkBarV025(code,code===country)).join('')}<div class="mk-actions"><button class="btn primary" data-page="marketRegion">国別の需要構成を調べる →</button></div></section><section class="mk-panel mk-span-5"><h2>経営判断のための注目点</h2><p class="mk-sub">ゲームの確定データと現在の設定から確認事項を表示</p>${mkMarketReadinessV025()}<div class="mk-callout">世界市場の需要はモデル推計値、販売台数は月末確定値です。両者を同じ「シェア」として扱いません。</div></section></div>
+ ${worldBrandPanel(f)}<div class="mk-grid">${mkAllocationPanelV031(country)}<section class="mk-panel mk-span-7"><h2>地域別 自動車市場の需要比較</h2><p class="mk-sub">主要5市場の今月の潜在需要（確定販売実績ではありません）</p>${Object.keys(S.world).map(code=>mkBarV025(code,code===country)).join('')}<div class="mk-actions"><button class="btn primary" data-page="marketRegion">国別の需要構成を調べる →</button></div></section><section class="mk-panel mk-span-5"><h2>経営判断のための注目点</h2><p class="mk-sub">ゲームの確定データと現在の設定から確認事項を表示</p>${mkMarketReadinessV025()}<div class="mk-callout">世界市場の需要はモデル推計値、販売台数は月末確定値です。両者を同じ「シェア」として扱いません。</div></section></div>
  <div class="mk-grid"><section class="mk-panel mk-span-7"><div class="mk-progress-summary"><div><h2>市場スナップショット</h2><p class="mk-sub">需要とグループの確定実績を市場ごとに比較</p></div><button class="mk-link" data-page="marketRegion">地域分析 →</button></div><div class="mk-table-wrap"><table class="mk-table"><thead><tr><th>市場</th><th class="mk-number">推計需要</th><th class="mk-number">自社グループ</th><th class="mk-number">観測販売総数</th><th class="mk-number">観測内構成比</th><th>販路</th><th>詳しく</th></tr></thead><tbody>${mkRegionRowsV025()}</tbody></table></div><p class="mk-note">観測内構成比はゲーム内で販売実績が記録された自動車企業の合計に対する比率です。市場全体シェアとは異なります。</p></section><section class="mk-panel mk-span-5"><h2>競合ウォッチリスト</h2><p class="mk-sub">販売実績がない競合は「未確定」と表示します</p>${S.firms.filter(x=>!controller(S,x.id)&&x.industry==='auto'&&x.lifecycle?.phase!=='withdrawn').sort((a,b)=>(mkFirmSalesV025(b)||0)-(mkFirmSalesV025(a)||0)).slice(0,5).map(x=>`<div class="mk-row"><div><b>${esc(x.name)}</b><div class="mk-sub">${esc(NAMES[x.country])} · ${mkQtyV025(mkFirmSalesV025(x))}</div></div><button class="mk-link" data-mk-open-firm="${esc(x.id)}">比較 →</button></div>`).join('')||'<div class="mk-empty">競合企業がありません</div>'}<div class="mk-actions"><button class="btn" data-page="marketRivals">競合を詳しく比較 →</button></div></section></div>
  </div>`;}
 function marketRegionV025(){const code=Object.hasOwn(S.world,VIEW_COUNTRY)?VIEW_COUNTRY:current().country,w=S.world[code],d=mkDemandV025(code),grp=mkGroupSalesV025(code),obs=mkObservedV025(code),share=mkShareV025(code),segments=segmentedDemandUnits(S,code,d),ctr=exportChannel(current(),code),m=MK_CHANNEL_NAMES[ctr.channel]||'未設定',last=mkLastV025(current()),selected=last?.markets?.[code]?.units??null,maximum=Math.max(1,...Object.keys(S.world).map(mkDemandV025));
@@ -18829,6 +18966,7 @@ function newWorldGame(setup,legacyCurrency=false){
  if(!WORLD_START_YEARS.includes(era))throw Error('世界ゲームの開始年が不正です');
  const state=newGame({...setup,era,difficulty:'normal',history:'historical',scenario:'world'},!legacyCurrency);
  state.worldExpansion=makeWorldExpansion();
+ state.worldExpansion.brandOriginVersion=1;
  state.worldExpansion.uniformDutyFromSeq=1;
  state.worldExpansion.corporateTaxFromSeq=1;
  state.worldExpansion.corporateTaxJPFromSeq=1;
@@ -19019,6 +19157,7 @@ function validateWorldExpansion(s){
  let count=0;
  for(const firm of s.firms){
   const row=world.companies[firm.id],site=WORLD_LOCATIONS.get(row?.locationId);
+  worldValidateBrandOrigin(s,firm);
    // Reject inconsistent historical registry downgrades, not current-registry scenario fixtures.
    if(registryVersion<WORLD_MARKET_REGISTRY_VERSION&&!Object.hasOwn(s.world,firm.country))throw Error('法人の所属市場が存在しません：'+firm.id);
   if(!row||row.companyId!==firm.id||row.headquartersId!=='HQ-'+firm.id||!site
@@ -21587,6 +21726,10 @@ function worldFuelCostForDraw(budget,costPool,kwh){
  // let later draws absorb the difference without generating a negative cost.
  return Math.max(0,cumulative-worldCommittedFuelCost(budget));
 }
+function phase7SoldEquipmentPlant(s,g){
+ return g.retiredAt!=null&&g.nextTitle&&(s.bankruptcyLiquidations??[]).some(e=>e.firmId===g.ownerCompanyId&&
+  e.plantSales?.some(x=>x.id===g.plantId&&x.month>=g.retiredAt));
+}
 function validateWorldPowerAllocations(state){
  const world=state.worldExpansion;if(!world)return true;
  const allocations=world.powerAllocations===undefined?{}:world.powerAllocations;
@@ -21598,7 +21741,7 @@ function validateWorldPowerAllocations(state){
  const now=ym(state.year,state.month);
  for(const [plantId,g] of Object.entries(generators)){
   const f=company(g.ownerCompanyId,state),p=f?.plants.find(p=>p.id===plantId),profile=worldGeneratorProfile(g.generationKind??'coal');
-  if(!p||g.id!=='GEN-'+plantId||g.plantId!==plantId||g.productId!=='PRD-E04'
+  if((!p&&!phase7SoldEquipmentPlant(state,g))||g.id!=='GEN-'+plantId||g.plantId!==plantId||g.productId!=='PRD-E04'
    ||!profile||g.fuelProductId!==profile.fuelProductId||g.kwhPerFuel!==profile.kwhPerFuel||g.lossBps!==profile.lossBps||g.installedAt<ym(profile.year,1)
    ||!Number.isSafeInteger(g.assetValue)||g.assetValue<1
    ||!Number.isSafeInteger(g.installedAt)||g.installedAt<WORLD_START_MONTH
@@ -22318,7 +22461,7 @@ function worldDepreciateInfrastructure(s){
  for(const m of Object.values(w.constructionMachines??{}))worldDepreciateAsset(s,m,company(m.ownerCompanyId,s),month,'建設機械の月次償却');
  for(const [p,g] of Object.entries(w.powerGenerators??{})){
   const owner=company(g.ownerCompanyId,s);
-  if(!owner||!owner.plants.some(x=>x.id===p))throw Error('発電設備の所有工場が存在しません');
+  if(!owner||(!owner.plants.some(x=>x.id===p)&&!phase7SoldEquipmentPlant(s,g)))throw Error('発電設備の所有工場が存在しません');
   worldDepreciateAsset(s,g,owner,month,'世界発電機の月次償却');
  }
  for(const [p,line] of Object.entries(w.powerLines??{})){
@@ -23811,8 +23954,8 @@ function worldValidateConstruction(s){
  for(const [plantId,m] of Object.entries(machines)){
   const f=company(m.ownerCompanyId,s),id=Number(m.id?.slice(3)),origin=company(worldDomesticAssetOwnerAt(m,[],m.id,s),s);
   worldValidateEnergyAsset(m,s);
-  if(!f||f.industry!=='service'||!f.plants.some(p=>p.id===plantId)||m.plantId!==plantId||m.productId!=='PRD-E14'
-   ||!/^CM-\d+$/.test(m.id)||id>=s.seq||m.journal!==id-1||!origin||!match(origin,m.journal,m.installedAt,m.assetValue,'ppe','materials','investing'))
+  if(!f||f.industry!=='service'||(!f.plants.some(p=>p.id===plantId)&&!phase7SoldEquipmentPlant(s,m))||m.plantId!==plantId||m.productId!=='PRD-E14'
+   ||!/^CM-\d+$/.test(m.id)||id>=s.seq||m.journal!==id-1||!origin||!match(origin,m.journal,m.installedAt,m.assetValue,'ppe',m.previousTitle?'cash':'materials','investing'))
    throw Error('建設機械の取得・所在が不正：'+plantId);
  }
  let seq=0;
@@ -25184,6 +25327,146 @@ function worldPostDomesticShipment(s,cargo,quote,order){
  (w.domesticShipments??=[]).push(t);
  return t;
 }
+// Optional calendar contracts. Each call-off uses the existing physical order,
+// FIFO, credit and journal paths. The original order is never dispatched twice.
+function worldFreightTerms(months,quality){
+ if(!Number.isSafeInteger(months)||months<1||months>120||
+    !Number.isSafeInteger(quality)||quality<0||quality>100)throw Error('契約期間または取扱品質が不正です');
+ return {months,quality};
+}
+function worldFreightTermsFromForm(data){
+ const months=Number(data.get('months')??1),quality=Number(data.get('quality')??0);
+ return months===1&&!quality?{}:{agreement:worldFreightTerms(months,quality)};
+}
+function worldFreightProposal(o){
+ return {quantity:o.quantity??o.requestedQty,price:o.unitPriceSeller??o.unitPrice,
+  days:o.paymentTerms.paymentDays,...worldFreightTerms(o.agreement?.months??1,o.agreement?.quality??0)};
+}
+function worldValidateFreightProposal(s,o,p){
+ worldFreightTerms(p.months,p.quality);
+ const r=s.worldExpansion.internationalRoutes?.[o.routeId];
+ if(!Number.isSafeInteger(p.quantity)||p.quantity<1||p.quantity>100000||
+    !Number.isSafeInteger(p.price)||p.price<1||p.price>10000000||
+    !WORLD_INTERNATIONAL_PAYMENT_DAYS.has(p.days)||(r&&!worldInternationalBankChoiceValid(r.profileId,p.days,o.bankId)))
+  throw Error('変更案の数量・価格・支払条件が不正です');
+}
+function worldNegotiateFreight(s,actor,orders,data,accept){
+ const o=orders.find(x=>x.id===data.get('order'));
+ if(!o||!controller(s,actor)||o.status!=='OPEN'||o.sellerDecision!==null||!o.paymentTerms||
+    o.agreement?.previous||o.placedAt!==ym(s.year,s.month)||
+    phase8LogisticsOrderPartyAt(s,o,accept?'buyer':'seller')!==actor)throw Error('この契約を変更する権限がありません');
+ if(!accept){
+  const terms=Object.fromEntries(['quantity','price','days','months','quality'].map(k=>[k,Number(data.get(k))]));
+  worldValidateFreightProposal(s,o,terms);
+  o.counter=terms;return;
+ }
+ const p=o.counter;
+ if(!p)throw Error('未承諾の変更案がありません');
+ worldValidateFreightProposal(s,o,p);
+ o.original=worldFreightProposal(o);
+ o.paymentTerms=worldDomesticOrderTerms(o.placedAt,o.paymentTerms.orderDay,p.days);
+ if(o.id.startsWith('IO-'))Object.assign(o,{quantity:p.quantity,unitPriceSeller:p.price,paymentDays:p.days});
+ else Object.assign(o,{requestedQty:p.quantity,unitPrice:p.price});
+ o.agreement=worldFreightTerms(p.months,p.quality);
+ o.sellerDecision='MANUAL';o.decisionAt=o.placedAt;
+}
+// Handling quality is the weakest measured link, including any transfer depot.
+function worldInspectFreight(w,o,route,h){
+ if(o.counter&&!o.original){o.result='NO_CONSENT';return false;}
+ if(!o.agreement)return true;
+ const depot=route.transferWarehouseId?w.domesticWarehouses?.[route.transferWarehouseId]:null;
+ o.inspected=Math.floor(Math.min(route.condition??100,h.condition??100,depot?.condition??100));
+ if(o.inspected<o.agreement.quality){o.result='NO_ALLOCATION';return false;}
+ return true;
+}
+function worldFreightReceipt(o){
+ return [o.id,o.agreement.previous??'',o.agreement.months,o.agreement.quality,o.inspected,
+  o.quantity??o.requestedQty,o.unitPriceSeller??o.unitPrice,o.paymentTerms.paymentDays].join('/');
+}
+function worldRenewFreight(s,international,events){
+ const w=s.worldExpansion,orders=(international?w.internationalOrders:w.domesticOrders)??[],month=ym(s.year,s.month);
+ for(const o of orders){
+  if(!o.agreement||o.agreement.months<=1||o.status!=='FILLED'||o.closedAt!==month-1||o.nextOrder||o.terminated)continue;
+  const r=(international?w.internationalRoutes:w.domesticRoutes)[o.routeId];
+  const h=(international?w.internationalWarehouses:w.domesticWarehouses)[o.warehouseId];
+  const t=(international?w.internationalShipments:w.domesticShipments).find(x=>x.id===o.shipmentId);
+  const buyerId=phase8LogisticsOrderPartyAt(s,o,'buyer'),sellerId=phase8LogisticsOrderPartyAt(s,o,'seller');
+  if(!t||t.status.startsWith('REFUND')||r?.ownerCompanyId!==sellerId||h?.ownerCompanyId!==buyerId||
+    r.retiredAt!=null||h.retiredAt!=null||!controller(s,buyerId)||!isActiveCorporateFirm(company(buyerId,s))||
+    !isActiveCorporateFirm(company(sellerId,s))||(international&&!worldInternationalRouteAvailable(s,r.profileId))){
+   o.terminated=month;events.push(o.id+' 翌月分の履行条件を満たせず継続契約終了');continue;
+  }
+  const day=Math.min(o.agreement.day??o.paymentTerms.orderDay,new Date(Date.UTC(s.year,s.month,0)).getUTCDate());
+  const next={...o,id:(international?'IO-':'DO-')+s.seq++,buyerId,sellerId,placedAt:month,
+   agreement:{...worldFreightTerms(o.agreement.months-1,o.agreement.quality),previous:o.id,day:o.agreement.day??o.paymentTerms.orderDay},
+   paymentTerms:worldDomesticOrderTerms(month,day,o.paymentTerms.paymentDays),
+   sellerDecision:o.sellerDecision==='MANUAL'?'MANUAL':null,decisionAt:o.sellerDecision==='MANUAL'?month:null,
+   status:'OPEN',acceptedQty:0,closedAt:null,shipmentId:null,result:null};
+  for(const k of ['inspected','counter','original','closedSequence'])delete next[k];
+  orders.push(next);o.nextOrder=next.id;
+ }
+}
+
+function worldValidateFreightAgreements(s,orders=[],shipments=[]){
+ if(!orders.some(o=>o.agreement||o.original||o.counter||o.nextOrder||o.terminated||o.inspected!==undefined)){
+  if(shipments.some(t=>t.freightReceipt!==undefined))throw Error('契約の出荷記録が孤立しています');
+  return;
+ }
+ const byId=new Map(orders.map(o=>[o.id,o])),tickets=new Map(shipments.map(t=>[t.id,t]));
+ for(const o of orders){
+  const a=o.agreement,t=tickets.get(o.shipmentId),fail=()=>{throw Error('継続契約の条件・出荷履歴が不正です '+o.id)};
+  if(o.counter){
+   worldValidateFreightProposal(s,o,o.counter);
+   if(!o.paymentTerms||(!o.original&&(o.sellerDecision||t)))fail();
+  }
+  if(o.original){
+   worldValidateFreightProposal(s,o,o.original);
+   if(!a||!o.counter||o.sellerDecision!=='MANUAL'||Object.entries(worldFreightProposal(o)).some(([k,v])=>o.counter[k]!==v))fail();
+  }
+  if(!a){if(o.nextOrder||o.terminated||t?.freightReceipt!==undefined||o.inspected!==undefined)fail();continue;}
+  worldFreightTerms(a.months,a.quality);
+  if(!o.paymentTerms||(o.inspected!==undefined&&(!Number.isSafeInteger(o.inspected)||o.inspected<0||o.inspected>100))||
+     (t&&(!(o.inspected>=a.quality)||t.freightReceipt!==worldFreightReceipt(o))))fail();
+  if(o.nextOrder||o.terminated){
+   if(a.months===1||o.status!=='FILLED'||(o.nextOrder?o.terminated||byId.get(o.nextOrder)?.agreement?.previous!==o.id:
+      o.terminated!==o.closedAt+1||o.terminated>ym(s.year,s.month)))fail();
+  }
+  if(o.status==='FILLED'&&a.months>1&&!o.nextOrder&&!o.terminated&&o.closedAt<ym(s.year,s.month)-1)fail();
+  if(a.previous){
+   const p=byId.get(a.previous);
+   if(!p||p.nextOrder!==o.id||o.placedAt!==p.closedAt+1||a.months!==p.agreement.months-1||a.quality!==p.agreement.quality||
+      a.day!==(p.agreement.day??p.paymentTerms.orderDay)||o.paymentTerms.orderDay!==Math.min(a.day,new Date(Date.UTC(Math.floor(o.placedAt/12),o.placedAt%12+1,0)).getUTCDate())||
+      o.paymentTerms.paymentDays!==p.paymentTerms.paymentDays||o.counter||
+      ['routeId','warehouseId','productId','bankId','quantity','requestedQty','unitPrice','unitPriceSeller','maxFreight','maxPaymentBuyer','cargoLitres'].some(k=>o[k]!==p[k]))fail();
+  }else if(a.day!==undefined)fail();
+ }
+}
+function worldFreightFields(months=1,quality=0){
+ return '<label>契約期間（月） <input name="months" type="number" min="1" max="120" value="'+months+'" required></label>'+
+  '<label>最低取扱品質（%） <input name="quality" type="number" min="0" max="100" value="'+quality+'" required></label>'+
+  '<small>輸送・倉庫・積替設備の最低状態を出荷時に検査。毎月同量を発注し、不足や不成立で終了します。継続時は支払日数を指定してください。</small>';
+}
+function worldFreightSummary(o){
+ const a=o.agreement;
+ return (a?' ／ 残り '+a.months+' 回（当回含む）・取扱品質 '+a.quality+'%以上'+
+  (o.inspected!==undefined?' ／ 検査 '+o.inspected+'%':'')+(o.terminated?' ／ 継続中止':''):'')+
+  (o.counter?(o.original?' ／ 変更合意':' ／ 変更案あり'):'');
+}
+function worldFreightNegotiationForms(firm,orders,international){
+ return orders.filter(o=>o.status==='OPEN'&&o.paymentTerms&&!o.sellerDecision&&!o.agreement?.previous&&o.placedAt===ym(S.year,S.month)).map(o=>{
+  const seller=phase8LogisticsOrderPartyAt(S,o,'seller')===firm.id;
+  if(!seller&&!o.counter)return '';
+  const p=o.counter??worldFreightProposal(o);
+  const fields=seller?'<label>月間数量（kg）<input type="number" name="quantity" min="1" max="100000" value="'+p.quantity+'" required></label>'+
+    '<label>単価（売手通貨最小単位）<input type="number" name="price" min="1" max="10000000" value="'+p.price+'" required></label>'+
+    '<label>支払期限<select name="days">'+[...WORLD_INTERNATIONAL_PAYMENT_DAYS].map(d=>'<option value="'+d+'"'+(d===p.days?' selected':'')+'>'+d+'日後</option>').join('')+'</select></label>'+
+    worldFreightFields(p.months,p.quality):
+    '変更案 '+p.quantity+' kg/月・単価 '+p.price+'（売手通貨最小単位）・支払 '+p.days+'日後・'+p.months+'か月・取扱品質 '+p.quality+'%以上';
+  return '<form class="row" data-world-'+(international?'international':'domestic')+'="'+(seller?'counter':'agree')+'">'+
+   esc(o.id)+' '+esc(WORLD_PRODUCT_BY_ID.get(o.productId).name)+'<input type="hidden" name="order" value="'+esc(o.id)+'">'+fields+
+   '<button class="btn sm" type="submit">'+(seller?'条件変更を提案':'変更案を承諾')+'</button></form>';
+ }).join('');
+}
 function worldDomesticOrderTerms(month,orderDay,paymentDays){
  const year=Math.floor(month/12),monthIndex=month%12;
  if(!Number.isSafeInteger(orderDay)||orderDay<1||orderDay>new Date(Date.UTC(year,monthIndex+1,0)).getUTCDate()
@@ -25191,7 +25474,7 @@ function worldDomesticOrderTerms(month,orderDay,paymentDays){
  const placedDate=new Date(Date.UTC(year,monthIndex,orderDay)).toISOString().slice(0,10);
  return {orderDay,paymentDays,placedDate,...worldCalendarDeadline(month,orderDay,paymentDays)};
 }
-function worldPlaceDomesticOrder(s,actorId,{routeId,warehouseId,productId,quantity,unitPrice,maxFreight,orderDay,paymentDays,cargoLitres=0}){
+function worldPlaceDomesticOrder(s,actorId,{routeId,warehouseId,productId,quantity,unitPrice,maxFreight,orderDay,paymentDays,cargoLitres=0,agreement}){
  const w=s.worldExpansion,buyer=company(actorId,s),route=w?.domesticRoutes?.[routeId],
   warehouse=w?.domesticWarehouses?.[warehouseId],seller=company(route?.ownerCompanyId,s);
  if(!buyer||!controller(s,actorId)||warehouse?.ownerCompanyId!==actorId)
@@ -25208,7 +25491,11 @@ function worldPlaceDomesticOrder(s,actorId,{routeId,warehouseId,productId,quanti
   throw Error('発注には確認済みの国内経路と受入倉庫が必要です');
  const terms=orderDay===undefined&&paymentDays===undefined?undefined:
   worldDomesticOrderTerms(cargo.month,orderDay,paymentDays);
- return worldQueueDomesticOrder(s,cargo,quantity,unitPrice,maxFreight,'MANUAL',terms,cargoLitres);
+ if(agreement&&!terms)throw Error('契約には支払日数を指定してください');
+ const a=agreement&&worldFreightTerms(agreement.months,agreement.quality);
+ const order=worldQueueDomesticOrder(s,cargo,quantity,unitPrice,maxFreight,'MANUAL',terms,cargoLitres);
+ if(a)order.agreement=a;
+ return order;
 }
 function worldQueueDomesticOrder(s,cargo,quantity,unitPrice,maxFreight,buyerDecision,paymentTerms,cargoLitres=0){
  const {w,route,warehouse,seller,buyer,from,to,productId,month}=cargo;
@@ -25224,7 +25511,7 @@ function worldActOnDomesticOrder(s,actorId,id,action){
  if(!order||order.status!=='OPEN'||!controller(s,actorId))
   throw Error('操作できる未成立の発注がありません');
  const month=ym(s.year,s.month);
- if(action==='approve'&&actorId===phase8LogisticsOrderPartyAt(s,order,'seller')&&order.sellerDecision===null){
+ if(action==='approve'&&!order.counter&&actorId===phase8LogisticsOrderPartyAt(s,order,'seller')&&order.sellerDecision===null){
   order.sellerDecision='MANUAL';order.decisionAt=month;
  }else if(action==='reject'&&actorId===phase8LogisticsOrderPartyAt(s,order,'seller')){
   order.status='REJECTED';order.closedAt=month;order.closedSequence=s.seq++;order.result='SELLER_DECLINED';
@@ -25283,6 +25570,7 @@ function worldInternationalOrderEligible(o,month){
 function worldResolvePhysicalOrders(s,events=[]){
  const w=s.worldExpansion;if(!w)return;
  const month=ym(s.year,s.month);
+ worldRenewFreight(s,false,events);worldRenewFreight(s,true,events);
  // A single allocation queue for the physical stock pool, including
  // domestic rail and international cargo sharing the same producer.
  // Historical payment eligibility is preserved for old saved orders.
@@ -25315,6 +25603,7 @@ function worldProcessDomesticOrders(s,events,pending,controlled){
    ||!isActiveCorporateFirm(cargo.seller)||!isActiveCorporateFirm(cargo.buyer)){
    order.result='UNAVAILABLE';continue;
   }
+  if(!worldInspectFreight(cargo.w,order,cargo.route,cargo.warehouse))continue;
   const auto=order.sellerDecision===null&&!controlled.has(sellerId)&&cargo.seller.auto
    &&isActiveCorporateFirm(cargo.seller)&&cargo.seller.distress?.stage<3;
   if(!auto&&order.sellerDecision!=='MANUAL'){
@@ -25332,6 +25621,7 @@ function worldProcessDomesticOrders(s,events,pending,controlled){
      ||(seller.stock[fuelId]?.q??0)-quote.fuelRequired-(productId===fuelId?quantity:0)<protectedFuel))continue;
    if(auto){order.sellerDecision='AI';order.decisionAt=month;}
    const t=worldPostDomesticShipment(s,cargo,quote,order);
+   if(order.agreement)t.freightReceipt=worldFreightReceipt(order);
    order.status=quantity===requestedQty?'FILLED':'PARTIAL';
    order.result=quantity===requestedQty?'FILLED':'REMAINDER_UNFILLED';
    order.acceptedQty=quantity;order.shipmentId=t.id;
@@ -25416,7 +25706,7 @@ function worldAllocateHouseholdOffers(offers){
  }
  for(const c of cities.values()){
   const rows=[...c.rows].sort((a,b)=>a.id.localeCompare(b.id)).map(o=>({...o,target:assigned.get(o.id)}));
-  const shares=worldAllocatePlannedDemand(rows,c.limit);
+  const shares=worldAllocateBrandedOffers(rows,c.limit);
   for(const o of c.rows){
    const q=shares.get(o.id)??0;assigned.set(o.id,q);c.remaining-=q;firms.get(o.firmKey).remaining-=q;
   }
@@ -27031,7 +27321,7 @@ function worldInternationalBuyerRefundAccounts(t,pending){
  if(retained)debits.otherExpense=retained;
  return debits;
 }
-function worldInternationalPlaceOrder(s,buyerId,{routeId,warehouseId,productId,quantity,unitPriceSeller,maxPaymentBuyer,paymentDays=0,cargoLitres=0,bankId,orderDay},automatic=false){
+function worldInternationalPlaceOrder(s,buyerId,{routeId,warehouseId,productId,quantity,unitPriceSeller,maxPaymentBuyer,paymentDays=0,cargoLitres=0,bankId,orderDay,agreement},automatic=false){
  const w=s.worldExpansion,route=w?.internationalRoutes?.[routeId],
   warehouse=w?.internationalWarehouses?.[warehouseId],
   profile=WORLD_INTERNATIONAL_CORRIDORS[route?.profileId],
@@ -27054,7 +27344,9 @@ function worldInternationalPlaceOrder(s,buyerId,{routeId,warehouseId,productId,q
  if(!worldInternationalBankChoiceValid(route.profileId,paymentDays,bankId))
   throw Error('この外部銀行送金には対応経路と掛け日数が必要です');
  const placedAt=ym(s.year,s.month),terms=orderDay===undefined?undefined:worldDomesticOrderTerms(placedAt,orderDay,paymentDays);
- const order={id:'IO-'+s.seq++,routeId,warehouseId,sellerId:seller.id,buyerId,
+ if(agreement&&(!terms||automatic))throw Error('契約には支払日数を指定してください');
+ const a=agreement&&worldFreightTerms(agreement.months,agreement.quality);
+ const order={id:'IO-'+s.seq++,routeId,warehouseId,sellerId:seller.id,buyerId,...(a?{agreement:a}:{}),
   productId,quantity,unitPriceSeller,maxPaymentBuyer,paymentDays,cargoLitres,placedAt,...(terms?{paymentTerms:terms}:{}),
   status:'OPEN',sellerDecision:null,decisionAt:null,closedAt:null,acceptedQty:0,shipmentId:null,result:null};
  if(bankId!==undefined)order.bankId=bankId;
@@ -27064,7 +27356,7 @@ function worldInternationalPlaceOrder(s,buyerId,{routeId,warehouseId,productId,q
 function worldInternationalActOrder(s,actorId,orderId,action){
  const o=(s.worldExpansion?.internationalOrders??[]).find(x=>x.id===orderId);
  if(!o||o.status!=='OPEN'||!controller(s,actorId))throw Error('承認可能な国際注文がありません');
- if(action==='approve'&&phase8LogisticsOrderPartyAt(s,o,'seller')===actorId&&o.sellerDecision===null){
+ if(action==='approve'&&!o.counter&&phase8LogisticsOrderPartyAt(s,o,'seller')===actorId&&o.sellerDecision===null){
   o.sellerDecision='MANUAL';o.decisionAt=ym(s.year,s.month);
  }else if(action==='cancel'&&phase8LogisticsOrderPartyAt(s,o,'buyer')===actorId){
   o.status='CANCELLED';o.closedAt=ym(s.year,s.month);o.closedSequence=s.seq++;o.result='BUYER_CANCELLED';
@@ -27364,6 +27656,7 @@ function worldProcessInternationalOrders(s,events,pending,controlled){
    ||!worldDomesticSiteActive(buyer.plants.find(p=>p.id===h.plantId),profile.to)){
     o.result='UNAVAILABLE';continue;
   }
+  if(!worldInspectFreight(w,o,route,h))continue;
   const automatic=o.sellerDecision!=='MANUAL';
   if(automatic&&!(seller.auto&&!controlled.has(seller.id)&&seller.distress?.stage<3)){
    o.result='NO_CONSENT';continue;
@@ -27424,6 +27717,7 @@ function worldProcessInternationalOrders(s,events,pending,controlled){
    if(rule)t.customs=worldInternationalDeclaration(rule,t);
    if(provenance.internationalCostLayers)t.internationalCostLayers=provenance.internationalCostLayers;
    if(provenance.domesticCostLayers)t.domesticCostLayers=provenance.domesticCostLayers;
+   if(o.agreement)t.freightReceipt=worldFreightReceipt(o);
    (w.internationalShipments??=[]).push(t);
    o.acceptedQty=q;o.shipmentId=t.id;o.status=q===o.quantity?'FILLED':'PARTIAL';
    o.result=q===o.quantity?'FILLED':'REMAINDER_UNFILLED';
@@ -27855,6 +28149,7 @@ function worldValidateInternationalLogistics(s){
    throw Error('国際輸入用実倉庫の参照が不正：'+id);
   checkAsset(h,buyer,id,sequence,key,warehouseHistory);
  }
+ worldValidateFreightAgreements(s,orders,w.internationalShipments);
  let orderSequence=0,orderMonth=0;
  for(const o of orders){
   const route=routes[o.routeId],h=warehouses[o.warehouseId],
@@ -28140,7 +28435,7 @@ function worldInternationalTradePanel(firm,editable){
  const orderRows=orders.slice(-20).map(o=>'<tr><td>'+esc(o.id)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(o.productId)?.name)
   +'</td><td>'+nfmt(o.quantity)+' / '+nfmt(o.acceptedQty)+'</td><td>'+esc(o.status)
   +(o.paymentTerms?' / '+esc(o.paymentTerms.placedDate)+' → '+esc(o.paymentTerms.dueDate):'')
-  +(o.bankId?' / '+esc(o.bankId):'')+'</td></tr>').join('');
+  +worldFreightSummary(o)+(o.bankId?' / '+esc(o.bankId):'')+'</td></tr>').join('');
  const sailings=worldSharedSailingPlan(S,Infinity);
  const shipmentRows=active.slice(-20).map(t=>'<tr><td>'+esc(t.id)+'</td><td>'+esc(t.status)
   +(t.status==='IN_TRANSIT'?' ／ '+worldInternationalShipmentStage(t):'')
@@ -28200,15 +28495,16 @@ function worldInternationalTradePanel(firm,editable){
    +'<input name="price" type="number" min="1" max="10000000" placeholder="売手通貨単価(銭)" required>'
    +'<input name="limit" type="number" min="1" max="1000000000" placeholder="買手通貨支払上限(銭)" required>'
    +'<label>発注日（当月） <input name="orderDay" type="number" min="1" max="'+new Date(Date.UTC(S.year,S.month,0)).getUTCDate()+'" value="1" required></label>'
-   +'<label>支払条件 <select name="paymentDays"><option value="0">即時</option>'
+   +worldFreightFields()+'<label>支払条件 <select name="paymentDays"><option value="0">即時</option>'
    +[30,60,90].map(d=>'<option value="'+d+'">'+d+'日掛け</option>').join('')+'</select></label>'));
   const retirement=[...routes,...wh].filter(a=>a.ownerCompanyId===firm.id&&!worldInternationalAssetBusy(w,a.id));
   if(retirement.length)forms.push(make('retire','<label>除却する設備 <select name="asset">'
    +retirement.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.id)+' / '+esc(a.profileId)+'</option>').join('')
    +'</select></label>'));
+  forms.push(worldFreightNegotiationForms(firm,orders,true));
   const pending=orders.filter(o=>o.status==='OPEN');
   for(const [action,eligible] of [
-   ['approve',o=>phase8LogisticsOrderPartyAt(S,o,'seller')===firm.id&&o.sellerDecision===null],
+   ['approve',o=>!o.counter&&phase8LogisticsOrderPartyAt(S,o,'seller')===firm.id&&o.sellerDecision===null],
    ['reject',o=>phase8LogisticsOrderPartyAt(S,o,'seller')===firm.id],
    ['cancel',o=>phase8LogisticsOrderPartyAt(S,o,'buyer')===firm.id]
   ]){
@@ -28260,10 +28556,12 @@ document.addEventListener('submit',event=>{
   }else if(form.dataset.worldInternational==='order'){
    if(event.submitter?.dataset.freightPreview){worldShowFreightAlternatives(form,firm,true,data);return;}
    const [routeId,warehouseId,productId,bankId]=data.get('choice').split('|');
-   worldInternationalPlaceOrder(S,firm.id,{routeId,warehouseId,productId,bankId,
+   worldInternationalPlaceOrder(S,firm.id,{routeId,warehouseId,productId,bankId,...worldFreightTermsFromForm(data),
     quantity:Number(data.get('quantity')),cargoLitres:Number(data.get('cargoLitres')),unitPriceSeller:Number(data.get('price')),
     maxPaymentBuyer:Number(data.get('limit')),paymentDays:Number(data.get('paymentDays')),orderDay:Number(data.get('orderDay'))});
-  }else if(['approve','reject','cancel'].includes(form.dataset.worldInternational))
+  }else if(['counter','agree'].includes(form.dataset.worldInternational))
+   worldNegotiateFreight(S,firm.id,S.worldExpansion.internationalOrders,data,form.dataset.worldInternational==='agree');
+  else if(['approve','reject','cancel'].includes(form.dataset.worldInternational))
    worldInternationalActOrder(S,firm.id,data.get('order'),form.dataset.worldInternational);
   else if(form.dataset.worldInternational==='accept')worldInternationalAcceptShipment(S,firm.id,data.get('shipment'),Number(data.get('quantity')));
   else if(form.dataset.worldInternational==='refund'){
@@ -29940,6 +30238,7 @@ function worldValidateDomesticLogistics(s){
  worldValidateMedicalServices(s);
  worldValidatePropertyServices(s);
  worldValidateDomesticOrders(s,transferByAsset);
+ worldValidateFreightAgreements(s,w.domesticOrders,w.domesticShipments);
  worldValidateDomesticShipmentPostings(s,shipments);
  worldValidateDomesticCosts(s);
  return true;
@@ -30438,7 +30737,7 @@ function worldDomesticLogisticsPanel(firm,editable){
    +esc(WORLD_PRODUCT_BY_ID.get(o.productId)?.name)+'</td><td>'+nfmt(o.requestedQty)+' / '+nfmt(o.acceptedQty)
    +' kg'+(o.cargoLitres?' ／ '+nfmt(o.cargoLitres)+' L（発注換算 '+nfmt(worldDomesticOrderLoad(w,o))+' kg）':'')
    +'</td><td>'+(o.paymentTerms?esc(o.paymentTerms.placedDate)+' → '+esc(o.paymentTerms.dueDate):'—')
-   +'</td><td>'+label+'</td></tr>';
+   +'</td><td>'+label+worldFreightSummary(o)+'</td></tr>';
  }).join('');
  const routes=owned.map(r=>{
   const profile=worldDomesticProfile(WORLD_DOMESTIC_CORRIDORS,r.profileId);
@@ -30553,12 +30852,13 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
   +number('freight','運賃の上限（通貨最小単位）',100000000)
   +'<label>発注日（当月） <input type="number" name="orderDay" min="1" max="'
   +new Date(Date.UTC(S.year,S.month,0)).getUTCDate()+'" value="1" required></label>'
-  +'<label>支払期限 <select name="paymentDays">'+option('','翌月末')
+  +worldFreightFields()+'<label>支払期限 <select name="paymentDays">'+option('','翌月末')
   +Array.from(WORLD_INTERNATIONAL_PAYMENT_DAYS,days=>option(days,days===0?'即時':days+'日後')).join('')+'</select></label>')
   +'<p>日数を選ぶと、発注日から暦日で期限を計算します。月末に先着順で出荷し、検収前の決済は前払・前受、検収後の未決済は売掛・買掛として記録します。</p>');
+ actions.push(worldFreightNegotiationForms(firm,orders,false));
  const pending=orders.filter(o=>o.status==='OPEN');
  for(const [action,label,eligible] of [
-  ['approve','発注を承諾',o=>phase8LogisticsOrderPartyAt(S,o,'seller')===firm.id&&o.sellerDecision===null],
+  ['approve','発注を承諾',o=>!o.counter&&phase8LogisticsOrderPartyAt(S,o,'seller')===firm.id&&o.sellerDecision===null],
   ['reject','発注を辞退',o=>phase8LogisticsOrderPartyAt(S,o,'seller')===firm.id],
   ['cancel','発注を取り消す',o=>phase8LogisticsOrderPartyAt(S,o,'buyer')===firm.id]
  ]){
@@ -30805,11 +31105,14 @@ document.addEventListener('submit',event=>{
     if(event.submitter?.dataset.freightPreview){worldShowFreightAlternatives(form,firm,false,values);return;}
     const [routeId,warehouseId,productId]=values.get('request').split('|');
     const paymentDays=values.get('paymentDays');
-    worldPlaceDomesticOrder(S,firm.id,{routeId,warehouseId,productId,quantity:Number(values.get('quantity')),
+    worldPlaceDomesticOrder(S,firm.id,{routeId,warehouseId,productId,...worldFreightTermsFromForm(values),quantity:Number(values.get('quantity')),
      unitPrice:Number(values.get('price')),maxFreight:Number(values.get('freight')),cargoLitres:Number(values.get('cargoLitres')),
      ...(paymentDays?{orderDay:Number(values.get('orderDay')),paymentDays:Number(paymentDays)}:{})});
     break;
    }
+   case 'counter':case 'agree':
+    worldNegotiateFreight(S,firm.id,S.worldExpansion.domesticOrders,values,form.dataset.worldDomestic==='agree');
+    break;
    case 'approve':case 'reject':case 'cancel':
     worldActOnDomesticOrder(S,firm.id,values.get('order'),form.dataset.worldDomestic);
     break;
