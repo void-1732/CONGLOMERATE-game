@@ -4704,7 +4704,7 @@ function phase7SellUsedPlant(s,seller,p,events,reopenReserves,liquidation){
  if(liquidation){
   // The purchaser buys physical capacity and installed lines. It does not
   // adopt the bankrupt company's procurement and outlet instructions.
-  for(const key of ['wirePlan','wireInputStockKey','worldPlan','householdOutlet'])delete acquired[key];
+  for(const key of ['wirePlan','wireInputStockKey','worldPlan','householdOutlet','defectPolicy'])delete acquired[key];
  }
  buyer.plants.push(acquired);
  ensureFactoryV21(buyer);syncPlant(seller);syncPlant(buyer);syncWorldIdentities(s);
@@ -10014,9 +10014,11 @@ function requestOperationSaveV037(){
  if(!S||MONTH_RUNNING)return;
  try{if(check(S).length)return;writeSafetySnapshotV037()}catch(e){console.warn('操作直後の保存準備失敗',e);return}
  if(OPERATION_SAVE_TIMER_V037!==null)clearTimeout(OPERATION_SAVE_TIMER_V037);
+ const editedGame=S;
  OPERATION_SAVE_TIMER_V037=setTimeout(async()=>{
   OPERATION_SAVE_TIMER_V037=null;
-  if(!S||MONTH_RUNNING)return;
+  // A restored or newly started game must never be saved by an older edit.
+  if(S!==editedGame||MONTH_RUNNING)return;
   if(SAVE_BUSY){requestOperationSaveV037();return}
   const ok=await saveAuto();
   if(!ok)console.warn('操作後の自動保存失敗：'+saveWarning);
@@ -20424,6 +20426,101 @@ function validateWorldProduction(s){
  }
 }
 
+// Apply a single inspection to the new production lot before pooling it
+// with prior inventory. Like BOM work, a failed repeat cannot be retried.
+const WORLD_DEFECT_POLICIES={scrap:'廃棄',repair:'部品交換修理',rework:'再加工'};
+function worldInspectionControl(p,id,edit){
+ return '<label>検査不合格時 <select id="'+id+'-defects" '+(edit?'':'disabled')+'>'+
+  Object.entries(WORLD_DEFECT_POLICIES).map(([key,label])=>'<option value="'+key+'" '+((p.defectPolicy??'scrap')===key?'selected':'')+'>'+label+'</option>').join('')+
+  '</select></label><small>工場共通。修理は個数単位の投入部品を交換、再加工は原料を再投入。余力不足・再検査不合格分は廃棄します。</small>';
+}
+function worldInspectionRate(condition){
+ // Use the same maintenance threshold as the delegated factory manager.
+ return clamp(Math.floor((70-condition)/2),0,18);
+}
+function worldInspectionMemo(r,scrap){
+ return (scrap?'検査不合格廃棄 ':'検査後加工 ')+[r.plantId,r.productId,r.policy,r.part??'-',r.condition,r.carry,r.quantity,
+  r.initialCost,r.rejected,r.retry,r.failed,r.inputCost,r.powerCost,r.processing,r.scrap].join('/');
+}
+function worldInspectionPart(inputs){
+ return inputs.find(([key])=>WORLD_PRODUCT_BY_ID.has(key)&&worldProductUnit(key)==='個')?.[0]??null;
+}
+function worldInspectOutput(s,f,p,tool,id,inputs,quantity,capacity,conversion,power,initialCost,provenance,events){
+ const output=f.stock[id]??={q:0,v:0},condition=Math.floor(Math.min(p.condition,tool?.condition??100));
+ const rate=worldInspectionRate(condition),carry=p.defectCarry?.[id]??0,points=carry+quantity*rate;
+ const rejected=Math.floor(points/100);
+ let good=quantity,value=initialCost;
+ if(rate)(p.defectCarry??={})[id]=points%100;
+ if(rejected){
+  const policy=p.defectPolicy??'scrap',part=policy==='repair'?worldInspectionPart(inputs):null;
+  const repeat=new Map(),extra={};
+  if(part)repeat.set(part,1);
+  if(policy==='rework')for(const [key,n] of inputs)repeat.set(key,(repeat.get(key)??0)+n);
+  let retry=repeat.size?Math.min(rejected,capacity-quantity,Math.floor(phase7AvailableCash(s,f)/conversion)):0;
+  if(power)retry=Math.min(retry,Math.floor(worldPowerAvailable(s,p.id)/power));
+  for(const [key,n] of repeat)retry=Math.min(retry,Math.floor((f.stock[key]?.q??0)/n));
+  let inputCost=0;
+  if(retry)for(const [key,n] of repeat)inputCost+=consume(f,key,n*retry,extra);
+  const powerCost=retry&&power?worldConsumePower(s,p.id,retry*power,extra):0;
+  const processing=conversion*retry,extraCost=inputCost+powerCost+processing;
+  const retest=points%100+retry*rate,failed=Math.floor(retest/100);
+  p.defectCarry[id]=retest%100;
+  const scrap=bomReworkScrap(initialCost,quantity,rejected,retry,extraCost,failed);
+  good-=rejected-retry+failed;value+=extraCost-scrap;
+  // Only rejected material leaves cost provenance. Replacement inputs
+  // are shared by the items retried, not by the entire initial lot.
+  for(const move of [worldMoveCostLayers,worldMoveInternationalLayers]){
+   move(provenance,null,quantity-good,quantity);
+   if(retry)move(extra,null,failed,retry);
+  }
+  worldMergeCostLayers(provenance,extra.domesticCostLayers);
+  worldMergeInternationalLayers(provenance,extra.internationalCostLayers);
+  const r={plantId:p.id,productId:id,month:ym(s.year,s.month),condition,carry,policy,part,quantity,initialCost,
+   rejected,retry,failed,inputCost,powerCost,processing,scrap,journal:s.seq};
+  if(processing)post(f,{materials:processing},{cash:processing},worldInspectionMemo(r,false),'operating',s);
+  if(scrap)post(f,{otherExpense:scrap},{materials:scrap},worldInspectionMemo(r,true),'operating',s);
+  (f.catalogInspections??=[]).push(r);
+  f.inspectionLastJournal=r.journal;
+  events.push(p.name+'：検査不良 '+rejected+'、'+WORLD_DEFECT_POLICIES[policy]+'で回復 '+(retry-failed)+'、廃棄 '+(quantity-good));
+ }
+ output.q+=good;output.v+=value;
+ worldMergeCostLayers(output,provenance.domesticCostLayers);
+ worldMergeInternationalLayers(output,provenance.internationalCostLayers);
+ return good;
+}
+function worldValidateInspections(s){
+ const match=worldServiceJournalMatcher(s);
+ for(const f of s.firms){
+  const rows=f.catalogInspections??[];
+  const bad=()=>{throw Error('商品検査の数量・原価・仕訳が不正です：'+f.id)};
+  if(!Array.isArray(rows)||rows.at(-1)?.journal!==f.inspectionLastJournal)bad();
+  let last=0;
+  for(const r of rows){
+   const recipe=WORLD_SUPPLEMENTAL_BY_ID.get(r.productId),wire=r.productId===WIRE_RECIPE.productId;
+   const rate=worldInspectionRate(r.condition),points=r.carry+r.quantity*rate;
+   const cost=wire?WIRE_RECIPE.baseCostPerUnit:recipe?.cost;
+   if(!cost||!Object.hasOwn(WORLD_DEFECT_POLICIES,r.policy)||typeof r.plantId!=='string'||!r.plantId||
+      ![r.month,r.journal,r.condition,r.carry,r.quantity,r.initialCost,r.rejected,r.retry,r.failed,r.inputCost,r.powerCost,r.processing,r.scrap]
+       .every(x=>Number.isSafeInteger(x)&&x>=0)||
+      r.month<WORLD_START_MONTH||r.month>ym(s.year,s.month)||r.carry>99||r.condition>100||
+      r.quantity<1||r.quantity>100000||r.initialCost<r.quantity||r.rejected!==Math.floor(points/100)||!r.rejected||
+      r.retry>r.rejected||r.failed!==Math.floor((points%100+r.retry*rate)/100)||
+      r.part!==(r.policy==='repair'&&!wire?worldInspectionPart(recipe.inputs):null)||
+      (r.retry?(r.policy==='scrap'||(r.policy==='repair'&&!r.part)||r.processing<r.retry):r.processing||r.inputCost||r.powerCost)||
+      r.scrap!==bomReworkScrap(r.initialCost,r.quantity,r.rejected,r.retry,r.inputCost+r.powerCost+r.processing,r.failed)||
+      r.journal<=last||(!r.processing&&!r.scrap)||
+      (r.processing&&!match(f,r.journal,r.month,r.processing,'materials','cash','operating',worldInspectionMemo(r,false)))||
+      (r.scrap&&!match(f,r.journal+Number(!!r.processing),r.month,r.scrap,'otherExpense','materials','operating',worldInspectionMemo(r,true))))bad();
+   last=r.journal+Number(!!r.processing&&!!r.scrap);
+  }
+  for(const p of f.plants){
+   if(p.defectPolicy!==undefined&&!Object.hasOwn(WORLD_DEFECT_POLICIES,p.defectPolicy))bad();
+   if(p.defectCarry!==undefined&&(!p.defectCarry||typeof p.defectCarry!=='object'||Array.isArray(p.defectCarry)||
+     Object.entries(p.defectCarry).some(([key,x])=>!Number.isSafeInteger(x)||x<0||x>99||(key!==WIRE_RECIPE.productId&&!WORLD_SUPPLEMENTAL_BY_ID.has(key)))))bad();
+  }
+ }
+}
+
 function produceWorldWire(s,events){
  const month=ym(s.year,s.month),recipe=WIRE_RECIPE;
  if(!s.worldExpansion||month<recipe.availableFrom)return;
@@ -20452,12 +20549,11 @@ function produceWorldWire(s,events){
    const inputCost=consume(firm,inputKey,quantity*recipe.inputPerUnit,provenance);
    post(firm,{materials:processingCost},{cash:processingCost},'銅線の加工費・'+plant.name,'operating',s);
    const energyCost=powerLimit===Infinity?0:worldConsumePower(s,plant.id,quantity,provenance);
-   const output=firm.stock[recipe.productId]??={q:0,v:0};
-   output.q+=quantity;output.v+=inputCost+processingCost+energyCost;
-   worldMergeCostLayers(output,provenance.domesticCostLayers);
-   worldMergeInternationalLayers(output,provenance.internationalCostLayers);
+   const good=worldInspectOutput(s,firm,plant,null,recipe.productId,[[inputKey,recipe.inputPerUnit]],quantity,
+    staffedProductionCapacity(firm,capacity,people),unitCost,powerLimit===Infinity?0:1,
+    inputCost+processingCost+energyCost,provenance,events);
    plant.wireProductionMonth=month;
-   events.push(plant.name+'：銅線を'+quantity+' kg生産');
+   events.push(plant.name+'：銅線を'+good+' kg生産');
   }
  }
 }
@@ -20481,6 +20577,7 @@ function worldProductionPanel(firm,editable){
    <option value="copper" ${!plant.wireInputStockKey?'selected':''}>旧銅在庫（互換）</option>
    <option value="PRD-M05" ${plant.wireInputStockKey===WIRE_RECIPE.inputProductId?'selected':''}>現物銅 PRD-M05（kg）</option>
   </select>
+  ${worldInspectionControl(plant,'wire-plan-'+index,editable)}
   <button type="button" class="btn sm" data-wire-plan="${esc(plant.id)}" data-wire-input="wire-plan-${index}" data-wire-source="wire-source-${index}"
    ${editable?'':'disabled'}>目標を保存</button>
  </div>`).join('');
@@ -20504,6 +20601,7 @@ document.addEventListener('click',event=>{
   const source=document.getElementById(button.dataset.wireSource);
   if(!source)throw Error('原料台帳を指定してください');
   setWireProductionPlan(firm,plant,Number(input.value),source.value);
+  plant.defectPolicy=document.getElementById(button.dataset.wireInput+'-defects').value;
   requestOperationSaveV037();
   render();
   toast('銅線の生産目標を保存しました');
@@ -25221,9 +25319,62 @@ function worldDomesticDepartureQuote(s,cargo,quantity,month=cargo.month){
  if(enabled&&!booking)return null;
  return {booking,months:route.transitMonths+(booking?.delay??0)};
 }
+function worldHandlingCondition(w,route,h){
+ const depot=route.transferWarehouseId?w.domesticWarehouses?.[route.transferWarehouseId]:null;
+ return Math.floor(Math.min(route.condition??100,h.condition??100,depot?.condition??100));
+}
+// Compare only completed deliveries. Open freight cannot count as a failure
+// and a refunded remainder must not count as an accepted delivery.
+function worldFreightPerformance(s,international){
+ const w=s.worldExpansion,month=ym(s.year,s.month),history=new Map();
+ for(const t of (international?w.internationalShipments:w.domesticShipments)??[]){
+  if(!['DELIVERED','REFUNDED'].includes(t.status))continue;
+  const end=t.refundedAt??t.receivedAt;
+  if(!Number.isSafeInteger(end)||end>=month||end<month-12)continue;
+  const row=history.get(t.routeId)??{sent:0,short:0};
+  row.sent+=t.quantity;
+  if(t.status==='REFUNDED'){
+   const received=t.acceptances??[];
+   row.short+=t.quantity-received.reduce((n,r)=>n+r.quantity,0);
+  }
+  history.set(t.routeId,row);
+ }
+ return (seller,route,h)=>{
+  const row=history.get(route.id);
+  return {shortBps:row?Math.round(row.short*10000/row.sent):0,observed:!!row,
+    credit:seller.distress?.stage??0,handling:worldHandlingCondition(w,route,h),brand:worldBrandWeight(seller)};
+ };
+}
+function worldFreightReliability(a,b){
+ return a.credit-b.credit||a.shortBps-b.shortBps||b.handling-a.handling||b.brand-a.brand;
+}
 function worldFreightChoiceCompare(a,b){
  const lhs=BigInt(a.total)*BigInt(b.quantity),rhs=BigInt(b.total)*BigInt(a.quantity);
- return lhs<rhs?-1:lhs>rhs?1:a.months-b.months||a.key.localeCompare(b.key);
+ return lhs<rhs?-1:lhs>rhs?1:a.months-b.months||worldFreightReliability(a,b)||a.key.localeCompare(b.key);
+}
+function worldFreightPolicyControl(){
+ return '<label>経路選択 <select name="routing"><option value="manual">指定経路</option><option value="cost">支払額優先</option>'+
+  '<option value="time">到着優先</option><option value="reliability">履行実績・設備優先</option></select></label>'+
+  '<small>自動選択は同じ売手と受入地点で当月の全量を運べる候補から選びます。選んだ経路は継続中も固定されます。</small>';
+}
+function worldFreightPolicyRows(s,firm,international,data){
+ const [route,warehouse,product,bankId]=String(data.get(international?'choice':'request')).split('|');
+ const days=Number(data.get('paymentDays')),quality=Number(data.get('quality')),policy=data.get('routing');
+ const rows=worldFreightAlternatives(s,firm,international,route,warehouse,product,Number(data.get('quantity')),
+  Number(data.get('price')),Number(data.get(international?'limit':'freight')),days,Number(data.get('cargoLitres')))
+  .filter(r=>r.handling>=quality&&(!international||worldInternationalBankChoiceValid(s.worldExpansion.internationalRoutes[r.routeId].profileId,days,bankId)));
+ if(policy==='time')rows.sort((a,b)=>a.months-b.months||worldFreightChoiceCompare(a,b));
+ if(policy==='reliability')rows.sort((a,b)=>worldFreightReliability(a,b)||worldFreightChoiceCompare(a,b));
+ return rows;
+}
+function worldFreightPolicySelection(s,firm,international,data){
+ const requested=data.get(international?'choice':'request').split('|');
+ const policy=data.get('routing')??'manual';
+ if(policy==='manual')return requested;
+ if(!['cost','time','reliability'].includes(policy))throw Error('経路の優先条件が不正です');
+ const best=worldFreightPolicyRows(s,firm,international,data)[0];
+ if(!best)throw Error('条件を満たす経路がありません。数量・品質・資金・荷姿を確認してください');
+ return [best.routeId,best.warehouseId,...requested.slice(2)];
 }
 // Compare alternatives for the same seller, product and receiving site.
 // No order, inventory reservation, cash posting or save is created by preview.
@@ -25237,7 +25388,7 @@ function worldFreightAlternatives(s,buyer,international,routeId,warehouseId,prod
  const seller=company(original.ownerCompanyId,s),month=ym(s.year,s.month);
  const target=buyer.plants.find(p=>p.id===destination.plantId)?.siteId;
  if(!target||!isActiveCorporateFirm(seller)||!isActiveCorporateFirm(buyer))throw Error('比較対象の稼働法人・受入拠点がありません');
- const rows=[];
+ const rows=[],performance=worldFreightPerformance(s,international);
  for(const route of Object.values(routes??{})){
   if(route.retiredAt!=null||route.ownerCompanyId!==seller.id)continue;
   const profile=international?WORLD_INTERNATIONAL_CORRIDORS[route.profileId]:WORLD_DOMESTIC_CORRIDORS[route.profileId];
@@ -25260,7 +25411,7 @@ function worldFreightAlternatives(s,buyer,international,routeId,warehouseId,prod
     if(q.loadKg>room)continue;
     const months=worldInternationalPlannedMonths(s,route,q);
     if(months===null)continue;
-    rows.push({key,routeId:route.id,warehouseId:h.id,mode:profile.mode,quantity,total:q.totalBuyer,
+    rows.push({...performance(seller,route,h),key,routeId:route.id,warehouseId:h.id,mode:profile.mode,quantity,total:q.totalBuyer,
      freight:q.freightSeller??q.fuelCost,months,
      selected:route.id===routeId&&h.id===warehouseId});
    }else{
@@ -25274,7 +25425,7 @@ function worldFreightAlternatives(s,buyer,international,routeId,warehouseId,prod
     if(q.problem||q.loadKg>Math.min(room.storage,room.transport)||q.freight>limit)continue;
     const eta=worldDomesticDepartureQuote(s,cargo,q.loadKg);
     if(!eta)continue;
-    rows.push({key,routeId:route.id,warehouseId:h.id,mode:profile.mode,quantity,total:q.prepay,
+    rows.push({...performance(seller,route,h),key,routeId:route.id,warehouseId:h.id,mode:profile.mode,quantity,total:q.prepay,
      freight:q.freight,months:eta.months,selected:route.id===routeId&&h.id===warehouseId});
    }
   }
@@ -25282,14 +25433,13 @@ function worldFreightAlternatives(s,buyer,international,routeId,warehouseId,prod
  return rows.sort(worldFreightChoiceCompare);
 }
 function worldShowFreightAlternatives(form,firm,international,data){
- const [route,warehouse,product]=String(data.get(international?'choice':'request')).split('|');
- const rows=worldFreightAlternatives(S,firm,international,route,warehouse,product,Number(data.get('quantity')),
-  Number(data.get('price')),Number(data.get(international?'limit':'freight')),Number(data.get('paymentDays')),Number(data.get('cargoLitres')));
+ const rows=worldFreightPolicyRows(S,firm,international,data);
+ const policy=data.get('routing'),label=policy==='time'?'最速':policy==='reliability'?'履行・設備優先':'最安';
  const output=form.querySelector('[data-world-freight-preview]');
  const modes={rail:'鉄道',road:'道路',sea:'海運',air:'航空','road+rail-shuttle':'道路・鉄道'};
- output.innerHTML='<p>同じ売手・受入地点の全量見積（支払額順、同額は到着が早い順）。未成立注文・承諾・将来の混雑は未確定です。国際運賃は売手通貨、支払総額は買手通貨です。</p>'
-  +(rows.length?'<table><thead><tr><th>経路・倉庫</th><th>方式</th><th>運賃</th><th>支払総額</th><th>出荷後の所要月数</th></tr></thead><tbody>'
-   +rows.map((r,i)=>'<tr><td>'+esc(r.routeId+' / '+r.warehouseId)+(r.selected?'（選択中）':'')+(i===0?'（最安）':'')+'</td><td>'+esc(modes[r.mode]??r.mode)+'</td><td>'+nfmt(r.freight)+'</td><td>'+nfmt(r.total)+'</td><td>'+nfmt(r.months)+'</td></tr>').join('')
+ output.innerHTML='<p>同じ売手・受入地点の全量見積。未納率は直近12か月の処理済み貨物に占める返金数量です。未成立注文・承諾・将来の混雑は未確定です。国際運賃は売手通貨、支払総額は買手通貨です。</p>'
+  +(rows.length?'<table><thead><tr><th>経路・倉庫</th><th>方式</th><th>運賃</th><th>支払総額</th><th>出荷後の所要月数</th><th>取扱品質</th><th>未納率</th></tr></thead><tbody>'
+   +rows.map((r,i)=>'<tr><td>'+esc(r.routeId+' / '+r.warehouseId)+(r.selected?'（選択中）':'')+(i===0?'（'+label+'）':'')+'</td><td>'+esc(modes[r.mode]??r.mode)+'</td><td>'+nfmt(r.freight)+'</td><td>'+nfmt(r.total)+'</td><td>'+nfmt(r.months)+'</td><td>'+nfmt(r.handling)+'%</td><td>'+(r.observed?nfmt(r.shortBps/100)+'%':'実績なし')+'</td></tr>').join('')
    +'</tbody></table>':'<p>現在の条件で全量を満たす候補がありません。数量・価格・利用可能資金を確認してください。</p>');
 }
 function worldPostDomesticShipment(s,cargo,quote,order){
@@ -25374,8 +25524,7 @@ function worldNegotiateFreight(s,actor,orders,data,accept){
 function worldInspectFreight(w,o,route,h){
  if(o.counter&&!o.original){o.result='NO_CONSENT';return false;}
  if(!o.agreement)return true;
- const depot=route.transferWarehouseId?w.domesticWarehouses?.[route.transferWarehouseId]:null;
- o.inspected=Math.floor(Math.min(route.condition??100,h.condition??100,depot?.condition??100));
+ o.inspected=worldHandlingCondition(w,route,h);
  if(o.inspected<o.agreement.quality){o.result='NO_ALLOCATION';return false;}
  return true;
 }
@@ -28495,7 +28644,7 @@ function worldInternationalTradePanel(firm,editable){
    +'<input name="price" type="number" min="1" max="10000000" placeholder="売手通貨単価(銭)" required>'
    +'<input name="limit" type="number" min="1" max="1000000000" placeholder="買手通貨支払上限(銭)" required>'
    +'<label>発注日（当月） <input name="orderDay" type="number" min="1" max="'+new Date(Date.UTC(S.year,S.month,0)).getUTCDate()+'" value="1" required></label>'
-   +worldFreightFields()+'<label>支払条件 <select name="paymentDays"><option value="0">即時</option>'
+   +worldFreightPolicyControl()+worldFreightFields()+'<label>支払条件 <select name="paymentDays"><option value="0">即時</option>'
    +[30,60,90].map(d=>'<option value="'+d+'">'+d+'日掛け</option>').join('')+'</select></label>'));
   const retirement=[...routes,...wh].filter(a=>a.ownerCompanyId===firm.id&&!worldInternationalAssetBusy(w,a.id));
   if(retirement.length)forms.push(make('retire','<label>除却する設備 <select name="asset">'
@@ -28555,7 +28704,7 @@ document.addEventListener('submit',event=>{
    worldInternationalInstallWarehouse(S,firm.id,plant,id);
   }else if(form.dataset.worldInternational==='order'){
    if(event.submitter?.dataset.freightPreview){worldShowFreightAlternatives(form,firm,true,data);return;}
-   const [routeId,warehouseId,productId,bankId]=data.get('choice').split('|');
+   const [routeId,warehouseId,productId,bankId]=worldFreightPolicySelection(S,firm,true,data);
    worldInternationalPlaceOrder(S,firm.id,{routeId,warehouseId,productId,bankId,...worldFreightTermsFromForm(data),
     quantity:Number(data.get('quantity')),cargoLitres:Number(data.get('cargoLitres')),unitPriceSeller:Number(data.get('price')),
     maxPaymentBuyer:Number(data.get('limit')),paymentDays:Number(data.get('paymentDays')),orderDay:Number(data.get('orderDay'))});
@@ -28939,7 +29088,7 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
  if(!warehouses.length)return;
  const routes=Object.values(w.domesticRoutes??{}).filter(r=>r.profileId&&r.retiredAt==null);
  if(!routes.length)return;
- const controlled=controlSet(s),receivers=new Map();
+ const controlled=controlSet(s),receivers=new Map(),performance=worldFreightPerformance(s,false);
  plans??=worldPhase3PlannedInputIndex(s);
  // Match the same per-plant production target used in the catalog and same-site procurement.
  const reserve=(seller,id)=>controlled.has(seller.id)||!seller.auto?0:grossReserves.quantity(seller,id);
@@ -29013,7 +29162,7 @@ function worldPlanDomesticPurchases(s,events=[],plans=null,observations=null){
       // Price including freight stays primary; congestion-aware delivery and stable IDs break ties.
       const eta=worldDomesticDepartureQuote(s,cargo,quantity);
       if(!eta)continue;
-      const rank={total:quote.prepay,quantity,months:eta.months,key:cargo.route.id+'|'+cargo.warehouse.id};
+      const rank={...performance(cargo.seller,cargo.route,cargo.warehouse),total:quote.prepay,quantity,months:eta.months,key:cargo.route.id+'|'+cargo.warehouse.id};
       if(!best||worldFreightChoiceCompare(rank,best.rank)<0)best={index,cargo,quote,rank};
       break;
      }
@@ -29053,6 +29202,7 @@ function worldPlanInternationalPurchases(s,events=[],plans=null,observations=nul
  const {commitments,pressure,receipts,holds,grossReserves=worldGrossInputReserveIndex(s)}=observations;
  const controlled=controlSet(s),eligible=f=>isActiveCorporateFirm(f)&&f.auto&&!f.player&&!controlled.has(f.id)&&!(f.distress?.stage>=3);
  const free=(f,id)=>Math.max(0,(f.stock?.[id]?.q??0)-Math.max(plans.byFirm.get(f.id)?.get(id)?.quantity??0,grossReserves.quantity(f,id))-(holds.get(f.id+'|'+id)??0));
+ const performance=worldFreightPerformance(s,true);
  const routeGroups=new Map(),receiverGroups=new Map(),routeHeld=new Map(),warehouseHeld=new Map(),transferHeld=new Map(),result=[];
  for(const o of w.domesticOrders??[])if(o.status==='OPEN'&&o.warehouseId)transferHeld.set(o.warehouseId,(transferHeld.get(o.warehouseId)??0)+worldDomesticOrderLoad(w,o));
  const add=(map,key,q)=>map.set(key,(map.get(key)??0)+q);
@@ -29102,7 +29252,7 @@ function worldPlanInternationalPurchases(s,events=[],plans=null,observations=nul
       if(quote.loadKg>Math.min(room,capacity,transferRoom))continue;
       const months=worldInternationalPlannedMonths(s,r,quote);
       if(months===null)continue;
-      const rank={total:quote.totalBuyer,quantity:q,months,key:r.id+'|'+h.id};
+      const rank={...performance(f,r,h),total:quote.totalBuyer,quantity:q,months,key:r.id+'|'+h.id};
       if(!best||worldFreightChoiceCompare(rank,best.rank)<0)best={r,h,f,p,quote,rank};
       break;
      }
@@ -30331,6 +30481,7 @@ function validateWorldSupplemental(state){
  worldValidateManufacturingTools(state);
  worldValidateToolServices(state);
  worldValidateRefineryBatches(state);
+ worldValidateInspections(state);
  worldValidatePhase2E(state);
  worldValidateLocalSupply(state);
  worldValidateDomesticLogistics(state);
@@ -30681,7 +30832,6 @@ function produceWorldSupplemental(state,events){
    const batch=allocation?{firmId:firm.id,plantId:plant.id,month,quantity,inputCost,energyCost,
     processingCost,byproductCost:allocation.byproductCost,journal:state.seq}:null;
    if(batch&&plan.jointRefining)batch.dieselCost=allocation.dieselCost;
-   const output=firm.stock[recipe.id]??={q:0,v:0};
    if(batch){
     post(firm,{materials:processingCost},{cash:processingCost},worldRefineryMemo(batch),'operating',state);
     firm.refineryFirstJournal??=batch.journal;
@@ -30700,11 +30850,11 @@ function produceWorldSupplemental(state,events){
     (state.worldExpansion.refineryBatches??=[]).push(batch);
     events.push(plant.name+'：精製副産物の重油を'+quantity+'L回収');
    }
-   output.q+=quantity;output.v+=jointCost-(batch?.byproductCost??0)-(batch?.dieselCost??0);
-   worldMergeCostLayers(output,provenance.domesticCostLayers);
-   worldMergeInternationalLayers(output,provenance.internationalCostLayers);
+   const good=worldInspectOutput(state,firm,plant,tool,recipe.id,recipe.inputs,quantity,
+    worldCatalogStaffedCapacity(firm,plant,tool,people),conversion,powerPerUnit,
+    jointCost-(batch?.byproductCost??0)-(batch?.dieselCost??0),provenance,events);
    plant.worldProductionMonth=month;
-   events.push(plant.name+'：'+WORLD_PRODUCT_BY_ID.get(recipe.id).name+'を'+quantity+recipe.unit+'生産');
+   events.push(plant.name+'：'+WORLD_PRODUCT_BY_ID.get(recipe.id).name+'を'+good+recipe.unit+'生産');
   }
  }
 }
@@ -30852,7 +31002,7 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
   +number('freight','運賃の上限（通貨最小単位）',100000000)
   +'<label>発注日（当月） <input type="number" name="orderDay" min="1" max="'
   +new Date(Date.UTC(S.year,S.month,0)).getUTCDate()+'" value="1" required></label>'
-  +worldFreightFields()+'<label>支払期限 <select name="paymentDays">'+option('','翌月末')
+  +worldFreightPolicyControl()+worldFreightFields()+'<label>支払期限 <select name="paymentDays">'+option('','翌月末')
   +Array.from(WORLD_INTERNATIONAL_PAYMENT_DAYS,days=>option(days,days===0?'即時':days+'日後')).join('')+'</select></label>')
   +'<p>日数を選ぶと、発注日から暦日で期限を計算します。月末に先着順で出荷し、検収前の決済は前払・前受、検収後の未決済は売掛・買掛として記録します。</p>');
  actions.push(worldFreightNegotiationForms(firm,orders,false));
@@ -31103,7 +31253,7 @@ document.addEventListener('submit',event=>{
    }
    case 'order':{
     if(event.submitter?.dataset.freightPreview){worldShowFreightAlternatives(form,firm,false,values);return;}
-    const [routeId,warehouseId,productId]=values.get('request').split('|');
+    const [routeId,warehouseId,productId]=worldFreightPolicySelection(S,firm,false,values);
     const paymentDays=values.get('paymentDays');
     worldPlaceDomesticOrder(S,firm.id,{routeId,warehouseId,productId,...worldFreightTermsFromForm(values),quantity:Number(values.get('quantity')),
      unitPrice:Number(values.get('price')),maxFreight:Number(values.get('freight')),cargoLitres:Number(values.get('cargoLitres')),
@@ -31330,6 +31480,7 @@ function worldSupplementalPanel(firm,editable){
    +'<input type="number" id="'+qty+'" value="'+plan.quantity+'" min="0" max="100000" '+(editable?'':'disabled')+'>'
    +'<label for="'+qty+'-refinery">ガソリン精製（暫定）</label><select id="'+qty+'-refinery" '+(editable?'':'disabled')+'><option value="single" '+(!plan.collectByproduct&&!plan.jointRefining?'selected':'')+'>単一出力</option><option value="heavy" '+(plan.collectByproduct?'selected':'')+'>ガソリン・重油 各1 L</option><option value="joint" '+(plan.jointRefining?'selected':'')+'>ガソリン・重油・軽油 各1 L</option></select>'
    +'<label><input type="checkbox" id="'+qty+'-retail" '+(plan.householdRetail?'checked ':'')+(editable?'':'disabled')+'>家計向けに販売（消費財のみ）</label>'
+   +worldInspectionControl(plant,qty,editable)
    +'<button type="button" class="btn sm" data-world-production-save="'+esc(plant.id)+'" data-world-product-input="'+id+'" data-world-qty-input="'+qty+'" '+(editable?'':'disabled')+'>商品生産計画を保存</button>'
    +'<small>'+(available?'研究・年代条件合格':'研究・年代条件の未達または未設定')+'</small></div>';
  }).join('');
@@ -31350,6 +31501,7 @@ document.addEventListener('click',event=>{
   const mode=product===WORLD_REFINERY_JOINT_RECIPE?document.getElementById(button.dataset.worldQtyInput+'-refinery')?.value:'single';
   const retail=WORLD_PRODUCT_BY_ID.get(product)?.category==='consumer'&&document.getElementById(button.dataset.worldQtyInput+'-retail')?.checked===true;
   worldPlanSave(firm,plant,product,Number(text),mode==='heavy',mode==='joint',retail);
+  plant.defectPolicy=document.getElementById(button.dataset.worldQtyInput+'-defects').value;
   requestOperationSaveV037();render();toast('世界商品生産計画を保存しました');
  }catch(error){toast(error.message)}
 });

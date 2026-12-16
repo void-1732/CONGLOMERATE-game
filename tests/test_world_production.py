@@ -32,6 +32,41 @@ def main():
           f.stock.copper.q+=15;f.stock.copper.v+=1500;
           PAGE='facilityProduction';render();
         }""")
+        inspection = page.evaluate("""()=>{
+ const scenario=(policy,wire=false,spare=true)=>{
+  const s=newWorldGame({country:'JP',name:'Inspection'}),f=company(s.playerId,s),p=f.plants[0];
+  f.auto=false;f.staff.production=300;p.capacity=240;p.condition=34;syncPlant(f);
+  p.defectPolicy=policy;
+  if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');
+  const put=(key,q)=>{
+   const stock=f.stock[key]??={q:0,v:0};stock.q+=q;stock.v+=10*q;
+   post(f,{materials:10*q},{cash:10*q},'試験用投入原料','operating',s);
+  };
+  const product=wire?WIRE_RECIPE.productId:'PRD-E08';
+  put(product,2);
+  if(wire){put('PRD-M05',42);setWireProductionPlan(f,p,36,'PRD-M05')}
+  else {put('PRD-M32',spare?84:72);put('PRD-M03',126);worldPlanSave(f,p,product,36)}
+  const produce=wire?produceWorldWire:produceWorldSupplemental;
+  const before=acc(f,'materials'),cash=acc(f,'cash'),loss=acc(f,'otherExpense');
+  produce(s,[]);produce(s,[]);
+  const r=f.catalogInspections?.[0],out=f.stock[product],retry=spare&&policy!=='scrap'?6:0;
+  if(!r||r.rejected!==6||r.quantity!==36||r.retry!==retry||r.failed!==(retry?1:0)||f.catalogInspections.length!==1)
+   throw Error('Inspection '+policy+JSON.stringify(r));
+  const inputs=wire?f.stock['PRD-M05'].q===0:
+   f.stock['PRD-M32'].q===(spare?12:0)-(policy==='repair'?retry:retry*2)&&
+   f.stock['PRD-M03'].q===18-(policy==='rework'?retry*3:0);
+  const scrap=bomReworkScrap(r.initialCost,36,6,retry,r.inputCost+r.processing,r.failed);
+  const restore=parsePayload(savePayload(s)),bad=structuredClone(s);
+  company(f.id,bad).catalogInspections[0].scrap++;
+  let rejected=false;try{parsePayload(savePayload(bad))}catch(e){rejected=e.message.includes('商品検査')}
+  return {inputs,rejected,stock:out.q===2+30+retry-r.failed&&out.v===20+r.initialCost+r.processing+r.inputCost-scrap,
+   charged:r.scrap===scrap&&scrap>0&&acc(f,'otherExpense')===loss+scrap&&acc(f,'materials')-before===cash-acc(f,'cash')-scrap,
+   saved:!check(restore).length&&!consolidate(restore).errors.length&&company(f.id,restore).catalogInspections.length===1};
+ };
+ return [scenario('scrap'),scenario('repair'),scenario('rework'),scenario('repair',false,false),scenario('rework',true)];
+}""")
+        assert len(inspection) == 5 and all(all(row.values()) for row in inspection), inspection
+        print("PASS catalog and wire inspection, repair, rework, second failure, scrap, prior stock, save and audit")
         items = page.evaluate("WORLD_PRODUCTS")
         assert len(items) == len({item["id"] for item in items}) == 150
         assert Counter(item["category"] for item in items) == {

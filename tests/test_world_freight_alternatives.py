@@ -87,6 +87,7 @@ def main():
                           else {"freight": 1000000})
             for key, value in values.items():
                 form.locator(f'input[name="{key}"]').fill(str(value))
+            page.evaluate("()=>{compareFixture.base=structuredClone(S)}")
             form.locator("[data-freight-preview]").click()
             result = page.evaluate("""kind=>{
               const {order,b,r,overseas,quote,before}=compareFixture;
@@ -109,6 +110,45 @@ def main():
             }""", kind)
             assert all(result.values()) and not errors, (kind, result, errors)
             print("PASS", kind, result, flush=True)
+            # Run the real form against its own branch of the same supply
+            # scenario, after testing manual selection and preview immutability.
+            page.evaluate("()=>{S=compareFixture.base;render()}")
+            if not form.is_visible():
+                page.locator(f"#world-{kind} > summary").click()
+            form.locator(f'select[name="{field}"]').select_option(choice)
+            for key, value in values.items():
+                form.locator(f'input[name="{key}"]').fill(str(value))
+            form.locator('select[name="paymentDays"]').select_option("0")
+            form.locator('select[name="routing"]').select_option("time")
+            form.locator("[data-freight-preview]").click()
+            assert "最速" in form.locator("[data-world-freight-preview]").inner_text()
+            form.locator('button[type="submit"]:not([data-freight-preview])').click()
+            policy = page.evaluate("""kind=>{
+              const {base,r,overseas}=compareFixture,w=S.worldExpansion,orders=w[kind+'Orders'];
+              const o=orders.at(-1);
+              if(o.status!=='OPEN'||o.routeId!==r.routeId||o.warehouseId!==r.warehouseId)throw Error('Policy order');
+              S.playerId=o.sellerId;
+              (overseas?worldInternationalActOrder:worldActOnDomesticOrder)(S,o.sellerId,o.id,'approve');
+              S.playerId=o.buyerId;worldResolvePhysicalOrders(S);
+              const verified=parsePayload(savePayload(S)),t=w[kind+'Shipments'].find(t=>t.orderId===o.id);
+              const a={total:10,quantity:2,months:1,shortBps:0,credit:0,handling:98,brand:10010,key:'B'};
+              const tie=['shortBps','credit','handling','brand'].every(k=>{
+                const b={...a,key:'A',[k]:a[k]+(['brand','handling'].includes(k)?-1:1)};
+                return worldFreightChoiceCompare(a,b)<0&&worldFreightChoiceCompare(b,a)>0;
+              });
+              const sent=o.status==='FILLED'&&t.warehouseId===r.warehouseId&&t.dueAt-t.dispatchedAt===r.months;
+              const history=structuredClone(S),ledger=history.worldExpansion;
+              history.month=2;
+              ledger[kind+'Shipments']=[{routeId:r.routeId,quantity:5,status:'REFUNDED',refundedAt:ym(2000,1),acceptances:[{quantity:3}]},
+                {routeId:r.routeId,quantity:5,status:'IN_TRANSIT'},
+                {routeId:r.routeId,quantity:5,status:'REFUNDED',refundedAt:ym(1998,1)}];
+              const performance=worldFreightPerformance(history,overseas)(company(o.sellerId,history),
+                ledger[kind+'Routes'][r.routeId],ledger[kind+'Warehouses'][r.warehouseId]);
+
+              return {tie,sent,history:performance.observed&&performance.shortBps===4000,balanced:!check(verified).length};
+            }""", kind)
+            assert all(policy.values()), policy
+            print("PASS", kind, "route policy", policy)
         browser.close()
 
 
