@@ -379,6 +379,23 @@ try{
 }""")
         assert len(integer_register)==8 and all(integer_register.values()),integer_register
         print("PASS Phase 7 integer share registry: issue, buyback, cancellation, transfer, restore and tamper")
+        defense=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Repurchase defense'}),root=company(s.playerId,s);
+ const target=s.firms.find(f=>f.id!==root.id&&f.country==='JP'&&f.owners.every(o=>o.id==='PUBLIC'));
+ post(root,{cash:10000000000},{capital:10000000000},'検証資本','financing',s);
+ executeMADeal(s,root.id,target.id,65,2.5);
+ const reserve=phase7ProposeMA(s,root.id,target.id,5,2.5),before=JSON.stringify(s);
+ const small=shareBuybackQuoteV0271(s,target,5,1.5),large=shareBuybackQuoteV0271(s,target,10,1.5);
+ let denied=false;try{executeShareBuybackV0271(s,target.id,10,1.5)}catch(e){denied=e.message.includes('買収防衛')}
+ const atomic=before===JSON.stringify(s);
+ const loaded=parsePayload(savePayload(s)),restored=company(target.id,loaded);
+ const retained=shareBuybackQuoteV0271(loaded,restored,10,1.5).controlRisk===root.id;
+ phase7CancelMA(s,root.id,reserve.id);
+ return {small:small.controlRisk===null,large:large.controlRisk===root.id,denied,atomic,retained,
+  released:shareBuybackQuoteV0271(s,target,10,1.5).controlRisk===null,clean:!check(s).length&&!check(loaded).length};
+}""")
+        assert all(defense.values()),defense
+        print("PASS Phase 7 repurchase control-risk guard and reservation restore",defense,flush=True)
         exact_share=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Exact one share'}),root=company(s.playerId,s),target=s.firms.find(f=>f.id!==root.id&&f.country==='JP'&&f.owners.every(o=>o.id==='PUBLIC'));
  post(root,{cash:10000000000},{capital:10000000000},'検証資本','financing',s);

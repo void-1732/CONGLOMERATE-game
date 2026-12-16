@@ -86,6 +86,8 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
   const before=JSON.stringify(rows);
   s.world.JP.wealth*=1.1;s.world.JP.pop*=1.01;s.world.JP.demand*=2;
   const stable=JSON.stringify(projection)===JSON.stringify(worldOpeningFirmPlan({...s,year:era+1,month:7,firms:base}));
+  const closedMarkets={...s.worldExpansion,openMarkets:Object.fromEntries(Object.keys(s.worldExpansion.openMarkets).map(k=>[k,null]))};
+  const historical=JSON.stringify(projection)===JSON.stringify(worldOpeningFirmPlan({...s,year:era+1,month:7,firms:base,worldExpansion:closedMarkets}));
   const r=parsePayload(savePayload(s)),unchanged=before===JSON.stringify(r.worldExpansion.openingEconomy);
   let rejected=0;
   for(const field of ['gdp','estimated','population','wageBase']){
@@ -96,7 +98,7 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
   const legacy=parsePayload(savePayload(r));
   return {coverage:codes.length===(era===1900?31:46)&&codes.length===Object.keys(rows).length,
     missing:codes.filter(c=>rows[c].estimated).join()===(era===1900?'EG,IR,LU,RU,TH,TR,VN':''),
-    calibrated,allocation,paid,scaled,stable,unchanged,rejected:rejected===4,legacy:!check(legacy).length};
+    calibrated,allocation,paid,scaled,stable,historical,unchanged,rejected:rejected===4,legacy:!check(legacy).length};
  };
  return [inspect(1900),inspect(2020)];
 }""")

@@ -3448,7 +3448,7 @@ function worldValidateOpeningEconomy(s){
 function worldOpeningFirmPlan(s){
  const year=s.startYear??s.year;
  // Opening plans must not reuse later population, GDP proxies or demand.
- const opening={...s,year,month:1,world:blankWorld(year,true)};
+ const opening={...s,year,month:1,world:blankWorld(year,true),worldExpansion:null};
  const codes=Object.keys(opening.world).sort(),base=worldOpeningBenchmarks(year);
  const sectorWeights=new Map(codes.map(code=>[code,worldOpeningSectorWeights(opening,code)]));
  const weights=new Map(codes.map(code=>{
@@ -3459,12 +3459,14 @@ function worldOpeningFirmPlan(s){
  const counts=new Map(codes.map(code=>[code,s.firms.filter(f=>!f.player&&f.country===code).length]));
  const plan=[],limit=58,sectorCounts=new Map(codes.map(code=>[code,{}]));
  for(const f of s.firms)if(!f.player&&sectorCounts.has(f.country)){
-  const row=sectorCounts.get(f.country);row[f.industry]=(row[f.industry]??0)+1;
+  const row=sectorCounts.get(f.country),k=f.industry==='auto'?'manufacturing':f.industry;row[k]=(row[k]??0)+1;
  }
  // Distribute the additional slots
  // against worldwide sector coverage as well as local existing competitors.
  const globalSectorCounts={manufacturing:0,resource:0,service:0,trade:0},globalSectorWeight={manufacturing:0,resource:0,service:0,trade:0};
- for(const f of s.firms)if(!f.player&&Object.hasOwn(globalSectorCounts,f.industry))globalSectorCounts[f.industry]++;
+ // Named vehicle makers already occupy manufacturing capacity. Count them
+ // in the same allocation bucket without changing their operating industry.
+ for(const f of s.firms)if(!f.player){const k=f.industry==='auto'?'manufacturing':f.industry;if(Object.hasOwn(globalSectorCounts,k))globalSectorCounts[k]++;}
  for(const code of codes){
   const sector=sectorWeights.get(code),total=Object.values(sector).reduce((n,x)=>n+x,0);
   if(total>0)for(const k of Object.keys(globalSectorWeight))globalSectorWeight[k]+=weights.get(code)*sector[k]/total;
@@ -14527,6 +14529,26 @@ function issueSharesUI(){let backup=null;try{
    willing PUBLIC shareholder classes, without inventing a counterparty firm.
    Treasury stock has neither voting rights nor dividend claims; owner's
    reported percentages are ratios of outstanding NON-treasury voting shares. */
+// SPEC-113: a defensive repurchase must not hand an active outside
+// bidder control by shrinking the voting denominator without a paid deal.
+// Use the exact registry and group votes; this is a game control rule,
+// not a claim about the legality of repurchases in every jurisdiction.
+function phase7BuybackControlRisk(s,f,registry,qty){
+ if(!registry||!Number.isSafeInteger(qty)||qty<1)return null;
+ const active=BigInt(registry.issued-registry.treasury),after=active-BigInt(qty);
+ if(after<=0n)return null;
+ const month=ym(s.year,s.month);
+ for(const r of s.worldExpansion?.maReservations??[]){
+  if(r.targetId!==f.id||r.month!==month)continue;
+  const buyer=company(r.buyerId,s);
+  if(!buyer||buyer===f||!isActiveCorporateFirm(buyer))continue;
+  const group=controlSet(s,buyer.id);
+  if(group.has(f.id))continue;
+  const votes=registry.owners.filter(o=>o.id!=='PUBLIC'&&group.has(o.id)).reduce((n,o)=>n+BigInt(o.votes),0n);
+  if(votes*10n<active*7n&&votes*10n>=after*7n)return buyer.id;
+ }
+ return null;
+}
 function shareBuybackQuoteV0271(s,f,percent,offerFactor){
  ensureV20(s);ensureMAState(s);
  if(!f||f.reorgStatus==='integrated'||f.lifecycle?.phase==='withdrawn')throw Error('この法人は自社株買いを実行できません');
@@ -14543,7 +14565,7 @@ function shareBuybackQuoteV0271(s,f,percent,offerFactor){
  else for(const b of candidates){if(need<=0)break;const take=Math.min(need,b.holding);if(take>0){lots.push({id:b.id,name:b.name,holding:roundShare(take)});need=roundShare(need-take);}}
  const quotedBase=Math.max(1,Math.round(maValuation(s,f).reference*fraction*offerFactor));
  const costLocal=localFromBase(quotedBase,f.country,s),available=s.worldExpansion?phase7AvailableCash(s,f):acc(f,'cash');
- return {active,qty,fraction,costLocal,quotedBase,percent,offerFactor,lots,missing:Math.max(0,need),consent:need<.000001,affordable:costLocal>0&&costLocal<=available,available,treasuryBefore:f.treasuryShares||0};
+ return {active,qty,fraction,costLocal,quotedBase,percent,offerFactor,lots,missing:Math.max(0,need),consent:need<.000001,affordable:costLocal>0&&costLocal<=available,available,treasuryBefore:f.treasuryShares||0,controlRisk:phase7BuybackControlRisk(s,f,registry,qty)};
 }
 function executeShareBuybackV0271(s,issuerId,percent,offerFactor){
  ensureV20(s);ensureMAState(s);
@@ -14551,6 +14573,7 @@ function executeShareBuybackV0271(s,issuerId,percent,offerFactor){
  if(!f)throw Error('対象法人が存在しません');
  if(month-f.capitalPolicy.lastBuybackMonth<12)throw Error('自社株買いは12か月に1回まで実施できます');
  const q=shareBuybackQuoteV0271(s,f,percent,offerFactor);
+ if(q.controlRisk)throw Error('買収防衛：自己株式取得により予約中の買収者へ議決権支配が移るため実行できません');
  if(!q.consent)throw Error('売却に同意した株主が不足しています。取得比率か提示倍率を変更してください');
  if(!q.affordable)throw Error('自社株買いに必要な現金が不足しています');
  // The actual fraction is based on whole shares; any rounding residual belongs
@@ -14613,7 +14636,7 @@ function cancelTreasurySharesUI(){try{
 }
 function buybackQuotePreviewV0271(){const el=document.getElementById('buybackPreviewV0271');if(!el||!S)return;
  try{const q=shareBuybackQuoteV0271(S,current(),Number(inputValue('buybackPct')),Number(inputValue('buybackFactor'))/100);
-  el.textContent='見積：'+nfmt(q.qty)+'株 / 支払額 '+fnum(current(),q.costLocal)+' / 取得後の自己株式 '+nfmt(q.qty+q.treasuryBefore)+'株。'+(!q.consent?'売却承諾が不足（'+maPct(q.missing)+'）':'売却可能株主を確認済み')+'。'+(!q.affordable?'現金が不足しています。':'現金支出・自己資本減少、損益は発生しません。');
+  el.textContent='見積：'+nfmt(q.qty)+'株 / 支払額 '+fnum(current(),q.costLocal)+' / 取得後の自己株式 '+nfmt(q.qty+q.treasuryBefore)+'株。'+(!q.consent?'売却承諾が不足（'+maPct(q.missing)+'）':'売却可能株主を確認済み')+'。'+(q.controlRisk?'買収防衛：予約中の買収者が70%以上の議決権を取得するため実行不可。':!q.affordable?'現金が不足しています。':'現金支出・自己資本減少、損益は発生しません。');
  }catch(e){el.textContent=e.message;}
 }
 function aiCapitalIssuance(s,events){
