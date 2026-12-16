@@ -77,8 +77,15 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
       &&f.journals.some(j=>j.text==='創業資本'&&j.fxAtPost===s.world[f.country].fx&&j.amount===localFromBase(p.seedBase,f.country,s))
       &&f.journals.some(j=>j.text==='事業設備・施設の取得'&&j.fxAtPost===s.world[f.country].fx&&j.amount===localFromBase(420000*p.size*eraCostFactor(era),f.country,s));
   });
+  const scaled=actual.every((f,i)=>{
+    const p=projection[i],factor=eraCostFactor(era);
+    if(p.industry==='trade')return f.journals.some(j=>j.text==='開業時の仕入商品'&&j.amount===localFromBase(Math.max(1,Math.round(60*p.size))*900*factor,f.country,s));
+    if(p.industry==='resource')return f.journals.some(j=>j.text==='採取権取得'&&j.amount===localFromBase(80000*p.size*factor,f.country,s));
+    return true;
+  });
   const before=JSON.stringify(rows);
-  s.world.JP.wealth*=1.1;s.world.JP.pop*=1.01;
+  s.world.JP.wealth*=1.1;s.world.JP.pop*=1.01;s.world.JP.demand*=2;
+  const stable=JSON.stringify(projection)===JSON.stringify(worldOpeningFirmPlan({...s,year:era+1,month:7,firms:base}));
   const r=parsePayload(savePayload(s)),unchanged=before===JSON.stringify(r.worldExpansion.openingEconomy);
   let rejected=0;
   for(const field of ['gdp','estimated','population','wageBase']){
@@ -89,7 +96,7 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
   const legacy=parsePayload(savePayload(r));
   return {coverage:codes.length===(era===1900?31:46)&&codes.length===Object.keys(rows).length,
     missing:codes.filter(c=>rows[c].estimated).join()===(era===1900?'EG,IR,LU,RU,TH,TR,VN':''),
-    calibrated,allocation,paid,unchanged,rejected:rejected===4,legacy:!check(legacy).length};
+    calibrated,allocation,paid,scaled,stable,unchanged,rejected:rejected===4,legacy:!check(legacy).length};
  };
  return [inspect(1900),inspect(2020)];
 }""")

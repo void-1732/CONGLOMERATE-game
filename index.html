@@ -2669,14 +2669,14 @@ function worldValidateLabor(s){
  }
  for(const [code,total] of employed)if(total>worldLaborCapacity(s,code))throw Error('労働市場の供給上限超過：'+code);
 }
-function initFirm(s,{name,country,industry='auto',player=false,strategy='growth',seedBase=1900000,size=1,publicOwnership=true}){
+function initFirm(s,{name,country,industry='auto',player=false,strategy='growth',seedBase=1900000,size=1,publicOwnership=true,openingCohort=false}){
  worldRequireInitialLabor(s,country,size);
  const id='F'+s.seq++,fx=worldReferenceFx(country,s), f={id,name,country,industry,player,strategy,owners:publicOwnership?[{id:'PUBLIC',econ:1,vote:1}]:[],ledger:{},journals:[],payables:[],receivables:[],loans:[],stock:{steel:{q:0,v:0},rubber:{q:0,v:0}},goods:{},models:[],projects:[],rnd:{progress:0,target:'engine',budgetBase:12000},tech:1,plant:{capacity:Math.max(5,Math.round(45*size)),condition:92,assetCost:localFromBase(420000*size*eraCostFactor(s.year),country,s),construction:null},staff:worldInitialStaff(size),staffTarget:{},brand:{},dealers:{},adBudgets:{},plans:{},researchRights:['basic-engine'],distress:{stage:0,months:0},reserveUnits:4000,resourceStock:0,marketPresence:[country],monthly:{sales:0,cogs:0,profit:0,units:0,spent:0},history:[],auto:!player,contractPriority:'standard'};
  if(s.worldExpansion||s.config?.scenario==='world')f.brandOrigin=worldBrandOrigin(country,s.year);
  s.firms.push(f);post(f,{cash:localFromBase(seedBase,country,s)},{capital:localFromBase(seedBase,country,s)},'創業資本','financing',s);const factoryCost=f.plant.assetCost;post(f,{ppe:factoryCost},{cash:factoryCost},'事業設備・施設の取得','investing',s);f.brand[country]=35;f.dealers[country]=45;
  if(industry==='auto'||industry==='manufacturing'){
  const modelId='M'+s.seq++;f.models.push({id:modelId,name:industry==='auto'?'ツーリング 01':'標準製品',priceBase:Math.round(7500*eraCostFactor(s.year)),performance:58,quality:61,segment:'標準',status:'active',months:0});f.goods[modelId]={q:0,v:0};f.plans[modelId]=Math.round(f.plant.capacity*0.86);const steel= Math.round(95*size),rubber=Math.round(95*size),initialMat=eraCostFactor(s.year),val=localFromBase((steel*COUNTRIES[country].steel+rubber*COUNTRIES[country].rubber)*initialMat,country,s);post(f,{materials:val},{cash:val},'創業時の実材料仕入','operating',s);f.stock.steel={q:steel,v:localFromBase(steel*COUNTRIES[country].steel*initialMat,country,s)};f.stock.rubber={q:rubber,v:val-f.stock.steel.v};
- }else if(industry==='trade'){f.goods.TRADE={q:60,v:localFromBase(60*900*eraCostFactor(s.year),country,s)};post(f,{goods:f.goods.TRADE.v},{cash:f.goods.TRADE.v},'開業時の仕入商品','operating',s)}else if(industry==='resource'){const rights=localFromBase(80000*eraCostFactor(s.year),country,s);post(f,{resourceRights:rights},{cash:rights},'採取権取得','investing',s)}
+ }else if(industry==='trade'){const openingGoods=openingCohort?Math.max(1,Math.round(60*size)):60;f.goods.TRADE={q:openingGoods,v:localFromBase(openingGoods*900*eraCostFactor(s.year),country,s)};post(f,{goods:f.goods.TRADE.v},{cash:f.goods.TRADE.v},'開業時の仕入商品','operating',s)}else if(industry==='resource'){const rights=localFromBase(80000*(openingCohort?size:1)*eraCostFactor(s.year),country,s);post(f,{resourceRights:rights},{cash:rights},'採取権取得','investing',s)}
  ensureFirmGameplay(f,s);if(s.worldExpansion)ensureMAFirmState(f,s);if(s.partEconomy)ensureV27Firm(f);return f;
 }
 function seedEngineMarket(code,year){
@@ -3446,8 +3446,11 @@ function worldValidateOpeningEconomy(s){
 // to distinguish markets of equal GDP with different active industries.
 // Retain named competitors and allocate remaining paid facilities by divisor.
 function worldOpeningFirmPlan(s){
- const codes=Object.keys(s.world).sort(),base=worldOpeningBenchmarks(s.year);
- const sectorWeights=new Map(codes.map(code=>[code,worldOpeningSectorWeights(s,code)]));
+ const year=s.startYear??s.year;
+ // Opening plans must not reuse later population, GDP proxies or demand.
+ const opening={...s,year,month:1,world:blankWorld(year,true)};
+ const codes=Object.keys(opening.world).sort(),base=worldOpeningBenchmarks(year);
+ const sectorWeights=new Map(codes.map(code=>[code,worldOpeningSectorWeights(opening,code)]));
  const weights=new Map(codes.map(code=>{
   const industries=Object.values(sectorWeights.get(code)).reduce((n,x)=>n+x,0);
   return [code,base[code].gdp*industries];
@@ -3468,7 +3471,7 @@ function worldOpeningFirmPlan(s){
  }
  const globalTotal=Object.values(globalSectorWeight).reduce((n,x)=>n+x,0);
  const append=code=>{
-  const w=s.world[code],n=counts.get(code),weight=weights.get(code);
+  const w=opening.world[code],n=counts.get(code),weight=weights.get(code);
   const industrial=clamp(w.wealth,.4,2)*Math.sqrt(Math.max(.1,w.demand)/Math.max(1,w.pop));
   const sector=sectorWeights.get(code),existing=sectorCounts.get(code);
   const score=k=>sector[k]/(1+(existing[k]??0))*(k==='manufacturing'?clamp(industrial,.75,1.5):1)
@@ -3479,7 +3482,7 @@ function worldOpeningFirmPlan(s){
   const size=Math.round(clamp((.30+.22*Math.sqrt(weight/median)+.12*industrial)*(.85+.15*maturity),.35,1.25)*100)/100;
   const sectorCapital=industry==='manufacturing'?2350000:850000;
   plan.push({country:code,name:NAMES[code]+' 初期'+({manufacturing:'製造',resource:'資源',service:'サービス',trade:'商業'}[industry])+'法人 '+(n+1),
-   industry,size,seedBase:Math.round(sectorCapital*size*eraCostFactor(s.year)),strategy:['balanced','growth','profit','tech'][n%4]});
+   industry,size,openingCohort:true,seedBase:Math.round(sectorCapital*size*eraCostFactor(year)),strategy:['balanced','growth','profit','tech'][n%4]});
   counts.set(code,n+1);
  };
  for(const code of codes.filter(c=>!counts.get(c)).sort((a,b)=>weights.get(b)-weights.get(a)||a.localeCompare(b))){
