@@ -137,6 +137,42 @@ def main():
 }""")
         assert all(dated_demand.values()),dated_demand
         print("PASS actual dated household demand and observed technology adoption:",len(dated_demand),flush=True)
+        generations=page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',name:'Generation adoption',era:2020}),market=WORLD_MARKET_BY_ID.get('MKT-14');
+ const producers=s.firms.filter(f=>f.country==='JP'&&isActiveCorporateFirm(f)&&['manufacturing','auto'].includes(f.industry));
+ const f=producers[0],month=ym(s.year,s.month);
+ const quote=(id,state=s)=>worldPhase3ConsumerQuoteForEngine(state,market,id,'JP');
+ const foreign=()=>worldConsumerDemandAdoptionIndex(s).weight('US',WORLD_SUPPLEMENTAL_BY_ID.get('PRD-C28'));
+ const phone=quote('PRD-C28'),smart=quote('PRD-C29'),radio=quote('PRD-C22'),bread=quote('PRD-C01'),us=foreign();
+ const research=(techId,age)=>{
+  if(!f.research.tree.done.includes(techId))f.research.tree.done.push(techId);
+  f.research.completed.push({techId,month:month-age});
+ };
+ research('electronics-7',11);
+ const lag=phone.developmentWeight===quote('PRD-C28').developmentWeight;
+ f.research.completed.at(-1).month--;
+ const legacy=quote('PRD-C28'),modern=quote('PRD-C29'),first=quote('PRD-C22');
+ research('electronics-5',12);research('electronics-4',12);
+ const once=first.developmentWeight===quote('PRD-C22').developmentWeight;
+ const restored=parsePayload(savePayload(s)),html=worldPhase3PreviewForEngine(s,market,'JP');
+ const historical=[1900,1920,1945,1995,2020,2030].every(year=>Object.keys(s.world).every(c=>{
+  const a=worldReferenceGdp(c,year),b=worldReferenceGdp(c,year-1);
+  return worldDemandHistoryWeight(c,year)===(a>0&&b>0?Math.max(.95,Math.min(1.05,Math.sqrt(a/b))):1);
+ }));
+ const original=worldDemandHistoryWeight;
+ let neutral;
+ try{worldDemandHistoryWeight=()=>1;neutral=quote('PRD-C01')}finally{worldDemandHistoryWeight=original}
+ return {historical,calibration:bread.historyWeight!==1&&Math.abs(neutral.nationalQuantity*bread.historyWeight-bread.nationalQuantity)<=1,
+  lag,once,decline:legacy.nationalQuantity<phone.nationalQuantity&&first.nationalQuantity<radio.nationalQuantity,
+   growth:modern.nationalQuantity>smart.nationalQuantity,local:foreign()===us,
+   independent:JSON.stringify(bread)===JSON.stringify(quote('PRD-C01')),
+   share:Math.abs(phone.developmentWeight-legacy.developmentWeight-.1/producers.length)<1e-9,
+   generation:!worldConsumerElectronicsCohorts(1990).has('electronics-7'),
+   display:html.includes('data-technology-demand')&&html.includes('スマートフォン'),
+   replay:JSON.stringify(quote('PRD-C28',restored))===JSON.stringify(quote('PRD-C28'))};
+}""")
+        assert all(generations.values()),generations
+        print("PASS observed domestic technology cohorts and independent product demand", generations)
         independent_catalog=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Autonomous catalog output',era:2020}),code='JP';
  // This fixture verifies direct household settlement. Separate existing merchant
@@ -376,10 +412,12 @@ def main():
 }""")
         outlet=page.locator("[data-world-production]").first
         outlet.locator('select').first.select_option('PRD-C02')
-        outlet.locator('input[type="number"]').fill('3')
+        outlet.get_by_label('月間生産目標').fill('3')
+        outlet.get_by_label('廃棄上限（月間・製品単位）').fill('1')
         outlet.get_by_label('家計向けに販売（消費財のみ）').check()
         outlet.get_by_role('button',name='商品生産計画を保存').click()
         assert outlet.get_by_label('家計向けに販売（消費財のみ）').is_checked()
+        assert outlet.get_by_label('廃棄上限（月間・製品単位）').input_value()=='1'
         player_sale=page.evaluate("""async()=>{
  const id=S.playerId,f=company(id,S),saved=parsePayload(savePayload(S));
  const enabled=company(id,saved).plants[0].worldPlan.householdRetail;

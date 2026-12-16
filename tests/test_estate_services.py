@@ -30,6 +30,7 @@ def main():
   f.research.tree.done=[...new Set([...f.research.tree.done,'electronics-1','energy-1','production-1'])];
   syncPlant(f);return f;
  };
+ const grid=structuredClone(S);
  const a=service('退出サービス'),b=service('取得サービス');
  for(const f of S.firms)f.auto=f===b;
  for(const key of ['PRD-E23','PRD-E27','PRD-E16','PRD-E04','PRD-E14']){
@@ -97,7 +98,63 @@ def main():
     installed.assetValue!==machine.assetValue-S.worldExpansion.constructionMachines[p].accumulatedDepreciation)
   throw Error('Construction machine title and accumulated depreciation');
  const clean=check(S).concat(consolidate(S).errors);
- return [titles,sold.toolSales.length,clean];
+ const base=[titles,sold.toolSales.length,clean];
+ S=grid;
+ const seller=service('退出発電所'),bidder=service('配電網買受先'),src=seller.plants[0].id,dst=bidder.plants[0].id;
+ for(const f of [seller,bidder])post(f,{cash:1000000000},{capital:1000000000},'検証出資','financing',S);
+ for(const f of S.firms)f.auto=f===bidder;
+ const supply=(f,k,q,v)=>{
+   f.stock[k]={q,v};post(f,{materials:v},{cash:v},'現物調達','operating',S);
+ };
+ supply(seller,'PRD-E04',1,5000);supply(seller,'PRD-M06',8,800);
+ supply(seller,'PRD-E29',1,600);supply(bidder,'PRD-R04',10,800);
+ syncWorldIdentities(S);S.playerId=seller.id;
+ const gen=worldInstallGenerator(S,seller.id,src);
+ const lines=['JP-TOK','JP-OSA'].map(site=>worldInstallPublicPowerLine(S,seller.id,src,site));
+ S.playerId=root;
+ const month=ym(S.year,S.month),payer=company(root);
+ post(payer,{taxExpense:400000},{taxDue:400000},'試験用法人税債務','operating',S);
+ payer.payables.push({amount:400000,due:month,account:'taxDue',note:'法人税'});
+ for(const x of [gen,...lines])worldDepreciateAsset(S,x,seller,month,'世界送電線の月次償却');
+ seller.lifecycle.phase='withdrawn';seller.lifecycle.exited=month;
+ bidder.monthly.profit=10000;bidder.competitive.reserveBase=0;bidder.competitive.annualCapexBudgetBase=100000000;
+ const price=[gen,...lines].reduce((sum,a)=>sum+a.assetValue-a.accumulatedDepreciation,0);
+ const before=[acc(seller,'cash'),acc(bidder,'cash'),acc(bidder,'ppe')];
+ const poor=structuredClone(S),short=company(bidder.id,poor);
+ post(short,{otherExpense:before[1]-price+1},{cash:before[1]-price+1},'資金制約','operating',poor);
+ processBankruptcyLiquidations(poor,[]);
+ if(poor.worldExpansion.powerGenerators[src].retiredAt!=null||Object.values(poor.worldExpansion.publicPowerLines).length!==2)
+  throw Error('Partial grid sale below combined price');
+ processBankruptcyLiquidations(S,[]);
+ const lot=S.bankruptcyLiquidations.find(e=>e.firmId===seller.id);
+ if(lot.toolSales?.length!==3||lot.proceedsLocal!==price||acc(seller,'cash')-before[0]!==price||
+    before[1]-acc(bidder,'cash')!==price||acc(bidder,'ppe')-before[2]!==price)throw Error('Network cash '+JSON.stringify(lot));
+ const successors=lines.map(line=>S.worldExpansion.publicPowerLines[line.nextTitle]);
+ for(const [i,t] of successors.entries()){
+   if(t.previousTitle!==lines[i].id||t.plantId!==dst||t.ownerCompanyId!==bidder.id||t.cityId!==lines[i].cityId||
+     t.wireValue+t.transformValue!==lines[i].assetValue-lines[i].accumulatedDepreciation)throw Error('Grid titles');
+ }
+ S=parsePayload(savePayload(S));
+ for(const field of ['journal','plantId','previousTitle','cityId','wireValue']){
+   const bad=structuredClone(S);bad.worldExpansion.publicPowerLines[successors[1].id][field]+='1';
+   let denied=false;try{parsePayload(savePayload(bad))}catch{denied=true}
+   if(!denied)throw Error('Grid tamper '+field);
+ }
+ await runMonth();
+ if(S.monthCommitted!==month)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));
+ const utility=company(bidder.id,S);
+ utility.auto=true;utility.monthly.profit=10000;utility.competitive.annualCapexBudgetBase=100000000;
+ processBankruptcyLiquidations(S,[]);
+ worldGeneratePower(S,bidder.id,dst,8);
+ const budgets=new Map(),revenue=acc(utility,'cash');
+ for(const x of successors)worldSupplyPublicPower(S,S.worldExpansion.publicPowerLines[x.id],utility,
+    utility.plants.find(p=>p.id===dst),budgets,[]);
+ const receipts=(S.worldExpansion.publicPowerSales??[]).filter(t=>successors.some(x=>x.id===t.lineId));
+ if(receipts.length!==2||acc(utility,'cash')-revenue!==receipts.reduce((n,t)=>n+t.amount,0))
+  throw Error('Physical public supply after sale '+JSON.stringify(receipts));
+ S=parsePayload(savePayload(S));
+ if(company(seller.id).plants.some(p=>p.id===src)||check(S).length||consolidate(S).errors.length)throw Error('Grid final reconciliation '+JSON.stringify([check(S),consolidate(S).errors,S.bankruptcyLiquidations.find(e=>e.firmId===seller.id),acc(utility,'cash'),utility.distress]));
+ return base;
 }""")
         assert result == [[True, True, True], 4, []], result
         assert not errors, errors

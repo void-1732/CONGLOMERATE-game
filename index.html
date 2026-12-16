@@ -4659,7 +4659,7 @@ function phase8PostMergerSaleBasis(s,f,p,liquidation=false){
   // Settled receipts retain historical IDs independently of present facility ownership.
   // Outstanding transport, storage and installed equipment were checked above.
   if(liquidation&&key==='domesticAssetTransfers')continue;
-  if(liquidation&&['medicalClinics','telephoneExchanges','passengerFleets','powerGenerators','constructionMachines'].includes(key)&&
+  if(liquidation&&['medicalClinics','telephoneExchanges','passengerFleets','powerGenerators','publicPowerLines','constructionMachines'].includes(key)&&
     Object.values(data).every(a=>a.plantId!==p.id||(a.nextTitle&&a.retiredAt!=null)))continue;
   if(liquidation&&key==='propertyContracts'&&!data.some(c=>c.plantId===p.id&&['OFFERED','ACCEPTED'].includes(c.status)))continue;
   if(liquidation&&['manufacturingTools','toolRepairReceipts','toolServiceReceipts'].includes(key))continue;
@@ -4734,7 +4734,7 @@ function phase7SellUsedPlant(s,seller,p,events,reopenReserves,liquidation){
  if(liquidation){
   // The purchaser buys physical capacity and installed lines. It does not
   // adopt the bankrupt company's procurement and outlet instructions.
-  for(const key of ['wirePlan','wireInputStockKey','worldPlan','householdOutlet','defectPolicy'])delete acquired[key];
+  for(const key of ['wirePlan','wireInputStockKey','worldPlan','householdOutlet','defectPolicy','scrapLimit'])delete acquired[key];
  }
  buyer.plants.push(acquired);
  ensureFactoryV21(buyer);syncPlant(seller);syncPlant(buyer);syncWorldIdentities(s);
@@ -6263,6 +6263,7 @@ const ESTATE_EQUIPMENT={
  WMC:['medicalClinics','医療機器','PRD-E27'],
  WPF:['passengerFleets','旅客車両','PRD-E16'],
  GEN:['powerGenerators','発電機','PRD-E04'],
+ PPL:['publicPowerLines','公共配電線','PRD-M06'],
  CM:['constructionMachines','建設機械','PRD-E14']
 };
 function phase7ServiceBuyerPlant(s,b,kind,tools,tool,site){
@@ -6280,26 +6281,71 @@ function phase7ServiceBuyerPlant(s,b,kind,tools,tool,site){
  return b.plants.find(p=>worldDomesticSiteActive(p,site)&&
   !Object.values(tools).some(t=>t.plantId===p.id&&t.retiredAt==null));
 }
+// A public feeder cannot run without its source. Bid for all connected
+// equipment together, retain separate acquisition receipts and depreciation.
+function phase7LineTransformerBasis(line,price){
+ return line.transformValue?clamp(bomCostPortion(price,line.transformValue,line.assetValue),1,price-1):0;
+}
+function phase7TransferEstateTool(s,seller,b,entry,kind,tool,plant,siteId,month){
+  const tools=s.worldExpansion[ESTATE_EQUIPMENT[kind][0]],dep=tool.accumulatedDepreciation??0,price=tool.assetValue-dep;
+  const sellerJournal=s.seq,buyerJournal=s.seq+1,id=kind+'-'+(s.seq+2);
+  const r={id,toolId:tool.id,month,sellerJournal,buyerJournal,buyerId:b.id,plantId:plant.id,price};
+  const label=phase7ToolSaleLabel(r,tool);
+  post(seller,{cash:price,accdep:dep},{ppe:tool.assetValue},'清算専用設備譲渡 '+label,'investing',s);
+  post(b,{ppe:price},{cash:price},'清算専用設備取得 '+label,'investing',s);
+  s.seq++;
+  const acquired={id,previousTitle:tool.id,ownerCompanyId:b.id,plantId:plant.id,productId:tool.productId,
+   installedAt:month,assetValue:price,condition:tool.condition,accumulatedDepreciation:0,retiredAt:null,
+   monthlyDepreciation:tool.monthlyDepreciation??Math.ceil(tool.assetValue/120),
+   lastDepreciatedAt:tool.lastDepreciatedAt===month?month:null,internationalBasisVersion:1,
+   productionTech:[...(tool.productionTech??[])]};
+  if(kind!=='WMT')acquired.journal=buyerJournal;
+  // Generators are indexed by plant. The sale ID identifies a cost layer,
+  // while a generator ID continues to identify one installation.
+  if(kind==='CM')r.sourcePlant=tool.plantId;
+  if(kind==='GEN')Object.assign(acquired,worldGeneratorRecord(b.id,plant.id,tool.generationKind),
+   {acquisitionJournal:buyerJournal,transferId:id});
+  if(kind==='PPL'){
+   const transformValue=phase7LineTransformerBasis(tool,price);
+   Object.assign(acquired,{cityId:tool.cityId,siteId:tool.siteId,capacityKwh:tool.capacityKwh,
+    lossBps:tool.lossBps,transformValue,wireValue:price-transformValue});
+   if(tool.aiManaged)acquired.aiManaged=true;
+  }
+  if(kind==='WPF')acquired.siteId=siteId;
+  if(kind==='WMC'){acquired.workers=tool.workers;acquired.powerRequired=true;}
+  worldMergeCostLayers(acquired,tool.domesticCostLayers,id);
+  worldMergeInternationalLayers(acquired,tool.internationalCostLayers,id);
+  if(kind!=='WMT')tool.retirementJournal=sellerJournal;
+  tool.retiredAt=month;tool.nextTitle=acquired.id;
+  tools[kind==='GEN'||kind==='CM'?plant.id:id]=acquired;
+  (entry.toolSales??=[]).push(r);entry.disposals++;entry.proceedsLocal+=price;
+}
 function phase7SellEstateTools(s,seller,entry,events,limit,kind='WMT'){
  const tools=s.worldExpansion[ESTATE_EQUIPMENT[kind][0]]??{},month=ym(s.year,s.month);
+ if(kind==='PPL')return 0;
  let moved=0;
  for(const tool of Object.values(tools)){
   if(moved>=limit)break;
   if(tool.ownerCompanyId!==seller.id||tool.retiredAt!=null)continue;
+  const bundle=[tool];
   if(kind==='GEN'){
    const w=s.worldExpansion;
    if(!tool.acquisitionJournal||tool.constructionReceiptId||worldInfrastructurePublicLock(s,tool)||
     Object.values(w.powerLines??{}).some(l=>l.sourcePlantId===tool.plantId&&l.retiredAt==null)||
-    Object.values(w.publicPowerLines??{}).some(l=>l.plantId===tool.plantId&&l.retiredAt==null)||
     (w.powerSupplyContracts??[]).some(c=>c.sourcePlantId===tool.plantId&&['OFFERED','ACTIVE'].includes(c.status))||
     (w.energyReceipts??[]).some(r=>r.plantId===tool.plantId&&r.month===month))continue;
+   for(const line of Object.values(w.publicPowerLines??{}))
+    if(line.plantId===tool.plantId&&line.retiredAt==null)bundle.push(line);
+   if(Math.min(bundle.length,2)>limit-moved||bundle.some(a=>a.ownerCompanyId!==seller.id||
+      a.assetValue-(a.accumulatedDepreciation??0)<(a.transformValue?2:1)))continue;
   }
   if(kind==='CM'&&(s.worldExpansion.constructionContracts??[]).some(c=>
     c.sellerPlantId===tool.plantId&&['ACTIVE','OFFERED'].includes(c.status)))continue;
   if(kind==='WPF'&&(s.worldExpansion.passengerTrips??[]).some(t=>t.fleetId===tool.id&&t.status==='BOOKED'))continue;
   if(kind==='WMC'&&(s.worldExpansion.medicalRequests??[]).some(t=>t.clinicId===tool.id&&['OPEN','PARTIAL'].includes(t.status)))continue;
-  const source=seller.plants.find(p=>p.id===tool.plantId),dep=tool.accumulatedDepreciation??0,price=tool.assetValue-dep;
-  if(!source||!source.paused||source.construction||source.renovation||price<1||acc(seller,'ppe')<tool.assetValue||
+  const source=seller.plants.find(p=>p.id===tool.plantId),dep=bundle.reduce((n,a)=>n+(a.accumulatedDepreciation??0),0);
+  const gross=bundle.reduce((n,a)=>n+a.assetValue,0),price=gross-dep;
+  if(!source||!source.paused||source.construction||source.renovation||price<1||acc(seller,'ppe')<gross||
     -acc(seller,'accdep')<dep||groupMergerPlans(s).some(q=>mergerPlanActive(q)&&[q.fromId,q.toId].includes(seller.id)))continue;
   const cost=Math.ceil(baseFromLocal(price,seller.country,s)/100),bids=[];
   for(const b of s.firms){
@@ -6318,33 +6364,10 @@ function phase7SellEstateTools(s,seller,entry,events,limit,kind='WMT'){
   }
   if(!bids.length)continue;
   const {b,plant}=bids.sort((a,b)=>b.cash-a.cash||a.b.id.localeCompare(b.b.id))[0];
-  const sellerJournal=s.seq,buyerJournal=s.seq+1,id=kind+'-'+(s.seq+2);
-  const r={id,toolId:tool.id,month,sellerJournal,buyerJournal,buyerId:b.id,plantId:plant.id,price};
-  const label=phase7ToolSaleLabel(r,tool);
-  post(seller,{cash:price,accdep:dep},{ppe:tool.assetValue},'清算専用設備譲渡 '+label,'investing',s);
-  post(b,{ppe:price},{cash:price},'清算専用設備取得 '+label,'investing',s);
-  s.seq++;
-  const acquired={id,previousTitle:tool.id,ownerCompanyId:b.id,plantId:plant.id,productId:tool.productId,
-   installedAt:month,assetValue:price,condition:tool.condition,accumulatedDepreciation:0,retiredAt:null,
-   monthlyDepreciation:tool.monthlyDepreciation??Math.ceil(tool.assetValue/120),
-   lastDepreciatedAt:tool.lastDepreciatedAt===month?month:null,internationalBasisVersion:1,
-   productionTech:[...(tool.productionTech??[])]};
-  if(kind!=='WMT')acquired.journal=buyerJournal;
-  // Generators are indexed by plant. The sale ID identifies a cost layer,
-  // while a generator ID continues to identify one installation.
-  if(kind==='CM')r.sourcePlant=tool.plantId;
-  if(kind==='GEN')Object.assign(acquired,worldGeneratorRecord(b.id,plant.id,tool.generationKind),
-   {acquisitionJournal:buyerJournal,transferId:id});
-  if(kind==='WPF')acquired.siteId=source.siteId;
-  if(kind==='WMC'){acquired.workers=tool.workers;acquired.powerRequired=true;}
-  worldMergeCostLayers(acquired,tool.domesticCostLayers,id);
-  worldMergeInternationalLayers(acquired,tool.internationalCostLayers,id);
-  if(kind!=='WMT')tool.retirementJournal=sellerJournal;
-  tool.retiredAt=month;tool.nextTitle=acquired.id;
-  tools[kind==='GEN'||kind==='CM'?plant.id:id]=acquired;
-  (entry.toolSales??=[]).push(r);entry.disposals++;entry.proceedsLocal+=price;moved++;
+  for(const asset of bundle)phase7TransferEstateTool(s,seller,b,entry,asset===tool?kind:'PPL',asset,plant,source.siteId,month);
+  moved+=Math.min(bundle.length,2); // generator and its connected network
   b.competitive.spentThisYearBase+=cost;
-  events.push(seller.name+'：'+ESTATE_EQUIPMENT[kind][1]+' '+tool.id+' を '+b.name+' に簿価譲渡');
+  events.push(seller.name+'：'+ESTATE_EQUIPMENT[kind][1]+' '+tool.id+(bundle.length>1?'・公共配電線込み':'')+' を '+b.name+' に簿価譲渡');
  }
  return moved;
 }
@@ -6362,6 +6385,13 @@ function phase7ValidateEstateTools(s){
    const t=tools[kind==='GEN'?r.toolId.slice(4):kind==='CM'?r.sourcePlant:r.toolId];
    const q=tools[kind==='GEN'||kind==='CM'?r.plantId:r.id],b=company(r.buyerId,s);
    if(kind==='CM'&&(t?.id!==r.toolId||q?.id!==r.id))throw Error('清算建設機械の所有履歴が不正');
+   if(kind==='PPL'){
+    const generators=s.worldExpansion.powerGenerators,gen=generators?.[t?.plantId],next=generators?.[q?.plantId];
+    if(!t||!q||t.id!==r.toolId||q.id!==r.id||t.siteId!==q.siteId||t.cityId!==q.cityId||
+      t.capacityKwh!==q.capacityKwh||t.lossBps!==q.lossBps||q.transformValue!==phase7LineTransformerBasis(t,r.price)||
+      !gen||!next||gen.nextTitle!==next.id||next.previousTitle!==gen.id||gen.retiredAt!==r.month||
+      next.acquisitionJournal>=r.sellerJournal||next.ownerCompanyId!==b.id||gen.ownerCompanyId!==seller.id)throw Error('清算公共配電線と発電機の一括譲渡が不正');
+   }
    if(kind==='GEN'&&(!t||!q||t.id!==r.toolId||q.transferId!==r.id||q.acquisitionJournal!==r.buyerJournal||
      q.generationKind!==t.generationKind||q.fuelProductId!==t.fuelProductId))throw Error('清算発電機の履歴が不正');
    if(!t||!q||!b||b===seller||b.country!==seller.country||t.ownerCompanyId!==seller.id||q.ownerCompanyId!==b.id||
@@ -6738,7 +6768,7 @@ function processBankruptcyLiquidations(s,events){
   if(entry.lastProcessedMonth>=month)continue;
   entry.lastProcessedMonth=month;
   let moved=0,reason='';
-  // No more than two disposals per estate per month; remainder is retained for next month.
+  // No more than two auction lots per estate per month; remainder is retained for next month.
   for(const target of holdings.slice(0,2)){
    if(target.lifecycle?.phase==='withdrawn'||target.reorgStatus==='integrated'){
     reason=target.name+'：投資先が営業終了済み';continue;
@@ -19276,15 +19306,34 @@ function worldPhase3ConsumerQuote(s,marketId,productId){
  const market=WORLD_MARKET_BY_ID.get(marketId);
  return worldPhase3ConsumerQuoteForEngine(s,market,productId,WORLD_ENGINE_BY_MARKET[marketId]);
 }
+// SPEC-085/087. Track the frontier actually reached by each domestic producer.
+// Only consumer electronics have successive dated generations in this catalog.
+// Neither sales, shortages nor prices of another item enter the calculation.
+function worldConsumerElectronicsCohorts(year){
+ const generations=new Map();
+ for(const recipe of WORLD_SUPPLEMENTAL_RECIPES){
+  const tech=TECH_BY_ID[recipe.tech];
+  if(tech?.domain!=='electronics'||WORLD_PRODUCT_BY_ID.get(recipe.id)?.category!=='consumer')continue;
+  const introduced=Math.max(recipe.year,tech.year);
+  if(introduced<=year)generations.set(recipe.tech,Math.min(introduced,generations.get(recipe.tech)??Infinity));
+ }
+ return generations;
+}
 function worldConsumerDemandAdoptionIndex(s){
+ const generations=worldConsumerElectronicsCohorts(s.year);
  const countries=new Map(),month=ym(s.year,s.month);
  for(const f of s.firms){
   if(!isActiveCorporateFirm(f)||!['manufacturing','auto'].includes(f.industry))continue;
-  const row=countries.get(f.country)??{firms:0,technologies:new Map()};countries.set(f.country,row);row.firms++;
+  const row=countries.get(f.country)??{firms:0,technologies:new Map(),frontiers:new Map()};countries.set(f.country,row);row.firms++;
   const acquired=new Set(f.research?.tree?.done??[]),eligible=new Set();
   for(const r of worldResearchHistory(f))if(acquired.has(r.techId)&&TECH_BY_ID[r.techId]?.year<=s.year
    &&Number.isSafeInteger(r.month)&&r.month<=month-12)eligible.add(r.techId);
-  for(const id of eligible)row.technologies.set(id,(row.technologies.get(id)??0)+1);
+  let frontier=0;
+  for(const id of eligible){
+   row.technologies.set(id,(row.technologies.get(id)??0)+1);
+   frontier=Math.max(frontier,generations.get(id)??0);
+  }
+  if(frontier)row.frontiers.set(frontier,(row.frontiers.get(frontier)??0)+1);
  }
  // The previous month's fulfilled quantities share one city demand
  // denominator. Sum each competing seller once; no quote feedback within
@@ -19295,16 +19344,33 @@ function worldConsumerDemandAdoptionIndex(s){
   const key=t.code+'|'+t.cityId+'|'+t.productId,row=local.get(key)??{filled:0,demand:t.demand};
   row.filled+=t.quantity;local.set(key,row);
  }
- return {cityPremium(code,city,id){
+ const newerShare=(code,recipe)=>{
+  const row=countries.get(code),introduced=generations.get(recipe.tech);
+  if(!row||!introduced)return 0;
+  let firms=0;
+  for(const [year,n] of row.frontiers)if(year>introduced)firms+=n;
+  return firms/row.firms;
+ };
+ return {newerShare,cityPremium(code,city,id){
   const row=local.get(code+'|'+city+'|'+id);
   // Use the existing B2B demand pressure slope, bounded at the same 5%
   // prior-period adjustment limit. The signal expires after one month.
   return row?.filled?clamp((row.demand-row.filled)/row.filled*.025,0,.05):0;
  },weight(code,recipe){
   const row=countries.get(code),weight=worldSectorProductEraWeight(s.year,recipe,row?.technologies.get(recipe.tech)??0,row?.firms??0);
-  // Preserve the baseline at introduction; maturity/adoption add bounded demand.
-  return weight>0?1+.20*(weight-.5):0;
+  // Use the existing maturity increment (10%) as the maximum decline.
+  // The next generation has its own, independently computed demand.
+  return weight>0?1+.20*(weight-.5)-.10*newerShare(code,recipe):0;
  }};
+}
+// Annual reference, independent of simulated output. Compare consecutive
+// observations of the same series, never impute growth across a data gap.
+function worldDemandHistoryWeight(code,year){
+ const current=worldReferenceGdp(code,year),prior=worldReferenceGdp(code,year-1);
+ if(!(current>0&&prior>0))return 1;
+ // Bounded like the city pressure adjustment. This is an economic proxy,
+ // not a measured historical series of quantities sold for each product.
+ return clamp(Math.sqrt(current/prior),.95,1.05);
 }
 function worldPhase3ConsumerQuoteForEngine(s,market,productId,code,adoption=null){
  const product=WORLD_PRODUCT_BY_ID.get(productId);
@@ -19326,9 +19392,9 @@ function worldPhase3ConsumerQuoteForEngine(s,market,productId,code,adoption=null
  const economicScale=Math.sqrt(Math.max(0,gdpOutputIndex)/100*base.pop*base.wealth*Math.max(0,w.pop)*Math.max(.1,w.wealth));
  const relativePrice=available?Math.max(.05,price/Math.max(1,conversion*1.25)):null;
  adoption??=worldConsumerDemandAdoptionIndex(s);
- const developmentWeight=adoption.weight(code,recipe);
+ const developmentWeight=adoption.weight(code,recipe),historyWeight=worldDemandHistoryWeight(code,s.year);
  const quantity=available?Math.max(0,Math.round(
-  economicScale*100*developmentWeight*Math.sqrt(clamp(w.wage/base.wage,.25,4))*
+  economicScale*100*developmentWeight*historyWeight*Math.sqrt(clamp(w.wage/base.wage,.25,4))*
   (1-clamp(w.unemployment??0,0,.9))*(1+clamp(w.cycle??0,-.5,.5))*
   Math.sqrt(12/recipe.cost)/Math.sqrt(relativePrice)/Math.max(.5,1+(w.inflation??0)))):0;
  const cities=worldPhase3AllocateQuantity(quantity,area).map(c=>({
@@ -19336,7 +19402,7 @@ function worldPhase3ConsumerQuoteForEngine(s,market,productId,code,adoption=null
    price*(1+(c.shareBps*area.cities.length-10000)/100000)*(1+(adoption.cityPremium?.(code,c.cityId,productId)??0)))):0
  }));
  return {marketId,productId,country:code,month:ym(s.year,s.month),
-  unit:worldProductUnit(productId),available,referencePrice:price,gdpOutputIndex,relativePrice,developmentWeight,
+  unit:worldProductUnit(productId),available,referencePrice:price,gdpOutputIndex,relativePrice,developmentWeight,historyWeight,
   nationalQuantity:quantity,cities,status:'PROVISIONAL'};
 }
 // Different registered sites in the same mapped city participate in one price
@@ -19499,6 +19565,12 @@ function worldPhase3PreviewForEngine(s,market,code,indexes=null){
  return `<section data-phase3-market="${market.id}" data-phase3-country="${esc(code)}"><h4>Phase 3：${referenceArea}国別消費需要・都市固定配分（暫定）</h4>
   <p class="hint">${referenceArea}30消費財の需要と参考価格です。登録都市にある対象企業の実在庫から成立した販売を実績に計上します。</p>
   <ul>${cities}</ul>
+  <p class="hint">史料GDPの前年比による需要補正 ×${quotes[0].historyWeight.toFixed(3)}（同一地域の連続した年次値がない場合は補正なし）。商品別の販売数量はモデル推計です。</p>
+  <details data-technology-demand><summary>電子機器の世代別需要</summary>
+   <p class="hint">国内製造企業で実用化から12か月が経過した技術を集計します。後続世代の普及による旧世代の需要係数の引き下げ幅は最大0.10です。品目ごとに需要を計算します。</p>
+   <table><thead><tr><th>消費財</th><th>後続世代の普及率</th><th>需要係数</th><th>月間推計</th></tr></thead><tbody>${quotes.filter(q=>q.available&&TECH_BY_ID[WORLD_SUPPLEMENTAL_BY_ID.get(q.productId).tech]?.domain==='electronics').map(q=>
+    `<tr><td>${esc(WORLD_PRODUCT_BY_ID.get(q.productId).name)}</td><td>${(adoption.newerShare(code,WORLD_SUPPLEMENTAL_BY_ID.get(q.productId))*100).toFixed(1)}%</td><td>${q.developmentWeight.toFixed(3)}</td><td>${nfmt(q.nationalQuantity)}</td></tr>`).join('')||'<tr><td colspan="4">登場前</td></tr>'}</tbody></table>
+  </details>
   <div class="scroll"><table><thead><tr><th>消費財（例）</th><th>国別月間推計</th><th>参考市場価格</th></tr></thead><tbody>${rows}</tbody></table></div>
   <p class="hint">推計対象 ${quotes.length}品目／登場済み ${quotes.filter(q=>q.available).length}品目。保存状態から決定的に再計算します。</p>
   ${householdRows?`<h4>${referenceArea}前月の家計向け実売</h4><div class="scroll"><table data-household-sales><thead><tr><th>商品</th><th>販売数量</th><th>実売単価（現地通貨の最小単位）</th></tr></thead><tbody>${householdRows}</tbody></table></div>`:''}
@@ -20472,7 +20544,26 @@ const WORLD_DEFECT_POLICIES={scrap:'廃棄',repair:'部品交換修理',rework:'
 function worldInspectionControl(p,id,edit){
  return '<label>検査不合格時 <select id="'+id+'-defects" '+(edit?'':'disabled')+'>'+
   Object.entries(WORLD_DEFECT_POLICIES).map(([key,label])=>'<option value="'+key+'" '+((p.defectPolicy??'scrap')===key?'selected':'')+'>'+label+'</option>').join('')+
-  '</select></label><small>工場共通。修理は個数単位の投入部品を交換、再加工は原料を再投入。余力不足・再検査不合格分は廃棄します。</small>';
+  '</select></label><label>廃棄上限（月間・製品単位） <input id="'+id+'-waste" type="number" min="0" max="100000" step="1" placeholder="指定なし" value="'+(p.scrapLimit??'')+'" '+(edit?'':'disabled')+'></label>'+
+  '<small>廃棄上限は不合格品がすべて廃棄になっても守れる数量まで、調達・加工を抑えます。単位は対象製品と同じです。工場共通。修理は個数単位の投入部品を交換、再加工は原料を再投入。余力不足・再検査不合格分は廃棄します。</small>';
+}
+function worldReadScrapLimit(id){
+ const field=document.getElementById(id+'-waste');
+ if(!field||!field.validity.valid)throw Error('廃棄上限は0〜100000の整数または空欄を指定してください');
+ return field.value===''?undefined:field.valueAsNumber;
+}
+// One wire or catalog batch per plant per month. Reserve disposal capacity
+// before ordering inputs. A retry may recover a reject, never create a second
+// discarded finished item. Include fractional rejects from preceding batches.
+function worldWasteCapacity(p,id,tool){
+ if(p.scrapLimit===undefined)return Infinity;
+ const rate=worldInspectionRate(Math.floor(Math.min(p.condition,tool?.condition??100)));
+ return rate?Math.floor(((p.scrapLimit+1)*100-1-(p.defectCarry?.[id]??0))/rate):Infinity;
+}
+function worldPlannedWasteCapacity(s,f,p,recipe){
+ if(p.scrapLimit===undefined)return Infinity;
+ const tool=recipe.equipment?worldManufacturingTool(s,f.id,p.id,recipe.equipment):null;
+ return worldWasteCapacity(p,recipe.id,tool);
 }
 function worldInspectionRate(condition){
  // Use the same maintenance threshold as the delegated factory manager.
@@ -20480,7 +20571,7 @@ function worldInspectionRate(condition){
 }
 function worldInspectionMemo(r,scrap){
  return (scrap?'検査不合格廃棄 ':'検査後加工 ')+[r.plantId,r.productId,r.policy,r.part??'-',r.condition,r.carry,r.quantity,
-  r.initialCost,r.rejected,r.retry,r.failed,r.inputCost,r.powerCost,r.processing,r.scrap].join('/');
+  r.initialCost,r.rejected,r.retry,r.failed,r.inputCost,r.powerCost,r.processing,r.scrap].join('/')+(r.scrapLimit===undefined?'':'/上限'+r.scrapLimit);
 }
 function worldInspectionPart(inputs){
  return inputs.find(([key])=>WORLD_PRODUCT_BY_ID.has(key)&&worldProductUnit(key)==='個')?.[0]??null;
@@ -20517,6 +20608,7 @@ function worldInspectOutput(s,f,p,tool,id,inputs,quantity,capacity,conversion,po
   worldMergeInternationalLayers(provenance,extra.internationalCostLayers);
   const r={plantId:p.id,productId:id,month:ym(s.year,s.month),condition,carry,policy,part,quantity,initialCost,
    rejected,retry,failed,inputCost,powerCost,processing,scrap,journal:s.seq};
+  if(p.scrapLimit!==undefined)r.scrapLimit=p.scrapLimit;
   if(processing)post(f,{materials:processing},{cash:processing},worldInspectionMemo(r,false),'operating',s);
   if(scrap)post(f,{otherExpense:scrap},{materials:scrap},worldInspectionMemo(r,true),'operating',s);
   (f.catalogInspections??=[]).push(r);
@@ -20544,6 +20636,7 @@ function worldValidateInspections(s){
        .every(x=>Number.isSafeInteger(x)&&x>=0)||
       r.month<WORLD_START_MONTH||r.month>ym(s.year,s.month)||r.carry>99||r.condition>100||
       r.quantity<1||r.quantity>100000||r.initialCost<r.quantity||r.rejected!==Math.floor(points/100)||!r.rejected||
+      (r.scrapLimit!==undefined&&(!Number.isSafeInteger(r.scrapLimit)||r.scrapLimit<r.rejected||r.scrapLimit>100000))||
       r.retry>r.rejected||r.failed!==Math.floor((points%100+r.retry*rate)/100)||
       r.part!==(r.policy==='repair'&&!wire?worldInspectionPart(recipe.inputs):null)||
       (r.retry?(r.policy==='scrap'||(r.policy==='repair'&&!r.part)||r.processing<r.retry):r.processing||r.inputCost||r.powerCost)||
@@ -20554,6 +20647,7 @@ function worldValidateInspections(s){
    last=r.journal+Number(!!r.processing&&!!r.scrap);
   }
   for(const p of f.plants){
+   if(p.scrapLimit!==undefined&&(!Number.isSafeInteger(p.scrapLimit)||p.scrapLimit<0||p.scrapLimit>100000))bad();
    if(p.defectPolicy!==undefined&&!Object.hasOwn(WORLD_DEFECT_POLICIES,p.defectPolicy))bad();
    if(p.defectCarry!==undefined&&(!p.defectCarry||typeof p.defectCarry!=='object'||Array.isArray(p.defectCarry)||
      Object.entries(p.defectCarry).some(([key,x])=>!Number.isSafeInteger(x)||x<0||x>99||(key!==WIRE_RECIPE.productId&&!WORLD_SUPPLEMENTAL_BY_ID.has(key)))))bad();
@@ -20640,7 +20734,9 @@ document.addEventListener('click',event=>{
   if(!plant||!input||!input.value.trim())throw Error('工場と生産量を指定してください');
   const source=document.getElementById(button.dataset.wireSource);
   if(!source)throw Error('原料台帳を指定してください');
+  const limit=worldReadScrapLimit(button.dataset.wireInput);
   setWireProductionPlan(firm,plant,Number(input.value),source.value);
+  if(limit===undefined)delete plant.scrapLimit;else plant.scrapLimit=limit;
   plant.defectPolicy=document.getElementById(button.dataset.wireInput+'-defects').value;
   requestOperationSaveV037();
   render();
@@ -22236,7 +22332,10 @@ function worldValidatePublicPower(s,sentByReceipt,costByReceipt){
  if(typeof lines!=='object'||Array.isArray(lines)||!Array.isArray(sales))throw Error('公共配電台帳の形式が不正');
  const match=worldServiceJournalMatcher(s),active=new Set(),supplied=new Set(),expenses=new Map();
  for(const [id,line] of Object.entries(lines)){
-  const f=company(line.ownerCompanyId,s),p=f?.plants.find(x=>x.id===line.plantId),g=w.powerGenerators?.[line.plantId];
+  const f=company(line.ownerCompanyId,s),g=w.powerGenerators?.[line.plantId];
+  const released=line.nextTitle&&line.retiredAt!=null&&(s.bankruptcyLiquidations??[]).some(e=>
+    e.firmId===f?.id&&e.plantSales?.some(t=>t.id===line.plantId&&t.month>=line.retiredAt));
+  const p=f?.plants.find(x=>x.id===line.plantId)??(released&&s.firms.flatMap(b=>b.plants).find(x=>x.id===line.plantId));
   const region=worldPublicPowerSite(line.siteId),terms=worldPublicPowerLineTerms(p,line.siteId);
   const seq=Number(id.slice(4)),acquisitionOwner=company(worldDomesticAssetOwnerAt(line,[],line.id,s),s);
   worldValidateEnergyAsset(line,s);
@@ -22247,8 +22346,8 @@ function worldValidatePublicPower(s,sentByReceipt,costByReceipt){
    ||line.capacityKwh!==terms.capacityKwh||line.lossBps!==terms.lossBps
    ||!Number.isSafeInteger(line.wireValue)||line.wireValue<1||!Number.isSafeInteger(line.transformValue)
    ||(terms.regional?line.transformValue<1:line.transformValue!==0)||line.assetValue!==line.wireValue+line.transformValue
-   ||!acquisitionOwner||!match(acquisitionOwner,line.journal,line.installedAt,line.assetValue,'ppe','materials','investing')
-    ||(line.retirementJournal!==undefined&&phase8PowerRetirementJournal(s,line,'公共配電線の廃止 '+line.id,line.journal)===null)
+   ||!acquisitionOwner||!match(acquisitionOwner,line.journal,line.installedAt,line.assetValue,'ppe',line.previousTitle?'cash':'materials','investing')
+    ||(line.retirementJournal!==undefined&&!line.nextTitle&&phase8PowerRetirementJournal(s,line,'公共配電線の廃止 '+line.id,line.journal)===null)
    ||(line.retiredAt==null&&active.has(line.cityId)))throw Error('公共配電設備・所有権・取得原価が不正：'+id);
   if(line.retiredAt==null)active.add(line.cityId);
  }
@@ -25905,7 +26004,7 @@ function worldPhase3DemandIndex(s){
    const plan=p.worldPlan,id=plan?.productId,recipe=WORLD_SUPPLEMENTAL_BY_ID.get(id);
    if(!plan?.quantity||!recipe||WORLD_PRODUCT_BY_ID.get(id)?.category!=='consumer'||!worldDomesticSiteActive(p,p.siteId)
     ||!worldRecipeUnlocked(f,recipe,s.year)||(recipe.plantKind&&recipe.plantKind!==p.kind))continue;
-   const target=worldIndependentRecipeTarget(f,Math.min(p.capacity,plan.quantity),s);
+   const target=Math.min(worldPlannedWasteCapacity(s,f,p,recipe),worldIndependentRecipeTarget(f,Math.min(p.capacity,plan.quantity),s));
    if(target<=0)continue;
    const k=key(f.country,id,WORLD_SITE_CITIES[p.siteId]??''),group=peers.get(k)??[];
    group.push({id:p.id,target});peers.set(k,group);
@@ -26282,7 +26381,7 @@ function worldPhase3MarketPressureIndex(s){
  // Keep the legacy copper ledger separate and do not count two plans on one plant.
 function worldWireOperatingTarget(s,firm,plant){
  const q=Math.min(plant.capacity,plant.wirePlan);
- return Math.round(q*worldRetrenchment(s,firm));
+ return Math.min(Math.round(q*worldRetrenchment(s,firm)),worldWasteCapacity(plant,WIRE_RECIPE.productId,null));
 }
 function worldCatalogWireTarget(s,plant,firm){
  if(!plant.siteId||!worldDomesticSiteActive(plant,plant.siteId)||!canPlanWireProduction(plant)
@@ -26319,6 +26418,7 @@ function worldPhase3PlannedInputIndex(s){
      target=worldPhase3ConsumerProductionLimit(s,f,p,recipe,target,demandIndex);
     }
    }
+   target=Math.min(target,worldPlannedWasteCapacity(s,f,p,recipe));
    if(!target)continue;
    byPlant.set(p.id,target);
    for(const [id,perUnit] of recipe.inputs)if(WORLD_PRODUCT_BY_ID.has(id))record(f,p,id,target*perUnit);
@@ -29603,7 +29703,7 @@ function worldDomesticBlocksReorganization(s,ownerId,plant=null,allowCompletedIn
  return Object.values(s.worldExpansion?.resourceDeposits??{}).some(d=>['MODEL_DISCOVERED','MODEL_KNOWN'].includes(d.status)&&d.ownerCompanyId===ownerId&&(!plant||d.plantId===plant.id))
   ||(!plant&&Object.values(s.worldExpansion?.miningLandTitles??{}).some(t=>t.firmId===ownerId))
   ||(s.worldExpansion?.powerSupplyContracts??[]).some(c=>(phase8PowerBuyerAt(s,c)===ownerId&&!allowedPower.has(c.id)&&(!plant||c.targetPlantId===plant.id))||(phase8PowerSellerAt(s,c)===ownerId&&!allowedSupply.has(c.id)&&(!plant||c.sourcePlantId===plant.id)))
-  ||Object.values(s.worldExpansion?.publicPowerLines??{}).some(l=>l.ownerCompanyId===ownerId&&!allowed.has(l.id)&&(!plant||l.plantId===plant.id))
+  ||Object.values(s.worldExpansion?.publicPowerLines??{}).some(l=>l.ownerCompanyId===ownerId&&!allowed.has(l.id)&&(!plant||(l.plantId===plant.id&&!l.nextTitle)))
   ||Object.values(s.worldExpansion?.powerLines??{}).some(l=>((!plant&&allowCompletedInfrastructureLender)||l.gridMode==='REGIONAL'||l.sourceFirmId)&&((l.ownerCompanyId===ownerId&&!allowed.has(l.id)&&(!plant||l.targetPlantId===plant.id||l.sourcePlantId===plant.id))||(l.sourceFirmId&&phase8PowerLineSellerAt(s,l)===ownerId&&!allowedSupply.has(l.powerContractId)&&(!plant||l.sourcePlantId===plant.id))))
   ||(s.worldExpansion?.constructionContracts??[]).some(c=>['OFFERED','ACTIVE'].includes(c.status)&&((phase8ConstructionBuyerAt(s,c)===ownerId&&!allowedConstruction.has(c.id)&&(!plant||c.buyerPlantId===plant.id))||(phase8ConstructionSellerAt(s,c)===ownerId&&!allowedContractor.has(c.id)&&(!plant||c.sellerPlantId===plant.id))))
   ||(s.worldExpansion?.infrastructureJvs??[]).some(j=>j.projectId===ownerId&&(!plant||j.plantId===plant.id))
@@ -30822,7 +30922,7 @@ function worldPlanIndependentCatalogOutput(s,events=[]){
     const id=recipe.id,category=WORLD_PRODUCT_BY_ID.get(id)?.category,k=key(f.country,id),localKey=siteKey(f.country,p.siteId,id);
     const conversion=Math.max(1,localFromBase(recipe.cost*eraCostFactor(s.year),f.country,s));
     const effective=worldCatalogStaffedCapacity(f,p,tool,labor[p.id]?.assigned??0);
-    let q=Math.min(effective,power.capacity,Math.floor(phase7AvailableCash(s,f)/conversion)),unitCost=conversion+power.unitCost;
+    let q=Math.min(worldWasteCapacity(p,recipe.id,tool),effective,power.capacity,Math.floor(phase7AvailableCash(s,f)/conversion)),unitCost=conversion+power.unitCost;
     for(const [input,n] of recipe.inputs){
      const st=f.stock[input];if(!st||!Number.isSafeInteger(st.q)||st.q<n||!Number.isSafeInteger(st.v)||st.v<0){q=0;break;}
      q=Math.min(q,Math.floor(free(input)/n));unitCost+=Math.ceil(st.v/st.q*n);
@@ -30900,7 +31000,7 @@ function produceWorldSupplemental(state,events){
    if(recipe.equipment&&!tool)continue;
    const people=labor[plant.id]?.assigned??0;
    const conversion=Math.max(1,localFromBase(recipe.cost*eraCostFactor(state.year),firm.country,state));
-   let quantity=Math.min(plan.quantity,worldCatalogStaffedCapacity(firm,plant,tool,people),Math.floor(phase7AvailableCash(state,firm)/conversion));
+   let quantity=Math.min(plan.quantity,worldWasteCapacity(plant,recipe.id,tool),worldCatalogStaffedCapacity(firm,plant,tool,people),Math.floor(phase7AvailableCash(state,firm)/conversion));
    // Independent AI uses the same learned target as procurement for every recipe.
    // Manual/player-group plans remain explicit; no household sale is fabricated.
    if(firm.auto&&!firm.player){
@@ -31578,7 +31678,7 @@ function worldSupplementalPanel(firm,editable){
   const options=candidateList.map(p=>'<option value="'+esc(p.id)+'" '+(p.id===plan.productId?'selected':'')+'>'+esc(p.name)+'</option>').join('');
   return '<div class="row between" data-world-production="'+esc(plant.id)+'">'
    +'<label for="'+id+'">'+esc(plant.name)+'</label><select id="'+id+'" '+(editable?'':'disabled')+'>'+options+'</select>'
-   +'<input type="number" id="'+qty+'" value="'+plan.quantity+'" min="0" max="100000" '+(editable?'':'disabled')+'>'
+   +'<input type="number" aria-label="月間生産目標" id="'+qty+'" value="'+plan.quantity+'" min="0" max="100000" '+(editable?'':'disabled')+'>'
    +'<label for="'+qty+'-refinery">ガソリン精製（暫定）</label><select id="'+qty+'-refinery" '+(editable?'':'disabled')+'><option value="single" '+(!plan.collectByproduct&&!plan.jointRefining?'selected':'')+'>単一出力</option><option value="heavy" '+(plan.collectByproduct?'selected':'')+'>ガソリン・重油 各1 L</option><option value="joint" '+(plan.jointRefining?'selected':'')+'>ガソリン・重油・軽油 各1 L</option></select>'
    +'<label><input type="checkbox" id="'+qty+'-retail" '+(plan.householdRetail?'checked ':'')+(editable?'':'disabled')+'>家計向けに販売（消費財のみ）</label>'
    +worldInspectionControl(plant,qty,editable)
@@ -31601,7 +31701,9 @@ document.addEventListener('click',event=>{
   if(!plant||!product||!text?.trim())throw Error('工場と商品数量を指定してください');
   const mode=product===WORLD_REFINERY_JOINT_RECIPE?document.getElementById(button.dataset.worldQtyInput+'-refinery')?.value:'single';
   const retail=WORLD_PRODUCT_BY_ID.get(product)?.category==='consumer'&&document.getElementById(button.dataset.worldQtyInput+'-retail')?.checked===true;
+  const limit=worldReadScrapLimit(button.dataset.worldQtyInput);
   worldPlanSave(firm,plant,product,Number(text),mode==='heavy',mode==='joint',retail);
+  if(limit===undefined)delete plant.scrapLimit;else plant.scrapLimit=limit;
   plant.defectPolicy=document.getElementById(button.dataset.worldQtyInput+'-defects').value;
   requestOperationSaveV037();render();toast('世界商品生産計画を保存しました');
  }catch(error){toast(error.message)}

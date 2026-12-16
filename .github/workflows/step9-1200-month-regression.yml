@@ -32,7 +32,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install playwright
-          python -m playwright install --with-deps chromium
+          python -m playwright install --with-deps chromium || {
+            sleep 10
+            python -m playwright install --with-deps chromium
+          }
       - name: Long run with 100-month reports and 300-month save checks
         env:
           PYTHONUNBUFFERED: "1"
@@ -53,7 +56,10 @@ jobs:
       - name: Install Chromium and Playwright
         run: |
           python -m pip install playwright
-          python -m playwright install --with-deps chromium
+          python -m playwright install --with-deps chromium || {
+            sleep 10
+            python -m playwright install --with-deps chromium
+          }
       - name: Close 1200 world months with international freight and restoration
         env:
           PYTHONUNBUFFERED: "1"

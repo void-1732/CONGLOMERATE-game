@@ -67,14 +67,44 @@ def main():
 }""")
         assert len(inspection) == 5 and all(all(row.values()) for row in inspection), inspection
         print("PASS catalog and wire inspection, repair, rework, second failure, scrap, prior stock, save and audit")
+        waste=page.evaluate("""()=>{
+ return [false,true].map(wire=>{
+  const s=newWorldGame({country:'JP',name:'Waste limit'}),f=company(s.playerId,s),p=f.plants[0],id=wire?'PRD-M06':'PRD-E08';
+  f.auto=false;f.staff.production=300;p.capacity=240;p.condition=35.5;syncPlant(f);
+  p.scrapLimit=0;p.defectCarry={[id]:98};
+  if(!f.research.tree.done.includes('production-1'))f.research.tree.done.push('production-1');
+  const put=(k,q)=>{f.stock[k]={q,v:q*10};post(f,{materials:q*10},{cash:q*10},'試験用原料','operating',s)};
+  if(wire){put('PRD-M05',42);setWireProductionPlan(f,p,36,'PRD-M05')}
+  else{put('PRD-M32',84);put('PRD-M03',126);worldPlanSave(f,p,id,36)}
+  const produce=wire?produceWorldWire:produceWorldSupplemental;
+  const planned=()=>worldPhase3PlannedInputIndex(s)[wire?'wireByPlant':'byPlant'].get(p.id)??0;
+  const before=JSON.stringify([f.stock,f.ledger]);
+  produce(s,[]);
+  const zero=!planned()&&JSON.stringify([f.stock,f.ledger])===before;
+  p.scrapLimit=2;
+  const cap=planned(),expected=Math.floor((299-98)/17);
+  produce(s,[]);produce(s,[]);
+  const r=f.catalogInspections[0],saved=parsePayload(savePayload(s));
+  const rejected=(obj,key)=>{obj[key]++;try{parsePayload(savePayload(saved));return false}catch{return true}finally{obj[key]--}};
+  const clean=company(f.id,saved),tamper=rejected(clean.catalogInspections[0],'scrapLimit');
+  clean.plants[0].scrapLimit=100000;
+  return {zero,planned:cap===expected,amount:r.quantity===expected&&r.rejected===2&&r.scrapLimit===2,
+   quantity:f.stock[id].q===expected-2,balanced:!check(saved).length&&!consolidate(saved).errors.length,
+   tamper,invalid:rejected(clean.plants[0],'scrapLimit')};
+ });
+}""")
+        assert all(all(row.values()) for row in waste),waste
+        print("PASS waste caps across planning, actual wire and catalog batches, accounting and restore",waste)
         items = page.evaluate("WORLD_PRODUCTS")
         assert len(items) == len({item["id"] for item in items}) == 150
         assert Counter(item["category"] for item in items) == {
             "resource": 30, "material": 45, "equipment": 30, "consumer": 30, "service": 15
         }
         assert {item["status"] for item in items} == {"DATA_CANDIDATE"}
+        page.locator("#wire-plan-0-waste").fill("2")
         page.locator("#wire-plan-0").fill("12")
         page.get_by_role("button", name="目標を保存").first.click()
+        assert page.evaluate("current().plants[0].scrapLimit === 2")
         result = page.evaluate("""async () => {
           const recipe=WIRE_RECIPE;
           const shadow=structuredClone(S), shadowFirm=company(shadow.playerId,shadow);
