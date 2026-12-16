@@ -6417,9 +6417,103 @@ function phase7ValidateEstateTools(s){
  }
  return journals;
 }
+// SPEC-026/060: dismantle a closed private line and sell its physical
+// reusable components to an actual domestic operator. Keep the original
+// installed title and any historical supply contract for audit.
+function phase7PrivateLineParts(line,price){
+ if(line.gridMode==='REGIONAL'){
+  if(price<2)return null;
+  const transformer=phase7LineTransformerBasis(line,price);
+  return [{key:'PRD-M06',quantity:line.quantity,value:price-transformer},{key:'PRD-E29',quantity:1,value:transformer}];
+ }
+ return [{key:'PRD-M06',quantity:line.quantity,value:price}];
+}
+function phase7PrivateLineMemo(line,r){return [line.id,r.buyerId,r.sourceId,r.targetId,r.parts.map(x=>x.key+':'+x.quantity+':'+x.value).join(',')].join(' ');}
+function phase7SellEstatePrivateLines(s,seller,entry,events,limit){
+ const w=s.worldExpansion,month=ym(s.year,s.month);
+ if(!w||seller.player||seller.lifecycle?.phase!=='withdrawn'||limit<=0)return 0;
+ let moved=0;
+ for(const line of Object.values(w.powerLines??{})){
+  if(moved>=limit)break;
+  if(line.ownerCompanyId!==seller.id||line.retiredAt!=null||!line.acquisitionJournal||line.constructionReceiptId||
+    line.domesticCostLayers||line.internationalCostLayers||worldInfrastructurePublicLock(s,line)||
+    (seller.loans??[]).some(l=>l.infrastructureContractId&&!l.closed))continue;
+  const c=line.powerContractId&&(w.powerSupplyContracts??[]).find(c=>c.id===line.powerContractId);
+  if(line.sourceFirmId&&(!c||c.status!=='TERMINATED'))continue;
+  if((w.powerTransfers??[]).some(t=>t.lineId===line.id&&t.month===month))continue;
+  const from=company(phase8PowerLineSellerAt(s,line),s)?.plants.find(p=>p.id===line.sourcePlantId);
+  const to=seller.plants.find(p=>p.id===line.targetPlantId),terms=worldGridLineTerms(from,to);
+  if(!terms||!to.paused||from.siteId!==to.siteId&&line.gridMode!=='REGIONAL')continue;
+  const gross=line.assetValue,dep=line.accumulatedDepreciation??0,price=gross-dep;
+  if(!Number.isSafeInteger(price)||price<1||acc(seller,'ppe')<gross||-acc(seller,'accdep')<dep)continue;
+  const parts=phase7PrivateLineParts(line,price);if(!parts)continue;
+  const bids=[];
+  for(const b of s.firms){
+   if(b===seller||b.player||!b.auto||!isActiveCorporateFirm(b)||b.country!==seller.country||
+    firmCurrency(b,s)!==firmCurrency(seller,s)||controller(s,b.id)||controller(s,b.id,seller.id)||
+    b.distress?.stage>=3||!b.research?.tree?.done?.includes('energy-1')||phase7AvailableCash(s,b)<price)continue;
+   const source=b.plants.find(p=>worldDomesticSiteActive(p,from.siteId)&&w.powerGenerators?.[p.id]?.ownerCompanyId===b.id&&w.powerGenerators[p.id].retiredAt==null);
+   if(!source)continue;
+   const target=b.plants.find(p=>p!==source&&worldDomesticSiteActive(p,to.siteId)&&!w.powerLines?.[p.id]&&
+    !(w.powerSupplyContracts??[]).some(c=>c.targetPlantId===p.id&&['OFFERED','ACTIVE'].includes(c.status)));
+   if(!target)continue;
+   // A new connection at the same endpoints has a physical need for these parts.
+   // Do not buy duplicates when the full installation stock is already available.
+   if(parts.every(x=>(b.stock[x.key]?.q??0)>=x.quantity))continue;
+   if(parts.some(x=>{const q=b.stock[x.key]??{q:0,v:0};return !Number.isSafeInteger(q.q+x.quantity)||!Number.isSafeInteger(q.v+x.value);}))continue;
+   if(!Number.isSafeInteger(acc(b,'materials')+price)||!Number.isSafeInteger(acc(seller,'cash')+price))continue;
+   bids.push({b,source,target,cash:phase7AvailableCash(s,b)});
+  }
+  if(!bids.length)continue;
+  const {b,source,target}=bids.sort((a,b)=>b.cash-a.cash||a.b.id.localeCompare(b.b.id))[0];
+  const r={lineId:line.id,buyerId:b.id,sourceId:source.id,targetId:target.id,month,price,parts,sellerJournal:s.seq,buyerJournal:s.seq+1};
+  const label=phase7PrivateLineMemo(line,r);
+  post(seller,{cash:price,accdep:dep},{ppe:gross},'清算私設送電線譲渡 '+label,'investing',s);
+  post(b,{materials:price},{cash:price},'清算私設送電線取得 '+label,'investing',s);
+  for(const x of parts){const lot=b.stock[x.key]??={q:0,v:0};lot.q+=x.quantity;lot.v+=x.value;}
+  line.retiredAt=month;line.retirementJournal=r.sellerJournal;line.estatePartsSale=r.sellerJournal;line.monthlyRequestKwh=0;
+  (entry.privateLineSales??=[]).push(r);entry.proceedsLocal+=price;entry.disposals++;moved++;
+  events.push(seller.name+'：休止私設送電線 '+line.id+' の再利用部材を '+b.name+' に有償譲渡');
+ }
+ return moved;
+}
+function phase7PrivateLineSaleJournal(s,line,acquired){
+ const id=line.estatePartsSale;
+ const rows=(s.bankruptcyLiquidations??[]).flatMap(e=>(e.privateLineSales??[]).map(r=>({e,r}))).filter(x=>x.r.sellerJournal===id);
+ if(rows.length!==1)return null;
+ const {e,r}=rows[0],seller=company(e.firmId,s),buyer=company(r.buyerId,s);
+ if(!phase7EstateSellerValid(seller,e)||!buyer||buyer===seller||buyer.country!==seller.country||
+  !Number.isSafeInteger(id)||id<=acquired||id>=s.seq||line.retirementJournal!==id||r.lineId!==line.id||
+  r.month!==line.retiredAt||r.month<e.startedMonth||r.month>e.lastProcessedMonth||r.buyerJournal!==id+1||
+  r.price!==line.assetValue-(line.accumulatedDepreciation??0)||r.price<1||
+  JSON.stringify(r.parts)!==JSON.stringify(phase7PrivateLineParts(line,r.price))||
+  worldDomesticAssetOwnerAt(line,[],'J-'+id,s)!==seller.id)return null;
+ const label=phase7PrivateLineMemo(line,r);
+ if(!phase8PMIJournalMatches(phase8PMIJournal(seller,id),r.month,'清算私設送電線譲渡 '+label,'investing',
+  {cash:r.price,accdep:line.accumulatedDepreciation??0},{ppe:line.assetValue})||
+  !phase8PMIJournalMatches(phase8PMIJournal(buyer,r.buyerJournal),r.month,'清算私設送電線取得 '+label,'investing',
+  {materials:r.price},{cash:r.price}))return null;
+ return id;
+}
+function phase7ValidateEstatePrivateLines(s){
+ const journals=new Set(),lines=s.worldExpansion?.powerLines??{};
+ for(const e of s.bankruptcyLiquidations??[]){
+  if(e.privateLineSales===undefined)continue;
+  if(!Array.isArray(e.privateLineSales))throw Error('清算私設送電線台帳が不正');
+  for(const r of e.privateLineSales){
+   const line=Object.values(lines).find(l=>l.id===r.lineId);
+   if(!line||line.estatePartsSale!==r.sellerJournal||journals.has(r.sellerJournal)||journals.has(r.buyerJournal)||
+    phase7PrivateLineSaleJournal(s,line,line.acquisitionJournal)!==r.sellerJournal)throw Error('清算私設送電線の売却証憑が不正');
+   journals.add(r.sellerJournal);journals.add(r.buyerJournal);
+  }
+ }
+ for(const l of Object.values(lines))if(l.estatePartsSale!==undefined&&!journals.has(l.estatePartsSale))throw Error('清算私設送電線の売却証憑がありません');
+ return journals;
+}
 function phase7SellEstateFacilities(s,seller,entry,events,limit){
  if(!s.worldExpansion||seller.player||seller.lifecycle?.phase!=='withdrawn'||limit<=0)return 0;
  let moved=phase7SellEstateLogistics(s,seller,entry,events,limit);
+ if(moved<limit)moved+=phase7SellEstatePrivateLines(s,seller,entry,events,limit-moved);
  for(const kind of Object.keys(ESTATE_EQUIPMENT)){
   if(moved>=limit)break;
   moved+=phase7SellEstateTools(s,seller,entry,events,limit-moved,kind);
@@ -6529,7 +6623,7 @@ function phase7ValidateEstateInternational(s){
  return journals;
 }
 function phase7ValidateEstateFacilities(s,audits=null){
- const internationalJournals=phase7ValidateEstateInternational(s);
+ const internationalJournals=phase7ValidateEstateInternational(s),privateLineJournals=phase7ValidateEstatePrivateLines(s);
  const transfers=new Map((s.worldExpansion?.domesticAssetTransfers??[]).filter(t=>t.liquidation===true).map(t=>[t.id,t]));
  for(const e of s.bankruptcyLiquidations??[]){
   if(e.logisticsSales===undefined)continue;
@@ -6552,6 +6646,7 @@ function phase7ValidateEstateFacilities(s,audits=null){
    if(j.text.startsWith('倒産清算中古工場取得：')&&acquired.get(j.id)!==f.id)throw Error('清算施設の取得証憑がありません');
    if(j.text.startsWith('清算国際設備')&&!internationalJournals.has(j.id))throw Error('清算国際設備の取得証憑がありません');
    if(j.text.startsWith('清算専用設備')&&!toolJournals.has(j.id))throw Error('清算専用設備の取得証憑がありません');
+   if(j.text.startsWith('清算私設送電線')&&!privateLineJournals.has(j.id))throw Error('清算私設送電線の取得証憑がありません');
  };
  if(audits)audits.push(verify);
  else for(const f of s.firms){
@@ -11408,6 +11503,7 @@ function phase7EstateAssetHistory(cases){
  const logistics=new Map((S.worldExpansion?.domesticAssetTransfers??[]).map(x=>[x.id,x]));
  const rows=cases.flatMap(e=>[
   ...(e.toolSales??[]).map(t=>({...t,sellerId:e.firmId,name:ESTATE_EQUIPMENT[t.toolId.split('-')[0]][1]+' '+t.toolId})),
+  ...(e.privateLineSales??[]).map(t=>({...t,sellerId:e.firmId,name:'私設送電線・再利用部材 '+t.lineId})),
   ...(e.internationalSales??[]).map(t=>({...t,sellerId:e.firmId,name:(t.id.startsWith('IR-')?'国際路線 ':'国際倉庫 ')+t.previous})),
   ...(e.logisticsSales??[]).map(id=>{
    const t=logistics.get(id);
@@ -11940,7 +12036,7 @@ function phase7ArchiveFunding(s,f,removed){
  let mergerAccounts=f.phase7FundingArchive?.mergerAccounts,pmiJournals=f.phase7FundingArchive?.pmiJournals;
  for(const j of removed){
   phase7FundingAfter(state,j,deposits.get(j.id));
-  if(j.text.startsWith('M&A株式取得：')||j.mergerTreasury!==undefined||j.text.startsWith('合併対価・少数株主株式交換：')||j.text.startsWith('合併株式交換・投資簿価承継：')||j.groupDraw!==undefined||j.rescueTarget!==undefined||j.text.startsWith('清算部品引渡 ')||j.text.startsWith('市場退出・預託在庫返却 ')||j.estateReceipt!==undefined||j.text.startsWith('清算国際設備')||j.text.startsWith('清算専用設備')||j.text.startsWith('再建')||j.text.startsWith('倒産清算・債権者配分 ')||j.text.startsWith('倒産清算在庫売却：')||j.text.startsWith('倒産清算在庫取得：')||j.text.startsWith('倒産清算中古工場売却：')||j.text.startsWith('倒産清算中古工場取得：')||j.text.startsWith('合併後中古工場売却：')||j.text.startsWith('合併後中古工場取得：')||j.text==='合併後人員再編・退職補償'||j.text.startsWith('承継ブランド維持費：')){
+  if(j.text.startsWith('M&A株式取得：')||j.mergerTreasury!==undefined||j.text.startsWith('合併対価・少数株主株式交換：')||j.text.startsWith('合併株式交換・投資簿価承継：')||j.groupDraw!==undefined||j.rescueTarget!==undefined||j.text.startsWith('清算部品引渡 ')||j.text.startsWith('市場退出・預託在庫返却 ')||j.estateReceipt!==undefined||j.text.startsWith('清算国際設備')||j.text.startsWith('清算専用設備')||j.text.startsWith('清算私設送電線')||j.text.startsWith('再建')||j.text.startsWith('倒産清算・債権者配分 ')||j.text.startsWith('倒産清算在庫売却：')||j.text.startsWith('倒産清算在庫取得：')||j.text.startsWith('倒産清算中古工場売却：')||j.text.startsWith('倒産清算中古工場取得：')||j.text.startsWith('合併後中古工場売却：')||j.text.startsWith('合併後中古工場取得：')||j.text==='合併後人員再編・退職補償'||j.text.startsWith('承継ブランド維持費：')){
    (pmiJournals??={})[j.id]=structuredClone({id:j.id,when:j.when,text:j.text,kind:j.kind,amount:j.amount,dr:j.dr,cr:j.cr,...(j.publicTender?{publicTender:j.publicTender}:{}),...(j.mergerTreasury?{mergerTreasury:j.mergerTreasury}:{}),...(j.groupDraw?{groupDraw:j.groupDraw}:{}),...(j.rescueTarget?{rescueTarget:j.rescueTarget}:{}),...(j.bomSources?{bomSources:j.bomSources}:{}),...(j.estateReceipt===undefined?{}:{estateReceipt:j.estateReceipt}),...(j.estateRounded?{estateRounded:true}:{})});
   }
   // Preserve each firm's original posting independently of the merger plan.
@@ -12710,6 +12806,7 @@ function phase8DirectPowerAcquisition(s,g,memo){
  return ids.length===1?ids[0]:null;
 }
 function phase8PowerRetirementJournal(s,asset,memo,acquired){
+ if(asset?.estatePartsSale!==undefined&&asset.id.startsWith('LINE-'))return phase7PrivateLineSaleJournal(s,asset,acquired);
  if(asset?.nextTitle&&asset.id.startsWith('GEN-'))return phase7GeneratorTransferJournal(s,asset,true);
  if(!asset||asset.retiredAt==null||!Number.isSafeInteger(acquired))return null;
  const dep=asset.accumulatedDepreciation??0,gross=asset.assetValue;
@@ -14442,7 +14539,7 @@ function shareBuybackQuoteV0271(s,f,percent,offerFactor){
  if(registry){const quote=phase7RegistryPublicLots(f,registry,qty,offerFactor);lots=quote.lots;need=quote.left?Math.max(.000001,quote.left/active):0;}
  else for(const b of candidates){if(need<=0)break;const take=Math.min(need,b.holding);if(take>0){lots.push({id:b.id,name:b.name,holding:roundShare(take)});need=roundShare(need-take);}}
  const quotedBase=Math.max(1,Math.round(maValuation(s,f).reference*fraction*offerFactor));
- const costLocal=localFromBase(quotedBase,f.country,s),available=acc(f,'cash');
+ const costLocal=localFromBase(quotedBase,f.country,s),available=s.worldExpansion?phase7AvailableCash(s,f):acc(f,'cash');
  return {active,qty,fraction,costLocal,quotedBase,percent,offerFactor,lots,missing:Math.max(0,need),consent:need<.000001,affordable:costLocal>0&&costLocal<=available,available,treasuryBefore:f.treasuryShares||0};
 }
 function executeShareBuybackV0271(s,issuerId,percent,offerFactor){

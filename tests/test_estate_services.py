@@ -157,6 +157,52 @@ def main():
  return base;
 }""")
         assert result == [[True, True, True], 4, []], result
+        private_lines = page.evaluate("""()=>{
+ const s=newWorldGame({country:'JP',era:2020,name:'Private grid estate'}),w=s.worldExpansion,root=s.playerId;
+ const create=(name,id)=>{
+  const f=initFirm(s,{name,country:'JP',industry:'manufacturing',seedBase:2000000});
+  ensureV09Firm(f,s);ensureCompetitionPolicy(f,s);
+  const a=f.plants[0];a.siteId='JP-TOK';
+  const b={...structuredClone(a),id,name:'受電先',lastProduced:0,componentLines:[],worldPlan:null,wirePlan:0};
+  f.plants.push(b);syncPlant(f);
+  f.research.tree.done=[...new Set([...f.research.tree.done,'energy-1'])];
+  post(f,{cash:1000000},{capital:1000000},'検証資本','financing',s);
+  const value=5000;post(f,{materials:value},{cash:value},'発電設備購入','operating',s);
+  f.stock['PRD-E04']={q:1,v:value};
+  return {f,a,b};
+ };
+ const x=create('Estate grid','P-ESTATE-PRIVATE'),y=create('Buyer grid','P-BUYER-PRIVATE');
+ for(const f of s.firms)f.auto=f===y.f;
+ syncWorldIdentities(s);
+ for(const z of [x,y]){s.playerId=z.f.id;worldInstallGenerator(s,z.f.id,z.a.id);}
+ s.playerId=x.f.id;
+ post(x.f,{materials:800},{cash:800},'銅線購入','operating',s);
+ x.f.stock['PRD-M06']={q:2,v:800};
+ const line=worldInstallPowerLine(s,x.f.id,x.a.id,x.b.id);
+ s.playerId=root;
+ const month=ym(s.year,s.month);
+ worldDepreciateAsset(s,line,x.f,month,'世界送電線の月次償却');
+ x.f.lifecycle.phase='withdrawn';x.f.lifecycle.exited=month;phase7StopLiquidationPlants(s,x.f);
+ const entry={firmId:x.f.id,startedMonth:month,lastProcessedMonth:month,disposals:0,proceedsLocal:0};
+ s.bankruptcyLiquidations.push(entry);
+ const cash=acc(x.f,'cash'),buyerCash=acc(y.f,'cash'),price=line.assetValue-line.accumulatedDepreciation;
+ const poor=structuredClone(s),short=company(y.f.id,poor);
+ post(short,{otherExpense:acc(short,'cash')-price+1},{cash:acc(short,'cash')-price+1},'資金制約','operating',poor);
+ const blocked=phase7SellEstatePrivateLines(poor,company(x.f.id,poor),poor.bankruptcyLiquidations.at(-1),[],1)===0;
+ const moved=phase7SellEstatePrivateLines(s,x.f,entry,[],1),r=entry.privateLineSales?.[0];
+ if(!r)throw Error('Private line did not sell');
+ const cashOK=acc(x.f,'cash')===cash+price&&acc(y.f,'cash')===buyerCash-price&&y.f.stock['PRD-M06'].q===2&&y.f.stock['PRD-M06'].v===price;
+ const once=phase7SellEstatePrivateLines(s,x.f,entry,[],1)===0;
+ worldValidatePhase2E(s);phase7ValidateEstatePrivateLines(s);
+ const forged=structuredClone(s);forged.bankruptcyLiquidations.at(-1).privateLineSales[0].parts[0].quantity++;
+ let rejected=false;try{phase7ValidateEstatePrivateLines(forged)}catch{rejected=true}
+ s.playerId=y.f.id;const newLine=worldInstallPowerLine(s,y.f.id,y.a.id,y.b.id);s.playerId=root;
+ const reused=newLine.assetValue===price&&y.f.stock['PRD-M06'].q===0;
+ worldValidatePhase2E(s);
+ return {blocked,moved:moved===1,cashOK,once,rejected,reused,retired:line.retiredAt===month,receipt:phase7ValidateEstatePrivateLines(s).size===2};
+}""")
+        assert all(private_lines.values()), private_lines
+        print("PASS private grid cash dismantling, physical reuse, no duplicate, no funding and tamper")
         assert not errors, errors
         browser.close()
         print("PASS service equipment paid sale, staffing, ledger, title chain, generation and monthly close")
