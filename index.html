@@ -3412,25 +3412,53 @@ function worldOpeningSectorWeights(s,code){
  weights.trade*=income/30;weights.service*=income/15;
  return weights;
 }
-// SPEC-150/151: preserve rival identities; fill opening markets with paid firms.
-// GDP uses existing PPP observations, with a calibrated proxy for missing data.
+// SPEC-146/150/151. A start cohort is independent of current demand, opening
+// player country and any later migration, inflation or industrial investment.
+const WORLD_OPENING_BASES=new Map();
+function worldOpeningBenchmarks(year){
+ if(!WORLD_START_YEARS.includes(year))throw Error('初期経済の基準年が不正です');
+ if(WORLD_OPENING_BASES.has(year))return WORLD_OPENING_BASES.get(year);
+ const world=blankWorld(year,true),codes=Object.keys(world).sort();
+ const known=codes.flatMap(code=>{
+  const w=world[code],gdp=worldReferenceGdp(code,year);
+  return gdp>0?[gdp/(w.pop*w.wealth)]:[];
+ }).sort((a,b)=>a-b);
+ const calibration=known[Math.floor(known.length/2)];
+ const rows=Object.fromEntries(codes.map(code=>{
+  const w=world[code],observed=worldReferenceGdp(code,year);
+  const gdp=observed??Math.max(1,Math.round(w.pop*w.wealth*calibration));
+  const wageBase=Number((w.wage*eraCostFactor(year)).toFixed(6));
+  if(![gdp,wageBase,w.pop].every(x=>Number.isFinite(x)&&x>0))throw Error('初期経済の基準値不足 '+code);
+  return [code,Object.freeze({year,gdp,estimated:observed===null,population:w.pop,wageBase})];
+ }));
+ WORLD_OPENING_BASES.set(year,Object.freeze(rows));
+ return rows;
+}
+function worldValidateOpeningEconomy(s){
+ const saved=s.worldExpansion.openingEconomy;
+ if(saved===undefined)return; // legacy worlds have no saved opening reference
+ const expected=worldOpeningBenchmarks(s.startYear);
+ if(!saved||Object.keys(saved).length!==Object.keys(expected).length||
+   Object.entries(expected).some(([code,row])=>!saved[code]||Object.keys(saved[code]).length!==Object.keys(row).length||
+    Object.keys(row).some(k=>saved[code][k]!==row[k])))throw Error('初期経済の基準値が一致しません');
+}
+// Use the sum of the four existing sector indices, before normalization,
+// to distinguish markets of equal GDP with different active industries.
+// Retain named competitors and allocate remaining paid facilities by divisor.
 function worldOpeningFirmPlan(s){
- const codes=Object.keys(s.world).sort(),known=codes.map(code=>{
-  const w=s.world[code],gdp=worldReferenceGdp(code,s.year);
-  return Number.isFinite(gdp)&&gdp>0?gdp/Math.max(.001,w.pop*w.wealth):null;
- }).filter(x=>x!==null).sort((a,b)=>a-b);
- const calibration=known[Math.floor(known.length/2)]??1;
+ const codes=Object.keys(s.world).sort(),base=worldOpeningBenchmarks(s.year);
+ const sectorWeights=new Map(codes.map(code=>[code,worldOpeningSectorWeights(s,code)]));
  const weights=new Map(codes.map(code=>{
-  const w=s.world[code],gdp=worldReferenceGdp(code,s.year);
-  return [code,Math.max(1,gdp??(w.pop*w.wealth*calibration))];
+  const industries=Object.values(sectorWeights.get(code)).reduce((n,x)=>n+x,0);
+  return [code,base[code].gdp*industries];
  }));
  const sorted=[...weights.values()].sort((a,b)=>a-b),median=sorted[Math.floor(sorted.length/2)]??1;
  const counts=new Map(codes.map(code=>[code,s.firms.filter(f=>!f.player&&f.country===code).length]));
- const plan=[],limit=58,sectorWeights=new Map(codes.map(code=>[code,worldOpeningSectorWeights(s,code)])),sectorCounts=new Map(codes.map(code=>[code,{}]));
+ const plan=[],limit=58,sectorCounts=new Map(codes.map(code=>[code,{}]));
  for(const f of s.firms)if(!f.player&&sectorCounts.has(f.country)){
   const row=sectorCounts.get(f.country);row[f.industry]=(row[f.industry]??0)+1;
  }
- // Preserve the national GDP allocation, but distribute its additional slots
+ // Distribute the additional slots
  // against worldwide sector coverage as well as local existing competitors.
  const globalSectorCounts={manufacturing:0,resource:0,service:0,trade:0},globalSectorWeight={manufacturing:0,resource:0,service:0,trade:0};
  for(const f of s.firms)if(!f.player&&Object.hasOwn(globalSectorCounts,f.industry))globalSectorCounts[f.industry]++;
@@ -3634,6 +3662,8 @@ function phase7ValidateShareLots(s,f){
 function phase7ValidateOwners(s){
  const firms=new Set(s.firms.map(f=>f.id));
  for(const f of s.firms){
+  if(f.bankCashFloor!==undefined&&(f.industry!=='service'||!Number.isSafeInteger(f.bankCashFloor)||f.bankCashFloor<0))
+   throw Error('銀行の最低手元資金が不正です：'+f.id);
   if(!Array.isArray(f.owners)||!f.owners.length)throw Error('株主名簿がありません：'+f.id);
   const seen=new Set();
   let equity=0,votes=0;
@@ -11977,7 +12007,10 @@ function phase7RestrictedCash(s,f){
  phase7FundingMemo.set(f,{last,archive,value});
  return Math.min(Math.max(0,acc(f,'cash')),value);
 }
-function phase7AcquisitionCash(s,f){return Math.max(0,phase7AvailableCash(s,f)-phase7RestrictedCash(s,f));}
+function phase7AcquisitionCash(s,f){
+ const protectedCash=Math.max(phase7RestrictedCash(s,f),f.bankCashFloor??0);
+ return Math.max(0,phase7AvailableCash(s,f)-protectedCash);
+}
 // A group balance never substitutes for a legal entity's own cash. Keep both
 // original postings even if a later merger changes the outstanding loan holder.
 function phase7ValidateGroupDraws(s){
@@ -16703,7 +16736,12 @@ function worldPolicyPage(){
  const gdp=worldReferenceGdp(code,S.year),latest=worldMacroSeries(S,code,1).at(-1);
  const month=latest?.month,jurisdiction=latest?.row[1];
  const trade=jurisdiction?phase8TradeByJurisdiction(S,month,month).find(row=>row.jurisdictionId===jurisdiction):null;
+ const opening=S.worldExpansion?.openingEconomy?.[code];
  const worldStats=S.worldExpansion?`<div data-world-macro-gdp>${rowstat(S.year+'年の史料GDP（百万国際ドル）',gdp===null?'資料なし':nfmt(gdp))}</div>
+  ${opening?`<div data-world-opening-economy><h3>${opening.year}年の開始基準</h3>
+   ${rowstat('GDP（百万国際ドル・'+(opening.estimated?'人口と相対所得から推計':'史料値')+'）',nfmt(opening.gdp))}
+   ${rowstat('人口（百万人）',nfmt(opening.population))}
+   ${rowstat('月額賃金（モデル値・基準通貨）',baseMoney(opening.wageBase))}</div>`:''}
   <div data-world-macro-prices>${rowstat('消費者物価指数（モデル値・基準100）',nfmt(100*(w.consumerPriceIndex??1)))}</div>
   <div data-world-macro-trade>${rowstat(jurisdiction?Math.floor(month/12)+'年'+(month%12+1)+'月の商品貿易収支':'確定月の商品貿易収支',
    jurisdiction?baseMoney(trade?trade.exports-trade.imports:0):'未確定')}</div>
@@ -18281,8 +18319,8 @@ parsePayload=function(raw){
   step7EnsureRoot(parsed);return parsed;
 };
 const step7NativeNewGame=newGame;
-newGame=function(cfg){
-  const created=step7NativeNewGame(cfg);
+newGame=function(cfg,modernWorld=false){
+  const created=step7NativeNewGame(cfg,modernWorld);
   step7EnsureRoot(created);return created;
 };
 const step7NativeSavePayload=savePayload;
@@ -18968,6 +19006,7 @@ function newWorldGame(setup,legacyCurrency=false){
  if(!WORLD_START_YEARS.includes(era))throw Error('世界ゲームの開始年が不正です');
  const state=newGame({...setup,era,difficulty:'normal',history:'historical',scenario:'world'},!legacyCurrency);
  state.worldExpansion=makeWorldExpansion();
+ state.worldExpansion.openingEconomy=worldOpeningBenchmarks(era);
  state.worldExpansion.brandOriginVersion=1;
  state.worldExpansion.uniformDutyFromSeq=1;
  state.worldExpansion.corporateTaxFromSeq=1;
@@ -19187,6 +19226,7 @@ function validateWorldExpansion(s){
  phase7ValidateFundingArchive(s);
  phase7ValidateDividends(s);
  worldValidateTechReferences(s);
+ worldValidateOpeningEconomy(s);
  validateWorldProduction(s);
  worldValidateHouseholdSales(s);
  const month=ym(s.year,s.month);
@@ -23651,7 +23691,7 @@ function worldBankCreditReady(s,bank,buyer,principal){
   &&(!mxReview||mxReview.compliant)
   &&(!(india||japanLegacy||korea)||borrowed+principal<=borrowerLimit)
   &&(!greeceLegacy||relatedLimit===null||borrowed+principal<=relatedLimit)
-  &&risk.liquid>=principal+localFromBase(50000,bank.country,s)
+  &&risk.liquid>=principal+worldBankCashFloor(s,bank)
   &&risk.total+principal<=risk.totalLimit&&(risk.sector[buyer.industry]??0)+principal<=risk.sectorLimit
   &&financials(buyer).equity>=principal/2&&acc(buyer,'debt')-principal>=-2*financials(buyer).equity;
 }
@@ -24474,6 +24514,64 @@ function worldInternalBankDeposits(s,ids,rate){
  for(const [id,principal] of byClient)eliminated+=Math.round(principal*rate(company(id,s)));
  return eliminated;
 }
+// Bank policy applies to new credit and equity commitments only. Cash
+// already backing customer deposits never enters either spending limit.
+function worldBankCashFloor(s,bank){
+ return Math.max(localFromBase(50000,bank.country,s),bank.bankCashFloor??0);
+}
+function worldBankInvestmentRoom(s,bank){
+ return Math.min(phase7AcquisitionCash(s,bank),Math.max(0,phase7AvailableCash(s,bank)-worldBankCashFloor(s,bank)));
+}
+function worldSetBankLiquidity(s,bank,floor){
+ if(!worldBankCanReceive(s,bank)||!controller(s,bank.id)||!Number.isSafeInteger(floor)||
+    floor<localFromBase(50000,bank.country,s))throw Error('銀行の営業権限または最低手元資金を確認してください');
+ if(phase7ReservedCash(s,bank.id))throw Error('既存の買収予約を約定または取り消してから変更してください');
+ bank.bankCashFloor=floor;
+}
+function worldBankPortfolio(s,bank){
+ const rows=[];
+ for(const issuer of s.firms){
+  if(issuer===bank||!issuer.owners.some(o=>o.id===bank.id&&o.econ>0))continue;
+  const lot=phase7ReadShareRegistry(issuer).owners.find(o=>o.id===bank.id);
+  if(!lot?.count)continue;
+  const basis=bankruptcyHoldingBasis(s,bank,issuer);
+  rows.push({id:issuer.id,shares:lot.count,votes:lot.votes,basis:basis.totalCost??null});
+ }
+ return rows;
+}
+function worldBankEquityOrder(s,bankId,issuerId,quantity,factor,limit){
+ const bank=company(bankId,s),issuer=company(issuerId,s);
+ if(!s.worldExpansion||!worldBankCanReceive(s,bank)||!controller(s,bankId)||!isActiveCorporateFirm(issuer)||
+   issuer.country!==bank.country||controller(s,issuerId)||controller(s,bankId,issuerId))throw Error('銀行・発行会社の所在地、営業、支配関係を確認してください');
+ const percent=phase7SharePercent(issuer,quantity),quote=maQuote(s,bank,issuer,percent,factor);
+ const paid=localFromBase(quote.total,bank.country,s);
+ if(!quote.consent||quote.shareQuantity!==quantity)throw Error('売却に応じた株式が不足しています');
+ if(!Number.isSafeInteger(limit)||limit<1||paid<1||paid>limit||paid>worldBankInvestmentRoom(s,bank))
+  throw Error('投資上限・自己資金・銀行の最低手元資金を確認してください');
+ // The same jurisdiction review, share registry and retained acquisition
+ // lots as the M&A screen are authoritative for the bank as shareholder.
+ const deal=executeMADeal(s,bankId,issuerId,percent,factor);
+ bank.bankCashFloor??=worldBankCashFloor(s,bank);
+ return deal;
+}
+function worldBankPortfolioPanel(s,bank,edit,form,option){
+ if(!worldBankCanReceive(s,bank))return '';
+ const floor=worldBankCashFloor(s,bank),room=worldBankInvestmentRoom(s,bank);
+ const issuers=edit?s.firms.filter(f=>f.country===bank.country&&isActiveCorporateFirm(f)&&!controller(s,f.id)&&
+  !controller(s,bank.id,f.id)&&f.owners.some(o=>o.id==='PUBLIC'&&o.econ>0)):[];
+ const positions=worldBankPortfolio(s,bank);
+ return '<h3>銀行の手元資金と株式運用</h3>'+
+  rowstat('新規融資・株式取得の最低手元資金',fnum(bank,floor))+
+  rowstat('株式取得余力',fnum(bank,room))+
+  '<p class="hint">分別預金は運用に使えません。株式の取得には借入・増資資金も使えません。設定した下限は新規の融資と株式取得に適用します。</p>'+
+  (edit?form('liquidity','<label>手元に残す額（通貨最小単位） <input name="floor" type="number" min="'+localFromBase(50000,bank.country,s)+'" value="'+floor+'" required></label>','下限を設定'):'')+
+  (positions.length?'<table><thead><tr><th>保有銘柄</th><th>株数</th><th>議決権数</th><th>簿価</th></tr></thead><tbody>'+
+   positions.map(p=>'<tr><td>'+esc(company(p.id,s).name)+'</td><td>'+nfmt(p.shares)+'</td><td>'+nfmt(p.votes)+'</td><td>'+(p.basis===null?'照合待ち':fnum(bank,p.basis))+'</td></tr>').join('')+'</tbody></table>':'<p>保有株式なし</p>')+
+  (issuers.length&&room>0?form('equity','<label>国内の発行会社 <select name="issuer">'+issuers.map(f=>option(f.id,f.name)).join('')+'</select></label>'+
+   '<label>取得株数 <input name="shares" type="number" min="1" required></label>'+
+   '<label>提示倍率（%） <input name="factor" type="number" min="75" max="250" value="120" required></label>'+
+   '<label>支払総額の上限（通貨最小単位） <input name="limit" type="number" min="1" max="'+room+'" required></label>','外部株主から取得'):'');
+}
 function worldBankDepositPanel(s,firm,edit){
  const banks=s.firms.filter(bank=>bank!==firm&&bank.country===firm.country
   &&worldBankCanReceive(s,bank)&&controller(s,bank.id));
@@ -24508,7 +24606,7 @@ function worldBankDepositPanel(s,firm,edit){
   +rowstat('産業別上限（モデル）',fnum(firm,risk.sectorLimit))
   +Object.entries(risk.sector).map(([industry,n])=>rowstat('貸出集中：'+industryName(industry),fnum(firm,n))).join('')
   +'<p>預金は無利息で、元本を全額分別します。 '+(source?'<a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">預金取扱史</a>':'')
-  +'</p>'+open+close+loanForm+issued.map(r=>rowstat(esc(company(phase8LoanBorrowerAt(s,r),s)?.name||r.borrowerId)+' 貸出残高',fnum(firm,r.remaining))).join('')+'</section>';
+  +'</p>'+open+close+loanForm+worldBankPortfolioPanel(s,firm,edit,form,option)+issued.map(r=>rowstat(esc(company(phase8LoanBorrowerAt(s,r),s)?.name||r.borrowerId)+' 貸出残高',fnum(firm,r.remaining))).join('')+'</section>';
 }
 document.addEventListener('submit',event=>{
  const form=event.target.closest('form[data-world-bank]');
@@ -24519,13 +24617,16 @@ document.addEventListener('submit',event=>{
  try{
   if(form.dataset.worldBank==='open')worldOpenBankDeposit(S,firm.id,fields.get('bank'),Number(fields.get('principal')));
   else if(form.dataset.worldBank==='withdraw')worldWithdrawBankDeposit(S,firm.id,fields.get('receipt'));
-  else if(form.dataset.worldBank==='borrow'){
-   const trial=structuredClone(S);phase7IssueBankLoan(trial,fields.get('bank'),firm.id,Number(fields.get('principal')),Number(fields.get('months')));
+  else if(form.dataset.worldBank==='liquidity')worldSetBankLiquidity(S,firm,Number(fields.get('floor')));
+  else if(['borrow','equity'].includes(form.dataset.worldBank)){
+   const trial=structuredClone(S);
+   if(form.dataset.worldBank==='equity')worldBankEquityOrder(trial,firm.id,fields.get('issuer'),Number(fields.get('shares')),Number(fields.get('factor'))/100,Number(fields.get('limit')));
+   else phase7IssueBankLoan(trial,fields.get('bank'),firm.id,Number(fields.get('principal')),Number(fields.get('months')));
    const err=check(trial),g=consolidate(trial);if(err.length||g.errors.length)throw Error([...err,...g.errors][0]);S=trial;
   }else return;
   requestOperationSaveV037();
   render();
-  toast('銀行預金の元本を記帳しました');
+  toast(({liquidity:'銀行の最低手元資金を設定しました',equity:'株式の取得を記帳しました',borrow:'融資を記帳しました'})[form.dataset.worldBank]??'銀行預金の元本を記帳しました');
  }catch(error){toast(error.message);}
 });
 // The Tokyo–Yokohama public corridor already existed. Private providers enter only

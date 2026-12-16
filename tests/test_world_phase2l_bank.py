@@ -66,6 +66,62 @@ def main():
           };
         }""")
         assert all(opened.values()), opened
+        # Branch from a real open deposit. The share and loan operations
+        # must both respect the same cash floor, excluding customer reserves.
+        setup = page.evaluate("""()=>{
+          window.depositedGame=S;S=structuredClone(S);VIEW_FIRM=before.bank;
+          const bank=company(before.bank),client=company(S.playerId);
+          const issuer=initFirm(S,{name:'上場テスト会社',industry:'trade',country:'JP',seedBase:800000});
+          syncWorldIdentities(S);ensureMAState(S);
+          post(bank,{cash:100000000},{otherRevenue:100000000},'検証営業収入','operating',S);
+          const cash=acc(bank,'cash');
+          const quote=maQuote(S,bank,issuer,1,2.5),price=localFromBase(quote.total,bank.country,S);
+          window.equityFixture={cash,price,issuer:issuer.id};
+          render();
+          return {cash,price,issuer:issuer.id,ready:worldBankCreditReady(S,bank,client,10000)};
+        }""")
+        assert setup['ready'] and setup['price'] > 1, setup
+        floor = page.locator('form[data-world-bank="liquidity"]')
+        floor.locator('[name="floor"]').fill(str(setup['cash']))
+        floor.get_by_role("button").click()
+        guarded = page.evaluate("""()=>{
+          const f=company(before.bank),client=company(S.playerId),{issuer,price,cash}=equityFixture;
+          const snap=JSON.stringify(S);
+          let denied=false;
+          try{worldBankEquityOrder(S,f.id,issuer,10000,2.5,price)}catch(e){denied=e.message.includes('最低手元資金')}
+          return denied&&snap===JSON.stringify(S)&&!worldBankCreditReady(S,f,client,1)&&
+            worldBankInvestmentRoom(S,f)===0&&phase7AcquisitionCash(S,f)===0&&f.bankCashFloor===cash;
+        }""")
+        assert guarded
+        floor.locator('[name="floor"]').fill(str(setup['cash'] - setup['price'] - 10000))
+        floor.get_by_role("button").click()
+        portfolio = page.locator('form[data-world-bank="equity"]')
+        portfolio.locator('[name="issuer"]').select_option(setup['issuer'])
+        for name, value in [('shares', 10000), ('factor', 250), ('limit', setup['price'])]:
+            portfolio.locator('[name="'+name+'"]').fill(str(value))
+        portfolio.get_by_role("button").click()
+        outcome = page.evaluate("""()=>{
+          const {cash,price,issuer}=equityFixture,bank=company(before.bank),client=company(S.playerId);
+          const position=worldBankPortfolio(S,bank).find(x=>x.id===issuer);
+          const bought=position?.shares===10000&&position.votes===10000&&position.basis===price&&
+            acc(bank,'investment')===price&&acc(bank,'cash')===cash-price;
+          const shown=document.querySelector('[data-world-bank="liquidity"]').closest('section').querySelector('table')?.innerText.includes('上場テスト会社');
+          phase7IssueBankLoan(S,bank.id,client.id,10000,12);
+          const liquid=acc(bank,'cash')===bank.bankCashFloor&&worldBankInvestmentRoom(S,bank)===0&&
+            acc(bank,'worldBankReserve')===10000&&!worldBankCreditReady(S,bank,client,1);
+          const c=acc(client,'cash');
+          worldWithdrawBankDeposit(S,client.id,S.worldExpansion.bankDeposits[0].id);
+          const segregated=acc(bank,'worldBankReserve')===0&&acc(bank,'cash')===bank.bankCashFloor&&acc(client,'cash')===c+10000;
+          const saved=parsePayload(savePayload(S)),f=company(bank.id,saved);
+          const restored=!check(saved).length&&!consolidate(saved).errors.length&&f.bankCashFloor===bank.bankCashFloor&&
+            worldBankPortfolio(saved,f).find(x=>x.id===issuer)?.shares===10000;
+          f.bankCashFloor=-1;
+          let tamper=false;try{parsePayload(savePayload(saved))}catch(e){tamper=e.message.includes('最低手元資金')}
+          S=depositedGame;VIEW_FIRM=S.playerId;render();
+          return {bought,shown,liquid,segregated,restored,tamper};
+        }""")
+        assert all(outcome.values()), outcome
+        print("PASS segregated deposits, bank holdings, equity cash and credit limits, payout and save", outcome)
         month_closed = page.evaluate("""async () => {
           await runMonth();
           const report=consolidate(S),f=company(S.playerId);

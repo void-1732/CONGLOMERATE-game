@@ -53,6 +53,48 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
 }""")
         assert all(opening.values()), opening
         print("PASS initial world firm and facility allocation:", len(opening), flush=True)
+        benchmarks = page.evaluate("""()=>{
+ const inspect=era=>{
+  const s=newWorldGame({country:'JP',name:'Calibration',era}),rows=s.worldExpansion.openingEconomy;
+  const codes=Object.keys(s.world).sort(),base=s.firms.filter(f=>!f.name.includes(' 初期'));
+  const projection=worldOpeningFirmPlan({...s,firms:base});
+  const actual=s.firms.slice(base.length),rank=code=>rows[code].gdp*Object.values(worldOpeningSectorWeights(s,code)).reduce((a,b)=>a+b,0);
+  const counts=new Map(codes.map(c=>[c,base.filter(f=>!f.player&&f.country===c).length]));
+  const allocation=projection.every(seed=>{
+   const empty=codes.filter(c=>!counts.get(c)),pool=empty.length?empty:codes;
+   const quotient=c=>rank(c)/(1+counts.get(c));
+   const best=pool.every(c=>quotient(c)<=quotient(seed.country));
+   counts.set(seed.country,counts.get(seed.country)+1);return best;
+  });
+  const calibrated=codes.every(c=>{
+    const r=rows[c],w=s.world[c],observed=worldReferenceGdp(c,era);
+    return r.year===era&&r.population===w.pop&&Math.abs(r.wageBase-w.wage*eraCostFactor(era))<1e-6&&
+      (r.estimated?observed===null&&r.gdp>0:r.gdp===observed);
+  });
+  const paid=actual.length===28&&actual.every((f,i)=>{
+    const p=projection[i];
+    return f.country===p.country&&p.industry===f.industry&&f.plants[0].capacity===Math.round(45*p.size)
+      &&f.journals.some(j=>j.text==='創業資本'&&j.fxAtPost===s.world[f.country].fx&&j.amount===localFromBase(p.seedBase,f.country,s))
+      &&f.journals.some(j=>j.text==='事業設備・施設の取得'&&j.fxAtPost===s.world[f.country].fx&&j.amount===localFromBase(420000*p.size*eraCostFactor(era),f.country,s));
+  });
+  const before=JSON.stringify(rows);
+  s.world.JP.wealth*=1.1;s.world.JP.pop*=1.01;
+  const r=parsePayload(savePayload(s)),unchanged=before===JSON.stringify(r.worldExpansion.openingEconomy);
+  let rejected=0;
+  for(const field of ['gdp','estimated','population','wageBase']){
+   const bad=structuredClone(r);bad.worldExpansion.openingEconomy.JP[field]++;
+   try{parsePayload(savePayload(bad))}catch(e){if(e.message.includes('初期経済'))rejected++}
+  }
+  delete r.worldExpansion.openingEconomy;
+  const legacy=parsePayload(savePayload(r));
+  return {coverage:codes.length===(era===1900?31:46)&&codes.length===Object.keys(rows).length,
+    missing:codes.filter(c=>rows[c].estimated).join()===(era===1900?'EG,IR,LU,RU,TH,TR,VN':''),
+    calibrated,allocation,paid,unchanged,rejected:rejected===4,legacy:!check(legacy).length};
+ };
+ return [inspect(1900),inspect(2020)];
+}""")
+        assert all(all(row.values()) for row in benchmarks), benchmarks
+        print("PASS opening market benchmarks, allocation, paid capacity and save", benchmarks, flush=True)
         protection = page.evaluate("""()=>{
  const s=newWorldGame({country:'US',name:'Technology history'}),owner=company(s.playerId,s);
  const peer=s.firms.find(f=>f!==owner&&f.country==='US');
