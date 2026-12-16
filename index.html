@@ -3481,7 +3481,13 @@ function worldOpeningFirmPlan(s){
   const industry=Object.keys(sector).sort((a,b)=>score(b)-score(a)||a.localeCompare(b))[0];
   existing[industry]=(existing[industry]??0)+1;globalSectorCounts[industry]++;
   const maturity=clamp(sector[industry],.1,1.5);
-  const size=Math.round(clamp((.30+.22*Math.sqrt(weight/median)+.12*industrial)*(.85+.15*maturity),.35,1.25)*100)/100;
+  // Allocate capacity as well as firm counts using opening sector opportunity per firm.
+  // The relative sector index is bounded; it is a model proxy, not historical plant data.
+  const localTotal=Object.values(sector).reduce((a,b)=>a+b,0);
+  const localShare=sector[industry]/Math.max(Number.EPSILON,localTotal);
+  const globalShare=globalSectorWeight[industry]/Math.max(Number.EPSILON,globalTotal);
+  const relative=clamp(Math.sqrt(localShare/Math.max(Number.EPSILON,globalShare)),.8,1.2);
+  const size=Math.round(clamp((.30+.22*Math.sqrt(weight/median)+.12*industrial)*(.85+.15*maturity)*relative,.35,1.25)*100)/100;
   const sectorCapital=industry==='manufacturing'?2350000:850000;
   plan.push({country:code,name:NAMES[code]+' 初期'+({manufacturing:'製造',resource:'資源',service:'サービス',trade:'商業'}[industry])+'法人 '+(n+1),
    industry,size,openingCohort:true,seedBase:Math.round(sectorCapital*size*eraCostFactor(year)),strategy:['balanced','growth','profit','tech'][n%4]});
@@ -19194,6 +19200,7 @@ function newWorldGame(setup,legacyCurrency=false){
  if(!legacyCurrency){state.worldExpansion.modernIndependentCurrencyVersion=1;state.worldExpansion.modernCurrencyVersion=1;}
  delete state._modernCurrencyInitialization;
  state.worldExpansion.routeDistanceVersion=2;
+ ensureBankruptcyLiquidationState(state);
  applyWorldHistory(state);syncWorldIdentities(state);validateWorldExpansion(state);
  return state;
 }

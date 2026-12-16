@@ -98,7 +98,10 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
   const legacy=parsePayload(savePayload(r));
   return {coverage:codes.length===(era===1900?31:46)&&codes.length===Object.keys(rows).length,
     missing:codes.filter(c=>rows[c].estimated).join()===(era===1900?'EG,IR,LU,RU,TH,TR,VN':''),
-    calibrated,allocation,paid,scaled,stable,historical,unchanged,rejected:rejected===4,legacy:!check(legacy).length};
+    calibrated,allocation,paid,scaled,stable,historical,unchanged,
+    estateReady:Array.isArray(s.bankruptcyLiquidations)&&Array.isArray(s.bankruptcyLiquidationSales),
+    boundedScale:projection.every(p=>Number.isFinite(p.size)&&p.size>=.35&&p.size<=1.25),
+    rejected:rejected===4,legacy:!check(legacy).length};
  };
  return [inspect(1900),inspect(2020)];
 }""")
