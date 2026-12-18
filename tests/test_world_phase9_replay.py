@@ -99,6 +99,7 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
   return {coverage:codes.length===(era===1900?31:46)&&codes.length===Object.keys(rows).length,
     missing:codes.filter(c=>rows[c].estimated).join()===(era===1900?'EG,IR,LU,RU,TH,TR,VN':''),
     calibrated,allocation,paid,scaled,stable,historical,unchanged,
+    identicalFirms:JSON.stringify(s.firms)===JSON.stringify(r.firms),
     sites:s.firms.some(f=>f.plants.length>1)&&s.firms.every(f=>f.plants.every(p=>p.capacity>0&&findSite(p.siteId).country===f.country)
       &&f.plants.reduce((n,p)=>n+p.capacity,0)===f.plant.capacity&&company(f.id,r).plants.length===f.plants.length),
     industries:['manufacturing','service','resource','auto','trade'].every(k=>s.firms.some(f=>!f.player&&f.industry===k)),
