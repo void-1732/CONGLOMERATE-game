@@ -160,7 +160,7 @@ def main():
         private_lines = page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',era:2020,name:'Private grid estate'}),w=s.worldExpansion,root=s.playerId;
  const create=(name,id)=>{
-  const f=initFirm(s,{name,country:'JP',industry:'manufacturing',seedBase:2000000});
+  const f=initFirm(s,{name,country:'JP',industry:'manufacturing',seedBase:Math.round(2000000*eraCostFactor(s.year))});
   ensureV09Firm(f,s);ensureCompetitionPolicy(f,s);
   const a=f.plants[0];a.siteId='JP-TOK';
   const b={...structuredClone(a),id,name:'受電先',lastProduced:0,componentLines:[],worldPlan:null,wirePlan:0};

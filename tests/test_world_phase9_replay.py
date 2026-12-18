@@ -73,7 +73,7 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
   });
   const paid=actual.length===28&&actual.every((f,i)=>{
     const p=projection[i];
-    return f.country===p.country&&p.industry===f.industry&&f.plants[0].capacity===Math.round(45*p.size)
+    return f.country===p.country&&p.industry===f.industry&&f.plants.reduce((n,x)=>n+x.capacity,0)===Math.round(45*p.size)
       &&f.journals.some(j=>j.text==='創業資本'&&j.fxAtPost===s.world[f.country].fx&&j.amount===localFromBase(p.seedBase,f.country,s))
       &&f.journals.some(j=>j.text==='事業設備・施設の取得'&&j.fxAtPost===s.world[f.country].fx&&j.amount===localFromBase(420000*p.size*eraCostFactor(era),f.country,s));
   });
@@ -99,6 +99,9 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
   return {coverage:codes.length===(era===1900?31:46)&&codes.length===Object.keys(rows).length,
     missing:codes.filter(c=>rows[c].estimated).join()===(era===1900?'EG,IR,LU,RU,TH,TR,VN':''),
     calibrated,allocation,paid,scaled,stable,historical,unchanged,
+    sites:s.firms.some(f=>f.plants.length>1)&&s.firms.every(f=>f.plants.every(p=>p.capacity>0&&findSite(p.siteId).country===f.country)
+      &&f.plants.reduce((n,p)=>n+p.capacity,0)===f.plant.capacity&&company(f.id,r).plants.length===f.plants.length),
+    industries:['manufacturing','service','resource','auto','trade'].every(k=>s.firms.some(f=>!f.player&&f.industry===k)),
     estateReady:Array.isArray(s.bankruptcyLiquidations)&&Array.isArray(s.bankruptcyLiquidationSales),
     boundedScale:projection.every(p=>Number.isFinite(p.size)&&p.size>=.35&&p.size<=1.25),
     rejected:rejected===4,legacy:!check(legacy).length};

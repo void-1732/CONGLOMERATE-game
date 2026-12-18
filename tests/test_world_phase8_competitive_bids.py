@@ -102,6 +102,17 @@ def main():
   syncPlant(f);
  }
  b.monthly.profit=20000;syncWorldIdentities(s);ensureMAState(s);
+ const trial=structuredClone(s),bidder=company(b.id,trial),issuer=company(t.id,trial);
+ const ally=initFirm(trial,{name:'Domestic ally',country:'JP',industry:'manufacturing',seedBase:200000000});
+ syncWorldIdentities(trial);ensureMAState(trial);
+ post(bidder,{cash:10000000000},{capital:10000000000},'防衛試験資本','financing',trial);
+ const q=maQuote(trial,bidder,issuer,70,1.8),lead={...q,score:1,buyerId:b.id,targetId:t.id};
+ const snap=JSON.stringify(trial),defend=(pool,m)=>phase8DefendIndependentBid(trial,lead,pool,m,new Set());
+ const counter=defend([],ym(2020,1)),white=defend([ally],ym(2020,1));
+ const defense=lead.accepted&&counter.total>lead.total&&white.buyerId===ally.id&&white.total>counter.total&&
+  defend([ally],ym(1900,1))===lead&&JSON.stringify(trial)===snap;
+ const knight=executeMADeal(trial,white.buyerId,t.id,white.percent,white.multiplier,'ai');
+ const defended=knight.priceBase===white.total&&controller(parsePayload(savePayload(trial)),t.id,ally.id);
  const v=maValuation(s,t),before=JSON.stringify(s),first=maQuote(s,b,t,70,2.5);
  const expected=Math.min(Math.round(v.reference*.1),12*phase8PostMergerAvoidableCost(s,t,t.plants[0],false));
  const positive=expected>0&&first.synergyBase===expected&&first.reference===v.reference+expected;
@@ -116,14 +127,14 @@ def main():
  const below=maQuote(s,b,t,39,2.5),control=maQuote(s,b,t,40,2.5);
  const basis=maValuation(s,t).reference,cash=acc(b,'cash'),deal=executeMADeal(s,b.id,t.id,40,2.5,'ai');
  const restored=parsePayload(savePayload(s));
- return {positive,readonly,geographicallyBlocked,specialistProtected,below:below.synergyBase===0,
+ return {defense,defended,positive,readonly,geographicallyBlocked,specialistProtected,below:below.synergyBase===0,
   staged:control.synergyBase>0&&control.reference===basis+control.synergyBase,
   paid:deal.priceBase===control.total&&cash-acc(b,'cash')===localFromBase(control.total,b.country,s),
   control:controller(s,t.id,b.id),noRepeat:phase8AcquisitionPriceReference(s,b,t,.1,maValuation(s,t)).synergyBase===0,
   restore:controller(restored,t.id,b.id)&&!check(restored).length};
 }""")
         assert all(synergy.values()),synergy
-        print("PASS positive acquisition synergy, staged voting control, actual cash and restore:",len(synergy),flush=True)
+        print("PASS competitive defense, acquisition synergy, staged voting control, cash and restore:",len(synergy),flush=True)
         # Exact additional voting shares, including group ownership and treasury.
         control_cases = [[100,0,[["PUBLIC",100,100]],["A"],70],[100,0,[["A",30,30],["PUBLIC",70,70]],["A"],40],[100,0,[["A",20,20],["B",25,25],["PUBLIC",55,55]],["A","B"],25],[100,10,[["A",20,20],["PUBLIC",70,70]],["A"],43],[100,0,[["A",30,40],["PUBLIC",70,60]],["A"],35],[100,0,[["A",30,30],["B",40,40],["PUBLIC",30,30]],["A"],0],[100,0,[["A",70,70],["PUBLIC",30,30]],["A"],0],[3,0,[["A",1,1],["PUBLIC",2,2]],["A"],2]]
         for issued, treasury, owners, group, expected in control_cases:
@@ -1933,9 +1944,24 @@ const s=newWorldGame({country:'JP',name:'Treasury survivor',era:2020});
  executeMADeal(s,buyer.id,target.id,70,2.5);
  const loan=phase7IssueBankLoan(s,bank.id,target.id,360000,12),id=loan.id;
  const restricted=phase7RestrictedCash(s,target),buyerRestricted=phase7RestrictedCash(s,buyer),safe=phase8MergerSettlementSafe(s,buyer,target);
+ const mixed=structuredClone(s),debtor=company(target.id,mixed),origin=ym(mixed.year,mixed.month);
+ const own=phase7IssueBankLoan(mixed,bank.id,buyer.id,180000,24);
+ const externalJournal=mixed.seq;
+ post(debtor,{cash:720000},{debt:720000},'銀行借入','financing',mixed);
+ const external={id:'L'+mixed.seq++,outstanding:720000,rate:.03,due:origin+36,repayment:phase7LoanSchedule(720000,origin,36)};
+ debtor.loans.push(external);
+ const receipt={id:external.id,borrowerId:target.id,principal:720000,month:origin,due:external.due,journal:externalJournal,repaymentMode:'fixedPrincipal'};
+ (mixed.worldExpansion.externalLoanReceipts??=[]).push(receipt);
+ const mixedPlan=startGroupMerger(mixed,buyer.id,target.id,buyer.id);
  const plan=startGroupMerger(s,buyer.id,target.id,buyer.id);
  const advance=st=>{const m=ym(st.year,st.month)+1;st.year=Math.floor(m/12);st.month=m%12+1;st.monthCommitted=m-1;applyWorldHistory(st);syncWorldIdentities(st);};
  const finance=st=>{for(const f of st.firms){f._profitStart=financials(f).profit;f._salesNow=0;f._unitsNow=0;}financeMonthly(st,[])};
+ for(let n=0;n<mixedPlan.duration;n++){advance(mixed);processGroupMergers(mixed,[]);}
+ const next=parsePayload(savePayload(mixed)),successor=company(buyer.id,next);
+ const mixedDebt=[own.id,external.id,id].every(k=>successor.loans.some(l=>l.id===k))&&
+   phase8ExternalBorrowerAt(next,receipt)===buyer.id&&phase8ExternalBorrowerAt(next,receipt,externalJournal)===target.id;
+ advance(next);finance(next);
+ const paidExternal=successor.loans.find(l=>l.id===external.id)?.outstanding<720000&&!check(parsePayload(savePayload(next))).length;
  advance(s);finance(s);const oldPay=loan.payments.length,remaining=loan.remaining,terms=JSON.stringify(target.loans[0].repayment);
  const pre=phase7RestrictedCash(s,target),preBuyer=phase7RestrictedCash(s,buyer);
  for(let n=0;n<plan.duration;n++){advance(s);processGroupMergers(s,[]);}
@@ -1954,10 +1980,10 @@ const s=newWorldGame({country:'JP',name:'Treasury survivor',era:2020});
  const monthlyRecord=S.worldExpansion.bankLoans.find(x=>x.id===id),monthlyBalance=monthlyRecord.remaining<rr.remaining&&acc(company(bank.id,S),'loanrec')===monthlyRecord.remaining&&!check(S).length;
  const monthlySave=!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length;
  const rejects=mut=>{const x=structuredClone(restored);mut(x,groupMergerPlans(x).find(p=>p.id===plan.id));try{parsePayload(savePayload(x));return false}catch(e){return true}};
- return {monthly,monthlyBalance,monthlySave,safe,restricted:restricted===360000&&buyerRestricted===0,original,debt,funding,payment,saved,duplicate:rejects((x,p)=>p.succession.loanMoves.push({...p.succession.loanMoves[0]})),wrongPrincipal:rejects((x,p)=>p.succession.loanMoves[0].principal++),missing:rejects((x,p)=>delete p.succession),wrongFunding:rejects((x,p)=>p.succession.restricted++),wrongJournal:rejects((x,p)=>company(p.toId,x).journals.find(j=>j.id===p.succession.targetJournal).mergerRestrictedCash++)};
+ return {mixedDebt,paidExternal,monthly,monthlyBalance,monthlySave,safe,restricted:restricted===360000&&buyerRestricted===0,original,debt,funding,payment,saved,duplicate:rejects((x,p)=>p.succession.loanMoves.push({...p.succession.loanMoves[0]})),wrongPrincipal:rejects((x,p)=>p.succession.loanMoves[0].principal++),missing:rejects((x,p)=>delete p.succession),wrongFunding:rejects((x,p)=>p.succession.restricted++),wrongJournal:rejects((x,p)=>company(p.toId,x).journals.find(j=>j.id===p.succession.targetJournal).mergerRestrictedCash++)};
 }""")
-        assert len(bank_succession)==15 and all(bank_succession.values()),bank_succession
-        print("PASS Phase 8 ordinary bank borrower succession: 15/15")
+        assert len(bank_succession)==17 and all(bank_succession.values()),bank_succession
+        print("PASS Phase 8 mixed bank borrower succession: 17/17")
 
         lender_succession=page.evaluate("""async()=>{const s=newWorldGame({country:'JP',name:'Bank lender succession'}),root=company(s.playerId,s);
  const buyer=initFirm(s,{name:'Parent bank',country:'JP',industry:'service',seedBase:2000000,publicOwnership:true});
@@ -2116,13 +2142,17 @@ const s=newWorldGame({country:'JP',name:'Treasury survivor',era:2020});
  const b=company(buyer.id,saved),t=company(target.id,saved),done=groupMergerPlans(saved).find(p=>p.id===plan.id);
  if(done.status!=='completed')throw Error(done.issue);
  const transferred=acc(b,'ar')===ar&&acc(b,'payable')===-payable&&!acc(t,'ar')&&!acc(t,'payable')&&b.receivables[0].due===due&&b.payables[0].due===due&&!t.receivables.length&&!t.payables.length;
+ const corrupt=structuredClone(saved),receipt=groupMergerPlans(corrupt).find(p=>p.id===plan.id).succession.obligations;
+ receipt.payables[0].due++;
+ let rejected=false;try{parsePayload(savePayload(corrupt))}catch{rejected=true}
+ const audited=rejected&&done.succession.obligations.receivables[0].due===due&&done.succession.obligations.plants.every(id=>b.plants.some(p=>p.id===id));
  const restored=parsePayload(savePayload(saved)),rb=company(b.id,restored),cash=acc(rb,'cash');
  restored.year=Math.floor(due/12);restored.month=due%12+1;restored.monthCommitted=due-1;applyWorldHistory(restored);syncWorldIdentities(restored);settleScheduled(rb,restored);
  const paid=acc(rb,'cash')===cash+ar-payable&&!acc(rb,'ar')&&!acc(rb,'payable')&&!rb.receivables.length&&!rb.payables.length;
- return {safe,unknown,mismatch,transferred,paid,clean:!check(restored).length&&!check(parsePayload(savePayload(restored))).length};
+ return {audited,safe,unknown,mismatch,transferred,paid,clean:!check(restored).length&&!check(parsePayload(savePayload(restored))).length};
 }""")
-        assert len(scheduled_claims)==6 and all(scheduled_claims.values()),scheduled_claims
-        print("PASS Phase 8 scheduled claims succession: 6/6")
+        assert len(scheduled_claims)==7 and all(scheduled_claims.values()),scheduled_claims
+        print("PASS Phase 8 scheduled claims succession: 7/7")
 
         international_inventory_succession=page.evaluate("""async()=>{
  S=newWorldGame({country:'UK',name:'International inventory profit succession'});saveAuto=async()=>true;requestOperationSaveV037=()=>true;
