@@ -99,6 +99,13 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
   return {coverage:codes.length===(era===1900?31:46)&&codes.length===Object.keys(rows).length,
     missing:codes.filter(c=>rows[c].estimated).join()===(era===1900?'EG,IR,LU,RU,TH,TR,VN':''),
     calibrated,allocation,paid,scaled,stable,historical,unchanged,
+    specialisms:s.firms.filter(f=>!f.player).every(f=>f.plants.every(p=>!!p.openingSpecialty)),
+    machines:era===1900?!Object.keys(s.worldExpansion.manufacturingTools).length:
+     Object.values(r.worldExpansion.manufacturingTools).length>0&&Object.values(r.worldExpansion.manufacturingTools).every(t=>{
+      const f=company(t.ownerCompanyId,r),site=f.plants.find(p=>p.id===t.plantId);
+      return WORLD_SUPPLEMENTAL_BY_ID.get(site.openingSpecialty).equipment===t.productId&&
+       f.journals.some(j=>j.text==='創業時の専用機械仕入 '+t.productId&&j.amount===t.assetValue);
+     }),
     identicalFirms:JSON.stringify(s.firms)===JSON.stringify(r.firms),
     sites:s.firms.some(f=>f.plants.length>1)&&s.firms.every(f=>f.plants.every(p=>p.capacity>0&&findSite(p.siteId).country===f.country)
       &&f.plants.reduce((n,p)=>n+p.capacity,0)===f.plant.capacity&&company(f.id,r).plants.length===f.plants.length),

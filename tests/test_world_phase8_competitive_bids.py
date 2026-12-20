@@ -109,7 +109,14 @@ def main():
  const q=maQuote(trial,bidder,issuer,70,1.8),lead={...q,score:1,buyerId:b.id,targetId:t.id};
  const snap=JSON.stringify(trial),defend=(pool,m)=>phase8DefendIndependentBid(trial,lead,pool,m,new Set());
  const counter=defend([],ym(2020,1)),white=defend([ally],ym(2020,1));
- const defense=lead.accepted&&counter.total>lead.total&&white.buyerId===ally.id&&white.total>counter.total&&
+ const tender=structuredClone(trial),player=company(tender.playerId,tender),issuer2=company(t.id,tender);
+ post(player,{cash:10000000000},{capital:10000000000},'対抗買付用資本','financing',tender);
+ executeMADeal(tender,player.id,t.id,10,2.5);
+ const tenderCash=acc(player,'cash'),min=phase7TenderBounds(tender,player,issuer2).minimum;
+ const reservation=phase7ProposeTender(tender,player.id,t.id,min,1.8);
+ const won=phase7SettleMA(tender,player.id,reservation.id);
+ const defense=won.counterBuyer===ally.id&&acc(player,'cash')===tenderCash&&!phase7ReservedCash(tender,player.id)&&
+  controller(parsePayload(savePayload(tender)),t.id,ally.id)&&lead.accepted&&counter.total>lead.total&&white.buyerId===ally.id&&white.total>counter.total&&
   defend([ally],ym(1900,1))===lead&&JSON.stringify(trial)===snap;
  const knight=executeMADeal(trial,white.buyerId,t.id,white.percent,white.multiplier,'ai');
  const defended=knight.priceBase===white.total&&controller(parsePayload(savePayload(trial)),t.id,ally.id);
@@ -2124,7 +2131,7 @@ const s=newWorldGame({country:'JP',name:'Treasury survivor',era:2020});
         assert len(deposit_succession)==22 and all(deposit_succession.values()),deposit_succession
         print("PASS Phase 8 segregated bank deposit succession: 22/22")
 
-        scheduled_claims=page.evaluate("""()=>{const s=newWorldGame({country:'JP',name:'Scheduled external claims succession'}),buyer=initFirm(s,{name:'Parent',country:'JP',industry:'service',seedBase:2000000}),target=initFirm(s,{name:'Minority',country:'JP',industry:'service',seedBase:450000});
+        scheduled_claims=page.evaluate("""()=>{const s=newWorldGame({country:'JP',name:'Scheduled external claims succession',era:2020}),buyer=initFirm(s,{name:'Parent',country:'JP',industry:'service',seedBase:2000000}),target=initFirm(s,{name:'Minority',country:'JP',industry:'service',seedBase:450000});
  syncWorldIdentities(s);ensureMAState(s);post(buyer,{cash:1000000000},{capital:1000000000},'検証用資本','financing',s);
  buyer.monthly.profit=20000;target.monthly.profit=100;executeMADeal(s,buyer.id,target.id,70,2.5,'ai');
  const pmi=s.maPlans.find(x=>x.buyer===buyer.id&&x.target===target.id);pmi.done=true;pmi.mode='completed';pmi.months=pmi.duration;pmi.progress=100;
@@ -2132,6 +2139,14 @@ const s=newWorldGame({country:'JP',name:'Treasury survivor',era:2020});
  post(target,{ar},{otherRevenue:ar},'検証用外部売掛金','operating',s);
  post(target,{otherExpense:payable},{payable},'検証用外部未払金','operating',s);
  target.receivables.push({amount:ar,due,note:'外部売掛金'});target.payables.push({amount:payable,due,note:'外部未払金',account:'payable'});
+ const site=target.plants[0].id;
+ ensureFactoryV21(target);
+ target.research.tree.done.push(...techPathOrder('production-1'));
+ post(target,{materials:400},{cash:400},'専用機械仕入','operating',s);
+ target.stock['PRD-E09']={q:1,v:400};
+ const machine=worldCapitalizeManufacturingTool(s,target,target.plants[0],'PRD-E09');
+ post(target,{materials:600},{cash:600},'専門部品仕入','operating',s);
+ target.stock.moduleEngine={q:3,v:600};target.factoryOps.siteModules[site].moduleEngine=3;
  const safe=phase8MergerSettlementSafe(s,buyer,target);
  const bad=structuredClone(s),bt=company(target.id,bad),bb=company(buyer.id,bad);
  bt.receivables[0].counterpartyId='C-unknown';const unknown=!phase8MergerSettlementSafe(bad,bb,bt);
@@ -2145,7 +2160,8 @@ const s=newWorldGame({country:'JP',name:'Treasury survivor',era:2020});
  const corrupt=structuredClone(saved),receipt=groupMergerPlans(corrupt).find(p=>p.id===plan.id).succession.obligations;
  receipt.payables[0].due++;
  let rejected=false;try{parsePayload(savePayload(corrupt))}catch{rejected=true}
- const audited=rejected&&done.succession.obligations.receivables[0].due===due&&done.succession.obligations.plants.every(id=>b.plants.some(p=>p.id===id));
+ const audited=rejected&&saved.worldExpansion.manufacturingTools[machine.id].ownerCompanyId===b.id&&b.factoryOps.siteModules[site].moduleEngine===3&&b.stock.moduleEngine.v===600&&
+  done.succession.obligations.siteModules[site].moduleEngine===3&&done.succession.obligations.receivables[0].due===due&&done.succession.obligations.plants.every(id=>b.plants.some(p=>p.id===id));
  const restored=parsePayload(savePayload(saved)),rb=company(b.id,restored),cash=acc(rb,'cash');
  restored.year=Math.floor(due/12);restored.month=due%12+1;restored.monthCommitted=due-1;applyWorldHistory(restored);syncWorldIdentities(restored);settleScheduled(rb,restored);
  const paid=acc(rb,'cash')===cash+ar-payable&&!acc(rb,'ar')&&!acc(rb,'payable')&&!rb.receivables.length&&!rb.payables.length;

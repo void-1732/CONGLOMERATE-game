@@ -502,14 +502,29 @@ def main():
  debtor.lifecycle.phase='withdrawn';debtor.lifecycle.exited=month;phase7StopLiquidationPlants(estate,debtor);
  estate.bankruptcyLiquidations.push(lot);
  const before=[acc(debtor,'cash'),acc(creditor,'cash'),acc(bidder,'cash')];
+ // A lower net book value leaves a deficiency on the same debtor.
+ const low=structuredClone(estate),rail=low.worldExpansion.domesticRoutes[asset],owner=company(debtor.id,low);
+ const proceeds=Math.floor(row.remaining/2),extra=rail.assetValue-rail.accumulatedDepreciation-proceeds;
+ post(owner,{depreciation:extra},{accdep:extra},'清算前減価償却','operating',low);
+ rail.accumulatedDepreciation+=extra;rail.lastDepreciatedAt=month;
+ const lowLot=low.bankruptcyLiquidations.at(-1);
+ const shortSale=phase7SellEstateLogistics(low,owner,lowLot,[],1);
+ phase7ValidateEstateCreditors(low);phase7ValidateEstateFacilities(low);phase7ValidateBankLoans(low);
+ const residual=row.remaining-proceeds;
+ const deficiency=shortSale===1&&lowLot.repaidLocal===proceeds&&-acc(owner,'debt')===residual&&
+  low.worldExpansion.domesticAssetTransfers.at(-1).collateralSettlement.shortfall===residual&&
+  acc(company(creditor.id,low),'loanrec')===residual&&!acc(company(bidder.id,low),'debt');
  const sold=phase7SellEstateLogistics(estate,debtor,lot,[],1);
- const secured=blocked&&sold===1&&lot.repaidLocal===row.remaining&&lot.creditorPayments[0].creditorId===creditor.id&&
+ const secured=deficiency&&blocked&&sold===1&&lot.repaidLocal===row.remaining&&lot.creditorPayments[0].creditorId===creditor.id&&
   acc(creditor,'cash')===before[1]+row.remaining&&acc(debtor,'cash')===before[0]+lot.proceedsLocal-row.remaining&&
   acc(bidder,'cash')===before[2]-lot.proceedsLocal&&!acc(creditor,'loanrec')&&!acc(debtor,'debt')&&
   estate.worldExpansion.domesticRoutes[asset].ownerCompanyId===bidder.id&&phase7SellEstateLogistics(estate,debtor,lot,[],1)===0;
  phase7ValidateEstateCreditors(estate);phase7ValidateEstateFacilities(estate);phase7ValidateBankLoans(estate);worldValidateDomesticLogistics(estate);
  const forged=structuredClone(estate);forged.worldExpansion.domesticAssetTransfers.at(-1).securedJournal++;
- const securedAudit=reject(()=>phase7ValidateEstateFacilities(forged));
+ const settlement=estate.worldExpansion.domesticAssetTransfers.at(-1).collateralSettlement;
+ const altered=structuredClone(estate);altered.worldExpansion.domesticAssetTransfers.at(-1).collateralSettlement.shortfall++;
+ const securedAudit=reject(()=>phase7ValidateEstateFacilities(forged))&&reject(()=>phase7ValidateEstateFacilities(altered))
+  &&settlement.shortfall===0&&settlement.paid===row.remaining&&settlement.surplus===lot.proceedsLocal-row.remaining;
  const prev=row.remaining,oldPay=row.payments.length;
  S=parsePayload(savePayload(S));await close();const rr=S.worldExpansion.bankLoans.find(x=>x.id===id),t=company(survivor.id,S);
  const repayment=rr.remaining<prev&&rr.payments.slice(oldPay).every(p=>t.journals.some(j=>j.id===p.bankJournal))&&acc(t,'loanrec')===rr.remaining;
