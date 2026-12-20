@@ -103,7 +103,17 @@ def main():
    post(f,{cash:fee},{capital:fee},'清算資金','financing',s);
    processBankruptcyLiquidations(s,[]);processBankruptcyLiquidations(s,[]);
    const e=s.bankruptcyLiquidations.find(e=>e.firmId===f.id);
-   if(t.status!=='REFUNDED'||acc(b,'cash')!==before+returned||acc(f,'cash')||e.repaidLocal!==fee||
+   // A qualified local operator may buy the released route in this close.
+   // Verify both cash postings independently of the refund and estate totals.
+   const sales=[...(e.logisticsSales??[]).map(id=>w.domesticAssetTransfers.find(r=>r.id===id)),...(e.internationalSales??[])];
+   const proceeds=sales.reduce((total,r)=>{
+    const price=r.net??r.price,buyer=company(r.toCompanyId??r.buyerId,s);
+    const sold=f.journals.find(j=>j.id===r.sellerJournal),bought=buyer.journals.find(j=>j.id===r.buyerJournal);
+    if((r.assetId??r.previous)!==route.id||price!==route.assetValue-(route.accumulatedDepreciation??0)||
+       journalAccountFlow(sold,'cash')!==price||journalAccountFlow(bought,'cash')!==-price)throw Error(mode+' route settlement');
+    return total+price;
+   },0);
+   if(sales.length>1||e.proceedsLocal!==proceeds||t.status!=='REFUNDED'||acc(b,'cash')!==before+returned||acc(f,'cash')!==proceeds||e.repaidLocal!==fee||
      e.creditorPayments[0].shipment!==t.id)throw Error(mode+' payment '+JSON.stringify(e));
    verify(x=>x.bankruptcyLiquidations.find(e=>e.firmId===f.id).creditorPayments[0].receipt++);
   }
