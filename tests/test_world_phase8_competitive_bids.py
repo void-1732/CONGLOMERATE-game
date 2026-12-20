@@ -118,6 +118,21 @@ def main():
  const defense=won.counterBuyer===ally.id&&acc(player,'cash')===tenderCash&&!phase7ReservedCash(tender,player.id)&&
   controller(parsePayload(savePayload(tender)),t.id,ally.id)&&lead.accepted&&counter.total>lead.total&&white.buyerId===ally.id&&white.total>counter.total&&
   defend([ally],ym(1900,1))===lead&&JSON.stringify(trial)===snap;
+ // Apply a genuine reservation in the UK on both sides of the dated
+ // capital action gate, then verify release restores ordinary quoting.
+ const uk=newWorldGame({country:'UK',name:'UK capital defense',era:2020}),ukBuyer=company(uk.playerId,uk);
+ const ukIssuer=uk.firms.find(f=>!f.player&&f.country==='UK'&&f.industry==='auto');
+ post(ukBuyer,{cash:10000000000},{capital:10000000000},'検証用資本','financing',uk);
+ uk.year=2024;uk.month=1;uk.monthCommitted=ym(2024,1)-1;applyWorldHistory(uk);syncWorldIdentities(uk);
+ executeMADeal(uk,ukBuyer.id,ukIssuer.id,10,2.5);
+ const ukMin=phase7TenderBounds(uk,ukBuyer,ukIssuer).minimum,ukReservation=phase7ProposeTender(uk,ukBuyer.id,ukIssuer.id,ukMin,2);
+ const ukSnapshot=JSON.stringify(uk),held=fn=>{try{fn();return false}catch(e){return e.message.includes('英国公開買付中')}};
+ const ukHeld=phase8CapitalDefenseHold(uk,ukIssuer)&&held(()=>capitalQuote(uk,ukIssuer,5,1))&&held(()=>shareBuybackQuoteV0271(uk,ukIssuer,1,1.5))&&JSON.stringify(uk)===ukSnapshot;
+ const beforeRule={...uk,year:2023,month:12,worldExpansion:{...uk.worldExpansion,maReservations:[{...ukReservation,month:ym(2023,12)}]}};
+ const ukBoundary=!phase8CapitalDefenseHold(beforeRule,ukIssuer);
+ const ukRestored=parsePayload(savePayload(uk)),restoredHold=phase8CapitalDefenseHold(ukRestored,company(ukIssuer.id,ukRestored));
+ phase7CancelMA(uk,ukBuyer.id,ukReservation.id);
+ const ukReleased=!phase8CapitalDefenseHold(uk,ukIssuer)&&capitalQuote(uk,ukIssuer,5,1).newShares>0&&shareBuybackQuoteV0271(uk,ukIssuer,1,1.5).qty>0;
  const knight=executeMADeal(trial,white.buyerId,t.id,white.percent,white.multiplier,'ai');
  const defended=knight.priceBase===white.total&&controller(parsePayload(savePayload(trial)),t.id,ally.id);
  const v=maValuation(s,t),before=JSON.stringify(s),first=maQuote(s,b,t,70,2.5);
@@ -134,7 +149,7 @@ def main():
  const below=maQuote(s,b,t,39,2.5),control=maQuote(s,b,t,40,2.5);
  const basis=maValuation(s,t).reference,cash=acc(b,'cash'),deal=executeMADeal(s,b.id,t.id,40,2.5,'ai');
  const restored=parsePayload(savePayload(s));
- return {defense,defended,positive,readonly,geographicallyBlocked,specialistProtected,below:below.synergyBase===0,
+ return {defense,defended,ukHeld,ukBoundary,restoredHold,ukReleased,positive,readonly,geographicallyBlocked,specialistProtected,below:below.synergyBase===0,
   staged:control.synergyBase>0&&control.reference===basis+control.synergyBase,
   paid:deal.priceBase===control.total&&cash-acc(b,'cash')===localFromBase(control.total,b.country,s),
   control:controller(s,t.id,b.id),noRepeat:phase8AcquisitionPriceReference(s,b,t,.1,maValuation(s,t)).synergyBase===0,
@@ -1561,6 +1576,12 @@ const s=newWorldGame({country:'JP',name:'Treasury survivor',era:2020});
  buyer.plants[0].siteId='JP-YOK';put(buyer,'PRD-E20',1,120);syncPlant(buyer);syncWorldIdentities(S);
  const route=worldRegisterDomesticRoute(S,seller.id,'JP-TOK','JP-YOK',29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
  const warehouse=worldInstallDomesticWarehouse(S,buyer.id,buyer.plants[0].id,'JP-YOKOHAMA-SHINKO');
+ const idleRoute=phase8InfrastructureMoves(S,seller).some(m=>m.id===route.id&&m.directOrderAsset===true);
+ const idleWarehouse=phase8InfrastructureMoves(S,buyer).some(m=>m.id===warehouse.id&&m.directOrderAsset===true);
+ const machineRecipe=WORLD_SUPPLEMENTAL_BY_ID.get('PRD-E14');
+ seller.research.tree.done=[...new Set([...seller.research.tree.done,...techPathOrder(machineRecipe.tech)])];
+ put(seller,'PRD-E14',1,300);const machine=worldInstallConstructionMachine(S,seller.id,seller.plants[0].id);
+ const unusedMachine=phase8InfrastructureMoves(S,seller).some(m=>m.id===machine.id&&m.constructionMachine===true);
  const close=async()=>{
   const m=S.monthCommitted;await runMonth();
   if(S.monthCommitted!==m+1||LAST_MONTH_DIAGNOSTIC)throw Error(JSON.stringify(LAST_MONTH_DIAGNOSTIC));
@@ -1574,6 +1595,11 @@ const s=newWorldGame({country:'JP',name:'Treasury survivor',era:2020});
   cargo=worldDispatchDomesticShipment(S,route.id,seller.id,seller.plants[0].id,buyer.id,buyer.plants[0].id,'PRD-R19',3,10);
  }
  if(cargo?.status!=='IN_TRANSIT')throw Error('Cargo did not dispatch');
+ const pending=worldPlaceDomesticOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R19',quantity:1,unitPrice:10,maxFreight:1000000});
+ const pendingSupported=phase8LogisticsOrderMoves(S,company(seller.id,S),company(first.id,S))?.some(m=>m.id===pending.id&&m.role==='seller');
+ // Cancel the unapproved order; the existing two-month-plus cargo continuation
+ // must not be changed by adding the preflight coverage.
+ worldActOnDomesticOrder(S,buyer.id,pending.id,'cancel');
  const getCargo=s=>s.worldExpansion.domesticShipments.find(t=>t.id===cargo.id);
  const consignee=company(buyer.id,S);consignee.plants[0].paused=true;syncPlant(consignee);
  const deny=fn=>{try{fn();return false;}catch{return true;}};
@@ -1607,12 +1633,14 @@ const s=newWorldGame({country:'JP',name:'Treasury survivor',era:2020});
  const final=getCargo(S),f=company(second.id,S);
  const settlement=final.status===(refund?'REFUNDED':'DELIVERED')&&!acc(f,'worldShipmentStock')&&!acc(f,'worldCustomerAdvances')
   &&!acc(company(buyer.id,S),'worldSupplierAdvances')&&f.journals.some(j=>j.id===final.accounting.terminal);
- return {noSelf,moves,chain,balances,guards,restored,settlement,
+ const machineMoved=[a,b].every(p=>p.succession.infrastructureMoves?.some(m=>m.id===machine.id&&m.constructionMachine===true))
+  &&S.worldExpansion.constructionMachines[machine.plantId].ownerCompanyId===second.id;
+ return {noSelf,moves,chain,balances,guards,restored,settlement,idleRoute,idleWarehouse,unusedMachine,pendingSupported,machineMoved,
   noInsurance:!(S.worldExpansion.cargoInsurance??[]).some(p=>p.shipmentId===cargo.id)&&!acc(f,'worldInsurancePrepaid'),
   clean:!check(parsePayload(savePayload(S))).length&&!consolidate(S).errors.length};
 }""", [refund, via_order])
-            assert len(uninsured) == 9 and all(uninsured.values()), (refund, via_order, uninsured)
-        print("PASS Phase 8 uninsured domestic freight succession: 36/36")
+            assert len(uninsured) == 14 and all(uninsured.values()), (refund, via_order, uninsured)
+        print("PASS Phase 8 uninsured domestic freight and idle equipment succession: 56/56")
         for cargo_loss, cargo_ordered in ((False, False), (True, False), (False, True), (True, True)):
             cargo_seller_succession=page.evaluate("""async([loss,ordered])=>{S=newWorldGame({country:'JP',name:'Insured cargo seller succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
  const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});

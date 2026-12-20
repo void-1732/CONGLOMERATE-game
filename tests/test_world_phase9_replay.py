@@ -100,6 +100,7 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
     missing:codes.filter(c=>rows[c].estimated).join()===(era===1900?'EG,IR,LU,RU,TH,TR,VN':''),
     calibrated,allocation,paid,scaled,stable,historical,unchanged,
     specialisms:s.firms.filter(f=>!f.player).every(f=>f.plants.every(p=>!!p.openingSpecialty)),
+    agriculture:s.firms.filter(f=>f.industry==='resource'&&!f.player).some(f=>worldSectorLocalMiningProducts(s,f.country).size>0&&f.plants.some(p=>/^PRD-R(19|2[0-9]|30)$/.test(p.openingSpecialty))),
     machines:era===1900?!Object.keys(s.worldExpansion.manufacturingTools).length:
      Object.values(r.worldExpansion.manufacturingTools).length>0&&Object.values(r.worldExpansion.manufacturingTools).every(t=>{
       const f=company(t.ownerCompanyId,r),site=f.plants.find(p=>p.id===t.plantId);

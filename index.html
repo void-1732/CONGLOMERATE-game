@@ -6312,9 +6312,12 @@ function phase7CollateralLoan(s,seller,asset){
  if(!bank||bank.infrastructureContractId!==receipt.contractId||!phase8InfrastructureLenderEligible(s,bank))return false;
  if(!bank.remaining)return phase8InfrastructurePaidOffAt(bank,s.seq)?null:false;
  const loan=seller.loans.find(l=>l.id===id&&l.bankLoanId===id&&!l.closed);
- if(!loan||loan.infrastructureContractId!==receipt.contractId||phase8LoanBorrowerAt(s,bank)!==seller.id||
-   phase8LoanLenderAt(s,bank)!==loan.parent||bank.remaining!==loan.outstanding||loan.parentRemaining!==bank.remaining||
-   -acc(seller,'debt')<bank.remaining||!Number.isSafeInteger(bank.remaining)||bank.remaining<1)return false;
+ const lender=company(phase8LoanLenderAt(s,bank),s);
+ if(!loan||!lender||lender===seller||lender.country!==seller.country||lender.reorgStatus==='integrated'||
+   loan.infrastructureContractId!==receipt.contractId||phase8LoanBorrowerAt(s,bank)!==seller.id||
+   lender.id!==loan.parent||bank.remaining!==loan.outstanding||loan.parentRemaining!==bank.remaining||
+   acc(lender,'loanrec')<bank.remaining||-acc(seller,'debt')<bank.remaining||
+   !Number.isSafeInteger(bank.remaining)||bank.remaining<1)return false;
  return loan;
 }
 function phase7ReleaseCollateral(s,seller,entry,asset,loan,sale,price,events){
@@ -13180,7 +13183,7 @@ function phase8DirectOrderAssetOrigin(s,asset,gross){
 }
 // Retain the existing acquisition-specific evidence for order-bearing assets.
 function phase8LogisticsOrderMoveAsset(m){
- return (m?.direct===true&&/^IR-/.test(m.id))||m?.directInternationalCargo===true||m?.directOrderAsset===true||(typeof m?.saleId==='string'&&/^(DR|DW)-/.test(m.id))
+ return (m?.direct===true&&/^IR-/.test(m.id))||m?.directInternationalCargo===true||m?.directDomesticCargo===true||m?.directInsuredRoute===true||m?.directOrderAsset===true||(typeof m?.saleId==='string'&&/^(DR|DW)-/.test(m.id))
   ||((typeof m?.cashConstructionReceiptId==='string'||typeof m?.loanId==='string')&&m.retirementJournal===undefined&&/^(DR|DW|IR|IW)-/.test(m.id));
 }
 // Completed international facilities with outstanding freight retain their
@@ -13239,7 +13242,7 @@ function phase8LogisticsOrderMoves(s,from,to=null){
    assets??=phase8InfrastructureMoves(s,from);
    if(!other||!isActiveCorporateFirm(other)||other.id===from.id||other.id===to?.id||(to&&to.country!==from.country)
     ||(international?other.country===from.country:other.country!==from.country)||!asset||asset.ownerCompanyId!==from.id||asset.retiredAt!=null
-    ||!from.plants.some(p=>p.id===plantId)||!assets.some(m=>m.id===asset.id&&phase8LogisticsOrderMoveAsset(m))||!(phase8StandaloneOrderAsset(w,asset)||(international&&phase8StandaloneInternationalCargoAsset(w,asset))||(international&&assets.some(m=>m.id===asset.id&&m.directInternationalCargo===true))||(international&&role==='seller'&&(phase8TransferOrderNetworkSafe(w,asset)||phase8TransferCargoNetworkSafe(w,asset))&&assets.some(m=>m.id===asset.transferWarehouseId)))
+    ||!from.plants.some(p=>p.id===plantId)||!assets.some(m=>m.id===asset.id&&phase8LogisticsOrderMoveAsset(m))||!(phase8StandaloneOrderAsset(w,asset)||(!international&&role==='seller'&&assets.some(m=>m.id===asset.id&&(m.directDomesticCargo===true||m.directInsuredRoute===true)))||(international&&phase8StandaloneInternationalCargoAsset(w,asset))||(international&&assets.some(m=>m.id===asset.id&&m.directInternationalCargo===true))||(international&&role==='seller'&&(phase8TransferOrderNetworkSafe(w,asset)||phase8TransferCargoNetworkSafe(w,asset))&&assets.some(m=>m.id===asset.transferWarehouseId)))
     ||(to&&international&&role==='seller'&&Object.values(w.internationalRoutes??{}).some(r=>r.ownerCompanyId===to.id&&r.profileId===asset.profileId&&r.retiredAt==null)))return null;
    moves.push({id:o.id,role,assetId:asset.id});
   }
@@ -13317,23 +13320,25 @@ function phase8InfrastructureMoves(s,firm){
  }
  // Direct order-only assets follow pending orders. Other cargo, custody,
  // construction, purchased and linked facilities retain existing restrictions.
- const pendingOrders=phase8LogisticsOrderRows(w).filter(o=>o.status==='OPEN');
- if(pendingOrders.length)for(const asset of [...Object.values(w.domesticRoutes??{}),...Object.values(depots),...Object.values(routes),...Object.values(w.internationalWarehouses??{})]){
+ // Directly acquired idle capacity is eligible too: the purchase journal,
+ // not the existence of an unfulfilled order, proves the title.
+ for(const asset of [...Object.values(w.domesticRoutes??{}),...Object.values(depots),...Object.values(routes),...Object.values(w.internationalWarehouses??{})]){
   if(seen.has(asset.id)||asset.ownerCompanyId!==firm.id||asset.retiredAt!=null||asset.constructionReceiptId||asset.transferWarehouseId
    ||(w.domesticAssetTransfers??[]).some(t=>t.assetId===asset.id)
    ||(w.domesticShipments??[]).some(t=>t.status==='IN_TRANSIT'&&(t.routeId===asset.id||t.warehouseId===asset.id))
    ||(w.internationalShipments??[]).some(t=>worldInternationalShipmentOutstanding(t)&&(t.routeId===asset.id||t.warehouseId===asset.id))
    ||worldStoredAt(w,asset.id).length||(depots[asset.id]&&Object.values(routes).some(r=>r.transferWarehouseId===asset.id&&r.retiredAt==null))
-   ||!pendingOrders.some(o=>['seller','buyer'].some(role=>phase8LogisticsOrderAsset(w,o,role)===asset&&phase8LogisticsOrderPartyAt(s,o,role)===firm.id))
+   ||(asset.id.startsWith('DR-')&&(w.domesticShipments??[]).some(t=>t.routeId===asset.id))
    ||!firm.plants.some(p=>asset.id.startsWith('DR-')?worldDomesticSiteActive(p,asset.fromSiteId):p.id===asset.plantId&&worldDomesticSiteActive(p,p.siteId))
    ||!phase8DirectOrderAssetOrigin(s,asset,asset.assetValue))continue;
   seen.add(asset.id);moves.push({id:asset.id,directOrderAsset:true,gross:asset.assetValue,dep:asset.accumulatedDepreciation??0});
  }
- // A contractor's machine and its evidenced open construction obligations move together.
+ // An unused machine is also a real paid asset. Open construction obligations
+ // must still have an independently validated succession path.
  for(const m of Object.values(w.constructionMachines??{})){
   if(seen.has(m.id)||m.ownerCompanyId!==firm.id||m.retiredAt!=null||!firm.plants.some(p=>p.id===m.plantId&&worldDomesticSiteActive(p,p.siteId)))continue;
   const jobs=(w.constructionContracts??[]).filter(c=>c.sellerPlantId===m.plantId);
-  if(!jobs.length||jobs.some(c=>!phase8ConstructionBuyerSupported(c))||!phase8ConstructionMachineOrigin(s,m))continue;
+  if(jobs.some(c=>['OFFERED','ACTIVE'].includes(c.status)&&!phase8ConstructionBuyerSupported(c))||!phase8ConstructionMachineOrigin(s,m))continue;
   seen.add(m.id);moves.push({id:m.id,constructionMachine:true,gross:m.assetValue,dep:m.accumulatedDepreciation??0});
  }
  // Verified domestic routes and their cargo move together. Keep the original
@@ -13341,7 +13346,6 @@ function phase8InfrastructureMoves(s,firm){
  for(const asset of Object.values(w.domesticRoutes??{})){
   if(seen.has(asset.id)||asset.ownerCompanyId!==firm.id||asset.retiredAt!=null||!asset.profileId||asset.constructionReceiptId
    ||(w.domesticAssetTransfers??[]).some(t=>t.assetId===asset.id)
-   ||(w.domesticOrders??[]).some(o=>o.routeId===asset.id&&o.status==='OPEN')
    ||!firm.plants.some(p=>p.siteId===asset.fromSiteId))continue;
   const cargo=(w.domesticShipments??[]).filter(t=>t.routeId===asset.id);
   if(!cargo.length||!phase8DirectOrderAssetOrigin(s,asset,asset.assetValue))continue;
@@ -14152,7 +14156,6 @@ function phase8ValidateSuccession(s,p){
     ||Number(m.id.slice(3))>=a.sourceJournal||sales.some(t=>Number(t.id.slice(3))<=a.targetJournal)
     ||!Number.isSafeInteger(m.gross)||m.gross!==gross||!Number.isSafeInteger(m.dep)||m.dep<0||m.dep>m.gross
     ||(asset.retiredAt!=null&&asset.retiredAt<p.finishedMonth)||!phase8DirectOrderAssetOrigin(s,asset,gross)
-    ||!a.logisticsOrderMoves?.some(x=>x.assetId===m.id)
     ||worldDomesticAssetOwnerAt(asset,sales,'J-'+a.sourceJournal,s)!==from.id||worldDomesticAssetOwnerAt(asset,sales,'J-'+a.targetJournal,s)!==to.id)throw fail();
    assetIds.add(m.id);assetGross+=m.gross;assetDep+=m.dep;continue;
   }
@@ -14768,8 +14771,19 @@ function rivalMarketPanel(){
 const v019WorldMarketPage=marketPage;
 marketPage=function(){return v019WorldMarketPage()+`<div class="grid">${rivalMarketPanel()}</div>`;};
 // PRIMARY ISSUANCE, NOT A SECONDARY SHARE PURCHASE: issuer obtains cash, all old holders diluted.
+// UK Takeover Code, Rule 21.1, revision 11 December 2023:
+// https://code.thetakeoverpanel.org.uk/tp/rules/rule-21/rule-21-1.html
+// Conservative simulation from the first full month. The game does not model
+// Panel consent or shareholder approval; defer exceptional capital actions
+// during an active public offer instead of treating concentration rules as authority.
+function phase8CapitalDefenseHold(s,f){
+ const month=ym(s.year,s.month);
+ return !!(s.worldExpansion&&f?.country==='UK'&&month>=ym(2024,1)&&
+  (s.worldExpansion.maReservations??[]).some(r=>r.targetId===f.id&&r.month===month&&r.kind==='public-tender'));
+}
 function capitalQuote(s,f,percent,issueFactor){
  ensureV20(s);
+ if(phase8CapitalDefenseHold(s,f))throw Error('英国公開買付中：株主・監督機関の承認を扱わないため新株発行を保留します');
  if(!Number.isInteger(percent)||percent<5||percent>35)throw Error('新株数は既存発行済株式の5〜35%で指定してください');
  if(!Number.isFinite(issueFactor)||issueFactor<.8||issueFactor>1.2)throw Error('発行価格倍率は80〜120%で指定してください');
  const preShares=f.sharesOutstanding,newShares=Math.round(preShares*percent/100),postShares=preShares+newShares;
@@ -14862,6 +14876,7 @@ function phase7BuybackControlRisk(s,f,registry,qty){
 function shareBuybackQuoteV0271(s,f,percent,offerFactor){
  ensureV20(s);ensureMAState(s);
  if(!f||f.reorgStatus==='integrated'||f.lifecycle?.phase==='withdrawn')throw Error('この法人は自社株買いを実行できません');
+ if(phase8CapitalDefenseHold(s,f))throw Error('英国公開買付中：株主・監督機関の承認を扱わないため自己株式取得を保留します');
  if(!Number.isSafeInteger(percent)||percent<1||percent>20)throw Error('取得比率は議決権対象株式の1〜20%に限定します');
  if(!Number.isFinite(offerFactor)||offerFactor<.8||offerFactor>1.5)throw Error('提示倍率は80〜150%の範囲です');
  const active=f.sharesOutstanding-(f.treasuryShares||0),qty=Math.round(active*percent/100);
@@ -19474,7 +19489,7 @@ function worldEquipOpeningSites(s){
    if(f.industry==='service')return x.category==='service'&&worldSectorServicePathWeight(s,f.country,x.id)>0;
    if(f.industry==='auto')return false;
    if(f.industry==='resource'){
-    if(mining.size)return mining.has(x.id);
+    if(mining.has(x.id))return true;
     // Indicative crops, not surveyed yields. Do not invent a mine where
     // there is no dated exploration profile.
     const crops={RU:[22,19],CN:[23,25],IN:[20,23],IT:[22,23],TR:[22,20],ID:[29,23],BE:[22,30],
@@ -19487,9 +19502,10 @@ function worldEquipOpeningSites(s){
    const r=WORLD_SUPPLEMENTAL_BY_ID.get(x.id);
    return r&&worldSectorProductEraWeight(s.year,r)>0;
   });
+  const localSpecialties=new Set();
   for(const p of f.plants){
    if(f.industry==='auto'){p.openingSpecialty='auto';continue;}
-   const score=x=>counts.get(f.industry+'|'+x.id)??0;
+   const score=x=>(counts.get(f.industry+'|'+x.id)??0)+(localSpecialties.has(x.id)?1:0);
    const fits=x=>{
     const r=WORLD_SUPPLEMENTAL_BY_ID.get(x.id);
     return f.industry!=='manufacturing'||!r.plantKind||r.plantKind===p.kind;
@@ -19503,7 +19519,9 @@ function worldEquipOpeningSites(s){
     choices.find(x=>x.id==='PRD-S11'&&!score(x));
    const product=construction||machines.find(x=>!score(x))||choices[0];
    if(!product)continue;
-   counts.set(f.industry+'|'+product.id,score(product)+1);
+   const key=f.industry+'|'+product.id;
+   counts.set(key,(counts.get(key)??0)+1);
+   localSpecialties.add(product.id);
    p.openingSpecialty=product.id;
    if(f.name.includes(' 初期'))p.name=product.name+'事業所 '+(f.plants.indexOf(p)+1);
    if(!construction&&!['manufacturing','resource'].includes(f.industry))continue;
