@@ -45,7 +45,7 @@ def test_replay():
         opening = page.evaluate("""()=>{
 const s=newWorldGame({country:'JP',name:'Opening firms'}),r=parsePayload(savePayload(s));
 const counts=Object.fromEntries(Object.keys(s.world).map(c=>[c,s.firms.filter(f=>!f.player&&f.country===c).length]));
-const extra=s.firms.filter(f=>f.name.includes(' 初期'));
+const extra=s.firms.filter(f=>f.openingCohort);
 return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
   allocation:counts.CN>=2&&counts.RU>=2,paid:extra.length===28&&extra.every(f=>f.journals.some(j=>j.text==='事業設備・施設の取得'&&j.amount>0)&&f.plants.every(p=>p.capacity>0)),
   unique:new Set(s.firms.map(f=>f.id)).size===s.firms.length,
@@ -56,7 +56,7 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
         benchmarks = page.evaluate("""()=>{
  const inspect=era=>{
   const s=newWorldGame({country:'JP',name:'Calibration',era}),rows=s.worldExpansion.openingEconomy;
-  const codes=Object.keys(s.world).sort(),base=s.firms.filter(f=>!f.name.includes(' 初期'));
+  const codes=Object.keys(s.world).sort(),base=s.firms.filter(f=>!f.openingCohort);
   const projection=worldOpeningFirmPlan({...s,firms:base});
   const actual=s.firms.slice(base.length),rank=code=>rows[code].gdp*Object.values(worldOpeningSectorWeights(s,code)).reduce((a,b)=>a+b,0);
   const counts=new Map(codes.map(c=>[c,base.filter(f=>!f.player&&f.country===c).length]));
@@ -83,13 +83,23 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
     if(p.industry==='resource')return f.journals.some(j=>j.text==='採取権取得'&&j.amount===localFromBase(80000*p.size*factor,f.country,s));
     return true;
   });
-  const allGoods=WORLD_PRODUCTS.filter(x=>x.category!=='service');
+  const allGoods=WORLD_PRODUCTS;
   const references=allGoods.map(x=>worldOpeningCommodityPrice(s,'JP',x.id,'JP-TOK'));
   const openingPrices=references.every((r,i)=>{
    const x=allGoods[i],recipe=WORLD_SUPPLEMENTAL_BY_ID.get(x.id),available=x.id===WIRE_RECIPE.productId?ym(era,1)>=WIRE_RECIPE.availableFrom:
     !recipe||era>=Math.max(recipe.year,TECH_BY_ID[recipe.tech].year);
    return available?Number.isSafeInteger(r?.price)&&r.price>=r.regional&&r.base>0&&r.price===r.regional+(r.transport??0):r===null;
-  })&&(era===1900||references.every(Boolean));
+  })&&references.length===150&&codes.every(code=>allGoods.every((x,i)=>{
+    const quote=worldOpeningCommodityPrice(s,code,x.id);
+    return !references[i]?era===1900&&quote===null:quote?.price>0&&quote.base===references[i].base&&
+     (x.category!=='service'||x.id==='PRD-S03'||quote.transport===null);
+  }));
+  const catalog=worldPhase3CatalogMarket(s,WORLD_TERRITORIES.get(WORLD_ENGINE_TERRITORY.JP).marketId,'JP');
+  const published=catalog.length===references.length&&catalog.every((row,i)=>{
+   const reference=worldOpeningCommodityPrice(s,'JP',row.productId);
+   return row.productId===allGoods[i].id&&row.openingReferencePrice===(reference?.price??null)&&
+    row.openingReferenceTransport===(reference?.transport??null)&&(row.category!=='service'||row.stockQty===null);
+  });
   const jp=worldOpeningCommodityPrice(s,'JP','PRD-R19','JP-TOK'),uk=worldOpeningCommodityPrice(s,'UK','PRD-R19');
   const destination=worldOpeningCommodityPrice(s,'JP','PRD-R19','JP-YOK');
   const regionalPricing=jp.level!==uk.level&&jp.price>0&&uk.price>0&&(era===1900||destination.transport>0);
@@ -114,15 +124,34 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
   const legacy=parsePayload(savePayload(r));
   return {coverage:codes.length===(era===1900?31:46)&&codes.length===Object.keys(rows).length,
     missing:codes.filter(c=>rows[c].estimated).join()===(era===1900?'EG,IR,LU,RU,TH,TR,VN':''),
-    calibrated,allocation,paid,scaled,stable,historical,unchanged,openingPrices,regionalPricing,openingLogistics,
+    calibrated,allocation,paid,scaled,stable,historical,unchanged,openingPrices,published,regionalPricing,openingLogistics,
     priceStable:JSON.stringify(references)===JSON.stringify(allGoods.map(x=>worldOpeningCommodityPrice(r,'JP',x.id,'JP-TOK'))),
     specialisms:s.firms.filter(f=>!f.player).every(f=>f.plants.every(p=>!!p.openingSpecialty)),
     agriculture:s.firms.filter(f=>f.industry==='resource'&&!f.player).some(f=>worldSectorLocalMiningProducts(s,f.country).size>0&&f.plants.some(p=>/^PRD-R(19|2[0-9]|30)$/.test(p.openingSpecialty))),
-    machines:era===1900?!Object.keys(s.worldExpansion.manufacturingTools).length:
-     Object.values(r.worldExpansion.manufacturingTools).length>0&&Object.values(r.worldExpansion.manufacturingTools).every(t=>{
+    miningEquipment:Object.values(r.worldExpansion.manufacturingTools).some(t=>{
+     const f=company(t.ownerCompanyId,r),site=f.plants.find(p=>p.id===t.plantId);
+     return t.productId==='PRD-E11'&&f.industry==='resource'&&worldExplorationFieldsAt(site.siteId).some(key=>{
+      const field=worldExplorationField(key);
+      return field.productId===site.openingSpecialty&&worldExplorationFieldOpen(r,field);
+     });
+    }),
+    machines:(era===1900?!Object.values(r.worldExpansion.manufacturingTools).some(t=>!WORLD_RESOURCE_TOOLS.has(t.productId)):
+     Object.values(r.worldExpansion.manufacturingTools).some(t=>!WORLD_RESOURCE_TOOLS.has(t.productId))&&
+     Object.values(r.worldExpansion.manufacturingTools).some(t=>t.productId==='PRD-E13'))&&
+     Object.values(r.worldExpansion.manufacturingTools).every(t=>{
       const f=company(t.ownerCompanyId,r),site=f.plants.find(p=>p.id===t.plantId);
-      return WORLD_SUPPLEMENTAL_BY_ID.get(site.openingSpecialty).equipment===t.productId&&
+      const expected=f.industry==='resource'?worldResourceToolId(site.openingSpecialty):WORLD_SUPPLEMENTAL_BY_ID.get(site.openingSpecialty).equipment;
+      return expected===t.productId&&worldRecipeUnlocked(f,WORLD_SUPPLEMENTAL_BY_ID.get(t.productId),era)&&
        f.journals.some(j=>j.text==='創業時の専用機械仕入 '+t.productId&&j.amount===t.assetValue);
+     }),
+    paidRetail:actual.filter(f=>f.industry==='trade').every(f=>f.plants.every(p=>{
+     const stock=f.stock[p.openingSpecialty];
+     return stock?.q>0&&stock.v>0&&f.journals.some(j=>j.text==='創業時の店舗商品仕入 '+p.openingSpecialty&&j.amount>0);
+    })),
+    paidPower:era===1900?!Object.keys(r.worldExpansion.powerGenerators??{}).length:
+     Object.values(r.worldExpansion.powerGenerators??{}).some(g=>{
+      const f=company(g.ownerCompanyId,r),coal=f.stock[g.fuelProductId];
+      return g.assetValue>0&&coal?.q>0&&f.journals.some(j=>j.text==='創業時の発電機・燃料仕入'&&j.amount===g.assetValue+coal.v);
      }),
     identicalFirms:JSON.stringify(s.firms)===JSON.stringify(r.firms),
     sites:s.firms.some(f=>f.plants.length>1)&&s.firms.every(f=>f.plants.every(p=>p.capacity>0&&findSite(p.siteId).country===f.country)
@@ -337,8 +366,8 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
  return {manufacturing:b.manufacturing>a.manufacturing,trade:b.trade>a.trade,
   service:b.service>=a.service,finite:[...Object.values(a),...Object.values(b)].every(x=>Number.isFinite(x)&&x>=0),
   actual:early.firms.length===58&&late.firms.length===58,
-  diversity:new Set(early.firms.filter(f=>f.name.includes(' 初期')).map(f=>f.industry)).size>=2
-   &&new Set(late.firms.filter(f=>f.name.includes(' 初期')).map(f=>f.industry)).size>=3,
+  diversity:new Set(early.firms.filter(f=>f.openingCohort).map(f=>f.industry)).size>=2
+   &&new Set(late.firms.filter(f=>f.openingCohort).map(f=>f.industry)).size>=3,
   paid:early.firms.concat(late.firms).every(f=>acc(f,'cash')>=0),
   capital:plan.every(x=>x.seedBase>0&&x.size>=.35&&x.size<=1.25&&worldOpeningSectorWeights(early,x.country)[x.industry]>0),
   readonly:JSON.stringify(early)===before};

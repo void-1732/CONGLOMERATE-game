@@ -757,7 +757,25 @@ def main():
  phase7ValidateEstateCreditors(estate);phase7ValidateEstateFacilities(estate);phase7ValidateBankLoans(estate);
  const forged=structuredClone(estate);
  if(sale)forged.bankruptcyLiquidations.at(-1).internationalSales.at(-1).collateralSettlement.shortfall++;
- const securedAudit=!!sale&&reject(()=>phase7ValidateEstateFacilities(forged));
+ const erased=structuredClone(estate);
+ delete phase8PMIJournal(company(debtor.id,erased),sale.securedJournal).collateralSettlement;
+ delete (erased.bankruptcyLiquidations.at(-1).internationalSales??erased.bankruptcyLiquidations.at(-1).toolSales).at(-1).collateralSettlement;
+ const securedAudit=!!sale&&reject(()=>phase7ValidateEstateFacilities(forged))&&reject(()=>phase7ValidateEstateFacilities(erased));
+ for(const scenario of [estate,low]){
+  const reopened=parsePayload(savePayload(scenario));
+  if(check(reopened).length||consolidate(reopened).errors.length)throw Error('担保処分の復元後に元帳が不整合');
+  if(scenario===low){
+   const firm=company(debtor.id,reopened),e=reopened.bankruptcyLiquidations.at(-1);
+   const bank=reopened.worldExpansion.bankLoans.find(x=>x.id===id),unpaid=bank.remaining;
+   const cash=acc(firm,'cash'),lender=company(creditor.id,reopened),prior=acc(lender,'cash');
+   if(!unpaid||bank.allowance!==unpaid||unpaid!==deficient.shortfall)throw Error('残債・貸倒引当が不一致');
+   phase7PayEstateCreditors(reopened,firm,e,[]);
+   if(bank.remaining||bank.allowance||acc(firm,'debt')||acc(lender,'loanrec')||
+    acc(firm,'cash')!==cash-unpaid||acc(lender,'cash')!==prior+unpaid||
+    phase7PayEstateCreditors(reopened,firm,e,[])!==0)throw Error('残元本の追加弁済が不一致');
+   parsePayload(savePayload(reopened));
+  }
+ }
  const plan=startGroupMerger(S,survivor.id,buyer.id,survivor.id);
  for(let n=0;n<plan.duration;n++)await close();
  const done=groupMergerPlans(S).find(p=>p.id===plan.id),row=S.worldExpansion.bankLoans.find(x=>x.id===id),source=company(buyer.id,S),target=company(survivor.id,S),active=target.loans.find(l=>l.id===id);
@@ -837,7 +855,25 @@ def main():
  phase7ValidateEstateCreditors(estate);phase7ValidateEstateFacilities(estate);phase7ValidateBankLoans(estate);
  const forged=structuredClone(estate);
  if(sale)forged.bankruptcyLiquidations.at(-1).internationalSales.at(-1).collateralSettlement.shortfall++;
- const securedAudit=!!sale&&reject(()=>phase7ValidateEstateFacilities(forged));
+ const erased=structuredClone(estate);
+ delete phase8PMIJournal(company(debtor.id,erased),sale.securedJournal).collateralSettlement;
+ delete (erased.bankruptcyLiquidations.at(-1).internationalSales??erased.bankruptcyLiquidations.at(-1).toolSales).at(-1).collateralSettlement;
+ const securedAudit=!!sale&&reject(()=>phase7ValidateEstateFacilities(forged))&&reject(()=>phase7ValidateEstateFacilities(erased));
+ for(const scenario of [estate,low]){
+  const reopened=parsePayload(savePayload(scenario));
+  if(check(reopened).length||consolidate(reopened).errors.length)throw Error('担保処分の復元後に元帳が不整合');
+  if(scenario===low){
+   const firm=company(debtor.id,reopened),e=reopened.bankruptcyLiquidations.at(-1);
+   const bank=reopened.worldExpansion.bankLoans.find(x=>x.id===id),unpaid=bank.remaining;
+   const cash=acc(firm,'cash'),lender=company(creditor.id,reopened),prior=acc(lender,'cash');
+   if(!unpaid||bank.allowance!==unpaid||unpaid!==deficient.shortfall)throw Error('残債・貸倒引当が不一致');
+   phase7PayEstateCreditors(reopened,firm,e,[]);
+   if(bank.remaining||bank.allowance||acc(firm,'debt')||acc(lender,'loanrec')||
+    acc(firm,'cash')!==cash-unpaid||acc(lender,'cash')!==prior+unpaid||
+    phase7PayEstateCreditors(reopened,firm,e,[])!==0)throw Error('残元本の追加弁済が不一致');
+   parsePayload(savePayload(reopened));
+  }
+ }
  const plan=startGroupMerger(S,survivor.id,buyer.id,survivor.id);
  for(let n=0;n<plan.duration;n++)await close();
  const done=groupMergerPlans(S).find(p=>p.id===plan.id),row=S.worldExpansion.bankLoans.find(x=>x.id===id),source=company(buyer.id,S),target=company(survivor.id,S),active=target.loans.find(l=>l.id===id);
@@ -917,7 +953,25 @@ def main():
  phase7ValidateEstateCreditors(estate);phase7ValidateEstateFacilities(estate);phase7ValidateBankLoans(estate);
  const forged=structuredClone(estate);
  if(sale)forged.bankruptcyLiquidations.at(-1).toolSales.at(-1).collateralSettlement.shortfall++;
- const securedAudit=!!sale&&reject(()=>phase7ValidateEstateFacilities(forged));
+ const erased=structuredClone(estate);
+ delete phase8PMIJournal(company(debtor.id,erased),sale.securedJournal).collateralSettlement;
+ delete (erased.bankruptcyLiquidations.at(-1).internationalSales??erased.bankruptcyLiquidations.at(-1).toolSales).at(-1).collateralSettlement;
+ const securedAudit=!!sale&&reject(()=>phase7ValidateEstateFacilities(forged))&&reject(()=>phase7ValidateEstateFacilities(erased));
+ for(const scenario of [estate,low]){
+  const reopened=parsePayload(savePayload(scenario));
+  if(check(reopened).length||consolidate(reopened).errors.length)throw Error('担保処分の復元後に元帳が不整合');
+  if(scenario===low){
+   const firm=company(debtor.id,reopened),e=reopened.bankruptcyLiquidations.at(-1);
+   const bank=reopened.worldExpansion.bankLoans.find(x=>x.id===id),unpaid=bank.remaining;
+   const cash=acc(firm,'cash'),lender=company(creditor.id,reopened),prior=acc(lender,'cash');
+   if(!unpaid||bank.allowance!==unpaid||unpaid!==deficient.shortfall)throw Error('残債・貸倒引当が不一致');
+   phase7PayEstateCreditors(reopened,firm,e,[]);
+   if(bank.remaining||bank.allowance||acc(firm,'debt')||acc(lender,'loanrec')||
+    acc(firm,'cash')!==cash-unpaid||acc(lender,'cash')!==prior+unpaid||
+    phase7PayEstateCreditors(reopened,firm,e,[])!==0)throw Error('残元本の追加弁済が不一致');
+   parsePayload(savePayload(reopened));
+  }
+ }
  const currentBuyer=company(buyer.id,S),fuel=before.fuelProductId;
  post(currentBuyer,{materials:1000},{cash:1000},'検証用発電燃料','operating',S);currentBuyer.stock[fuel]??={q:0,v:0};currentBuyer.stock[fuel].q+=10;currentBuyer.stock[fuel].v+=1000;
  const generated=worldGeneratePower(S,currentBuyer.id,before.plantId,1);

@@ -148,6 +148,18 @@ def main():
  const deRestored=parsePayload(savePayload(de)),dePersisted=phase8CapitalDefenseHold(deRestored,company(deIssuer.id,deRestored));
  phase7CancelMA(de,deBuyer.id,deReservation.id);
  const deReleased=!phase8CapitalDefenseHold(de,deIssuer)&&capitalQuote(de,deIssuer,5,1).newShares>0&&shareBuybackQuoteV0271(de,deIssuer,1,1.5).qty>0;
+ const es=newWorldGame({country:'ES',name:'ES capital defense',era:2020}),esBuyer=company(es.playerId,es);
+ const esIssuer=initFirm(es,{name:'Spanish issuer',country:'ES',industry:'service',seedBase:650000,publicOwnership:true});
+ syncWorldIdentities(es);ensureMAState(es);
+ post(esBuyer,{cash:10000000000},{capital:10000000000},'検証用資本','financing',es);
+ executeMADeal(es,esBuyer.id,esIssuer.id,10,2.5);
+ const offer=phase7ProposeTender(es,esBuyer.id,esIssuer.id,phase7TenderBounds(es,esBuyer,esIssuer).minimum,2);
+ const heldES=fn=>{try{fn();return false}catch(e){return e.message.includes('スペイン公開買付中')}};
+ const esHeld=heldES(()=>capitalQuote(es,esIssuer,5,1))&&heldES(()=>shareBuybackQuoteV0271(es,esIssuer,1,1.5));
+ const at=m=>phase8CapitalDefenseHold({...es,year:2007,month:m,worldExpansion:{...es.worldExpansion,maReservations:[{...offer,month:ym(2007,m)}]}},esIssuer);
+ const esBoundary=!at(8)&&at(9)&&phase8CapitalDefenseHold(parsePayload(savePayload(es)),esIssuer);
+ phase7CancelMA(es,esBuyer.id,offer.id);
+ const esReleased=!phase8CapitalDefenseHold(es,esIssuer)&&capitalQuote(es,esIssuer,5,1).newShares>0;
  const knight=executeMADeal(trial,white.buyerId,t.id,white.percent,white.multiplier,'ai');
  const defended=knight.priceBase===white.total&&controller(parsePayload(savePayload(trial)),t.id,ally.id);
  const v=maValuation(s,t),before=JSON.stringify(s),first=maQuote(s,b,t,70,2.5);
@@ -164,7 +176,7 @@ def main():
  const below=maQuote(s,b,t,39,2.5),control=maQuote(s,b,t,40,2.5);
  const basis=maValuation(s,t).reference,cash=acc(b,'cash'),deal=executeMADeal(s,b.id,t.id,40,2.5,'ai');
  const restored=parsePayload(savePayload(s));
- return {defense,defended,ukHeld,ukBoundary,restoredHold,ukReleased,deHeld,deBoundary,dePersisted,deReleased,positive,readonly,geographicallyBlocked,specialistProtected,below:below.synergyBase===0,
+ return {defense,defended,ukHeld,ukBoundary,restoredHold,ukReleased,deHeld,deBoundary,dePersisted,deReleased,esHeld,esBoundary,esReleased,positive,readonly,geographicallyBlocked,specialistProtected,below:below.synergyBase===0,
   staged:control.synergyBase>0&&control.reference===basis+control.synergyBase,
   paid:deal.priceBase===control.total&&cash-acc(b,'cash')===localFromBase(control.total,b.country,s),
   control:controller(s,t.id,b.id),noRepeat:phase8AcquisitionPriceReference(s,b,t,.1,maValuation(s,t)).synergyBase===0,
@@ -1621,6 +1633,23 @@ const s=newWorldGame({country:'JP',name:'Treasury survivor',era:2020});
    if(from.id===seller.id&&i===plan.duration-1){
     const f=company(buyer.id,S);f.plants[0].paused=false;syncPlant(f);
     const pending=worldPlaceDomesticOrder(S,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R19',quantity:1,unitPrice:10,maxFreight:1000000});
+    if(!refund&&!viaOrder){
+     const trial=structuredClone(S);
+     const order=worldPlaceDomesticOrder(trial,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R19',quantity:1,
+      unitPrice:10,maxFreight:1000000,orderDay:1,paymentDays:0,agreement:worldFreightTerms(2,1)});
+     worldActOnDomesticOrder(trial,seller.id,order.id,'approve');worldResolveDomesticOrders(trial,[]);
+     if(order.status!=='FILLED')throw Error('rolling dispatch '+order.result);
+     processGroupMergers(trial,[]);
+     const next=parsePayload(savePayload(trial)),w=next.worldExpansion;
+     if(++next.month===13){next.month=1;next.year++;}
+     worldRenewFreight(next,false,[]);
+     const child=w.domesticOrders.find(o=>o.agreement?.previous===order.id);
+     if(!child||child.sellerId!==first.id||child.buyerId!==buyer.id||child.agreement.months!==1||child.agreement.quality!==1)
+      throw Error('継続輸送の残期間を承継できません');
+     worldValidateFreightAgreements(next,w.domesticOrders,w.domesticShipments);
+     child.sellerId=seller.id;
+     if(!deny(()=>worldValidateFreightAgreements(next,w.domesticOrders,w.domesticShipments)))throw Error('旧契約先への改変');
+    }
     pendingId=pending.id;pendingSupported=phase8LogisticsOrderMoves(S,company(seller.id,S),company(first.id,S))?.some(m=>m.id===pendingId&&m.role==='seller');
     f.plants[0].paused=true;syncPlant(f);
    }
@@ -2951,6 +2980,26 @@ const chainChecks={chainEvidence:true,chainBalances:true,chainMissing:true,chain
   await close();const old=row(order.id);
   if(old.status!=='OPEN')throw Error('unexpected early order result '+old.status);
   act(bid,old.id,'cancel');order=place();
+ }
+ if(international&&role==='both'&&terminal==='credit'&&acquisition==='direct'){
+  const trial=structuredClone(S);
+  worldInternationalActOrder(trial,bid,order.id,'cancel');
+  const rolling=worldInternationalPlaceOrder(trial,bid,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R19',quantity:2,
+    unitPriceSeller:100,maxPaymentBuyer:100000,orderDay:1,paymentDays:90,agreement:worldFreightTerms(3,1)});
+  worldInternationalActOrder(trial,sid,rolling.id,'approve');worldInternationalResolveOrders(trial,[]);
+  if(rolling.status!=='FILLED')throw Error('継続国際輸送の初回出荷 '+rolling.result);
+  processGroupMergers(trial,[]);
+  const next=parsePayload(savePayload(trial)),w=next.worldExpansion;
+  const ticket=w.internationalShipments.find(t=>t.orderId===rolling.id);
+  if(!ticket.credit||ticket.credit.paidAt!==null||participants.some(p=>phase8InternationalCargoPartyAt(next,ticket,p.role)!==p.to))
+   throw Error('未決済国際貨物の両社承継');
+  next.monthCommitted=ym(next.year,next.month);
+  if(++next.month===13){next.month=1;next.year++;}
+  applyWorldHistory(next);syncWorldIdentities(next);worldRenewFreight(next,true,[]);
+  const child=w.internationalOrders.find(o=>o.agreement?.previous===rolling.id);
+  if(!child||participants.some(p=>child[p.role+'Id']!==p.to)||child.agreement.months!==2||child.paymentTerms.paymentDays!==90)
+   throw Error('国際輸送の契約期間と決済条件の承継');
+  parsePayload(savePayload(next));
  }
  const oid=order.id,original=JSON.parse(JSON.stringify(order));
  if(terminal==='ship')act(sid,oid,'approve');
