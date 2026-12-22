@@ -354,19 +354,23 @@ def main():
  worldClearHouseholdMarkets(reserve,[]);
  const protects=held.stock[id].q===opening[a.id].stock&&(reserve.worldExpansion.householdSales??[]).every(r=>r.sellerId!==a.id);
  const empty=structuredClone(s);empty.world.JP.pop=0;worldClearHouseholdMarkets(empty,[]);
- const zeroDemand=!(empty.worldExpansion.householdSales??[]).length;
+ const zeroDemand=!(empty.worldExpansion.householdSales??[]).some(r=>r.code==='JP');
  const monthly=structuredClone(s);S=monthly;VIEW_FIRM=monthly.playerId;render=()=>{};saveAuto=async()=>true;
  const before=monthly.monthCommitted;await runMonth();
  const normalEntry=S.monthCommitted===before+1&&(S.worldExpansion.householdSales??[]).some(r=>r.productId===id);
  worldClearHouseholdMarkets(s,[]);
- const sales=s.worldExpansion.householdSales??[],sum=sales.reduce((n,r)=>n+r.quantity,0);
+ // Opening merchants can sell other products in the same month. Test
+ // Tokyo's target item independently and reconcile every JP sale below.
+ const receipts=s.worldExpansion.householdSales??[];
+ const sales=receipts.filter(r=>r.code==='JP'&&r.productId===id&&r.cityId===cityId);
+ const sum=sales.reduce((n,r)=>n+r.quantity,0);
  const conserved=city.quantity>=2&&sales.length===2&&sum===city.quantity&&sales.every(r=>r.productId===id&&r.cityId===cityId&&r.unitPrice===city.referencePrice);
  const accounted=sales.every(r=>{
   const f=company(r.sellerId,s),prev=opening[f.id];
   return prev.stock-f.stock[id].q===r.quantity&&acc(f,'cash')-prev.cash===r.quantity*r.unitPrice
    &&prev.materials-acc(f,'materials')===r.bookCost&&r.bookCost===r.quantity&&f._salesNow===r.quantity*r.unitPrice;
  });
- const macro=worldMacroInputs(s).JP.sales===sales.reduce((n,r)=>n+r.quantity*r.unitPrice,0);
+ const macro=worldMacroInputs(s).JP.sales===receipts.filter(r=>r.code==='JP').reduce((n,r)=>n+r.quantity*r.unitPrice,0);
  const excluded=[manual,player,expensive].every(f=>f.stock[id].q===opening[f.id].stock&&acc(f,'cash')===opening[f.id].cash);
  const unchanged=JSON.stringify(s);worldClearHouseholdMarkets(s,[]);const once=JSON.stringify(s)===unchanged;
  const saved=parsePayload(savePayload(s));saved.month=4;saved.monthCommitted=ym(saved.year,4)-1;applyWorldHistory(saved);syncWorldIdentities(saved);
@@ -374,12 +378,12 @@ def main():
  const dom=new DOMParser().parseFromString(worldMarketPanel(saved),'text/html');
  const quarter=rows.quantity===sum&&worldPhase3ShareBps([...rows.sellers].map(([sellerId,quantity])=>({sellerId,quantity}))).reduce((n,x)=>n+x.shareBps,0)===10000
   &&dom.querySelector('[data-phase3-country="JP"] [data-household-quarter]')?.textContent.includes(a.name);
- const restored=JSON.stringify(saved.worldExpansion.householdSales)===JSON.stringify(sales)&&!check(saved).length;
+ const restored=JSON.stringify(saved.worldExpansion.householdSales)===JSON.stringify(receipts)&&!check(saved).length;
  const without=structuredClone(saved);delete without.worldExpansion.householdSales;
  const observedScores=worldIndependentSectorScores(saved,'JP'),noSalesScores=worldIndependentSectorScores(without,'JP');
  const sectorResponse=observedScores.manufacturing>noSalesScores.manufacturing&&observedScores.trade>noSalesScores.trade
   &&['auto','resource','service'].every(k=>observedScores[k]===noSalesScores[k]);
- const forged=structuredClone(saved);forged.worldExpansion.householdSales[0].quantity++;
+ const forged=structuredClone(saved);forged.worldExpansion.householdSales.find(r=>r.journal===sales[0].journal).quantity++;
  let rejected=false;try{parsePayload(savePayload(forged))}catch(e){rejected=e.message.includes('家計向け販売');}
  const missing=structuredClone(saved);delete missing.worldExpansion.householdSales;
  let rejectedDeletion=false;try{parsePayload(savePayload(missing))}catch(e){rejectedDeletion=e.message.includes('家計向け販売の証憑');}
