@@ -691,12 +691,31 @@ def main():
  const depreciation=S.worldExpansion.domesticWarehouses[asset].accumulatedDepreciation>oldDep;
  const cargoSettled=S.worldExpansion.domesticShipments.find(x=>x.id===cargo.id).status==='REFUNDED'&&!acc(t,'worldSupplierAdvances');
  const saved=!check(S).length&&!consolidate(S).errors.length&&!check(parsePayload(savePayload(S))).length;
+ // Liquidate the inherited warehouse after releasing the cargo reservation.
+ const estate=structuredClone(S),debtor=company(t.id,estate),creditor=company(bank.id,estate);
+ const bidder=initFirm(estate,{name:'Warehouse bidder',country:'JP',industry:'service',seedBase:20000000});
+ bidder.plants[0].siteId='JP-YOK';bidder.plants[0].siteCountry='JP';
+ ensureV09Firm(bidder,estate);ensureMAState(estate);syncWorldIdentities(estate);
+ for(const f of estate.firms)f.auto=f===bidder;
+ bidder.research.tree.done.push('production-1');
+ const month=ym(estate.year,estate.month),lot={firmId:debtor.id,startedMonth:month,lastProcessedMonth:month,disposals:0,proceedsLocal:0,repaidLocal:0};
+ debtor.lifecycle.phase='withdrawn';debtor.lifecycle.exited=month;phase7StopLiquidationPlants(estate,debtor);
+ estate.bankruptcyLiquidations.push(lot);
+ const cash=acc(creditor,'cash'),sold=phase7SellEstateLogistics(estate,debtor,lot,[],1);
+ phase7ValidateEstateCreditors(estate);phase7ValidateEstateFacilities(estate);phase7ValidateBankLoans(estate);worldValidateDomesticLogistics(estate);
+ const sale=estate.worldExpansion.domesticAssetTransfers.at(-1);
+ const secured=sold===1&&sale.assetId===asset&&sale.collateralSettlement.principal===rr.remaining&&
+  lot.repaidLocal===rr.remaining&&acc(creditor,'cash')===cash+rr.remaining&&!acc(debtor,'debt')&&!acc(bidder,'debt')&&
+  estate.worldExpansion.domesticWarehouses[asset].ownerCompanyId===bidder.id&&phase7SellEstateLogistics(estate,debtor,lot,[],1)===0;
+ delete sale.collateralSettlement;delete lot.creditorPayments[0].settlementVersion;
+ delete phase8PMIJournal(debtor,sale.securedJournal).collateralSettlement;
+ const missingEvidence=reject(()=>phase7ValidateEstateFacilities(estate));
  const bad=structuredClone(S);delete groupMergerPlans(bad).find(p=>p.id===plan.id).succession.infrastructureMoves;
  const altered=structuredClone(S);groupMergerPlans(altered).find(p=>p.id===plan.id).succession.infrastructureMoves[0].gross++;
- return {cargoMoved,cargoSettled,offered,pending,claim,assets,history,repayment,depreciation,saved,missing:reject(()=>parsePayload(savePayload(bad))),wrongGross:reject(()=>parsePayload(savePayload(altered)))};
+ return {secured,missingEvidence,cargoMoved,cargoSettled,offered,pending,claim,assets,history,repayment,depreciation,saved,missing:reject(()=>parsePayload(savePayload(bad))),wrongGross:reject(()=>parsePayload(savePayload(altered)))};
 }""")
-        assert len(infrastructure_dw)==12 and all(infrastructure_dw.values()),infrastructure_dw
-        print("PASS Phase 6/8 completed DW borrower succession with cargo: 12/12")
+        assert len(infrastructure_dw)==14 and all(infrastructure_dw.values()),infrastructure_dw
+        print("PASS Phase 6/8 completed DW borrower succession, cargo and lien: 14/14")
         infrastructure_ir=page.evaluate("""async()=>{S=newWorldGame({country:'JP',name:'IR borrower succession'});saveAuto=async()=>true;const root=company(S.playerId,S);VIEW_FIRM=root.id;
  const add=name=>initFirm(S,{name,country:'JP',industry:'service',seedBase:650000,publicOwnership:true});
  const buyer=add('Infrastructure customer'),seller=add('Infrastructure contractor'),bank=add('Infrastructure lender'),survivor=add('Surviving lender');

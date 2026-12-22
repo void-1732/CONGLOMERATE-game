@@ -148,18 +148,34 @@ def main():
  const deRestored=parsePayload(savePayload(de)),dePersisted=phase8CapitalDefenseHold(deRestored,company(deIssuer.id,deRestored));
  phase7CancelMA(de,deBuyer.id,deReservation.id);
  const deReleased=!phase8CapitalDefenseHold(de,deIssuer)&&capitalQuote(de,deIssuer,5,1).newShares>0&&shareBuybackQuoteV0271(de,deIssuer,1,1.5).qty>0;
- const es=newWorldGame({country:'ES',name:'ES capital defense',era:2020}),esBuyer=company(es.playerId,es);
- const esIssuer=initFirm(es,{name:'Spanish issuer',country:'ES',industry:'service',seedBase:650000,publicOwnership:true});
- syncWorldIdentities(es);ensureMAState(es);
- post(esBuyer,{cash:10000000000},{capital:10000000000},'検証用資本','financing',es);
- executeMADeal(es,esBuyer.id,esIssuer.id,10,2.5);
- const offer=phase7ProposeTender(es,esBuyer.id,esIssuer.id,phase7TenderBounds(es,esBuyer,esIssuer).minimum,2);
- const heldES=fn=>{try{fn();return false}catch(e){return e.message.includes('スペイン公開買付中')}};
- const esHeld=heldES(()=>capitalQuote(es,esIssuer,5,1))&&heldES(()=>shareBuybackQuoteV0271(es,esIssuer,1,1.5));
- const at=m=>phase8CapitalDefenseHold({...es,year:2007,month:m,worldExpansion:{...es.worldExpansion,maReservations:[{...offer,month:ym(2007,m)}]}},esIssuer);
- const esBoundary=!at(8)&&at(9)&&phase8CapitalDefenseHold(parsePayload(savePayload(es)),esIssuer);
- phase7CancelMA(es,esBuyer.id,offer.id);
- const esReleased=!phase8CapitalDefenseHold(es,esIssuer)&&capitalQuote(es,esIssuer,5,1).newShares>0;
+ const tenderHold=(country,label,year,month)=>{
+  const game=newWorldGame({country,name:country+' capital defense',era:2020}),buyer=company(game.playerId,game);
+  const issuer=initFirm(game,{name:country+' issuer',country,industry:'service',seedBase:650000,publicOwnership:true});
+  syncWorldIdentities(game);ensureMAState(game);
+  post(buyer,{cash:10000000000},{capital:10000000000},'検証用資本','financing',game);
+  if(country==='IN'){
+   post(issuer,{cash:100000000},{capital:100000000},'取得用資本','financing',game);
+   executeShareBuybackV0271(game,issuer.id,1,1.5);
+  }
+  executeMADeal(game,buyer.id,issuer.id,10,2.5);
+  const offer=phase7ProposeTender(game,buyer.id,issuer.id,phase7TenderBounds(game,buyer,issuer).minimum,2);
+  const blocked=fn=>{try{fn();return false}catch(e){return e.message.includes(label+'公開買付中')}};
+  const held=!!phase8DefenseTerms(country,ym(game.year,game.month))&&blocked(()=>capitalQuote(game,issuer,5,1))&&blocked(()=>shareBuybackQuoteV0271(game,issuer,1,1.5))&&
+   (country!=='IN'||blocked(()=>cancelTreasurySharesV0271(game,issuer.id)));
+  const at=m=>phase8CapitalDefenseHold({...game,year,month:m,worldExpansion:{...game.worldExpansion,maReservations:[{...offer,month:ym(year,m)}]}},issuer);
+  const boundary=!at(month-1)&&at(month)&&phase8CapitalDefenseHold(parsePayload(savePayload(game)),issuer);
+  const original=S,view=VIEW_FIRM;
+  let panel;
+  try{S=game;VIEW_FIRM=issuer.id;panel=capitalPage()}finally{S=original;VIEW_FIRM=view}
+  const visible=panel.includes(label+'公開買付中')&&panel.includes('data-action="issueShares" disabled')&&panel.includes('data-action="buyBackSharesV0271" disabled');
+  phase7CancelMA(game,buyer.id,offer.id);
+  const released=!phase8CapitalDefenseHold(game,issuer)&&capitalQuote(game,issuer,5,1).newShares>0&&
+   (country!=='IN'||cancelTreasurySharesV0271(game,issuer.id).qty>0);
+  return [held,boundary,released,visible];
+ };
+ const [esHeld,esBoundary,esReleased,esVisible]=tenderHold('ES','スペイン',2007,9);
+ const [itHeld,itBoundary,itReleased,itVisible]=tenderHold('IT','イタリア',2010,7);
+ const [inHeld,inBoundary,inReleased,inVisible]=tenderHold('IN','インド',2011,11);
  const knight=executeMADeal(trial,white.buyerId,t.id,white.percent,white.multiplier,'ai');
  const defended=knight.priceBase===white.total&&controller(parsePayload(savePayload(trial)),t.id,ally.id);
  const v=maValuation(s,t),before=JSON.stringify(s),first=maQuote(s,b,t,70,2.5);
@@ -176,7 +192,7 @@ def main():
  const below=maQuote(s,b,t,39,2.5),control=maQuote(s,b,t,40,2.5);
  const basis=maValuation(s,t).reference,cash=acc(b,'cash'),deal=executeMADeal(s,b.id,t.id,40,2.5,'ai');
  const restored=parsePayload(savePayload(s));
- return {defense,defended,ukHeld,ukBoundary,restoredHold,ukReleased,deHeld,deBoundary,dePersisted,deReleased,esHeld,esBoundary,esReleased,positive,readonly,geographicallyBlocked,specialistProtected,below:below.synergyBase===0,
+ return {defense,defended,ukHeld,ukBoundary,restoredHold,ukReleased,deHeld,deBoundary,dePersisted,deReleased,esHeld,esBoundary,esReleased,esVisible,itHeld,itBoundary,itReleased,itVisible,inHeld,inBoundary,inReleased,inVisible,positive,readonly,geographicallyBlocked,specialistProtected,below:below.synergyBase===0,
   staged:control.synergyBase>0&&control.reference===basis+control.synergyBase,
   paid:deal.priceBase===control.total&&cash-acc(b,'cash')===localFromBase(control.total,b.country,s),
   control:controller(s,t.id,b.id),noRepeat:phase8AcquisitionPriceReference(s,b,t,.1,maValuation(s,t)).synergyBase===0,
@@ -952,6 +968,83 @@ const s=newWorldGame({country:'JP',name:'Treasury survivor',era:2020});
  checks.businessRestore=!!get(parsePayload(savePayload(it)),b,m.id);
  const advance=(st,n)=>{for(let i=0;i<n;i++){const at=ym(st.year,st.month)+1;st.year=Math.floor(at/12);st.month=at%12+1;st.monthCommitted=at-1;applyWorldHistory(st);processGroupMergers(st,[]);}};
  const merge=(st,from,to)=>{const p=startGroupMerger(st,root.id,from.id,to.id);advance(st,p.duration);return groupMergerPlans(st).find(x=>x.id===p.id)};
+ // Dispatch at the legal close, after earlier months of the merger plan.
+ // Scheduled arrival must not accelerate, pay twice or change title history.
+ const rolling=clone(),planFreight=startGroupMerger(rolling,root.id,a.id,b.id);
+ advance(rolling,planFreight.duration-1);
+ const from=company(a.id,rolling),client=company(d.id,rolling);
+ ensureSupplyNetwork(rolling);ensureNetwork(from,rolling);ensureNetwork(client,rolling);ensureFactoryV21(from);
+ const source={...structuredClone(from.plants[0]),id:'P'+rolling.seq++,name:'Engine line',kind:'engine',siteId:'JP-NGO'};
+ from.plants.push(source);syncPlant(from);syncWorldIdentities(rolling);
+ const destination=from.plants[0];destination.siteId='JP-TOK';
+ post(from,{materials:2400},{cash:2400},'移送用専門部品','operating',rolling);
+ from.stock.moduleEngine={q:6,v:2400};moduleAtV21(from,source.id).moduleEngine=6;
+ post(from,{materials:600},{cash:600},'移送用共通部品','operating',rolling);
+ from.stock.components.q+=6;from.stock.components.v+=600;
+ from.interplant.siteComponents[source.id]=3;
+ issueInterplantShipment(from,source.id,destination.id,2,rolling);
+ issueModuleShipmentV21(from,source.id,destination.id,2,rolling);
+ const dealer=rolling.firms.find(f=>f.country==='US'&&f.plants.some(p=>WORLD_SITE_CITIES[p.siteId]));
+ const outlet=dealer.plants.find(p=>WORLD_SITE_CITIES[p.siteId]);
+ Object.assign(from.distribution.contracts.US,{channel:'distributor',capacity:4,dealerId:dealer.id,dealerPlantId:outlet.id,dealerSiteId:outlet.siteId});
+ const goods=from.goods[m.id];
+ post(from,{goods:16000},{cash:16000},'輸出用製品','operating',rolling);goods.q+=8;goods.v+=16000;
+ exportShipment(rolling,from,m.id,2,price,'US',[]);
+ const materialCost=acc(from,'materialsTransit'),exportCost=acc(from,'goodsTransit');
+ const node='CORP:'+from.id+':components',month=ym(rolling.year,rolling.month);
+ client.supply.contracts.components.supplierId=node;
+ rolling.supplyRisk.active[node]={delay:2,capacityFactor:1,remaining:2,start:month,type:'components',country:'JP',supplierName:from.name,reason:'輸送障害',pricePct:0};
+ worldLegacyManualPurchase(rolling,client,'components',1,'primary');
+ const pending=client.supply.inbound.at(-1);
+ const vendor='CORP:'+client.id+':components';
+ post(client,{materials:500},{cash:500},'仕入引当用部品','operating',rolling);
+ client.stock.components.q+=5;client.stock.components.v+=500;
+ from.supply.contracts.components.supplierId=vendor;
+ rolling.supplyRisk.active[vendor]={...rolling.supplyRisk.active[node],supplierName:client.name};
+ worldLegacyManualPurchase(rolling,from,'components',2,'primary');
+ const inbound=from.supply.inbound.at(-1);
+ const surviving=company(b.id,rolling);
+ ensureNetwork(surviving,rolling);
+ surviving.supply.contracts.components.supplierId=node;
+ worldLegacyManualPurchase(rolling,surviving,'components',1,'primary');
+ const internal=surviving.supply.inbound.at(-1);
+ const combined=surviving.stock.components.q+from.stock.components.q;
+ const wrong=structuredClone(rolling);company(a.id,wrong).factoryOps.shipments[0].bookCost++;
+ checks.shipmentGuard=!phase8TransitSafe(wrong,company(a.id,wrong),company(b.id,wrong));
+ advance(rolling,1);
+ const merged=groupMergerPlans(rolling).find(x=>x.id===planFreight.id);
+ if(merged.status!=='completed')throw Error(merged.issue);
+ const transit=parsePayload(savePayload(rolling)),newOwner=company(b.id,transit),oldOwner=company(a.id,transit),partner=company(d.id,transit);
+ checks.transitBooks=materialCost>0&&exportCost>0&&acc(newOwner,'materialsTransit')===materialCost&&acc(newOwner,'goodsTransit')===exportCost&&
+  !acc(oldOwner,'materialsTransit')&&!acc(oldOwner,'goodsTransit')&&merged.succession.obligations.transit.length===6&&
+  Object.values(phase8TransitQueues(oldOwner)).every(q=>!q.length);
+ const inheritedModel=get(transit,b,m.id),contract=worldModelChannel(transit,newOwner,inheritedModel,'US');
+ const branch=company(dealer.id,transit).plants.find(p=>p.id===outlet.id);
+ const room=()=>salesRoomV031(transit,{f:newOwner,m:inheritedModel},'US',100);
+ const available=room();branch.paused=true;
+ checks.dealer=available>0&&available<=4&&!room()&&contract.originFirmId===a.id&&contract.dealerPlantId===outlet.id&&
+  newOwner.distribution.outbound[0].dealerFirmId===dealer.id&&newOwner.distribution.contracts.US.capacity!==4;
+ branch.paused=false;
+ const alteredDealer=structuredClone(transit);
+ get(alteredDealer,b,m.id).dealerMandates.US.capacity++;
+ checks.dealerTamper=false;try{parsePayload(savePayload(alteredDealer))}catch{checks.dealerTamper=true;}
+ const revised='CORP:'+b.id+':components';
+ checks.supplier=partner.supply.contracts.components.supplierId===revised&&partner.supply.inbound.some(o=>o.id===pending.id&&o.supplierId===revised&&o.due===month+2);
+ checks.extinguished=newOwner.stock.components.q===combined&&!newOwner.supply.inbound.some(o=>o.id===internal.id)&&
+  merged.succession.obligations.transit.some(m=>m.row.id===internal.id&&m.buyerId===newOwner.id);
+ checks.pendingPurchase=newOwner.supply.inbound.some(o=>o.id===inbound.id&&o.supplierId===vendor&&o.due===month+2&&o.qty===2);
+ const forged=structuredClone(transit);company(b.id,forged).distribution.outbound[0].due++;
+ checks.transitTamper=false;try{parsePayload(savePayload(forged))}catch{checks.transitTamper=true;}
+ const settle=()=>{deliverInterplant(transit,[]);deliverModulesV21(transit,[]);deliverMaterials(transit,partner,[]);deliverMaterials(transit,newOwner,[]);deliverExports(transit,[]);};
+ const beforeParts=partner.stock.components.q,priorStock=newOwner.stock.components.q;
+ advance(transit,1);settle();
+ const settled=transit.seq;settle();
+ checks.arrived=settled===transit.seq&&!acc(newOwner,'materialsTransit')&&!acc(newOwner,'goodsTransit')&&
+  newOwner.interplant.siteComponents[destination.id]===2&&moduleAtV21(newOwner,destination.id).moduleEngine===2&&
+  newOwner.stock.components.q===priorStock+2+inbound.qty-pending.qty&&partner.stock.components.q===beforeParts+pending.qty-inbound.qty&&
+  newOwner.supply.history.some(h=>h.firmId===partner.id&&h.qty===inbound.qty)&&partner.supply.history.some(h=>h.firmId===newOwner.id&&h.qty===pending.qty)&&
+  !newOwner.supply.inbound.length&&!partner.supply.inbound.length&&!newOwner.distribution.outbound.length;
+ advance(transit,1);checks.transitRestore=!check(parsePayload(savePayload(transit))).length&&!consolidate(transit).errors.length;
  const st=clone(),p1=merge(st,a,b);
  if(p1.status!=='completed')throw Error('first '+p1.issue);
  checks.firstMerger=get(st,b,m.id).priceBase===price&&validate(st)&&!check(st).length;
@@ -990,8 +1083,8 @@ const s=newWorldGame({country:'JP',name:'Treasury survivor',era:2020});
  checks.minorityRestore=!check(parsePayload(savePayload(sx))).length&&!consolidate(sx,buyer.id).errors.length;
  return checks;
 }""")
-        assert len(price_succession)==15 and all(price_succession.values()),price_succession
-        print("PASS quarterly price policy, business transfers and minority merger succession: 15/15",flush=True)
+        assert len(price_succession)==25 and all(price_succession.values()),price_succession
+        print("PASS quarterly price policy, in-flight deliveries, supplier, dealer and minority merger succession: 25/25",flush=True)
 
         staff_succession=page.evaluate("""()=>{
  const s=newWorldGame({country:'JP',name:'Staff succession'}),root=company(s.playerId,s);
@@ -1636,7 +1729,7 @@ const s=newWorldGame({country:'JP',name:'Treasury survivor',era:2020});
     if(!refund&&!viaOrder){
      const trial=structuredClone(S);
      const order=worldPlaceDomesticOrder(trial,buyer.id,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R19',quantity:1,
-      unitPrice:10,maxFreight:1000000,orderDay:1,paymentDays:0,agreement:worldFreightTerms(2,1)});
+      unitPrice:10,maxFreight:1000000,orderDay:1,paymentDays:0,agreement:worldFreightTerms(2,1,2)});
      worldActOnDomesticOrder(trial,seller.id,order.id,'approve');worldResolveDomesticOrders(trial,[]);
      if(order.status!=='FILLED')throw Error('rolling dispatch '+order.result);
      processGroupMergers(trial,[]);
@@ -1644,7 +1737,7 @@ const s=newWorldGame({country:'JP',name:'Treasury survivor',era:2020});
      if(++next.month===13){next.month=1;next.year++;}
      worldRenewFreight(next,false,[]);
      const child=w.domesticOrders.find(o=>o.agreement?.previous===order.id);
-     if(!child||child.sellerId!==first.id||child.buyerId!==buyer.id||child.agreement.months!==1||child.agreement.quality!==1)
+     if(!child||child.sellerId!==first.id||child.buyerId!==buyer.id||child.agreement.months!==1||child.agreement.quality!==1||child.agreement.maxTransit!==2)
       throw Error('継続輸送の残期間を承継できません');
      worldValidateFreightAgreements(next,w.domesticOrders,w.domesticShipments);
      child.sellerId=seller.id;
@@ -2985,7 +3078,7 @@ const chainChecks={chainEvidence:true,chainBalances:true,chainMissing:true,chain
   const trial=structuredClone(S);
   worldInternationalActOrder(trial,bid,order.id,'cancel');
   const rolling=worldInternationalPlaceOrder(trial,bid,{routeId:route.id,warehouseId:warehouse.id,productId:'PRD-R19',quantity:2,
-    unitPriceSeller:100,maxPaymentBuyer:100000,orderDay:1,paymentDays:90,agreement:worldFreightTerms(3,1)});
+    unitPriceSeller:100,maxPaymentBuyer:100000,orderDay:1,paymentDays:90,agreement:worldFreightTerms(3,1,4)});
   worldInternationalActOrder(trial,sid,rolling.id,'approve');worldInternationalResolveOrders(trial,[]);
   if(rolling.status!=='FILLED')throw Error('継続国際輸送の初回出荷 '+rolling.result);
   processGroupMergers(trial,[]);
@@ -2997,7 +3090,7 @@ const chainChecks={chainEvidence:true,chainBalances:true,chainMissing:true,chain
   if(++next.month===13){next.month=1;next.year++;}
   applyWorldHistory(next);syncWorldIdentities(next);worldRenewFreight(next,true,[]);
   const child=w.internationalOrders.find(o=>o.agreement?.previous===rolling.id);
-  if(!child||participants.some(p=>child[p.role+'Id']!==p.to)||child.agreement.months!==2||child.paymentTerms.paymentDays!==90)
+  if(!child||participants.some(p=>child[p.role+'Id']!==p.to)||child.agreement.months!==2||child.paymentTerms.paymentDays!==90||child.agreement.maxTransit!==4)
    throw Error('国際輸送の契約期間と決済条件の承継');
   parsePayload(savePayload(next));
  }

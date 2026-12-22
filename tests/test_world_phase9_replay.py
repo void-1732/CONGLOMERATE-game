@@ -71,7 +71,7 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
     return r.year===era&&r.population===w.pop&&Math.abs(r.wageBase-w.wage*eraCostFactor(era))<1e-6&&
       (r.estimated?observed===null&&r.gdp>0:r.gdp===observed);
   });
-  const paid=actual.length===28&&actual.every((f,i)=>{
+  const paid=actual.length===(era===1900?28:43)&&actual.every((f,i)=>{
     const p=projection[i];
     return f.country===p.country&&p.industry===f.industry&&f.plants.reduce((n,x)=>n+x.capacity,0)===Math.round(45*p.size)
       &&f.journals.some(j=>j.text==='創業資本'&&j.fxAtPost===s.world[f.country].fx&&j.amount===localFromBase(p.seedBase,f.country,s))
@@ -123,6 +123,8 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
   delete r.worldExpansion.openingEconomy;
   const legacy=parsePayload(savePayload(r));
   return {coverage:codes.length===(era===1900?31:46)&&codes.length===Object.keys(rows).length,
+    operators:codes.every(c=>s.firms.some(f=>!f.player&&f.country===c&&f.plants.some(p=>p.capacity>0&&p.openingSpecialty)))&&
+      s.competition.maxFirms===s.firms.length+2,
     missing:codes.filter(c=>rows[c].estimated).join()===(era===1900?'EG,IR,LU,RU,TH,TR,VN':''),
     calibrated,allocation,paid,scaled,stable,historical,unchanged,openingPrices,published,regionalPricing,openingLogistics,
     priceStable:JSON.stringify(references)===JSON.stringify(allGoods.map(x=>worldOpeningCommodityPrice(r,'JP',x.id,'JP-TOK'))),
@@ -140,11 +142,22 @@ return {count:s.firms.length===58,coverage:Object.values(counts).every(n=>n>0),
      Object.values(r.worldExpansion.manufacturingTools).some(t=>t.productId==='PRD-E13'))&&
      Object.values(r.worldExpansion.manufacturingTools).every(t=>{
       const f=company(t.ownerCompanyId,r),site=f.plants.find(p=>p.id===t.plantId);
-      const expected=f.industry==='resource'?worldResourceToolId(site.openingSpecialty):WORLD_SUPPLEMENTAL_BY_ID.get(site.openingSpecialty).equipment;
+      const expected=f.industry==='auto'?'PRD-E07':f.industry==='resource'?worldResourceToolId(site.openingSpecialty):WORLD_SUPPLEMENTAL_BY_ID.get(site.openingSpecialty).equipment;
       return expected===t.productId&&worldRecipeUnlocked(f,WORLD_SUPPLEMENTAL_BY_ID.get(t.productId),era)&&
        f.journals.some(j=>j.text==='創業時の専用機械仕入 '+t.productId&&j.amount===t.assetValue);
      }),
-    paidRetail:actual.filter(f=>f.industry==='trade').every(f=>f.plants.every(p=>{
+    presses:r.firms.filter(f=>!f.player&&f.industry==='auto').every(f=>f.plants.every(p=>{
+     const tool=worldManufacturingTool(r,f.id,p.id,'PRD-E07');
+     if(era===1900)return !tool;
+     if(!tool||!tool.assetValue)return false;
+     const capacity=()=>factorySiteCapacityV0271(f,r).sites.find(x=>x.p.id===p.id).raw;
+     const equipped=capacity();
+     tool.retiredAt=ym(era,1);
+     const plain=capacity();
+     tool.retiredAt=null;
+     return equipped>plain;
+    })),
+    paidRetail:r.firms.filter(f=>f.industry==='trade').every(f=>f.plants.every(p=>{
      const stock=f.stock[p.openingSpecialty];
      return stock?.q>0&&stock.v>0&&f.journals.some(j=>j.text==='創業時の店舗商品仕入 '+p.openingSpecialty&&j.amount>0);
     })),
@@ -365,7 +378,7 @@ return {stock:stock<normal,loss:loss<stock,crisis:crisis<normal,entryBlocked,
  const plan=worldOpeningFirmPlan({...early,firms:[]});
  return {manufacturing:b.manufacturing>a.manufacturing,trade:b.trade>a.trade,
   service:b.service>=a.service,finite:[...Object.values(a),...Object.values(b)].every(x=>Number.isFinite(x)&&x>=0),
-  actual:early.firms.length===58&&late.firms.length===58,
+  actual:early.firms.length===58&&late.firms.length===73,
   diversity:new Set(early.firms.filter(f=>f.openingCohort).map(f=>f.industry)).size>=2
    &&new Set(late.firms.filter(f=>f.openingCohort).map(f=>f.industry)).size>=3,
   paid:early.firms.concat(late.firms).every(f=>acc(f,'cash')>=0),

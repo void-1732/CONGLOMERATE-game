@@ -54,8 +54,28 @@ def main():
   return new FormData(div.querySelector('form'));
  };
  const proposal=form(seller);
- for(const [k,v] of Object.entries({quantity:2,price:120,days:0,months:4,quality:95}))proposal.set(k,v);
+ for(const [k,v] of Object.entries({quantity:2,price:120,days:0,months:4,quality:95,maxTransit:2}))proposal.set(k,v);
  const reject=fn=>{try{fn();return false}catch{return true}};
+ let ai=true;
+ if(!intl){
+  const original=S;
+  S=structuredClone(original);
+  worldActOnDomesticOrder(S,buyer.id,order.id,'cancel');
+  const other=initFirm(S,{name:'Independent shipper',country,industry:'service',seedBase:1000000});
+  other.auto=true;other.plants[0].siteId='JP-TOK';syncPlant(other);syncWorldIdentities(S);ensureMAState(S);
+  if(!other.research.tree.done.includes('production-1'))other.research.tree.done.push('production-1');
+  put(other,'PRD-E16',1);put(other,'PRD-E17',1);put(other,'PRD-R04',100);put(other,key,4);
+  const alt=worldRegisterDomesticRoute(S,other.id,'JP-TOK','JP-YOK',29,'VERIFIED','JP-SHIMBASHI-YOKOHAMA');
+  const ask=worldPlaceDomesticOrder(S,buyer.id,{...fields,routeId:alt.id,unitPrice:1,maxFreight:100000});
+  const before=S.seq;
+  worldRequestFreightOffer(S,buyer.id,orders(S),ask.id);
+  const offered=ask.counter.ai&&ask.counter.price===11&&ask.counter.months===1&&ask.counter.maxTransit===1&&S.seq===before;
+  worldNegotiateFreight(S,buyer.id,orders(S),new Map([['order',ask.id]]),true);
+  S=parsePayload(savePayload(S));worldResolvePhysicalOrders(S);
+  const accepted=orders(S).find(o=>o.id===ask.id);
+  ai=offered&&accepted.sellerDecision==='AI'&&accepted.acceptedQty===3&&!check(parsePayload(savePayload(S))).length;
+  S=original;
+ }
  const badBuyer=reject(()=>worldNegotiateFreight(S,buyer.id,orders(S),proposal,false));
  worldNegotiateFreight(S,seller.id,orders(S),proposal,false);
  const pending=parsePayload(savePayload(S));
@@ -66,7 +86,7 @@ def main():
  const one=order.status==='FILLED'&&order.acceptedQty===2&&order.original.days===30&&order.paymentTerms.paymentDays===0&&acc(buyer,'cash')<cash;
  S=parsePayload(savePayload(S));
  const corrupt=fn=>{const x=structuredClone(S);fn(x);return reject(()=>parsePayload(savePayload(x)))};
- const tampering=corrupt(x=>orders(x)[0].counter.price++)&&corrupt(x=>ships(x)[0].freightReceipt+='x');
+ const tampering=corrupt(x=>orders(x)[0].agreement.maxTransit++)&&corrupt(x=>orders(x)[0].counter.price++)&&corrupt(x=>ships(x)[0].freightReceipt+='x');
  const enough=structuredClone(S);
  let full=true;
  if(!intl){
@@ -87,7 +107,8 @@ def main():
  date(3);worldResolvePhysicalOrders(S);
  const stop=orders(S).length===2&&orders(S)[1].inspected===90&&orders(S)[1].status==='REJECTED'&&
   acc(company(buyer.id),'cash')===before&&company(seller.id).stock[key].q===18;
- return {badBuyer,consent,one,tampering,series,link,audit,stop,full};
+ const shortfall=orders(S).reduce((n,o)=>n+worldFreightShortfall(S,o),0)===6&&worldFreightSummary(orders(S)[1]).includes('未履行 6 kg');
+ return {ai,shortfall,deadline:orders(S).every(o=>o.agreement.maxTransit===2),badBuyer,consent,one,tampering,series,link,audit,stop,full};
 }""", international)
             assert result["series"] == [
                 ["FILLED", 31, 4], ["FILLED", 29, 3], ["FILLED", 31, 2], ["FILLED", 30, 1]

@@ -1726,7 +1726,11 @@ function factorySiteCapacityV0271(f,s=S){
  const bonus=1+Math.min(.10,(f.research?.levels?.production||0)*.02),tech=techBenefits(f);
  const multiplier=supportBoost*bonus*(1+enterpriseSynergy(s,f).productionBoost)*(1+tech.manufacturing*.4+tech.flexible*.6);
  const sites=pf.map(p=>{
-  const raw=Math.max(0,Math.floor(p.capacity*(p.condition/100)*(FACTORY_KINDS[p.kind]?.rate||1)*siteEfficiency(f,p)*(1+.07*((p.equipmentTier||1)-1))));
+  // A press reduces cycle time only at the equipped assembly site. Workforce,
+  // plant condition and the downstream material checks still limit actual output.
+  const press=s?.worldExpansion&&worldManufacturingTool(s,f.id,p.id,'PRD-E07');
+  const pressFactor=press?1+.1*(press.condition??100)/100:1;
+  const raw=Math.max(0,Math.floor(p.capacity*(p.condition/100)*(FACTORY_KINDS[p.kind]?.rate||1)*siteEfficiency(f,p)*(1+.07*((p.equipmentTier||1)-1))*pressFactor));
   const laborInfo=workforce.byId[p.id],required=Math.max(1,laborInfo?.required||Math.ceil(p.capacity*40/54)),assigned=laborInfo?.assigned||0;
   const labor=clamp(assigned/required,0,1),possible=Math.max(0,Math.floor(raw*labor*multiplier));
   return {p,raw,required,assigned,labor,possible};
@@ -3086,6 +3090,67 @@ function procureNetwork(s,events){
 }
 
 function exportChannel(f,code,s=S){ensureNetwork(f,s);return f.distribution.contracts[code]}
+// Explicit dealer mandates travel with the models they covered. A merger
+// must neither erase the acquired channel nor multiply its quota by model count.
+function worldModelChannel(s,f,model,code){
+ return (s.worldExpansion&&model?.dealerMandates?.[code])||exportChannel(f,code,s);
+}
+function worldDealerQuotaKey(channel,code){
+ return channel.originFirmId?code+'|'+channel.originFirmId:code;
+}
+function worldDealerRoom(s,channel,code){
+ if(!s.worldExpansion||!channel.dealerPlantId)return Infinity;
+ const dealer=company(channel.dealerId,s),plant=dealer?.plants.find(p=>p.id===channel.dealerPlantId);
+ if(!isActiveCorporateFirm(dealer)||!plant||dealer.country!==code||plant.siteId!==channel.dealerSiteId||
+    !worldDomesticSiteActive(plant,channel.dealerSiteId))return 0;
+ const used=plant.dealerMonth===ym(s.year,s.month)?plant.dealerUnits:0;
+ return Math.max(0,Math.floor(plant.capacity*plant.condition/100)-used);
+}
+function worldTransferDealerMandates(from,to){
+ for(const model of from.models){
+  for(const [code,c] of Object.entries(from.distribution?.contracts??{})){
+   if(!c.dealerId||c.dealerId===to.id||model.dealerMandates?.[code])continue;
+   (model.dealerMandates??={})[code]={...c,originFirmId:from.id};
+  }
+ }
+ for(const [code,id] of Object.entries(from.distribution?.salesCorporations??{})){
+  if(id&&id!==to.id)to.distribution.salesCorporations[code]??=id;
+ }
+ if(from.distribution){from.distribution.salesCorporations={};from.distribution.contracts={};}
+}
+function worldValidateDealerMandates(s){
+ for(const f of s.firms){
+  for(const plant of f.plants){
+   if(plant.dealerMonth===undefined&&plant.dealerUnits===undefined)continue;
+   if(!Number.isSafeInteger(plant.dealerMonth)||plant.dealerMonth>ym(s.year,s.month)||
+     !Number.isSafeInteger(plant.dealerUnits)||plant.dealerUnits<1)throw Error('販売拠点の取扱実績が不正です');
+  }
+  const validate=(code,c,model)=>{
+   if(model){
+    const origin=company(c.originFirmId,s);
+    if(!origin?.integrationInto||origin.id===f.id||!c.dealerId||!Number.isSafeInteger(c.capacity)||c.capacity<1||
+     !['dealer','direct','distributor','subsidiary'].includes(c.channel))throw Error('承継販売契約が不正です');
+    const receipt=(s.groupMergerPlans??[]).find(p=>p.status==='completed'&&p.fromId===origin.id)?.succession?.obligations;
+    const original=receipt?.mandates?.find(([market])=>market===code)?.[1];
+    if(!original||!receipt.models.includes(model.id)||
+      ['capacity','channel','dealerPlantId','dealerSiteId'].some(k=>original[k]!==c[k]))throw Error('承継販売契約の原条件が不一致');
+    let party=company(original.dealerId,s);
+    const seen=new Set();
+    while(party?.integrationInto&&!seen.has(party.id)){seen.add(party.id);party=company(party.integrationInto,s);}
+    if(party?.id!==c.dealerId)throw Error('承継販売契約の契約先が不一致');
+   }
+   if(!model&&!c.dealerPlantId&&!c.dealerSiteId)return;
+   const dealer=company(c.dealerId,s);
+   if(!dealer||dealer===f||dealer.country!==code||dealer.integrationInto)throw Error('販売代理店の承継先が不正です');
+   // Retain an interrupted mandate if a plant was sold or closed. It provides
+   // no quota until the principal appoints an operating replacement.
+   if((c.dealerSiteId||c.dealerPlantId)&&(!c.dealerPlantId||!c.dealerSiteId||findSite(c.dealerSiteId)?.country!==code||
+     !WORLD_SITE_CITIES[c.dealerSiteId]))throw Error('販売代理店の都市が不正です');
+  };
+  for(const [code,c] of Object.entries(f.distribution?.contracts??{}))validate(code,c,false);
+  for(const m of f.models)for(const [code,c] of Object.entries(m.dealerMandates??{}))validate(code,c,m);
+ }
+}
 function distributionPages(){const f=current();ensureNetwork(f);const edit=canEdit(f);const month=ym(S.year,S.month);return titlePage('販売店網・輸出・地域販売法人','販売店の契約先をゲーム内企業で指定できます。買収・新設した現地子会社も選択可能です。',tag('契約・物流・出荷'))+(!edit?noaccess():'')+`<div class="grid"><section class="panel span8"><h2>国別販売ネットワーク</h2><div class="scroll"><table><thead><tr><th>市場</th><th>販売方式</th><th>契約先企業</th><th class="num">月間出荷上限</th><th class="num">輸送月数</th><th class="num">現地販売法人</th></tr></thead><tbody>${Object.keys(S.world).map(code=>{const c=exportChannel(f,code),agency=f.distribution.salesCorporations[code];return `<tr><td><b>${NAMES[code]}</b></td><td><select id="channel_${code}" ${edit?'':'disabled'}>${[['direct','直接販売'],['dealer','販売店契約'],['distributor','地域販売網'],['subsidiary','地域販売法人代理']].map(([v,label])=>`<option value="${v}" ${c.channel===v?'selected':''} ${v==='subsidiary'&&!agency?'disabled':''}>${label}</option>`).join('')}</select></td><td><select id="dealer_${code}" ${edit?'':'disabled'}>
  <option value="">最終顧客への直接販売</option>${S.firms.filter(x=>x.country===code&&x.id!==f.id&&x.lifecycle?.phase!=='withdrawn'&&x.reorgStatus!=='integrated').map(x=>`<option value="${esc(x.id)}" ${c.dealerId===x.id?'selected':''}>${esc(x.name)}${controller(S,x.id)?'【グループ】':''}</option>`).join('')}</select></td><td class="num"><input id="capacity_${code}" type="number" min="1" max="10000" value="${c.capacity}" style="width:86px" ${edit?'':'disabled'}></td><td class="num">${code===f.country?0:code==='US'||f.country==='US'?2:1}</td><td>${agency?esc(company(agency)?.name||agency):'なし'}</td></tr>`}).join('')}</tbody></table></div><div class="row" style="margin-top:15px"><button class="btn primary" data-action="saveDistribution" ${edit?'':'disabled'}>販売網の契約条件を設定</button></div><p class="footnote">海外出荷は輸送中資産に振替後、到着月に外部売上を計上します。出荷費用は契約方式・輸送距離により変動。国内販売は当月引渡しです。販路の新設・出荷能力増加には投資資金が必要です。</p></section>
  <section class="panel span4"><h2>地域販売法人の設立</h2><div class="field"><label>設立国（自国以外）</label><select id="salesCorpCountry" ${edit?'':'disabled'}>${Object.keys(S.world).filter(c=>c!==f.country&&!f.distribution.salesCorporations[c]).map(c=>`<option value="${c}">${NAMES[c]}</option>`).join('')||'<option value="">設立できる市場なし</option>'}</select></div><p class="hint">現地販売会社を資本金払込で設立します。別法人・別帳簿として保有し、輸出先の販売活動を支援します。契約先企業は国別一覧で選択します。自動的なグループ内現金移動はありません。</p><button class="btn" data-action="establishSalesCorp" ${edit?'':'disabled'}>現地販売法人を設立（450,000円相当）</button><p class="footnote">試作版は現地販売法人が代理店として販売能力を支援し、最終顧客への売上は製造元に帰属します。商品所有権移転を伴うグループ内卸売・移転価格調整は未実装です。</p></section>
@@ -3102,12 +3167,21 @@ function saveDistribution(){let before=null;try{
   if(channel!==old.channel||capacity>old.capacity||newMarket){
    setupCost+=Math.round(Math.max(0,capacity-old.capacity)*(channel==='distributor'?450:channel==='subsidiary'?280:300)+(channel!==old.channel?9000:0)+(newMarket?12000:0));
   }
-  proposed.push({code,old,channel,capacity,dealerId});
+  const dealerPlantId=S.worldExpansion&&channel!=='direct'?(inputValue('dealerPlant_'+code)||''):'';
+  const branch=dealerPlantId&&dealer?.plants.find(p=>p.id===dealerPlantId);
+  if(dealerPlantId&&(!branch||!worldDomesticSiteActive(branch,branch.siteId)||findSite(branch.siteId)?.country!==code||
+     !WORLD_SITE_CITIES[branch.siteId]))throw Error(NAMES[code]+'の契約先法人と販売拠点をそろえてください');
+  proposed.push({code,old,channel,capacity,dealerId,dealerPlantId,dealerSiteId:branch?.siteId});
  }
  const localCost=localFromBase(setupCost,f.country);if(localCost>acc(f,'cash'))throw Error('販売店契約・物流投資に必要な資金が不足しています：'+baseMoney(cents(setupCost)));
  before=structuredClone(S);
  if(localCost)post(f,{advert:localCost},{cash:localCost},'国別販売店契約・物流能力の新規投資','operating');
- for(const {code,old,channel,capacity,dealerId} of proposed){f.distribution.contracts[code]={...old,channel,capacity,dealerId};
+ for(const {code,old,channel,capacity,dealerId,dealerPlantId,dealerSiteId} of proposed){
+  const contract=f.distribution.contracts[code]={...old,channel,capacity,dealerId};
+  if(dealerPlantId)Object.assign(contract,{dealerPlantId,dealerSiteId});
+  else {delete contract.dealerPlantId;delete contract.dealerSiteId;}
+  if(S.worldExpansion&&document.getElementById('unifyDealer_'+code)?.checked)
+   for(const m of f.models)if(m.dealerMandates)delete m.dealerMandates[code];
   if(!f.marketPresence.includes(code)&&channel!=='direct')f.marketPresence.push(code);
   if(channel==='dealer'||channel==='distributor'||channel==='subsidiary')f.dealers[code]=Math.max(f.dealers[code]||0,channel==='subsidiary'?65:35);
  }
@@ -3121,6 +3195,7 @@ function establishSalesCorporation(){let prior=null;try{const f=current(),code=i
  child.owners=[{id:f.id,econ:1,vote:1}];child.purpose='regional-sales-agent';
  registerEquityLink(S,{parentId:f.id,childId:child.id,ratio:1,kind:'foundation',considerationLocal:amount,buyerJournal,childJournal:child.journals.find(j=>j.text==='創業資本')?.id,bookEquityBase:baseFromLocal(amount,f.country),cashAcquiredBase:baseFromLocal(acc(child,'cash'),child.country)});
  f.distribution.salesCorporations[code]=child.id;f.distribution.contracts[code]={...f.distribution.contracts[code],channel:'subsidiary',dealerId:child.id,capacity:Math.max(60,f.distribution.contracts[code].capacity)};
+ delete f.distribution.contracts[code].dealerPlantId;delete f.distribution.contracts[code].dealerSiteId;
  if(!f.marketPresence.includes(code))f.marketPresence.push(code);f.dealers[code]=Math.max(f.dealers[code]||0,65);
  if(quote){if(-acc(child,'capital')!==quote.local||acc(child,'cash')<0)throw Error('設立先の払込資本・初期事業資金が不足しています');syncWorldIdentities(S);}
  const errs=check(S),c=consolidate(S);if(errs.length||c.errors.length)throw Error('設立後の会計検算失敗：'+[...errs,...c.errors].join('／'));
@@ -3179,7 +3254,7 @@ function deliverExports(s,events){
 
 function exportShipment(s,f,key,qty,unitPrice,code,events,segment=null){ensureNetwork(f,s);const {cost,batches}=takeFinishedGoods(f,key,qty);
  post(f,{goodsTransit:cost},{goods:cost},'海外輸送中の完成品へ振替 '+qty+'台','operating',s);
- const channel=exportChannel(f,code,s),mult=channel.channel==='direct'?1.25:channel.channel==='subsidiary'?.84:channel.channel==='distributor'?.94:1.06;
+ const channel=worldModelChannel(s,f,f.models.find(m=>m.id===key),code),mult=channel.channel==='direct'?1.25:channel.channel==='subsidiary'?.84:channel.channel==='distributor'?.94:1.06;
  const transportBase=Math.round(unitPrice*qty*.05*mult+qty*(code==='US'||f.country==='US'?120:60));
  spendExpense(f,'otherExpense',localFromBase(transportBase,f.country,s),'国際輸送・通関・販売チャネル費用','operating',s);
  f.distribution.outbound.push({id:'EXP'+s.seq++,key,qty,country:code,unitPriceBase:unitPrice*(1-.04),bookCost:cost,...(batches?{bomSources:batches}:{}),transportBase,dealerFirmId:channel.dealerId||null,segment,due:ym(s.year,s.month)+(code==='US'||f.country==='US'?2:1)});
@@ -3192,7 +3267,7 @@ function recordVehicleProfit(f,key,code,q,gross,cost,s=S){
 }
 function productEconomicsPanel(f){ensureNetwork(f);const models=f.models.filter(m=>m.status==='active'||m.status==='legacy');return `<section class="panel span12"><h2>車種別の製造原価・売価・粗利益</h2><p class="hint">標準原価見積りは現在の原材料・部品価格・労務・設備を基準とした予測。実原価は実際の材料払出・賃金・償却を完成車へ按分した平均在庫原価です。</p><div class="scroll"><table><thead><tr><th>モデル</th><th class="num">完成品在庫数</th><th class="num">資材時価見積り/台</th><th class="num">総製造費見積り/台</th><th class="num">実在庫製造原価/台</th><th class="num">販売設定価格/台</th><th class="num">実販売</th><th class="num">実売上−実売上原価</th></tr></thead><tbody>${models.map(m=>{const q=productCostQuote(f,m.design||DESIGN_DEFAULT),inventory=f.goods[m.id]||{q:0,v:0},avg=inventory.q?Math.round(inventory.v/inventory.q):0,act=f.modelEconomics?.[m.id];return `<tr><td><b>${esc(m.name)}</b></td><td class="num">${nfmt(inventory.q)}台</td><td class="num">${baseMoney(cents(q.materials))}</td><td class="num">${baseMoney(cents(q.unitCost))}</td><td class="num">${inventory.q?fnum(f,avg):'在庫なし'}</td><td class="num">${baseMoney(cents(m.priceBase))}</td><td class="num">${act?.units||0}台</td><td class="num ${act&&act.sales-act.cogs<0?'negative':'positive'}">${act?fnum(f,act.sales-act.cogs):'—'}</td></tr>`}).join('')}</tbody></table></div><p class="footnote">実売上−売上原価がマイナスなら、その車の実販売は粗損失です。工場固定費・研究費・販路投資・輸送費はさらに利益を圧迫します。輸出中の商品は到着時に売上計上します。</p></section>`}
 
-function supplyAndChannelQuote(f,model,code,s=S){const quote=productCostQuote(f,model.design||DESIGN_DEFAULT,s),channel=exportChannel(f,code,s),freight=code===f.country?0:Math.round(model.priceBase*.05*(channel.channel==='subsidiary'?.84:channel.channel==='direct'?1.25:1));return {...quote,freight,estimatedFullCost:quote.unitCost+freight,listedPrice:code===f.country?model.priceBase:Math.round(model.priceBase*.96)};}
+function supplyAndChannelQuote(f,model,code,s=S){const quote=productCostQuote(f,model.design||DESIGN_DEFAULT,s),channel=worldModelChannel(s,f,model,code),freight=code===f.country?0:Math.round(model.priceBase*.05*(channel.channel==='subsidiary'?.84:channel.channel==='direct'?1.25:1));return {...quote,freight,estimatedFullCost:quote.unitCost+freight,listedPrice:code===f.country?model.priceBase:Math.round(model.priceBase*.96)};}
 
 /* v0.9 — N1-B competitor ecology / N2-B shared services / G7-B HR.
    The constants are provisional gameplay tunings, NOT specifications SPEC-095+.
@@ -3325,7 +3400,9 @@ function competitorEvolution(s,events){
   }
  }
  // Keep the supported record ceiling while allowing a new operator to fill a vacancy.
- const recordLimit=s.worldExpansion?WORLD_MAX_COMPETITION_RECORDS:s.competition.maxFirms;
+ const recordLimit=s.worldExpansion&&s.startYear===2020?
+  WORLD_MAX_COMPETITION_RECORDS+Math.max(0,s.competition.maxFirms-60):
+  s.worldExpansion?WORLD_MAX_COMPETITION_RECORDS:s.competition.maxFirms;
  if(s.month!==1||month<=s.competition.lastEntry+6||s.firms.length>=recordLimit)return;
  const aggregate=s.worldExpansion?worldIndustryAggregate(s,true):null;
  const eligible=aggregate?Object.values(aggregate).reduce((n,r)=>n+r.active,0):s.firms.filter(isActiveCorporateFirm).length;
@@ -3458,7 +3535,10 @@ function worldOpeningFirmPlan(s){
  }));
  const sorted=[...weights.values()].sort((a,b)=>a-b),median=sorted[Math.floor(sorted.length/2)]??1;
  const counts=new Map(codes.map(code=>[code,s.firms.filter(f=>!f.player&&f.country===code).length]));
- const plan=[],limit=58,sectorCounts=new Map(codes.map(code=>[code,{}]));
+ // Retain the historical baseline, then cover every unserved jurisdiction
+ // before assigning the final two discretionary GDP-weighted slots.
+ const unserved=codes.filter(c=>!counts.get(c));
+ const plan=[],limit=Math.max(58,s.firms.length+unserved.length+2),sectorCounts=new Map(codes.map(code=>[code,{}]));
  for(const f of s.firms)if(!f.player&&sectorCounts.has(f.country)){
   const row=sectorCounts.get(f.country),k=f.industry==='auto'?'manufacturing':f.industry;row[k]=(row[k]??0)+1;
  }
@@ -3494,9 +3574,7 @@ function worldOpeningFirmPlan(s){
    industry,size,openingCohort:true,seedBase:Math.round(sectorCapital*size*eraCostFactor(year)),strategy:['balanced','growth','profit','tech'][n%4]});
   counts.set(code,n+1);
  };
- for(const code of codes.filter(c=>!counts.get(c)).sort((a,b)=>weights.get(b)-weights.get(a)||a.localeCompare(b))){
-  if(s.firms.length+plan.length>=limit)break;append(code);
- }
+ for(const code of unserved.sort((a,b)=>weights.get(b)-weights.get(a)||a.localeCompare(b)))append(code);
  while(s.firms.length+plan.length<limit){
   const code=[...codes].sort((a,b)=>weights.get(b)/(counts.get(b)+1)-weights.get(a)/(counts.get(a)+1)||a.localeCompare(b))[0];
   if(!code)break;append(code);
@@ -4110,7 +4188,9 @@ function siblingMergerEligibility(s,parent,from,to,actor='player',exchange=null)
  if(from.projects?.length||from.partOperations?.engineering?.projects?.length)throw Error('統合元の開発・研究案件を完了してください');
  if(from.partOperations?.inventoryLots?.length||from.partOperations?.productionPlans?.length||from.partOperations?.approvedModels?.length||from.models.some(m=>m.componentMode==='detailed'))throw Error('BOM・部品の取引や在庫を解消してください');
  if(from.factoryOps?.mode!==to.factoryOps?.mode)throw Error('製造方式をそろえてください');
- if(from.distribution?.outbound?.length||from.supply?.inbound?.length||from.interplant?.shipments?.length||from.factoryOps?.shipments?.length)throw Error('未到着の輸送・調達を検収してください');
+ if(s.worldExpansion){
+  if(!phase8TransitSafe(s,from,to))throw Error('未着貨物の原価・拠点・取引先が承継条件を満たしません');
+ }else if(Object.values(phase8TransitQueues(from)).some(rows=>rows.length))throw Error('未到着の輸送・調達を検収してください');
  if((to.loans?.some(l=>l.parent)&&(!s.worldExpansion||!phase8BankBorrowerSuccessionSafe(s,to,from)))||
     (from.loans?.some(l=>l.parent)&&(!s.worldExpansion||!phase8BankBorrowerSuccessionSafe(s,from,to))))throw Error('未対応の会社間貸付を先に清算してください');
  if(from.treasuryShares||from.treasuryCostLocal)throw Error('統合元の自己株式を消却してください');
@@ -4122,7 +4202,7 @@ function siblingMergerEligibility(s,parent,from,to,actor='player',exchange=null)
  const lenderMoves=s.worldExpansion?phase8BankLenderMoves(s,from,to):[];
  if(lenderMoves===null)throw Error('未対応の貸出債権・引当金を精算してください');
  if(s.worldExpansion&&phase8DepositMoves(s,from,to)===null)throw Error('未対応の預金・分別準備金を先に精算してください');
- const allowed=new Set(['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits','worldStoredStock','worldInsuranceUnearned','worldInsuranceReserve','worldShipmentStock','worldCustomerAdvances','worldInsurancePrepaid','worldSupplierAdvances','worldConstructionWip','worldImportDutyPrepaid','worldInternationalReceivable','worldInternationalPayable','worldInternationalDutyPayable','worldBankRemittance','worldDomesticReceivable','worldDomesticPayable']:[])]);
+ const allowed=new Set(['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['materialsTransit','goodsTransit','loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits','worldStoredStock','worldInsuranceUnearned','worldInsuranceReserve','worldShipmentStock','worldCustomerAdvances','worldInsurancePrepaid','worldSupplierAdvances','worldConstructionWip','worldImportDutyPrepaid','worldInternationalReceivable','worldInternationalPayable','worldInternationalDutyPayable','worldBankRemittance','worldDomesticReceivable','worldDomesticPayable']:[])]);
  for(const [k,t] of Object.entries(ACCTYPE))if(['asset','liability','contra','contraEquity'].includes(t)&&!allowed.has(k)&&acc(from,k))throw Error('統合元の未対応勘定 '+k+' を精算してください');
  if(from.loans?.some(l=>!Number.isSafeInteger(l.outstanding)||l.outstanding<0)||Math.abs((from.loans||[]).reduce((n,l)=>n+l.outstanding,0)+acc(from,'debt'))>1)throw Error('借入契約の元本残高が一致しません');
  if(Object.values(from.stock).reduce((a,l)=>a+(l.v||0),0)!==acc(from,'materials')||Object.values(from.goods).reduce((a,l)=>a+(l.v||0),0)!==acc(from,'goods'))throw Error('在庫数量・原価台帳に差異があります');
@@ -4176,7 +4256,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player',exch
  const constructionSellerMoves=s.worldExpansion?phase8ConstructionSellerMoves(s,from,to):[];
  const logisticsOrderMoves=s.worldExpansion?phase8LogisticsOrderMoves(s,from,to):[];
  const fDr={},fCr={},tDr={},tCr={};
- for(const k of ['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits','worldStoredStock','worldInsuranceUnearned','worldInsuranceReserve','worldShipmentStock','worldCustomerAdvances','worldInsurancePrepaid','worldSupplierAdvances','worldConstructionWip','worldImportDutyPrepaid','worldInternationalReceivable','worldInternationalPayable','worldInternationalDutyPayable','worldBankRemittance','worldDomesticReceivable','worldDomesticPayable']:[])]){
+ for(const k of ['cash','materials','goods','ppe','accdep','debt','ar','payable','wagesDue','taxDue','interestDue','resourceRights','investment',...(s.worldExpansion?['materialsTransit','goodsTransit','loanrec','bankLoanAllowance','worldBankDeposits','worldBankReserve','worldDemandDeposits','worldStoredStock','worldInsuranceUnearned','worldInsuranceReserve','worldShipmentStock','worldCustomerAdvances','worldInsurancePrepaid','worldSupplierAdvances','worldConstructionWip','worldImportDutyPrepaid','worldInternationalReceivable','worldInternationalPayable','worldInternationalDutyPayable','worldBankRemittance','worldDomesticReceivable','worldDomesticPayable']:[])]){
   const n=acc(from,k);if(n>0){fCr[k]=n;tDr[k]=n;}else if(n<0){fDr[k]=-n;tCr[k]=-n;}
  }
  if(transferredEquity>0){fDr.capital=transferredEquity;tCr.capital=transferredEquity;}
@@ -4190,7 +4270,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player',exch
   const sourcePost=from.journals.at(-1),targetPost=to.journals.at(-1);
   succession.accountTransfer=structuredClone({amount:sourcePost.amount,dr:sourcePost.dr,cr:sourcePost.cr});
   sourcePost.mergerAccountReceipt=true;targetPost.mergerAccountReceipt=true;
-  succession.obligations=phase8Obligations(from);
+  succession.obligations=phase8Obligations(s,from);
   sourcePost.mergerObligations=structuredClone(succession.obligations);
   targetPost.mergerObligations=structuredClone(succession.obligations);
   succession.staffMove=staffMove;from.journals.at(-1).mergerStaff=structuredClone(staffMove);to.journals.at(-1).mergerStaff=structuredClone(staffMove);
@@ -4227,6 +4307,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player',exch
   if(interest){succession.lenderScheduledAr=from.receivables.reduce((n,r)=>n+r.amount,0);
    to.journals.at(-1).mergerLenderInterest=lenderMoves.filter(m=>m.interest).map(m=>({id:m.id,amount:m.interest}));}
  }
+ if(s.worldExpansion)phase8MoveTransit(s,from,to);
  to.plants.push(...from.plants);from.plants=[];
  for(const m of from.models)worldVehicleCarryPriceBasis(s,from,m);
  to.models.push(...from.models);from.models=[];
@@ -4262,6 +4343,7 @@ function mergeWhollyOwnedSubsidiaries(s,parentId,fromId,toId,actor='player',exch
  phase8CarryMergedBrand(from,to);
  from.rnd.budgetBase=0;from.auto=false;from.delegate.mode='manual';
  from.reorgStatus='integrated';from.integrationInto=to.id;
+ if(s.worldExpansion)ensureSupplyNetwork(s);
  from.lifecycle??={phase:'active'};from.lifecycle.lastAction='完全子会社間吸収統合済（履歴用法人・営業停止）';
  syncPlant(from);syncPlant(to);
  const entry={kind:to.id===parent.id?'parent-merger':'sibling-merger',source:from.id,target:to.id,parent:parent.id,sourceName:from.name,targetName:to.name,bookValue:transferredEquity,fee:0,...(succession?{succession}:{})};
@@ -4536,6 +4618,8 @@ function validateGroupMergerPlans(s){
   if(!Number.isSafeInteger(staffCutoff)||staffCutoff<1||staffCutoff>s.seq)issues.push('人員承継の適用開始が不正');
   const obligationsCutoff=s.worldExpansion.mergerObligationsFromSeq??s.seq;
   if(!Number.isSafeInteger(obligationsCutoff)||obligationsCutoff<1||obligationsCutoff>s.seq)issues.push('合併明細の適用開始が不正');
+  const collateralCutoff=s.worldExpansion.collateralSettlementFromSeq??s.seq;
+  if(!Number.isSafeInteger(collateralCutoff)||collateralCutoff<1||collateralCutoff>s.seq)issues.push('担保弁済の適用開始が不正');
   const accountCutoff=s.worldExpansion.mergerAccountsFromSeq??s.seq;
   if(!Number.isSafeInteger(accountCutoff)||accountCutoff<1||accountCutoff>s.seq)issues.push('会計承継証憑の適用開始が不正');
   const archiveCutoff=s.worldExpansion.mergerAccountArchiveFromSeq??s.seq;
@@ -5400,15 +5484,21 @@ function largestRemainderV031(eligible,total){
 }
 function salesRoomV031(s,x,code,remaining){
  const inventory=Math.max(0,Math.floor(x.f.goods[x.m.id]?.q||0));
- const channel=exportChannel(x.f,code,s);
- const already=x.f._shipmentsThisMonth?.[code]||0;
+ const channel=worldModelChannel(s,x.f,x.m,code);
+ const already=x.f._shipmentsThisMonth?.[worldDealerQuotaKey(channel,code)]||0;
  const available=Math.max(0,Math.floor((channel.capacity||0)*(1+enterpriseSynergy(s,x.f).distributionBoost))-already);
- return Math.min(inventory,available,remaining);
+ return Math.min(inventory,available,remaining,worldDealerRoom(s,channel,code));
 }
 function bookModelSalesV031(s,x,code,segment,units,events){
  if(!units)return;
  const f=x.f,m=x.m;
- f._shipmentsThisMonth??={};f._shipmentsThisMonth[code]=(f._shipmentsThisMonth[code]||0)+units;
+ const channel=worldModelChannel(s,f,m,code),quota=worldDealerQuotaKey(channel,code);
+ if(s.worldExpansion&&channel.dealerPlantId){
+  if(units>worldDealerRoom(s,channel,code))throw Error('都市別販売枠を超えています');
+  const plant=company(channel.dealerId,s).plants.find(p=>p.id===channel.dealerPlantId),month=ym(s.year,s.month);
+  plant.dealerUnits=(plant.dealerMonth===month?plant.dealerUnits:0)+units;plant.dealerMonth=month;
+ }
+ f._shipmentsThisMonth??={};f._shipmentsThisMonth[quota]=(f._shipmentsThisMonth[quota]||0)+units;
  if(code===f.country)sellGoods(s,f,m.id,units,m.priceBase,code,events,segment);
  else exportShipment(s,f,m.id,units,m.priceBase,code,events,segment);
 }
@@ -6349,6 +6439,8 @@ function phase7AuditCollateral(s,e,sale,asset,price){
  if(!before&&sale.securedJournal===undefined&&sale.collateralSettlement===undefined)return;
  const journal=phase8PMIJournal(company(e.firmId,s),sale.securedJournal);
  const p=e.creditorPayments?.find(x=>x.journal===sale.securedJournal);
+ if(sale.sellerJournal>=(w.collateralSettlementFromSeq??s.seq)&&p?.settlementVersion!==1)
+  throw Error('担保処分の弁済明細がありません');
  if(p?.settlementVersion===1||sale.collateralSettlement||journal?.collateralSettlement){
   const expected={loanId:bank?.id,principal:before,paid:Math.min(before,price),
    shortfall:Math.max(0,before-price),surplus:Math.max(0,price-before)};
@@ -10396,6 +10488,7 @@ function parsePayload(raw){if(typeof raw!=='string')throw Error('保存データ
   s.worldExpansion.mergerStaffFromSeq??=s.seq;
   s.worldExpansion.mergerSharesFromSeq??=s.seq;
   s.worldExpansion.mergerObligationsFromSeq??=s.seq;
+  s.worldExpansion.collateralSettlementFromSeq??=s.seq;
   s.worldExpansion.mergerAccountsFromSeq??=s.seq;
   s.worldExpansion.mergerAccountArchiveFromSeq??=s.seq;
  s.worldExpansion.miningLandFromSeq??=s.seq;
@@ -13531,8 +13624,147 @@ function phase8ExternalBorrowerAt(s,r,journal=Infinity){
  for(const p of plans){if(p.fromId!==id)throw Error('外部借入承継の経路が不正');id=p.toId;}
  return id;
 }
-function phase8Obligations(f){
- return structuredClone({receivables:f.receivables,payables:f.payables,
+// Keep pre-catalog shipments on the original fulfillment paths. Purchases have
+// no booked transit asset until receipt. The other three queues carry book cost.
+function phase8TransitQueues(f){
+ return {parts:f.interplant?.shipments??[],modules:f.factoryOps?.shipments??[],
+  exports:f.distribution?.outbound??[],purchases:f.supply?.inbound??[]};
+}
+function phase8TransitManifest(s,f){
+ const manifest=[];
+ for(const [kind,rows] of Object.entries(phase8TransitQueues(f)))for(const row of rows)manifest.push({kind,row});
+ // Another firm's order can survive the absorption of its supplier.
+ for(const buyer of s.firms)if(buyer!==f)for(const row of buyer.supply?.inbound??[]){
+  if(row.supplierId==='CORP:'+f.id+':'+row.type)manifest.push({kind:'sales',buyerId:buyer.id,row});
+ }
+ return manifest;
+}
+function phase8TransitTotals(manifest,plants,models){
+ const ids=new Set(),totals={materialsTransit:0,goodsTransit:0};
+ for(const {kind,row:r} of manifest){
+  if(!r||typeof r.id!=='string'||!r.id||ids.has(r.id)||!Number.isSafeInteger(r.qty)||r.qty<=0||!Number.isSafeInteger(r.due))return null;
+  ids.add(r.id);
+  if(kind==='purchases'||kind==='sales'){
+   if(!SUPPLY_TYPES.includes(r.type)||!Number.isFinite(r.totalBase)||r.totalBase<0||typeof r.supplierId!=='string'||!r.supplierId)return null;
+   continue;
+  }
+  if(!Number.isSafeInteger(r.bookCost)||r.bookCost<0)return null;
+  if(kind==='exports'){
+   if(!models.includes(r.key)||!Number.isFinite(r.unitPriceBase)||r.unitPriceBase<=0)return null;
+   totals.goodsTransit+=r.bookCost;
+  }else{
+   if(!['parts','modules'].includes(kind)||r.to===r.from||!plants.includes(r.to)||!plants.includes(r.from)||
+     (kind==='modules'&&!V21_MODULE_TYPES.includes(r.typ)))return null;
+   totals.materialsTransit+=r.bookCost;
+  }
+ }
+ return totals;
+}
+function phase8TransitSafe(s,from,to){
+ const manifest=phase8TransitManifest(s,from);
+ const totals=phase8TransitTotals(manifest,from.plants.map(p=>p.id),from.models.map(m=>m.id));
+ if(!totals||!Object.entries(totals).every(([k,n])=>Number.isSafeInteger(n)&&n===acc(from,k)))return false;
+ if(!manifest.length)return true;
+ const counts=new Map();
+ for(const f of s.firms)for(const rows of Object.values(phase8TransitQueues(f)))for(const r of rows)counts.set(r.id,(counts.get(r.id)??0)+1);
+ return manifest.every(({kind,buyerId,row})=>{
+  if(counts.get(row.id)!==1)return false;
+  if(kind==='sales')return buyerId!==to.id||row.manualGroup===true;
+  if(kind==='purchases'){
+   if(row.supplierId==='CORP:'+from.id+':'+row.type)return false;
+   if(row.supplierId==='CORP:'+to.id+':'+row.type)return row.manualGroup===true;
+   if(row.supplierId.startsWith('CORP:')){
+    const vendor=company(row.supplierId.split(':')[1],s);
+    return !!vendor&&row.supplierId==='CORP:'+vendor.id+':'+row.type;
+   }
+  }
+  return kind!=='exports'||row.dealerFirmId!==to.id;
+ });
+}
+function phase8MoveTransit(s,from,to){
+ ensureNetwork(to,s);
+ worldTransferDealerMandates(from,to);
+ const source=phase8TransitQueues(from),target=phase8TransitQueues(to);
+ for(const [kind,rows] of Object.entries(source)){
+  for(const row of rows)target[kind].push(row);
+  rows.length=0;
+ }
+ // The two parties now coincide. These unbilled manual orders reserve
+ // existing stock only. Extinguish the reservation without a second receipt.
+ to.supply.inbound=to.supply.inbound.filter(r=>!r.manualGroup||
+  (r.supplierId!=='CORP:'+from.id+':'+r.type&&r.supplierId!=='CORP:'+to.id+':'+r.type));
+ // The node is keyed by owner and product. Preserve the ordered quantities,
+ // original prices, reserved stocks, shipment IDs and delivery dates.
+ for(const f of s.firms){
+  for(const order of f.supply?.inbound??[])if(order.supplierId==='CORP:'+from.id+':'+order.type)
+   order.supplierId='CORP:'+to.id+':'+order.type;
+  for(const [type,c] of Object.entries(f.supply?.contracts??{})){
+   for(const k of ['supplierId','backupId'])if(c[k]==='CORP:'+from.id+':'+type)
+    c[k]=f===to?(k==='supplierId'?npcIdV033(f.country,type):''):'CORP:'+to.id+':'+type;
+   if(c.backupId==='CORP:'+to.id+':'+type&&c.backupId===c.supplierId)c.backupId='';
+  }
+  for(const row of f.distribution?.outbound??[])if(row.dealerFirmId===from.id)row.dealerFirmId=to.id;
+  for(const book of [f.distribution?.contracts,...f.models.map(m=>m.dealerMandates)]){
+   if(!book)continue;
+   for(const [code,c] of Object.entries(book))if(c.dealerId===from.id||f===from&&c.dealerId===to.id){
+    if(f!==to&&f!==from)c.dealerId=to.id;
+    else if(c.originFirmId)delete book[code];
+    else {c.dealerId='';c.channel='direct';delete c.dealerPlantId;delete c.dealerSiteId;}
+   }
+  }
+  for(const [country,id] of Object.entries(f.distribution?.salesCorporations??{}))if(id===from.id){
+   if(f===to)delete f.distribution.salesCorporations[country];else f.distribution.salesCorporations[country]=to.id;
+  }
+ }
+}
+function phase8AuditTransit(s,p,o,owner,transfer,fail){
+ const manifest=o.transit??[];
+ if(!Array.isArray(manifest))fail();
+ const totals=phase8TransitTotals(manifest,o.plants,o.models);
+ if(!totals||Object.entries(totals).some(([k,n])=>n!==-journalAccountFlow(transfer,k)))fail();
+ if(!manifest.length)return;
+ const successor=id=>{
+  let f=company(id,s);
+  const seen=new Set();
+  while(f?.integrationInto){if(seen.has(f.id))fail();seen.add(f.id);f=company(f.integrationInto,s);}
+  if(!f)fail();return f;
+ };
+ const ids=new Set(manifest.map(m=>m.row.id)),live=new Map();
+ for(const f of s.firms)for(const [kind,rows] of Object.entries(phase8TransitQueues(f)))for(const row of rows){
+  if(!ids.has(row.id))continue;
+  if(live.has(row.id))fail();
+  live.set(row.id,{kind,f,row});
+ }
+ for(const {kind,buyerId,row} of manifest){
+  const holder=kind==='sales'?successor(buyerId):owner,entry=live.get(row.id);
+  if(entry&&(entry.f!==holder||entry.kind!==(kind==='sales'?'purchases':kind)))fail();
+  const expected={...row};
+  if(kind==='sales'&&row.supplierId!=='CORP:'+p.fromId+':'+row.type)fail();
+  if(kind==='sales'||kind==='purchases'){
+   if(row.supplierId.startsWith('CORP:'))expected.supplierId='CORP:'+successor(row.supplierId.split(':')[1]).id+':'+row.type;
+   if(row.manualGroup&&expected.supplierId==='CORP:'+holder.id+':'+row.type){
+    if(entry)fail();
+    continue;
+   }
+   if(entry&&entry.row.supplierId!==expected.supplierId)fail();
+  }
+  if(kind==='exports'&&row.dealerFirmId)expected.dealerFirmId=successor(row.dealerFirmId).id;
+  // Partial deliveries, backorders and canceled exports may change after
+  // maturity. Prior to the first due month the inherited lot is indivisible.
+  if(row.due<=ym(s.year,s.month)){
+   if(entry&&['parts','modules'].includes(kind)&&JSON.stringify(entry.row)!==JSON.stringify(expected))fail();
+   if(entry&&(entry.row.qty>row.qty||entry.row.due<row.due))fail();
+   continue;
+  }
+  if(kind==='exports'&&!entry&&holder.models.some(m=>m.id===row.key&&m.status==='retired'))continue;
+  if(!entry||JSON.stringify(entry.row)!==JSON.stringify(expected))fail();
+ }
+}
+function phase8Obligations(s,f){
+ const transit=phase8TransitManifest(s,f);
+ const mandates=Object.entries(f.distribution?.contracts??{}).filter(([,c])=>c.dealerId);
+ const inherited=f.models.filter(m=>m.dealerMandates).map(m=>[m.id,m.dealerMandates]);
+ return structuredClone({...(mandates.length||inherited.length?{mandates,inherited}:{}),...(transit.length?{transit}:{}),receivables:f.receivables,payables:f.payables,
   loans:f.loans.map(l=>({id:l.id,due:l.due,rate:l.rate,parent:l.parent??null,
    principal:l.outstanding,interest:l.interestOutstanding??0})),
   ...(V21_MODULE_TYPES.some(k=>f.stock[k]?.q)?{siteModules:f.factoryOps.siteModules}:{}),
@@ -13568,6 +13800,7 @@ function phase8ValidateObligations(s,p,fj,tj){
   }
  }
  if(!transfer||new Set(o.plants).size!==o.plants.length||new Set(o.models).size!==o.models.length)fail();
+ phase8AuditTransit(s,p,o,owner,transfer,fail);
  for(const [k,account] of [['stock','materials'],['goods','goods']]){
   const items=o.inventory.filter(x=>x.k===k);
   if(items.some(x=>!Number.isSafeInteger(x.q)||x.q<0||!Number.isSafeInteger(x.v)||x.v<0)||
@@ -14335,7 +14568,7 @@ function phase8ValidateSuccession(s,p){
 function phase8MergerSettlementSafe(s,buyer,target){
  // Do not implicitly reassign an unsupported third-party claim, reservation, or world ledger.
  const lenderMoves=phase8BankLenderMoves(s,target,buyer);
- if(phase7ReservedCash(s,buyer.id)||phase7ReservedCash(s,target.id)||!phase8BankBorrowerSuccessionSafe(s,target,buyer)||lenderMoves===null||phase8DepositMoves(s,target,buyer)===null||!phase8ScheduledClaimsSafe(target,lenderMoves.reduce((n,m)=>n+(m.interest??0),0))
+ if(!phase8TransitSafe(s,target,buyer)||phase7ReservedCash(s,buyer.id)||phase7ReservedCash(s,target.id)||!phase8BankBorrowerSuccessionSafe(s,target,buyer)||lenderMoves===null||phase8DepositMoves(s,target,buyer)===null||!phase8ScheduledClaimsSafe(target,lenderMoves.reduce((n,m)=>n+(m.interest??0),0))
   ||phase8InternationalCargoMoves(s,target,buyer)===null||phase8InsuranceMoves(s,target,buyer)===null||phase8CargoSellerMoves(s,target,buyer)===null||phase8CargoBuyerMoves(s,target,buyer)===null||phase8StorageMoves(s,target,buyer)===null||phase8StorageProviderMoves(s,target,buyer)===null||phase8MedicalClientMoves(s,target,buyer)===null||phase8MedicalProviderSelfContract(s,target,buyer)||phase8ConstructionBuyerMoves(s,target,buyer)===null||phase8ConstructionSellerMoves(s,target,buyer)===null||phase8LogisticsOrderMoves(s,target,buyer)===null||worldDomesticBlocksReorganization(s,target.id,null,true)||phase8PowerMergerSelfContract(s,target.id,buyer.id))return false;
  return !Object.values(s.worldExpansion?.powerGenerators??{}).some(g=>g.ownerCompanyId===target.id&&!phase8InfrastructureMoves(s,target).some(m=>m.id===g.id))
   &&!Object.values(s.worldExpansion?.powerLines??{}).some(g=>g.ownerCompanyId===target.id&&!phase8InfrastructureMoves(s,target).some(m=>m.id===g.id));
@@ -14362,7 +14595,8 @@ function phase8PlanWhollyOwnedMergers(s,events=[]){
 // a dated market signal, not a statutory authorization for a defense.
 function phase8DefenseTerms(country,month){
  const rule=phase8MAConcentrationProfile(country,month);
- if(!rule)return null;
+ // A dated capital hold is not a ban on requesting a higher or rival bid.
+ if(!rule&&!(month>=CAPITAL_DEFENSE_RULES[country]?.since))return null;
  const [raise,premium]=({JP:[5,3],US:[7,4],UK:[4,2],KR:[6,3],BR:[6,4]})[country]??[5,3];
  return {raise,premium};
 }
@@ -14829,13 +15063,20 @@ marketPage=function(){return v019WorldMarketPage()+`<div class="grid">${rivalMar
 // https://www.boe.es/buscar/act.php?id=BOE-A-2007-14483#a28
 // Competing offers remain available. No assumed shareholder authorisation.
 const CAPITAL_DEFENSE_RULES=Object.freeze({
- UK:{since:ym(2024,1),name:'英国'},DE:{since:ym(2002,1),name:'ドイツ'},ES:{since:ym(2007,9),name:'スペイン'}
+ UK:{since:ym(2024,1),name:'英国'},DE:{since:ym(2002,1),name:'ドイツ'},ES:{since:ym(2007,9),name:'スペイン'},
+ // Italian TUF art. 104. The default passivity rule preserves competing bids.
+ // https://www.gazzettaufficiale.it/eli/gu/2009/10/22/246/sg/pdf#page=7
+ IT:{since:ym(2010,7),name:'イタリア'},
+ // https://www.sebi.gov.in/sebi_data/commondocs/takeovernotifi_p.pdf#page=53
+ // SEBI SAST Regulation 26(2). Use the first full month and assume no special resolution.
+ IN:{since:ym(2011,11),name:'インド',subsidiaryIssues:true,cancellation:true}
 });
-function phase8CapitalDefenseHold(s,f){
- const month=ym(s.year,s.month);
- const rule=CAPITAL_DEFENSE_RULES[f?.country]?.since;
- return !!(s.worldExpansion&&rule!==undefined&&month>=rule&&
-  (s.worldExpansion.maReservations??[]).some(r=>r.targetId===f.id&&r.month===month&&r.kind==='public-tender'));
+function phase8CapitalDefenseHold(s,f,action='issue'){
+ const month=ym(s.year,s.month),rule=CAPITAL_DEFENSE_RULES[f?.country];
+ if(!s.worldExpansion||!rule||month<rule.since||(action==='cancel'&&!rule.cancellation))return false;
+ return (s.worldExpansion.maReservations??[]).some(r=>r.month===month&&r.kind==='public-tender'&&
+  (r.targetId===f.id||(action==='issue'&&rule.subsidiaryIssues&&company(r.targetId,s)?.country===f.country&&
+    controlSet(s,r.targetId,true).has(f.id))));
 }
 function capitalQuote(s,f,percent,issueFactor){
  ensureV20(s);
@@ -14932,7 +15173,7 @@ function phase7BuybackControlRisk(s,f,registry,qty){
 function shareBuybackQuoteV0271(s,f,percent,offerFactor){
  ensureV20(s);ensureMAState(s);
  if(!f||f.reorgStatus==='integrated'||f.lifecycle?.phase==='withdrawn')throw Error('この法人は自社株買いを実行できません');
- if(phase8CapitalDefenseHold(s,f))throw Error(CAPITAL_DEFENSE_RULES[f.country].name+'公開買付中：株主・監督機関の承認を扱わないため自己株式取得を保留します');
+ if(phase8CapitalDefenseHold(s,f,'buy'))throw Error(CAPITAL_DEFENSE_RULES[f.country].name+'公開買付中：株主・監督機関の承認を扱わないため自己株式取得を保留します');
  if(!Number.isSafeInteger(percent)||percent<1||percent>20)throw Error('取得比率は議決権対象株式の1〜20%に限定します');
  if(!Number.isFinite(offerFactor)||offerFactor<.8||offerFactor>1.5)throw Error('提示倍率は80〜150%の範囲です');
  const active=f.sharesOutstanding-(f.treasuryShares||0),qty=Math.round(active*percent/100);
@@ -14999,6 +15240,7 @@ function buyBackSharesUI(){let trial=null;try{
 }
 function cancelTreasurySharesV0271(s,issuerId){
  const f=company(issuerId,s);if(!f||!(f.treasuryShares>0))throw Error('消却対象の自己株式がありません');
+ if(phase8CapitalDefenseHold(s,f,'cancel'))throw Error(CAPITAL_DEFENSE_RULES[f.country].name+'公開買付中：自己株式の消却を保留します');
  const qty=f.treasuryShares,cost=f.treasuryCostLocal,registry=s.worldExpansion?phase7ReadShareRegistry(f):null;
  if(cost)post(f,{capital:cost},{treasuryStock:cost},'自己株式消却（現金支出なし）','financing',s);
  if(registry){registry.issued-=qty;registry.treasury=0;phase7CommitShareRegistry(f,registry)}else{f.sharesOutstanding-=qty;f.treasuryShares=0;}f.treasuryCostLocal=0;
@@ -15126,27 +15368,29 @@ function phase7DividendPanel(s,f,edit){
 function capitalPage(){
  const f=current(),edit=canEdit(f);ensureV20(S);ensureMAState(S);
  const x=maOwnership(f),now=ym(S.year,S.month),cool=Math.max(0,12-(now-f.capitalPolicy.lastIssueMonth));
- const quote=capitalQuote(S,f,20,1),fin=financials(f),history=S.capitalHistory.filter(x=>x.firmId===f.id).slice(0,10);
+ const held=phase8CapitalDefenseHold(S,f),buyHeld=phase8CapitalDefenseHold(S,f,'buy'),cancelHeld=phase8CapitalDefenseHold(S,f,'cancel');
+ const canIssue=edit&&!cool&&!held,canBuy=edit&&!buyHeld;
+ const quote=held?null:capitalQuote(S,f,20,1),fin=financials(f),history=S.capitalHistory.filter(x=>x.firmId===f.id).slice(0,10);
  const list=f.owners.map(o=>`<tr><td>${o.id==='PUBLIC'?'外部株主（合計）':esc(company(o.id)?.name||o.id)}</td><td>${o.id==='PUBLIC'?'銀行・機関投資家・政府・個人など':'ゲーム内企業株主'}</td><td>${nfmt(o.econ*100)}%</td><td>${nfmt(o.vote*100)}%</td></tr>`).join('');
  return titlePage('株主・資本政策','企業への新規出資で資金を増やします。既存株式売買と異なり、発行済株式数が増えるため従来の株主持分は希薄化します。',tag('新株発行・持分再計算'))+(!edit?noaccess():'')+`<div class="grid">
- ${card('発行済株式数',nfmt(f.sharesOutstanding)+'株','うち金庫株 '+nfmt(f.treasuryShares||0)+'株','span3')}${card('自己資本',fnum(f,fin.equity),'発行資金は現金・資本金へ','span3')}${card('外部株主持分',nfmt(x.public*100)+'%','外部株主の合計','span3')}${card('次回発行まで',cool?cool+'か月':'発行可能','1社につき12か月に1回','span3')}
+ ${card('発行済株式数',nfmt(f.sharesOutstanding)+'株','うち金庫株 '+nfmt(f.treasuryShares||0)+'株','span3')}${card('自己資本',fnum(f,fin.equity),'発行資金は現金・資本金へ','span3')}${card('外部株主持分',nfmt(x.public*100)+'%','外部株主の合計','span3')}${card('次回発行まで',held?'公開買付中':cool?cool+'か月':'発行可能','1社につき12か月に1回','span3')}
  ${phase7DividendPanel(S,f,edit)}<section class="panel span7"><h2>新株発行（プライマリー）</h2><p class="hint">既存株式の5〜35%に相当する新株を発行します。外部投資家が引き受け、発行会社の現金と資本金が増加します。発行価格は参考企業価値から試算。</p>
- <div class="formgrid"><div class="field"><label>新株数（現在の株式数に対する%）</label><select id="capitalIssuePct" ${edit&&!cool?'':'disabled'}>${[5,10,15,20,25,30,35].map(n=>`<option value="${n}" ${n===20?'selected':''}>${n}%</option>`).join('')}</select></div>
- <div class="field"><label>発行価格倍率（企業価値基準）</label><select id="capitalIssueFactor" ${edit&&!cool?'':'disabled'}>${[80,90,100,110,120].map(n=>`<option value="${n}" ${n===100?'selected':''}>${n}%</option>`).join('')}</select></div>
- <div class="field"><label>外部引受人</label><select id="capitalInvestor" ${edit&&!cool?'':'disabled'}>${Object.entries(CAPITAL_INVESTORS).map(([id,label])=>`<option value="${id}">${label}</option>`).join('')}</select></div>
- <button class="btn primary" data-action="issueShares" ${edit&&!cool?'':'disabled'}>新株発行・資金調達を確定</button></div>
- <div id="capitalQuotePreview" class="note">発行例：20%・価格100%の場合、新株${nfmt(quote.newShares)}株、資金調達約${fnum(f,quote.proceedsLocal)}、既存株主の持分は約${nfmt((1-quote.dilution)*100)}%へ。</div>
+ <div class="formgrid"><div class="field"><label>新株数（現在の株式数に対する%）</label><select id="capitalIssuePct" ${canIssue?'':'disabled'}>${[5,10,15,20,25,30,35].map(n=>`<option value="${n}" ${n===20?'selected':''}>${n}%</option>`).join('')}</select></div>
+ <div class="field"><label>発行価格倍率（企業価値基準）</label><select id="capitalIssueFactor" ${canIssue?'':'disabled'}>${[80,90,100,110,120].map(n=>`<option value="${n}" ${n===100?'selected':''}>${n}%</option>`).join('')}</select></div>
+ <div class="field"><label>外部引受人</label><select id="capitalInvestor" ${canIssue?'':'disabled'}>${Object.entries(CAPITAL_INVESTORS).map(([id,label])=>`<option value="${id}">${label}</option>`).join('')}</select></div>
+ <button class="btn primary" data-action="issueShares" ${canIssue?'':'disabled'}>新株発行・資金調達を確定</button></div>
+ <div id="capitalQuotePreview" class="note">${held?CAPITAL_DEFENSE_RULES[f.country].name+'公開買付中：新株発行を保留します。':`発行例：20%・価格100%の場合、新株${nfmt(quote.newShares)}株、資金調達約${fnum(f,quote.proceedsLocal)}、既存株主の持分は約${nfmt((1-quote.dilution)*100)}%へ。`}</div>
  <p class="footnote">既存株主に払う売買代金ではありません。自社株式（金庫株）の売却でもありません。企業株主と外部株主の比率は議決権を含め再計算され、支配に必要な議決権を失った子会社は支配対象から外れる場合があります。株主の応募を必ず得られるという簡略モデルです。</p></section>
  <section class="panel span7"><h2>自社株買い（外部株主から取得）</h2><p class="hint">外部株主が提示価格に同意した範囲で取得します。現金と純資産は減少し、自己株式には議決権がありません。1法人につき12か月に1回までです。買戻した株式は保有・消却を選べます。試作価格は企業価値をもとに計算します。</p>
- <div class="formgrid"><div class="field"><label>取得する議決権対象株式の割合</label><select id="buybackPct" onchange="buybackQuotePreviewV0271()" ${edit?'':'disabled'}>${[1,2,5,10,15,20].map(n=>`<option value="${n}" ${n===5?'selected':''}>${n}%</option>`).join('')}</select></div>
- <div class="field"><label>株主への提示価格倍率</label><select id="buybackFactor" onchange="buybackQuotePreviewV0271()" ${edit?'':'disabled'}>${[80,100,110,120,125,130,150].map(n=>`<option value="${n}" ${n===125?'selected':''}>${n}%</option>`).join('')}</select></div>
- <button class="btn primary" data-action="buyBackSharesV0271" ${edit&&now-f.capitalPolicy.lastBuybackMonth>=12?'':'disabled'}>自社株買いを確認・実行</button>
- <button class="btn" data-action="cancelTreasurySharesV0271" ${edit&&f.treasuryShares>0?'':'disabled'}>保有自己株式を消却</button></div>
+ <div class="formgrid"><div class="field"><label>取得する議決権対象株式の割合</label><select id="buybackPct" onchange="buybackQuotePreviewV0271()" ${canBuy?'':'disabled'}>${[1,2,5,10,15,20].map(n=>`<option value="${n}" ${n===5?'selected':''}>${n}%</option>`).join('')}</select></div>
+ <div class="field"><label>株主への提示価格倍率</label><select id="buybackFactor" onchange="buybackQuotePreviewV0271()" ${canBuy?'':'disabled'}>${[80,100,110,120,125,130,150].map(n=>`<option value="${n}" ${n===125?'selected':''}>${n}%</option>`).join('')}</select></div>
+ <button class="btn primary" data-action="buyBackSharesV0271" ${canBuy&&now-f.capitalPolicy.lastBuybackMonth>=12?'':'disabled'}>自社株買いを確認・実行</button>
+ <button class="btn" data-action="cancelTreasurySharesV0271" ${edit&&!cancelHeld&&f.treasuryShares>0?'':'disabled'}>保有自己株式を消却</button></div>
  <div class="note" id="buybackPreviewV0271">取得後は自己株式として保有し、議決権を除外します。候補株主・資金余力は取得前に確認されます。</div>
  <div class="row between" style="margin-top:8px"><span>保有する自己株式</span><strong>${nfmt(f.treasuryShares||0)}株</strong></div>
  <div class="row between"><span>取得価額の累計</span><strong>${fnum(f,f.treasuryCostLocal||0)}</strong></div>
  <div class="row between"><span>議決権対象株式数</span><strong>${nfmt(f.sharesOutstanding-(f.treasuryShares||0))}株</strong></div>
- <div class="hint">次回取得まで：${Math.max(0,12-(now-f.capitalPolicy.lastBuybackMonth))||'取得可能'}${now-f.capitalPolicy.lastBuybackMonth>=12?'':'か月'}。取得履歴は下部に記録します。</div></section>
+ <div class="hint">${buyHeld?'公開買付中：自己株式の取得'+(cancelHeld?'・消却':'')+'を保留します':`次回取得まで：${Math.max(0,12-(now-f.capitalPolicy.lastBuybackMonth))||'取得可能'}${now-f.capitalPolicy.lastBuybackMonth>=12?'':'か月'}`}。取得履歴は下部に記録します。</div></section>
  <section class="panel span5"><h2>自社株買い・消却履歴</h2><div class="scroll"><table><thead><tr><th>年月</th><th>取引</th><th class="num">株数</th><th class="num">対価</th></tr></thead><tbody>${(S.buybackHistory||[]).filter(x=>x.firmId===f.id).slice(0,10).map(x=>`<tr><td>${Math.floor(x.month/12)}年${x.month%12+1}月</td><td>${x.kind==='cancellation'?'自己株式消却':'外部株主から取得'}</td><td class="num">${nfmt(x.quantity||x.cancelled)}</td><td class="num">${x.kind==='cancellation'?'—':fnum(f,x.costLocal)}</td></tr>`).join('')||'<tr><td colspan="4">履歴なし</td></tr>'}</tbody></table></div></section>
  <section class="panel span5"><h2>株主・議決権構成</h2><div class="scroll"><table><thead><tr><th>保有者</th><th>区分</th><th>経済持分</th><th>議決権</th></tr></thead><tbody>${list}</tbody></table></div><h3>外部株主の内訳</h3>${f.shareBlocks.filter(x=>x.holding>0).map(x=>rowstat(esc(x.name),nfmt(x.holding*100)+'%')).join('')||'<p class="hint">外部株主なし</p>'}</section>
  <section class="panel span12"><h2>新株発行履歴</h2><div class="scroll"><table><thead><tr><th>年月</th><th>引受人</th><th>発行株数</th><th>調達額</th><th>希薄化</th><th>実行者</th></tr></thead><tbody>${history.map(x=>`<tr><td>${Math.floor(x.month/12)}年${x.month%12+1}月</td><td>${CAPITAL_INVESTORS[x.investor]}</td><td>${nfmt(x.newShares)}</td><td>${fnum(f,x.proceedsLocal)}</td><td>${nfmt(x.dilution*100)}%</td><td>${x.actor==='ai'?'AI':'自社'}</td></tr>`).join('')||'<tr><td colspan="6">新株発行履歴はありません</td></tr>'}</tbody></table></div></section></div>`;
@@ -16352,7 +16596,27 @@ groupMarketPage=function(){const f=current(),grp=controlled(),autoFirms=grp.filt
  <div class="mk-grid"><section class="mk-panel mk-span-12"><h2>企業グループの業績</h2><div class="mk-table-wrap"><table class="mk-table"><thead><tr><th>法人</th><th>国</th><th>業態</th><th class="mk-number">直近販売</th><th class="mk-number">当月損益（円相当）</th><th>状態</th></tr></thead><tbody>${grp.map(x=>`<tr><td><b>${esc(x.name)}</b></td><td>${esc(NAMES[x.country])}</td><td>${esc(industryName(x.industry))}</td><td class="mk-number">${mkQtyV025(mkFirmSalesV025(x),x.industry==='auto'?'台':'件')}</td><td class="mk-number">${baseMoney(baseFromLocal(x.monthly?.profit||0,x.country))}</td><td>${x.distress?.stage?'<span class="mk-tag warn">要注意</span>':'<span class="mk-tag good">通常</span>'}</td></tr>`).join('')}</tbody></table></div></section></div>
  <details class="mk-details" id="mkOwnLedger"><summary>販売・購買層・商品・広告投資の詳細台帳を開く（既存操作を維持）</summary>${mkLegacyGroupMarketV025()}</details></div>`;};
 /* Sales-network editor retains the original saveDistribution and sales-corporation actions. */
-function mkContractCardV025(f,code,edit){const x=exportChannel(f,code),agency=f.distribution.salesCorporations?.[code],dealer=x.dealerId?company(x.dealerId):null;const sources=S.firms.filter(a=>a.country===code&&a.id!==f.id&&a.lifecycle?.phase!=='withdrawn'&&a.reorgStatus!=='integrated');return `<div class="mk-contract"><h3>${esc(NAMES[code])} ${code===f.country?'<span class="mk-tag good">国内</span>':'<span class="mk-tag">海外</span>'}</h3><p class="mk-sub">直近販売：${mkQtyV025(mkFirmSalesV025(f,code))} / 潜在需要：${nfmt(mkDemandV025(code))}台</p><div class="mk-field"><label for="channel_${code}">販売方式</label><select id="channel_${code}" class="mk-control" ${edit?'':'disabled'}>${[['direct','直接販売'],['dealer','販売店契約'],['distributor','地域販売網'],['subsidiary','地域販売法人代理']].map(([v,label])=>`<option value="${v}" ${x.channel===v?'selected':''} ${v==='subsidiary'&&!agency&&!sources.some(a=>controller(S,a.id))?'disabled':''}>${label}</option>`).join('')}</select></div><div class="mk-field"><label for="dealer_${code}">契約先法人</label><select id="dealer_${code}" class="mk-control" ${edit?'':'disabled'}><option value="">指定なし（直接販売）</option>${sources.map(a=>`<option value="${esc(a.id)}" ${a.id===x.dealerId?'selected':''}>${esc(a.name)}${controller(S,a.id)?' 【グループ】':''}</option>`).join('')}</select></div><div class="mk-field"><label for="capacity_${code}">月間出荷上限（台）</label><input id="capacity_${code}" class="mk-control" type="number" min="1" max="10000" value="${x.capacity}" ${edit?'':'disabled'}></div><div class="mk-stat"><span class="mk-sub">出荷から到着</span><strong>${code===f.country?0:code==='US'||f.country==='US'?2:1}か月（現行モデル）</strong></div><div class="mk-stat"><span class="mk-sub">地域販売法人</span><strong>${agency?esc(company(agency)?.name||agency):'なし'}</strong></div></div>`;}
+function worldDealerPlantFields(f,code,x,sources,edit){
+ if(!S.worldExpansion)return '';
+ const opts=sources.flatMap(a=>a.plants.flatMap(p=>{
+  const city=WORLD_CITIES.get(WORLD_SITE_CITIES[p.siteId]);
+  if(!city||findSite(p.siteId)?.country!==code||!worldDomesticSiteActive(p,p.siteId))return [];
+  const room=worldDealerRoom(S,{dealerId:a.id,dealerPlantId:p.id,dealerSiteId:p.siteId},code);
+  return ['<option value="'+esc(p.id)+'" '+(p.id===x.dealerPlantId?'selected':'')+'>'+esc(city.name+' / '+a.name+' / '+p.name)+' 残り'+nfmt(room)+'台</option>'];
+ }));
+ const inherited=f.models.filter(m=>m.dealerMandates?.[code]);
+ const extra=inherited.map(m=>{
+  const c=m.dealerMandates[code];
+  return esc(m.name+' → '+(company(c.dealerId)?.name??c.dealerId))+'（月'+nfmt(c.capacity)+'台）';
+ }).join('<br>');
+ if(x.dealerPlantId&&!opts.some(o=>o.includes(' selected>')))
+  opts.unshift('<option selected value="'+esc(x.dealerPlantId)+'">旧拠点（稼働停止・要再指定）</option>');
+ const disabled=edit?'':'disabled';
+ return '<div class="mk-field"><label for="dealerPlant_'+code+'">契約先の都市・販売拠点</label>'+
+  '<select class="mk-control" id="dealerPlant_'+code+'" '+disabled+'><option value="">拠点指定なし</option>'+opts.join('')+'</select></div>'+
+  (extra?'<div class="mk-sub">承継契約<br>'+extra+'</div><label><input type="checkbox" id="unifyDealer_'+code+'" '+disabled+'>承継車種をこの契約へ統一</label>':'');
+}
+function mkContractCardV025(f,code,edit){const x=exportChannel(f,code),agency=f.distribution.salesCorporations?.[code],dealer=x.dealerId?company(x.dealerId):null;const sources=S.firms.filter(a=>a.country===code&&a.id!==f.id&&a.lifecycle?.phase!=='withdrawn'&&a.reorgStatus!=='integrated');return `<div class="mk-contract"><h3>${esc(NAMES[code])} ${code===f.country?'<span class="mk-tag good">国内</span>':'<span class="mk-tag">海外</span>'}</h3><p class="mk-sub">直近販売：${mkQtyV025(mkFirmSalesV025(f,code))} / 潜在需要：${nfmt(mkDemandV025(code))}台</p><div class="mk-field"><label for="channel_${code}">販売方式</label><select id="channel_${code}" class="mk-control" ${edit?'':'disabled'}>${[['direct','直接販売'],['dealer','販売店契約'],['distributor','地域販売網'],['subsidiary','地域販売法人代理']].map(([v,label])=>`<option value="${v}" ${x.channel===v?'selected':''} ${v==='subsidiary'&&!agency&&!sources.some(a=>controller(S,a.id))?'disabled':''}>${label}</option>`).join('')}</select></div><div class="mk-field"><label for="dealer_${code}">契約先法人</label><select id="dealer_${code}" class="mk-control" ${edit?'':'disabled'}><option value="">指定なし（直接販売）</option>${sources.map(a=>`<option value="${esc(a.id)}" ${a.id===x.dealerId?'selected':''}>${esc(a.name)}${controller(S,a.id)?' 【グループ】':''}</option>`).join('')}</select></div>${worldDealerPlantFields(f,code,x,sources,edit)}<div class="mk-field"><label for="capacity_${code}">月間出荷上限（台）</label><input id="capacity_${code}" class="mk-control" type="number" min="1" max="10000" value="${x.capacity}" ${edit?'':'disabled'}></div><div class="mk-stat"><span class="mk-sub">出荷から到着</span><strong>${code===f.country?0:code==='US'||f.country==='US'?2:1}か月（現行モデル）</strong></div><div class="mk-stat"><span class="mk-sub">地域販売法人</span><strong>${agency?esc(company(agency)?.name||agency):'なし'}</strong></div></div>`;}
 function mkDistributionSimulatorV025(f){const m=f.models?.find(x=>x.status==='active'),p=m?.priceBase||8500;let cost=0;try{if(m)cost=Math.round(productCostQuote(f,m.design||DESIGN_DEFAULT).unitCost)}catch(e){}const w=Object.keys(S.world).filter(x=>x!==f.country);return `<section class="mk-panel mk-span-6"><h2>輸出収益の概算シミュレーター</h2><p class="mk-sub">販売価格と費用条件から1台当たりの参考利益を計算。ゲームに発注・取引は発生しません。</p><div class="mk-simulator"><div class="mk-field"><label for="mkSimRegion">輸出先</label><select id="mkSimRegion" class="mk-control">${(w.length?w:Object.keys(S.world)).map(x=>`<option value="${x}">${esc(NAMES[x])}</option>`).join('')}</select></div><div class="mk-field"><label for="mkSimPrice">販売価格（円相当/台）</label><input id="mkSimPrice" class="mk-control" type="number" min="0" value="${p}"></div><div class="mk-field"><label for="mkSimCost">製造原価（円相当/台）</label><input id="mkSimCost" class="mk-control" type="number" min="0" value="${cost}"></div><div class="mk-field"><label for="mkSimFreight">輸送費（円相当/台）</label><input id="mkSimFreight" class="mk-control" type="number" min="0" value="320"></div><div class="mk-field"><label for="mkSimTariff">関税・追加負担（%・仮入力）</label><input id="mkSimTariff" class="mk-control" type="number" min="0" max="100" value="8"></div><div class="mk-field"><label for="mkSimFee">販売手数料（%・仮入力）</label><input id="mkSimFee" class="mk-control" type="number" min="0" max="100" value="10"></div><div class="mk-field"><label for="mkSimQty">想定販売台数</label><input id="mkSimQty" class="mk-control" type="number" min="1" max="100000" value="10"></div></div><p class="mk-note">初期値は一部を仮定しています。実際の取引時の関税・販売経費・現地市場制約とは一致しない場合があります。</p></section><section class="mk-panel mk-span-6"><h2>試算結果</h2><p class="mk-sub">粗い採算の確認。確定損益や注文ではありません。</p><div class="mk-total"><span class="mk-stat-label">1台当たりの概算粗利益</span><strong id="mkSimUnit">—</strong><span class="mk-sub">販売価格 − 製造原価 − 輸送費 − 関税相当 − 販売手数料</span></div><div class="mk-row"><span>関税負担相当 / 台</span><strong id="mkSimTariffCost">—</strong></div><div class="mk-row"><span>販売手数料 / 台</span><strong id="mkSimFeeCost">—</strong></div><div class="mk-row"><span>想定台数の粗利益合計</span><strong id="mkSimTotal">—</strong></div><div class="mk-callout">本試算はゲーム内の製造・輸送・受注・市場の月末処理とは独立した、意思決定用の参考値です。</div></section>`;}
 const mkLegacyDistributionV025=distributionPages;
 function distributionPages(){
@@ -19619,7 +19883,13 @@ function worldEquipOpeningSites(s){
   });
   const localSpecialties=new Set();
   for(const p of f.plants){
-   if(f.industry==='auto'){p.openingSpecialty='auto';continue;}
+   if(f.industry==='auto'){
+    p.openingSpecialty='auto';
+    const press=WORLD_SUPPLEMENTAL_BY_ID.get('PRD-E07');
+    if(canPlanWireProduction(p)&&worldSectorProductEraWeight(s.year,press)>0)
+     worldBuyOpeningTool(s,f,p,press,false);
+    continue;
+   }
    const score=x=>(counts.get(f.industry+'|'+x.id)??0)+(localSpecialties.has(x.id)?1:0);
    const fits=x=>{
     const r=WORLD_SUPPLEMENTAL_BY_ID.get(x.id);
@@ -19639,7 +19909,7 @@ function worldEquipOpeningSites(s){
    localSpecialties.add(product.id);
    p.openingSpecialty=product.id;
    if(f.openingCohort)p.name=product.name+'事業所 '+(f.plants.indexOf(p)+1);
-   if(f.industry==='trade'&&f.openingCohort&&worldDomesticSiteActive(p,p.siteId)){
+   if(f.industry==='trade'&&worldDomesticSiteActive(p,p.siteId)){
     const price=worldOpeningCommodityPrice(s,f.country,product.id,p.siteId);
     const q=Math.max(1,Math.floor(p.capacity/4)),v=price&&localFromBase(price.price*q,f.country,s);
     if(v>0&&v<=phase7AvailableCash(s,f)/10){
@@ -19673,15 +19943,24 @@ function worldEquipOpeningSites(s){
    if(f.industry==='manufacturing'&&f.openingCohort)worldEquipOpeningPower(s,f,p);
    if(!machine||!worldDomesticSiteActive(p,p.siteId))continue;
    if(construction?!worldConstructionMachineReady(s,f,p):!resource&&!machines.includes(product))continue;
-   const reference=worldOpeningCommodityPrice(s,f.country,machine.id,p.siteId);
-   const value=Math.max(1,localFromBase(reference?.price??Math.round(10*machine.cost*eraCostFactor(s.year)),f.country,s));
-   if(value>phase7AvailableCash(s,f)/10||f.stock[machine.id]?.q)continue;
-   post(f,{materials:value},{cash:value},'創業時の専用機械仕入 '+machine.id,'operating',s);
-   f.stock[machine.id]={q:1,v:value};
-   if(construction)worldInstallConstructionMachine(s,f.id,p.id,true);
-   else worldCapitalizeManufacturingTool(s,f,p,machine.id);
+   worldBuyOpeningTool(s,f,p,machine,construction);
   }
  }
+}
+function worldBuyOpeningTool(s,f,p,machine,construction){
+ if(!worldDomesticSiteActive(p,p.siteId)||f.stock[machine.id]?.q||worldManufacturingTool(s,f.id,p.id,machine.id))return;
+ const tech=techPathOrder(machine.tech);
+ if(tech.some(id=>TECH_BY_ID[id].year>s.year)||machine.year>s.year)return;
+ const reference=worldOpeningCommodityPrice(s,f.country,machine.id,p.siteId);
+ if(!reference)return;
+ const value=Math.max(1,localFromBase(reference.price,f.country,s));
+ if(value>phase7AvailableCash(s,f)/10)return;
+ const done=f.research.tree.done;
+ for(const id of tech)if(!done.includes(id))done.push(id);
+ post(f,{materials:value},{cash:value},'創業時の専用機械仕入 '+machine.id,'operating',s);
+ f.stock[machine.id]={q:1,v:value};
+ if(construction)worldInstallConstructionMachine(s,f.id,p.id,true);
+ else worldCapitalizeManufacturingTool(s,f,p,machine.id);
 }
 // Capitalize one paid machine and book its initial fuel separately. Generation
 // still requires a real fuel draw. Never replace player inventory or a used unit.
@@ -19753,6 +20032,7 @@ function newWorldGame(setup,legacyCurrency=false){
  if(!WORLD_START_YEARS.includes(era))throw Error('世界ゲームの開始年が不正です');
  const state=newGame({...setup,era,difficulty:'normal',history:'historical',scenario:'world'},!legacyCurrency);
  state.worldExpansion=makeWorldExpansion();
+ state.competition.maxFirms=Math.max(state.competition.maxFirms,state.firms.length+2);
  state.worldExpansion.openingEconomy=worldOpeningBenchmarks(era);
  state.worldExpansion.brandOriginVersion=1;
  state.worldExpansion.uniformDutyFromSeq=1;
@@ -19773,6 +20053,7 @@ function newWorldGame(setup,legacyCurrency=false){
  state.worldExpansion.mergerStaffFromSeq=1;
  state.worldExpansion.mergerSharesFromSeq=1;
  state.worldExpansion.mergerObligationsFromSeq=1;
+ state.worldExpansion.collateralSettlementFromSeq=1;
  state.worldExpansion.mergerAccountsFromSeq=1;
  state.worldExpansion.mergerAccountArchiveFromSeq=1;
  state.worldExpansion.miningLandFromSeq=1;
@@ -19901,6 +20182,7 @@ function validateWorldExpansion(s){
   throw Error('世界経済セーブの版、開始年、または乱数状態が不正です');
  }
  if(s.config.difficulty!=='normal')throw Error('世界経済の難易度設定が不正です');
+ worldValidateDealerMandates(s);
  for(const w of Object.values(s.world)){
   if(w.consumerPriceIndex!==undefined&&(!Number.isFinite(w.consumerPriceIndex)||w.consumerPriceIndex<.05||w.consumerPriceIndex>1000))throw Error('消費物価指数が不正です');
   if(w.industrial!==undefined&&(!Number.isFinite(w.industrial)||w.industrial<.2||w.industrial>20))throw Error('産業指数が不正です');
@@ -21607,7 +21889,7 @@ const WORLD_SUPPLEMENTAL_RECIPES=Object.freeze([
 ]);
 const WORLD_SUPPLEMENTAL_BY_ID=new Map(WORLD_SUPPLEMENTAL_RECIPES.map(r=>[r.id,r]));
 const WORLD_RESOURCE_TOOLS=new Set(['PRD-E11','PRD-E12','PRD-E13']);
-const WORLD_MANUFACTURING_TOOL_IDS=new Set([...WORLD_SUPPLEMENTAL_RECIPES.flatMap(r=>r.equipment?[r.equipment]:[]),...WORLD_RESOURCE_TOOLS]);
+const WORLD_MANUFACTURING_TOOL_IDS=new Set(['PRD-E07',...WORLD_SUPPLEMENTAL_RECIPES.flatMap(r=>r.equipment?[r.equipment]:[]),...WORLD_RESOURCE_TOOLS]);
 function worldResourceToolId(id){
  if(!/^PRD-R(0[1-9]|1[0-9]|2[0-9]|30)$/.test(id))return null;
  const n=Number(id.slice(5));
@@ -23950,6 +24232,7 @@ function worldInstallManufacturingTool(s,firmId,plantId,productId){
  const firm=company(firmId,s),plant=firm?.plants.find(p=>p.id===plantId),recipe=WORLD_SUPPLEMENTAL_BY_ID.get(productId);
  if(!s.worldExpansion||!worldDomesticSiteActive(plant,plant?.siteId)||
    !(WORLD_RESOURCE_TOOLS.has(productId)?worldResourceToolFits(s,firm,plant,productId):canPlanWireProduction(plant))
+  ||(productId==='PRD-E07'&&!['auto','manufacturing'].includes(firm.industry))
   ||!isActiveCorporateFirm(firm)||!controller(s,firmId)||!WORLD_MANUFACTURING_TOOL_IDS.has(productId)
   ||!worldRecipeUnlocked(firm,recipe,s.year)||worldManufacturingTool(s,firmId,plantId,productId))
   throw Error('稼働工場・設備年代と研究・所有権を確認してください');
@@ -26420,34 +26703,63 @@ function worldPostDomesticShipment(s,cargo,quote,order){
 }
 // Optional calendar contracts. Each call-off uses the existing physical order,
 // FIFO, credit and journal paths. The original order is never dispatched twice.
-function worldFreightTerms(months,quality){
+function worldFreightTerms(months,quality,maxTransit){
+ if(maxTransit!==undefined&&(!Number.isSafeInteger(maxTransit)||maxTransit<1||maxTransit>120))
+  throw Error('納期は出荷から1〜120か月で指定してください');
  if(!Number.isSafeInteger(months)||months<1||months>120||
     !Number.isSafeInteger(quality)||quality<0||quality>100)throw Error('契約期間または取扱品質が不正です');
- return {months,quality};
+ return {months,quality,...(maxTransit===undefined?{}:{maxTransit})};
 }
 function worldFreightTermsFromForm(data){
  const months=Number(data.get('months')??1),quality=Number(data.get('quality')??0);
- return months===1&&!quality?{}:{agreement:worldFreightTerms(months,quality)};
+ const limit=data.get('maxTransit');
+ return months===1&&!quality&&!limit?{}:{agreement:worldFreightTerms(months,quality,limit?Number(limit):undefined)};
 }
 function worldFreightProposal(o){
  return {quantity:o.quantity??o.requestedQty,price:o.unitPriceSeller??o.unitPrice,
-  days:o.paymentTerms.paymentDays,...worldFreightTerms(o.agreement?.months??1,o.agreement?.quality??0)};
+  days:o.paymentTerms.paymentDays,...worldFreightTerms(o.agreement?.months??1,o.agreement?.quality??0,o.agreement?.maxTransit)};
 }
 function worldValidateFreightProposal(s,o,p){
- worldFreightTerms(p.months,p.quality);
+ worldFreightTerms(p.months,p.quality,p.maxTransit);
  const r=s.worldExpansion.internationalRoutes?.[o.routeId];
  if(!Number.isSafeInteger(p.quantity)||p.quantity<1||p.quantity>100000||
     !Number.isSafeInteger(p.price)||p.price<1||p.price>10000000||
     !WORLD_INTERNATIONAL_PAYMENT_DAYS.has(p.days)||(r&&!worldInternationalBankChoiceValid(r.profileId,p.days,o.bankId)))
   throw Error('変更案の数量・価格・支払条件が不正です');
 }
+// The buyer may ask an independent carrier for a counteroffer. This is a
+// quote only. Reserve, fuel, solvency and capacity are rechecked at dispatch.
+function worldRequestFreightOffer(s,buyerId,orders,id){
+ const o=orders.find(r=>r.id===id),buyer=company(buyerId,s);
+ if(!o||!controller(s,buyerId)||o.status!=='OPEN'||!o.paymentTerms||o.placedAt!==ym(s.year,s.month)||
+   o.sellerDecision!==null||o.counter||o.agreement?.previous||phase8LogisticsOrderPartyAt(s,o,'buyer')!==buyerId)
+  throw Error('変更案を依頼できる当月の発注がありません');
+ const seller=company(phase8LogisticsOrderPartyAt(s,o,'seller'),s);
+ if(!seller?.auto||controller(s,seller.id)||seller.distress?.stage>=3||!isActiveCorporateFirm(seller))
+  throw Error('独立した売手にのみ条件を照会できます');
+ const intl=o.id.startsWith('IO-'),p=worldFreightProposal(o),stock=seller.stock[o.productId];
+ const available=(stock?.q??0)-worldDomesticPlannedInput(s,seller,o.productId);
+ if(available<1)throw Error('売手に供給余力がありません');
+ const quantity=Math.min(p.quantity,available,intl?100000:10);
+ const price=Math.max(p.price,Math.ceil(stock.v/stock.q*1.05));
+ const rows=worldFreightAlternatives(s,buyer,intl,o.routeId,o.warehouseId,o.productId,quantity,
+  price,o.maxPaymentBuyer??o.maxFreight,p.days,o.cargoLitres??0);
+ const route=rows.find(r=>r.selected);
+ if(!route)throw Error('現在の輸送枠・予算では売手から提示できる条件がありません');
+ const terms={quantity,price,days:p.days,months:Math.min(p.months,Math.floor(available/quantity)),
+  quality:Math.min(p.quality,route.handling),maxTransit:route.months,ai:true};
+ worldValidateFreightProposal(s,o,terms);
+ o.counter=terms;
+}
 function worldNegotiateFreight(s,actor,orders,data,accept){
  const o=orders.find(x=>x.id===data.get('order'));
  if(!o||!controller(s,actor)||o.status!=='OPEN'||o.sellerDecision!==null||!o.paymentTerms||
     o.agreement?.previous||o.placedAt!==ym(s.year,s.month)||
     phase8LogisticsOrderPartyAt(s,o,accept?'buyer':'seller')!==actor)throw Error('この契約を変更する権限がありません');
+ if(o.original)throw Error('合意済みの契約は再交渉できません');
  if(!accept){
   const terms=Object.fromEntries(['quantity','price','days','months','quality'].map(k=>[k,Number(data.get(k))]));
+  if(data.get('maxTransit'))terms.maxTransit=Number(data.get('maxTransit'));
   worldValidateFreightProposal(s,o,terms);
   o.counter=terms;return;
  }
@@ -26458,8 +26770,8 @@ function worldNegotiateFreight(s,actor,orders,data,accept){
  o.paymentTerms=worldDomesticOrderTerms(o.placedAt,o.paymentTerms.orderDay,p.days);
  if(o.id.startsWith('IO-'))Object.assign(o,{quantity:p.quantity,unitPriceSeller:p.price,paymentDays:p.days});
  else Object.assign(o,{requestedQty:p.quantity,unitPrice:p.price});
- o.agreement=worldFreightTerms(p.months,p.quality);
- o.sellerDecision='MANUAL';o.decisionAt=o.placedAt;
+ o.agreement=worldFreightTerms(p.months,p.quality,p.maxTransit);
+ if(!p.ai){o.sellerDecision='MANUAL';o.decisionAt=o.placedAt;}
 }
 // Handling quality is the weakest measured link, including any transfer depot.
 function worldInspectFreight(w,o,route,h){
@@ -26471,7 +26783,7 @@ function worldInspectFreight(w,o,route,h){
 }
 function worldFreightReceipt(o){
  return [o.id,o.agreement.previous??'',o.agreement.months,o.agreement.quality,o.inspected,
-  o.quantity??o.requestedQty,o.unitPriceSeller??o.unitPrice,o.paymentTerms.paymentDays].join('/');
+  o.quantity??o.requestedQty,o.unitPriceSeller??o.unitPrice,o.paymentTerms.paymentDays,...(o.agreement.maxTransit?[o.agreement.maxTransit]:[])].join('/');
 }
 // Once a shipment closes the individual order its history is immutable.
 // The remaining agreement follows the route / warehouse through legal mergers.
@@ -26497,11 +26809,11 @@ function worldRenewFreight(s,international,events){
   if(!t||buyerId===sellerId||t.status.startsWith('REFUND')||r?.ownerCompanyId!==sellerId||h?.ownerCompanyId!==buyerId||
     r.retiredAt!=null||h.retiredAt!=null||!controller(s,buyerId)||!isActiveCorporateFirm(company(buyerId,s))||
     !isActiveCorporateFirm(company(sellerId,s))||(international&&!worldInternationalRouteAvailable(s,r.profileId))){
-   o.terminated=month;events.push(o.id+' 翌月分の履行条件を満たせず継続契約終了');continue;
+   o.terminated=month;events.push(o.id+' 翌月分の履行条件を満たせず継続契約終了・未履行 '+worldFreightShortfall(s,o)+' kg');continue;
   }
   const day=Math.min(o.agreement.day??o.paymentTerms.orderDay,new Date(Date.UTC(s.year,s.month,0)).getUTCDate());
   const next={...o,id:(international?'IO-':'DO-')+s.seq++,buyerId,sellerId,placedAt:month,
-   agreement:{...worldFreightTerms(o.agreement.months-1,o.agreement.quality),previous:o.id,day:o.agreement.day??o.paymentTerms.orderDay},
+   agreement:{...worldFreightTerms(o.agreement.months-1,o.agreement.quality,o.agreement.maxTransit),previous:o.id,day:o.agreement.day??o.paymentTerms.orderDay},
    paymentTerms:worldDomesticOrderTerms(month,day,o.paymentTerms.paymentDays),
    sellerDecision:o.sellerDecision==='MANUAL'?'MANUAL':null,decisionAt:o.sellerDecision==='MANUAL'?month:null,
    status:'OPEN',acceptedQty:0,closedAt:null,shipmentId:null,result:null};
@@ -26524,10 +26836,11 @@ function worldValidateFreightAgreements(s,orders=[],shipments=[]){
   }
   if(o.original){
    worldValidateFreightProposal(s,o,o.original);
-   if(!a||!o.counter||o.sellerDecision!=='MANUAL'||Object.entries(worldFreightProposal(o)).some(([k,v])=>o.counter[k]!==v))fail();
+   if(!a||!o.counter||(o.counter.ai?o.counter.ai!==true||o.sellerDecision==='MANUAL':o.sellerDecision!=='MANUAL')||
+      a.maxTransit!==o.counter.maxTransit||Object.entries(worldFreightProposal(o)).some(([k,v])=>o.counter[k]!==v))fail();
   }
   if(!a){if(o.nextOrder||o.terminated||t?.freightReceipt!==undefined||o.inspected!==undefined)fail();continue;}
-  worldFreightTerms(a.months,a.quality);
+  worldFreightTerms(a.months,a.quality,a.maxTransit);
   if(!o.paymentTerms||(o.inspected!==undefined&&(!Number.isSafeInteger(o.inspected)||o.inspected<0||o.inspected>100))||
      (t&&(!(o.inspected>=a.quality)||t.freightReceipt!==worldFreightReceipt(o))))fail();
   if(o.nextOrder||o.terminated){
@@ -26540,34 +26853,59 @@ function worldValidateFreightAgreements(s,orders=[],shipments=[]){
    const sequence=Number(o.id.slice(3));
    if(!p||p.status!=='FILLED'||o.buyerId===o.sellerId||
       ['buyer','seller'].some(role=>o[role+'Id']!==phase8FreightAgreementPartyAt(s,p,role,sequence))||
-      p.nextOrder!==o.id||o.placedAt!==p.closedAt+1||a.months!==p.agreement.months-1||a.quality!==p.agreement.quality||
+      p.nextOrder!==o.id||o.placedAt!==p.closedAt+1||a.months!==p.agreement.months-1||a.quality!==p.agreement.quality||a.maxTransit!==p.agreement.maxTransit||
       a.day!==(p.agreement.day??p.paymentTerms.orderDay)||o.paymentTerms.orderDay!==Math.min(a.day,new Date(Date.UTC(Math.floor(o.placedAt/12),o.placedAt%12+1,0)).getUTCDate())||
       o.paymentTerms.paymentDays!==p.paymentTerms.paymentDays||o.counter||
       ['routeId','warehouseId','productId','bankId','quantity','requestedQty','unitPrice','unitPriceSeller','maxFreight','maxPaymentBuyer','cargoLitres'].some(k=>o[k]!==p[k]))fail();
   }else if(a.day!==undefined)fail();
  }
 }
-function worldFreightFields(months=1,quality=0){
+function worldFreightFields(months=1,quality=0,maxTransit=''){
  return '<label>契約期間（月） <input name="months" type="number" min="1" max="120" value="'+months+'" required></label>'+
   '<label>最低取扱品質（%） <input name="quality" type="number" min="0" max="100" value="'+quality+'" required></label>'+
+  '<label>出荷時の予定納期上限（月）<input name="maxTransit" type="number" min="1" max="120" value="'+maxTransit+'" placeholder="指定なし"></label>'+
   '<small>輸送・倉庫・積替設備の最低状態を出荷時に検査。毎月同量を発注し、不足や不成立で終了します。継続時は支払日数を指定してください。</small>';
 }
+// Derive unfulfilled calls from the immutable order chain. Once a call-off
+// is created its parent must no longer count the same outstanding quantities.
+function worldFreightShortfall(s,o){
+ if(!o.agreement||o.status==='OPEN')return 0;
+ const quantity=o.quantity??o.requestedQty,w=s.worldExpansion;
+ const rows=o.id.startsWith('IO-')?w.internationalShipments:w.domesticShipments;
+ const ticket=o.shipmentId&&(rows??[]).find(t=>t.id===o.shipmentId);
+ const refunded=ticket?.status?.startsWith('REFUND')?ticket.quantity-
+  (ticket.acceptances??[]).reduce((n,r)=>n+r.quantity,0):0;
+ const stopped=o.terminated||o.status!=='FILLED';
+ const future=stopped&&!o.nextOrder?o.agreement.months-1:0;
+ return quantity*(1+future)-o.acceptedQty+refunded;
+}
+function worldFreightParty(s,o,role){
+ return o.agreement?phase8FreightAgreementPartyAt(s,o,role):phase8LogisticsOrderPartyAt(s,o,role);
+}
 function worldFreightSummary(o){
- const a=o.agreement;
- return (a?' ／ 残り '+a.months+' 回（当回含む）・取扱品質 '+a.quality+'%以上'+
+ const a=o.agreement,missing=worldFreightShortfall(S,o);
+ return (a?' ／ 契約 '+a.months+' 回（当回以降）・取扱品質 '+a.quality+'%以上'+
   (o.inspected!==undefined?' ／ 検査 '+o.inspected+'%':'')+(o.terminated?' ／ 継続中止':''):'')+
+  (missing?' ／ 未履行 '+nfmt(missing)+' kg（返金対象・打切分を含む）':'')+
+  (a?.maxTransit?' ／ 出荷時の予定納期 '+a.maxTransit+'か月以内':'')+
   (o.counter?(o.original?' ／ 変更合意':' ／ 変更案あり'):'');
 }
 function worldFreightNegotiationForms(firm,orders,international){
- return orders.filter(o=>o.status==='OPEN'&&o.paymentTerms&&!o.sellerDecision&&!o.agreement?.previous&&o.placedAt===ym(S.year,S.month)).map(o=>{
+ return orders.filter(o=>o.status==='OPEN'&&o.paymentTerms&&!o.sellerDecision&&!o.original&&!o.agreement?.previous&&o.placedAt===ym(S.year,S.month)).map(o=>{
   const seller=phase8LogisticsOrderPartyAt(S,o,'seller')===firm.id;
-  if(!seller&&!o.counter)return '';
+  if(!seller&&!o.counter){
+   const provider=company(phase8LogisticsOrderPartyAt(S,o,'seller'),S);
+   if(!provider?.auto||controller(S,provider.id)||phase8LogisticsOrderPartyAt(S,o,'buyer')!==firm.id)return '';
+   return '<form class="row" data-world-'+(international?'international':'domestic')+'="request-offer">'+
+    esc(o.id)+' '+esc(provider.name)+'<input type="hidden" name="order" value="'+esc(o.id)+'">'+
+    '<button class="btn sm" type="submit">売手に納期・価格などの条件を照会</button></form>';
+  }
   const p=o.counter??worldFreightProposal(o);
   const fields=seller?'<label>月間数量（kg）<input type="number" name="quantity" min="1" max="100000" value="'+p.quantity+'" required></label>'+
     '<label>単価（売手通貨最小単位）<input type="number" name="price" min="1" max="10000000" value="'+p.price+'" required></label>'+
     '<label>支払期限<select name="days">'+[...WORLD_INTERNATIONAL_PAYMENT_DAYS].map(d=>'<option value="'+d+'"'+(d===p.days?' selected':'')+'>'+d+'日後</option>').join('')+'</select></label>'+
-    worldFreightFields(p.months,p.quality):
-    '変更案 '+p.quantity+' kg/月・単価 '+p.price+'（売手通貨最小単位）・支払 '+p.days+'日後・'+p.months+'か月・取扱品質 '+p.quality+'%以上';
+    worldFreightFields(p.months,p.quality,p.maxTransit):
+    '変更案 '+p.quantity+' kg/月・単価 '+p.price+'（売手通貨最小単位）・支払 '+p.days+'日後・'+p.months+'か月・取扱品質 '+p.quality+'%以上'+(p.maxTransit?'・出荷時の予定納期 '+p.maxTransit+'か月以内':'・納期指定なし');
   return '<form class="row" data-world-'+(international?'international':'domestic')+'="'+(seller?'counter':'agree')+'">'+
    esc(o.id)+' '+esc(WORLD_PRODUCT_BY_ID.get(o.productId).name)+'<input type="hidden" name="order" value="'+esc(o.id)+'">'+fields+
    '<button class="btn sm" type="submit">'+(seller?'条件変更を提案':'変更案を承諾')+'</button></form>';
@@ -26598,7 +26936,7 @@ function worldPlaceDomesticOrder(s,actorId,{routeId,warehouseId,productId,quanti
  const terms=orderDay===undefined&&paymentDays===undefined?undefined:
   worldDomesticOrderTerms(cargo.month,orderDay,paymentDays);
  if(agreement&&!terms)throw Error('契約には支払日数を指定してください');
- const a=agreement&&worldFreightTerms(agreement.months,agreement.quality);
+ const a=agreement&&worldFreightTerms(agreement.months,agreement.quality,agreement.maxTransit);
  const order=worldQueueDomesticOrder(s,cargo,quantity,unitPrice,maxFreight,'MANUAL',terms,cargoLitres);
  if(a)order.agreement=a;
  return order;
@@ -26723,6 +27061,10 @@ function worldProcessDomesticOrders(s,events,pending,controlled){
   for(let quantity=limit;quantity>=1;quantity--){
    const quote=worldDomesticQuote(cargo,quantity,unitPrice,s,order.settlementVersion===1&&order.paymentTerms.paymentDays>0,order.cargoLitres,requestedQty);
    if(quote.problem||quote.freight>maxFreight||quote.loadKg>Math.min(storage,transport))continue;
+   if(order.agreement?.maxTransit){
+    const eta=worldDomesticDepartureQuote(s,cargo,quote.loadKg);
+    if(!eta||eta.months>order.agreement.maxTransit)continue;
+   }
    if(auto&&(quote.amount<quote.bookCost
      ||(seller.stock[fuelId]?.q??0)-quote.fuelRequired-(productId===fuelId?quantity:0)<protectedFuel))continue;
    if(auto){order.sellerDecision='AI';order.decisionAt=month;}
@@ -28453,7 +28795,7 @@ function worldInternationalPlaceOrder(s,buyerId,{routeId,warehouseId,productId,q
   throw Error('この外部銀行送金には対応経路と掛け日数が必要です');
  const placedAt=ym(s.year,s.month),terms=orderDay===undefined?undefined:worldDomesticOrderTerms(placedAt,orderDay,paymentDays);
  if(agreement&&(!terms||automatic))throw Error('契約には支払日数を指定してください');
- const a=agreement&&worldFreightTerms(agreement.months,agreement.quality);
+ const a=agreement&&worldFreightTerms(agreement.months,agreement.quality,agreement.maxTransit);
  const order={id:'IO-'+s.seq++,routeId,warehouseId,sellerId:seller.id,buyerId,...(a?{agreement:a}:{}),
   productId,quantity,unitPriceSeller,maxPaymentBuyer,paymentDays,cargoLitres,placedAt,...(terms?{paymentTerms:terms}:{}),
   status:'OPEN',sellerDecision:null,decisionAt:null,closedAt:null,acceptedQty:0,shipmentId:null,result:null};
@@ -28789,6 +29131,10 @@ function worldProcessInternationalOrders(s,events,pending,controlled){
    if(load.loadKg>capacity)continue;
    const quote=worldInternationalQuote(s,route,o.productId,q,o.unitPriceSeller,buyer.id,paymentDays,load.cargoLitres);
    if(quote.problem||quote.totalBuyer>o.maxPaymentBuyer||quote.goodsSeller<quote.bookCost)continue;
+   if(o.agreement?.maxTransit){
+    const months=worldInternationalPlannedMonths(s,route,quote);
+    if(months===null||months>o.agreement.maxTransit)continue;
+   }
    if(automatic&&fuelStock-quote.fuelRequired-(profile.fuel===o.productId?q:0)<fuelReserve)continue;
    const start=s.seq,provenance={},fuelProvenance={};
    consume(seller,o.productId,q,provenance);
@@ -29537,7 +29883,7 @@ function worldInternationalShipmentStage(t){
 }
 function worldInternationalTradePanel(firm,editable){
  const w=S.worldExpansion,active=(w.internationalShipments??[]).filter(t=>phase8InternationalCargoPartyAt(S,t,'buyer')===firm.id||phase8InternationalCargoPartyAt(S,t,'seller')===firm.id),
-  orders=(w.internationalOrders??[]).filter(o=>phase8LogisticsOrderPartyAt(S,o,'buyer')===firm.id||phase8LogisticsOrderPartyAt(S,o,'seller')===firm.id),
+  orders=(w.internationalOrders??[]).filter(o=>worldFreightParty(S,o,'buyer')===firm.id||worldFreightParty(S,o,'seller')===firm.id),
   routes=Object.values(w.internationalRoutes??{}).filter(a=>a.retiredAt==null),
   wh=Object.values(w.internationalWarehouses??{}).filter(a=>a.retiredAt==null);
  const orderRows=orders.slice(-20).map(o=>'<tr><td>'+esc(o.id)+'</td><td>'+esc(WORLD_PRODUCT_BY_ID.get(o.productId)?.name)
@@ -29667,7 +30013,9 @@ document.addEventListener('submit',event=>{
    worldInternationalPlaceOrder(S,firm.id,{routeId,warehouseId,productId,bankId,...worldFreightTermsFromForm(data),
     quantity:Number(data.get('quantity')),cargoLitres:Number(data.get('cargoLitres')),unitPriceSeller:Number(data.get('price')),
     maxPaymentBuyer:Number(data.get('limit')),paymentDays:Number(data.get('paymentDays')),orderDay:Number(data.get('orderDay'))});
-  }else if(['counter','agree'].includes(form.dataset.worldInternational))
+  }else if(form.dataset.worldInternational==='request-offer')
+   worldRequestFreightOffer(S,firm.id,S.worldExpansion.internationalOrders,data.get('order'));
+  else if(['counter','agree'].includes(form.dataset.worldInternational))
    worldNegotiateFreight(S,firm.id,S.worldExpansion.internationalOrders,data,form.dataset.worldInternational==='agree');
   else if(['approve','reject','cancel'].includes(form.dataset.worldInternational))
    worldInternationalActOrder(S,firm.id,data.get('order'),form.dataset.worldInternational);
@@ -31839,9 +32187,9 @@ function worldDomesticLogisticsPanel(firm,editable){
  const w=S.worldExpansion,owned=Object.values(w.domesticRoutes??{}).filter(r=>r.ownerCompanyId===firm.id&&r.retiredAt==null),
   warehouses=Object.values(w.domesticWarehouses??{}).filter(h=>h.ownerCompanyId===firm.id&&h.retiredAt==null),
   shipments=w.domesticShipments??[],active=shipments.filter(t=>phase8CargoSellerAt(S,t)===firm.id||phase8CargoBuyerAt(S,t)===firm.id||phase8DomesticDebtPartyAt(S,t,'seller')===firm.id||phase8DomesticDebtPartyAt(S,t,'buyer')===firm.id),
-  orders=(w.domesticOrders??[]).filter(o=>phase8LogisticsOrderPartyAt(S,o,'seller')===firm.id||phase8LogisticsOrderPartyAt(S,o,'buyer')===firm.id);
+  orders=(w.domesticOrders??[]).filter(o=>worldFreightParty(S,o,'seller')===firm.id||worldFreightParty(S,o,'buyer')===firm.id);
  const orderRows=orders.slice(-20).map(o=>{
-  const counterparty=company(phase8LogisticsOrderPartyAt(S,o,'seller')===firm.id?phase8LogisticsOrderPartyAt(S,o,'buyer'):phase8LogisticsOrderPartyAt(S,o,'seller'));
+  const counterparty=company(worldFreightParty(S,o,'seller')===firm.id?worldFreightParty(S,o,'buyer'):worldFreightParty(S,o,'seller'));
   const label=WORLD_DOMESTIC_ORDER_RESULT[o.result]??(o.sellerDecision?(o.settlementVersion===1?'承諾済み・月末出荷':o.paymentTerms?'承諾済み・期限月に処理':'承諾済み・次月処理'):'受付・承諾待ち');
   return '<tr><td>'+esc(o.id)+(o.buyerDecision==='AI'?'（AI）':'')+'</td><td>'+esc(counterparty?.name)+'</td><td>'
    +esc(WORLD_PRODUCT_BY_ID.get(o.productId)?.name)+'</td><td>'+nfmt(o.requestedQty)+' / '+nfmt(o.acceptedQty)
@@ -31907,6 +32255,7 @@ function worldDomesticControls(firm,routes,warehouses,shipments,orders){
  if(supplies.length)actions.push('<h4>地域の現物仕入</h4><p>数量枠と価格はゲーム内の暫定値です。現金で購入し、残量は月が変わっても補充されません。</p>'+supplies.join(''));
  const installations=firm.plants.filter(p=>worldDomesticSiteActive(p,p.siteId)).flatMap(plant=>
   [...WORLD_MANUFACTURING_TOOL_IDS].filter(id=>firm.stock[id]?.q>0
+   &&(id!=='PRD-E07'||['auto','manufacturing'].includes(firm.industry))
    &&(WORLD_RESOURCE_TOOLS.has(id)?worldResourceToolFits(S,firm,plant,id):canPlanWireProduction(plant))
    &&worldRecipeUnlocked(firm,WORLD_SUPPLEMENTAL_BY_ID.get(id),S.year)
    &&!worldManufacturingTool(S,firm.id,plant.id,id))
@@ -32224,6 +32573,9 @@ document.addEventListener('submit',event=>{
      ...(paymentDays?{orderDay:Number(values.get('orderDay')),paymentDays:Number(paymentDays)}:{})});
     break;
    }
+   case 'request-offer':
+    worldRequestFreightOffer(S,firm.id,S.worldExpansion.domesticOrders,values.get('order'));
+    break;
    case 'counter':case 'agree':
     worldNegotiateFreight(S,firm.id,S.worldExpansion.domesticOrders,values,form.dataset.worldDomestic==='agree');
     break;
