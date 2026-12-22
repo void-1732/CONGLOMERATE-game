@@ -1548,10 +1548,22 @@ def main():
 const assets=[...Object.values(S.worldExpansion.domesticRoutes),...Object.values(S.worldExpansion.domesticWarehouses)];
 const month=ym(S.year,S.month),amounts=assets.map(a=>worldDirectFreightMaintenance(S,a,company(a.ownerCompanyId,S)));
 const nominal=assets.length===4&&amounts.every((v,i)=>v===Math.max(1,localFromBase(worldConstructionTerms(S,assets[i].id.split('-')[0],assets[i].profileId).capacity*10,'JP',S)))&&amounts[0]<amounts[1];
-const pre=Object.fromEntries(S.firms.map(f=>[f.id,acc(f,'maintenance')]));
+// All companies close together. Include paid opening machinery in the
+// independent owner totals so a missing or duplicate charge still fails.
+const machines=Object.values(S.worldExpansion.manufacturingTools).filter(t=>t.retiredAt==null&&t.installedAt<=month);
+const expected=new Map(S.firms.map(f=>[f.id,acc(f,'maintenance')]));
+const charges=assets.map((a,i)=>[a,amounts[i],'直接取得物流設備の固定維持費 ']);
+for(const tool of machines){
+ const f=company(tool.ownerCompanyId,S),plant=f.plants.find(p=>p.id===tool.plantId);
+ charges.push([tool,Math.max(1,localFromBase(plant.capacity,f.country,S)),'機械設備の固定維持費 ']);
+}
+for(const [asset,fee] of charges)expected.set(asset.ownerCompanyId,expected.get(asset.ownerCompanyId)+fee);
 worldDepreciateInfrastructure(S);
-const booked=assets.every((a,i)=>company(a.ownerCompanyId,S).journals.some(j=>j.text==='直接取得物流設備の固定維持費 '+a.id&&j.when===month&&journalAccountFlow(j,'maintenance')===amounts[i]));
-const exact=Object.entries(pre).every(([id,n])=>acc(company(id,S),'maintenance')-n===assets.reduce((sum,a,i)=>sum+(a.ownerCompanyId===id?amounts[i]:0),0));
+const booked=charges.every(([asset,fee,memo])=>{
+ const matches=company(asset.ownerCompanyId,S).journals.filter(j=>j.text===memo+asset.id&&j.when===month);
+ return matches.length===1&&journalAccountFlow(matches[0],'maintenance')===fee;
+});
+const exact=S.firms.every(f=>acc(f,'maintenance')===expected.get(f.id));
 const once=JSON.stringify(S);worldDepreciateInfrastructure(S);
 const idempotent=once===JSON.stringify(S);
 const fixed=assets.every((a,i)=>worldDirectFreightMaintenance(S,{...a,condition:0},company(a.ownerCompanyId,S))===amounts[i]);
