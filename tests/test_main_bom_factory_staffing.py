@@ -222,6 +222,78 @@ with sync_playwright() as playwright:
     assert actual["produced"] > 0 and actual["utilization"] > 0, actual
     assert not actual["errors"] and not actual["group"] and actual["cf"], actual
 
+    page.evaluate("""id=>{
+        const f=current(),p=f.plants.find(x=>x.id===id);
+        p.condition=55;f.factoryOps.plans[id]=0;
+        f.factoryOps.staffAssignments[id]=20;
+        for(const type of SUPPLY_TYPES){
+            post(f,{materials:2000},{cash:2000},'不良検査用原材料','operating',S);
+            f.stock[type].q+=200;f.stock[type].v+=2000;
+        }
+        f.partOperations.productionPlans.push({plantId:id,lineId:p.componentLines[0].lineId,
+            quantity:10,destinationId:null,managedByLineAI:false,defectCarry:99});
+        PAGE='facilityProduction';FACTORY_UI.selected=id;BOM_PANEL_OPEN=id;render();
+    }""", fixture["id"])
+    previous = page.evaluate("S.monthCommitted")
+    page.evaluate("async()=>await runMonth()")
+    assert page.evaluate("S.monthCommitted") == previous + 1
+    inspection = page.evaluate("""id=>{
+        const f=current(),j=f.journals.findLast(j=>j.bomInspection?.plantId===id),r=j?.bomInspection;
+        if(!r)throw Error(JSON.stringify(f.partOperations.productionPlans.find(p=>p.plantId===id)?.last));
+        const lot=f.partOperations.inventoryLots.find(l=>l.lotId===r.goodLotId);
+        const saved=parsePayload(savePayload(S)),restored=company(f.id,saved);
+        const savedJournal=restored.journals.find(candidate=>candidate.id===j.id);
+        savedJournal.bomInspection.bookCost++;
+        let denied=false;try{parsePayload(savePayload(saved))}catch(e){denied=e.message.includes('不良検査・廃棄')}
+        return {logged:r.rejected>0&&j.when===S.monthCommitted,quantity:lot.initialQty+r.rejected===r.attempted,
+            basis:lot.initialCost+r.bookCost===j.amount&&journalAccountFlow(j,'otherExpense')===r.bookCost,
+            restored:savedJournal.bomInspection.rejected===r.rejected,denied,clean:!check(S).length};
+    }""", fixture["id"])
+    assert all(inspection.values()), inspection
+    page.evaluate("id=>{PAGE='facilityProduction';FACTORY_UI.selected=id;BOM_PANEL_OPEN=id;render()}", fixture["id"])
+    page.locator('[data-factory-view-v026="production"]').click()
+    page.locator("#bomInspections > summary").click()
+    assert page.locator("#bomInspections tbody tr").first.is_visible()
+    print("PASS: actual BOM rejects preserve inspection quantity and write-off cost in the UI and JSON")
+
+    # Explicit opt-in rework: spare line capacity, actual input and cash consumption.
+    page.evaluate("""id=>{
+        const f=current(),p=f.plants.find(x=>x.id===id);
+        p.condition=55;f.factoryOps.plans[id]=0;f.factoryOps.staffAssignments[id]=20;
+        for(const type of SUPPLY_TYPES){
+            post(f,{materials:2000},{cash:2000},'再加工検証原材料','operating',S);
+            f.stock[type].q+=200;f.stock[type].v+=2000;
+        }
+        const plan=f.partOperations.productionPlans.find(x=>x.plantId===id);
+        plan.quantity=3;plan.defectCarry=99;plan.reworkPolicy='once';
+        PAGE='facilityProduction';FACTORY_UI.selected=id;BOM_PANEL_OPEN=id;render();
+    }""", fixture["id"])
+    previous = page.evaluate("S.monthCommitted")
+    page.evaluate("async()=>await runMonth()")
+    assert page.evaluate("S.monthCommitted") == previous + 1
+    rework = page.evaluate("""id=>{
+        const f=current(),plan=f.partOperations.productionPlans.find(p=>p.plantId===id);
+        const j=f.journals.findLast(j=>j.bomInspection?.plantId===id&&j.bomInspection.rework);
+        const r=j?.bomInspection,q=r?.rework;
+        if(!q)throw Error(JSON.stringify(plan.last));
+        const lot=f.partOperations.inventoryLots.find(l=>l.lotId===r.goodLotId);
+        const saved=parsePayload(savePayload(S)),restored=company(f.id,saved);
+        const entry=restored.journals.find(k=>k.id===j.id);
+        const roundtrip=entry.bomInspection.rework.reworked===q.reworked;
+        entry.bomInspection.rework.reworked=q.initialRejected+1;
+        let denied=false;try{parsePayload(savePayload(saved))}catch(e){denied=true}
+        return {quantity:plan.last.attempted===3&&q.reworked>0&&lot.initialQty+r.rejected===r.attempted,
+          cost:q.reworkCost>0&&q.initialCost+q.reworkCost===j.amount&&lot.initialCost+r.bookCost===j.amount,
+          scrap:r.bookCost===bomReworkScrap(q.initialCost,r.attempted,q.initialRejected,q.reworked,q.reworkCost,q.reworkRejected),
+          load:plan.last.rework.reworked===q.reworked,roundtrip,denied,
+          clean:!check(S).length&&!consolidate(S).errors.length&&consolidate(S).cf.reconciled};
+    }""", fixture["id"])
+    assert all(rework.values()), rework
+    page.evaluate("id=>{PAGE='facilityProduction';FACTORY_UI.selected=id;BOM_PANEL_OPEN=id;render()}", fixture["id"])
+    page.locator('[data-factory-view-v026="production"]').click()
+    assert page.locator("#bomLineRework").count()==1
+    print("PASS: actual BOM opt-in rework, conserved quantity and cost, JSON and corruption rejection")
+
     raw = page.evaluate("savePayload(S)")
     assert page.evaluate("data=>restore(data)", raw)
     assert not page.evaluate("check(S)"), page.evaluate("check(S)")

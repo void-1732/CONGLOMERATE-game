@@ -27,23 +27,24 @@ CATEGORIES = {
 }
 
 
-def test_browser_era(browser, era):
-    page = browser.new_page(viewport={"width": 1440, "height": 900})
+def test_browser_era(browser, era, world=False):
+    page = browser.new_page(viewport={"width": 1440, "height": 900}, offline=world)
     page.set_default_timeout(12000)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.set_content(HTML, wait_until="domcontentloaded")
     page.evaluate(
-        """era => {
+        """([era, world]) => {
             saveAuto=async()=>true;
-            S=newGame({era,country:'JP',difficulty:'normal',
-                history:'historical',name:'STEP10テスト'});
+            const config={era,country:'JP',difficulty:'normal',
+                history:'historical',name:'STEP10テスト'};
+            S=world?newWorldGame(config):newGame(config);
             VIEW_FIRM=S.playerId; VIEW_COUNTRY='JP'; PAGE='dashboard';
             render();
         }""",
-        era,
+        [era, world],
     )
-    assert page.evaluate("check(S)") == []
+    assert page.evaluate("[S.startYear,S.year,S.month,check(S)]") == [era, era, 1, []]
     sections = page.evaluate("SECTIONS")
     assert set(sections) == set(CATEGORIES)
     assert sum(len(x["pages"]) for x in sections.values()) == 37
@@ -76,11 +77,23 @@ def test_browser_era(browser, era):
         page.locator("#subCountry").select_option("JP")
         page.locator("#subIndustry").select_option("manufacturing")
         minimum = page.evaluate("Math.round(450000*eraCostFactor(S.year))")
-        page.locator("#subCapital").fill(str(int(minimum * 1.2)))
-        page.locator('[data-action="createSub"]').click()
+        create_sub = page.locator('[data-action="createSub"]')
+        if world:
+            balances = "()=>[S.seq,S.firms.length,acc(company(S.playerId,S),'cash')]"
+            before = page.evaluate(balances)
+            page.locator("#subCapital").fill(str(minimum - 1))
+            create_sub.click()
+            assert "必要資本金" in page.locator("#toast").inner_text()
+            assert page.evaluate(balances) == before
+        page.locator("#subCapital").fill(str(minimum if world else int(minimum * 1.2)))
+        create_sub.click()
         assert page.evaluate("S.firms.length") == firms_before + 1
         child = page.evaluate("current().id")
         assert page.evaluate("current().owners[0].id") == parent
+        if world:
+            expected = page.evaluate("minimum=>localFromBase(minimum,'JP',S)", minimum)
+            assert page.evaluate(balances)[2] == before[2] - expected
+            print("PASS SPEC-051 world subsidiary capital boundary and paid contribution")
         page.evaluate("id=>{VIEW_FIRM=id;PAGE='corporateHoldings';render()}", parent)
         assert page.locator("#content").get_by_text("STEP10製造子会社").count() >= 1
         assert page.evaluate("check(S)") == []
@@ -138,7 +151,7 @@ def test_browser_era(browser, era):
     )
     assert result["months"] == 12 and result["bytes"] > 1000, result
     assert not errors, errors
-    print(f"PASS real-browser {era}: 37 pages, subsidiary/export/logistics, "
+    print(f"PASS real-browser {era}{' world' if world else ''}: 37 pages, subsidiary/export/logistics, "
           f"12 months, consolidation, serialization: {result}")
     page.close()
 
@@ -165,10 +178,24 @@ def test_real_reload(browser):
             page.locator('[data-action="wizardNext"]').click()
         page.wait_for_function("S?.playerId && S.autosaveState==='保存成功'", timeout=20000)
         assert page.evaluate("SAVE_INDEX.backend") == "IndexedDB"
+        page.wait_for_function("!SAVE_BUSY")
+        page.evaluate("""() => {
+          const refresh=refreshSaveIndex;
+          refreshSaveIndex=async()=>{
+            await refresh();
+            await new Promise(resolve=>{window.releaseOldAutosave=resolve;});
+            refreshSaveIndex=refresh;
+          };
+          window.oldAutosave=saveAuto();
+        }""")
+        page.wait_for_function("typeof window.releaseOldAutosave==='function'")
         page.evaluate("()=>{PAGE='corporateSubsidiaries';render()}")
         page.locator("#renameCompanyName").fill("STEP10保存復元企業")
         page.locator('[data-action="renameCompany"]').click()
         assert page.evaluate("company(S.playerId).name") == "STEP10保存復元企業"
+        assert page.evaluate("readSafetySnapshotV037()?.s.config.name") == "STEP10保存復元企業"
+        assert page.evaluate("async()=>{window.releaseOldAutosave();return await window.oldAutosave}")
+        assert page.evaluate("readSafetySnapshotV037()?.s.config.name") == "STEP10保存復元企業"
         page.reload()
         page.wait_for_function("STORAGE_READY", timeout=20000)
         assert page.evaluate("S!==null")
@@ -177,6 +204,34 @@ def test_real_reload(browser):
         assert not errors, errors
         print("PASS HTTP-origin IndexedDB + immediate rename/reload recovery")
         page.close()
+        modern = browser.new_page(viewport={"width": 1365, "height": 850})
+        errors = []
+        modern.on("pageerror", lambda exc: errors.append(str(exc)))
+        modern.goto(f"http://127.0.0.1:{server.server_port}/index.html")
+        modern.wait_for_function("STORAGE_READY && S===null")
+        modern.locator('input[name="era"][value="2020"]').check()
+        modern.locator('[data-action="wizardNext"]').click()
+        modern.locator('input[name="country"][value="NO"]').check()
+        modern.locator('[data-action="wizardBack"]').click()
+        assert modern.locator('input[name="era"][value="2020"]').is_checked()
+        modern.locator('[data-action="wizardNext"]').click()
+        modern.locator('input[name="country"][value="NO"]').check()
+        for _ in range(3):
+            modern.locator('[data-action="wizardNext"]').click()
+        modern.wait_for_function("S?.startYear===2020 && !SAVE_BUSY && S.autosaveState==='保存成功'", timeout=20000)
+        assert modern.evaluate("""() => S.month===1 && company(S.playerId,S).country==='NO'
+            && S.world.NO.referencePopulationYear===2020 && S.worldExpansion.openMarkets['MKT-11']===ym(1905,11)
+            && Object.keys(S.worldExpansion.openMarkets).length===40 && !check(S).length""")
+        modern.locator('#nextMonthBtn').click()
+        modern.locator('[data-action="runMonth"]').click()
+        modern.wait_for_function("S.month===2 && !MONTH_RUNNING && !SAVE_BUSY && S.autosaveState==='保存成功'", timeout=20000)
+        modern.reload()
+        modern.wait_for_function("STORAGE_READY && SAVE_INDEX.backend==='IndexedDB' && S!==null")
+        assert modern.evaluate("""() => S.startYear===2020 && S.year===2020 && S.month===2
+            && company(S.playerId,S).country==='NO' && !check(S).length && consolidate(S).cf.reconciled""")
+        assert not errors, errors
+        print("PASS 2020 world scenario via actual startup UI, first month and IndexedDB reload")
+        modern.close()
     finally:
         server.shutdown()
 
@@ -191,6 +246,8 @@ if __name__ == "__main__":
         try:
             for start_year in (1900, 2020):
                 test_browser_era(browser, start_year)
+            test_browser_era(browser, 1900, world=True)
+            test_browser_era(browser, 2020, world=True)
             test_real_reload(browser)
         finally:
             browser.close()

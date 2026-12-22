@@ -35,8 +35,8 @@ with sync_playwright() as p:
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.set_content(html)
     page.evaluate(setup)
-    assert page.evaluate("raw=>restore(raw)", old_save)
-    page.evaluate("PAGE='group';render()")
+    assert not page.evaluate("raw=>restore(raw)", old_save), "旧形式は新規ゲームの対象外"
+    page.evaluate("PAGE='corporateSubsidiaries';render()")
     page.locator("#subName").fill("部品購入子会社")
     page.locator("#subCountry").select_option("JP")
     page.locator("#subIndustry").select_option("manufacturing")
@@ -126,10 +126,101 @@ with sync_playwright() as p:
     action("partOrderCancel", first)
     assert page.evaluate("S.partEconomy.orders[0].state==='CANCELLED'")
     assert page.evaluate("check(S).length") == 0
+    dated = page.evaluate("""([seller,buyer,data])=>{
+ const out={},reject=fn=>{try{fn();return false}catch{return true}};
+ for(const kind of ['immediate','advance','late','refund','pending-refund','unfunded-cancel','invalid']){
+  let s=structuredClone(S),a=company(seller,s),b=company(buyer,s);
+  const month=()=>ym(s.year,s.month),advance=()=>{nextMonthDate(s);s.monthCommitted=month()-1;};
+  const place=(days,day=1)=>placePartOrder(s,b,a,a.plants[0],b.plants[0],data.key,2,200000,{orderDay:day,paymentDays:days});
+  const clean=()=>!check(parsePayload(savePayload(s))).length&&!consolidate(s).errors.length;
+  const stock=()=>bomPlantLots(a,a.plants[0].id,data.key).reduce((n,l)=>n+l.quantity,0);
+  const initial=stock(),bc=acc(b,'cash'),sc=acc(a,'cash'),value=400000;
+  if(initial<2)throw Error('dated fixture inventory '+initial);
+  if(kind==='invalid'){
+   const before=JSON.stringify(s),date=reject(()=>place(30,32))&&before===JSON.stringify(s);
+   const money=acc(b,'cash');if(money)post(b,{otherExpense:money},{cash:money},'検証用資金不足','operating',s);
+   const empty=JSON.stringify(s),noCash=reject(()=>place(0))&&empty===JSON.stringify(s);
+   out[kind]=date&&noCash&&clean();continue;
+  }
+  const days=kind==='late'?90:kind==='advance'||kind==='unfunded-cancel'?30:0;
+  const day=kind==='late'?new Date(Date.UTC(s.year,s.month,0)).getUTCDate():1;
+  const o=place(days,day),terms=worldDomesticOrderTerms(o.orderedAt,day,days);
+  const original=JSON.stringify(terms);
+  if(JSON.stringify(o.paymentTerms)!==original||stock()!==initial-2)throw Error('dated order reservation');
+  if(kind==='advance'){
+   if(o.advance!==null)throw Error('unexpected advance');
+   while(month()<terms.dueMonth)advance();
+   settlePartClaims(s);
+  }
+  if(kind==='late'||kind==='unfunded-cancel'){
+   if(o.advance!==null)throw Error('unexpected prepayment');
+  }else{
+   if(!o.advance||acc(b,'partSupplierAdvances')!==value||acc(a,'partCustomerAdvances')!==-value
+    ||acc(b,'cash')!==bc-value||acc(a,'cash')!==sc+value||!clean())throw Error('advance balance '+kind);
+   const partial=partConsolidation(s,[a,b],[],{},s.monthCommitted,{[seller]:1,[buyer]:1});
+   if(partial.advances!==baseFromLocal(value,a.country,s))throw Error('advance elimination');
+  }
+  if(kind.endsWith('refund')||kind==='unfunded-cancel'){
+   if(kind==='pending-refund'){const cash=acc(a,'cash');if(cash)post(a,{otherExpense:cash},{cash:cash},'検証用資金不足','operating',s);}
+   cancelPartOrder(s,o);
+   const pending=kind==='pending-refund';
+   if(pending){
+    if(o.refund.paidAt!==null||acc(a,'partPayable')!==-value||acc(b,'partReceivable')!==value||!clean())throw Error('refund debt');
+    post(a,{cash:value},{capital:value},'検証用再資本','financing',s);
+    settlePartClaims(s);
+   }
+   out[kind]=stock()===initial&&acc(a,'partCustomerAdvances')===0&&acc(b,'partSupplierAdvances')===0
+    &&acc(a,'partPayable')===0&&acc(b,'partReceivable')===0&&acc(b,'cash')===bc
+    &&(kind==='unfunded-cancel'?!o.refund:o.refund?.paidAt!==null)&&!o.eventId&&clean();
+   continue;
+  }
+  dispatchPartOrder(s,o);
+  while(month()<o.arrivalDue)advance();
+  acceptPartOrders(s);
+  const e=s.partEconomy.tradeEvents.at(-1);
+  if(e.due!==terms.dueMonth||e.dueDate!==terms.dueDate||e.amount!==value||!clean())throw Error('receipt terms '+kind);
+  if(kind==='late'){
+   if(e.settlement||acc(a,'partReceivable')!==value||acc(b,'partPayable')!==-value)throw Error('receipt debt');
+   while(month()<terms.dueMonth)advance();
+   settlePartClaims(s);
+  }
+  const bad=structuredClone(s);bad.partEconomy.orders.at(-1).paymentTerms.dueDate='1901-01-01';
+  const tamper=reject(()=>parsePayload(savePayload(bad)));
+  const snapshot=JSON.stringify(s);settlePartClaims(s);acceptPartOrders(s);
+  out[kind]=o.state==='SETTLED'&&e.settlement!==null&&acc(b,'cash')===bc-value&&acc(a,'partReceivable')===0
+   &&acc(b,'partPayable')===0&&acc(a,'partCustomerAdvances')===0&&acc(b,'partSupplierAdvances')===0
+   &&JSON.stringify(o.paymentTerms)===original&&tamper&&snapshot===JSON.stringify(s)&&clean();
+ }
+ out.calendar=worldDomesticOrderTerms(ym(1900,1),31,30).dueDate==='1900-03-02'
+  &&worldDomesticOrderTerms(ym(2000,1),31,30).dueDate==='2000-03-01'
+  &&worldDomesticOrderTerms(ym(1900,12),31,30).dueDate==='1901-01-30';
+ return out;
+}""", [seller,buyer,data])
+    assert all(v is True for v in dated.values()), dated
+    print("PASS legacy BOM dated orders: immediate, advance, receipt debt, refund, pending refund, invalid cash/date and leap/year boundary", dated)
     ordered = order(5)
     assert page.evaluate("S.partEconomy.orders.at(-1).state==='ORDERED'")
-    page.locator("#partOrderQty").fill("999")
-    action("partOrderPlace")
+    # On an isolated state, a later order obtains only the unreserved stock.
+    # The actual UI fixture remains available for the original five-part sale.
+    partial = page.evaluate("""([seller,buyer,data])=>{
+        const trial=structuredClone(S),a=company(seller,trial),b=company(buyer,trial);
+        const available=()=>bomPlantLots(a,a.plants[0].id,data.key).reduce((n,l)=>n+l.quantity,0);
+        const initial=available(),first=JSON.stringify(trial.partEconomy.orders.at(-1));
+        if(initial<1||initial>=999)return {fixture:false,initial};
+        const o=placePartOrder(trial,b,a,a.plants[0],b.plants[0],data.key,999,200000);
+        const snapshot=JSON.stringify(trial);
+        let refused=false;try{placePartOrder(trial,b,a,a.plants[0],b.plants[0],data.key,1,200000)}catch{refused=JSON.stringify(trial)===snapshot}
+        const altered=structuredClone(trial);altered.partEconomy.orders.at(-1).unfilledQty++;
+        let tamper=false;try{parsePayload(savePayload(altered))}catch{tamper=true}
+        const exact=o.quantity===initial&&o.requestedQty===999&&o.unfilledQty===999-initial&&available()===0
+            &&JSON.stringify(trial.partEconomy.orders.at(-2))===first&&acc(b,'partPayable')===0;
+        const restored=parsePayload(savePayload(trial));
+        const clean=!check(restored).length&&!consolidate(restored).errors.length;
+        cancelPartOrder(trial,o);
+        return {exact,refused,tamper,clean,cancel:available()===initial&&!check(trial).length};
+    }""", [seller,buyer,data])
+    assert all(v is True for v in partial.values()), partial
+    print("PASS legacy physical part FIFO partial reservation, shortage rejection, restore and cancellation")
     assert page.evaluate("S.partEconomy.orders.length") == 2
     assert page.evaluate("acc(current(),'partPayable')") == 0
     firm(seller)
